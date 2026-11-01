@@ -11,6 +11,8 @@ import {
 } from '@leyyo/core';
 import { defs, type DerivedDefinition, type EntityOptions } from './decorators.ts';
 import type { DerivedWhen } from './derived-when.ts';
+import { EntityGraph } from './graph.ts';
+import type { OnDelete } from './on-delete.ts';
 import type { PortionMode } from './portion-mode.ts';
 import type { UnknownFieldPolicy } from './unknown-field-policy.ts';
 
@@ -31,6 +33,7 @@ export interface RelationField {
   readonly isInPortion: boolean;
   readonly isMany: boolean;
   readonly cycleDepth: number;
+  readonly onDelete: OnDelete;
 }
 
 /** An enum field, resolved. */
@@ -65,6 +68,7 @@ export interface EntityDefinition {
   readonly isolation: readonly string[];
   readonly hasSoftDelete: boolean;
   readonly mode: PortionMode | undefined;
+  readonly onDelete: OnDelete;
   readonly unknownFields: UnknownFieldPolicy;
   readonly schema: number | undefined;
   readonly upgrades: EntityOptions['upgrades'];
@@ -145,7 +149,7 @@ export class EntityMeta {
           cls,
           name,
           entries.filter((e) => e.member === name),
-          options.mode,
+          options,
         ),
       );
     }
@@ -155,6 +159,7 @@ export class EntityMeta {
       isolation: options.isolation ?? [],
       hasSoftDelete: options.softDelete ?? true,
       mode: options.mode,
+      onDelete: options.onDelete ?? 'keep',
       unknownFields: options.unknownFields ?? 'preserve',
       schema: options.schema,
       upgrades: options.upgrades,
@@ -170,6 +175,14 @@ export class EntityMeta {
    */
   portion(cls: AnyClass): PortionShape {
     return this._shape(cls, [cls]);
+  }
+
+  /**
+   * The dependency graph of the entities (all defined so far by default): relations and every
+   * place each entity is stored, nested portions included.
+   */
+  graph(classes: readonly AnyClass[] = registry.classesBy(defs.entity)): EntityGraph {
+    return new EntityGraph(classes, this);
   }
 
   /** The depth of a shape: 0 for a basic portion. */
@@ -295,8 +308,9 @@ export class EntityMeta {
     cls: AnyClass,
     name: string,
     entries: readonly DecoratorEntry[],
-    entityMode: PortionMode | undefined,
+    entityOptions: EntityOptions,
   ): EntityField {
+    const entityMode = entityOptions.mode;
     const options = <O>(def: DecoratorDef<O>): O | undefined =>
       entries.find((e) => e.def.fqn === def.fqn)?.options as O | undefined;
     const has = (def: { readonly fqn: string }): boolean =>
@@ -342,6 +356,7 @@ export class EntityMeta {
               isInPortion: relation.inPortion ?? false,
               isMany: relation.isMany ?? false,
               cycleDepth: relation.cycleDepth ?? 0,
+              onDelete: this._onDelete(cls, name, relation, entityOptions),
             },
           }),
       ...(enumDef === undefined
@@ -364,6 +379,29 @@ export class EntityMeta {
             },
           }),
     };
+  }
+
+  /**
+   * The resolved `onDelete` of a relation.
+   * @throws {DeveloperError} `leyyo.entity.mark-needs-current`: a mark is written only into
+   * portions that follow their source.
+   */
+  private _onDelete(
+    cls: AnyClass,
+    name: string,
+    relation: { readonly onDelete?: OnDelete; readonly mode?: PortionMode },
+    entityOptions: EntityOptions,
+  ): OnDelete {
+    const onDelete = relation.onDelete ?? entityOptions.onDelete ?? 'keep';
+    const mode = relation.mode ?? entityOptions.mode;
+    if (onDelete === 'mark' && mode !== 'current') {
+      throw new DeveloperError(
+        'leyyo.entity.mark-needs-current',
+        'onDelete mark is written only into portions that follow their source (mode current)',
+        { entity: getFqn(cls) ?? cls.name, field: name },
+      );
+    }
+    return onDelete;
   }
 
   private _isText(node: TypeNode): boolean {

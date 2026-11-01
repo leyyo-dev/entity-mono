@@ -8,6 +8,7 @@ import {
   type UniversalDecorator,
 } from '@leyyo/core';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
+import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { PortionModeItems, type PortionMode } from './portion-mode.ts';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
 
@@ -24,6 +25,8 @@ export interface EntityOptions {
   readonly softDelete?: boolean;
   /** The mode of the entity's relations that set none. */
   readonly mode?: PortionMode;
+  /** What a deleted source does to this entity, for relations that set none; `keep` by default. */
+  readonly onDelete?: OnDelete;
   /** Stored fields the entity does not declare; `preserve` by default. */
   readonly unknownFields?: UnknownFieldPolicy;
   /** The schema version; documents of an older one are upgraded when read. */
@@ -42,6 +45,8 @@ export interface RelationOptions {
   readonly isMany?: boolean;
   /** How many levels of the same entity are expanded on a cycle before it stays `{ id }`; 0 by default. */
   readonly cycleDepth?: number;
+  /** What the deletion of the target does to this record; the entity's `onDelete` when missing. */
+  readonly onDelete?: OnDelete;
 }
 
 /** The stored options of `@Relation`. */
@@ -98,7 +103,14 @@ function checkMode(mode: string | undefined): void {
   }
 }
 
+function checkOnDelete(onDelete: string | undefined): void {
+  if (onDelete !== undefined && !(OnDeleteItems as readonly string[]).includes(onDelete)) {
+    fail('leyyo.entity.invalid-on-delete', 'onDelete is keep, mark or cascade', { onDelete });
+  }
+}
+
 function checkEntity(options: EntityOptions): void {
+  checkOnDelete(options.onDelete);
   const isolation = options.isolation ?? [];
   if (!isolation.every((n) => NAME.test(n)) || new Set(isolation).size !== isolation.length) {
     fail('leyyo.entity.invalid-isolation', 'Isolation names are distinct camelCase field names', {
@@ -190,6 +202,7 @@ export const I18n = i18nDef.factory(() => i18nDef.decorate());
 
 const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
   checkMode(o.mode);
+  checkOnDelete(o.onDelete);
   if (typeof o.target !== 'function') {
     fail('leyyo.entity.invalid-relation', 'A relation takes its target as a function', {});
   }

@@ -113,7 +113,7 @@ They sit on the edge, not on the source, because one source answers differently 
 
 #### 4.3.4 The dependency graph
 
-`entityMeta.graph()` is built once from every entity definition, when they are verified:
+`entityMeta.graph()` builds it from every entity definition (implemented; `edgesFrom`, `edgesTo`, `pathsTo`, `currentPathsTo`, `indexPathsOf`):
 
 - **Nodes** are entities; **edges** are relations with their owner field, `mode`, `onDelete`, `isMany`, `inPortion` and `cycleDepth`.
 - **Paths**: for each source, every place it is stored in another entity, nested ones included, with the settings along the way. `Country` is stored at `Brand.country` and, through Brand's portion, at `Product.brand.country`; that second path is `current` only when both hops are.
@@ -172,7 +172,7 @@ Decided on 2026-11-01: by default the portions **stay** as they are (`onDelete: 
 - pairs and the hydrator look the source up (through its cache, negative entries included) and report it as deleted;
 - a historical portion keeps meaning what it meant (a sale of a product that no longer exists).
 
-A relation may ask for more (proposed, not decided):
+A relation may ask for more (decided on 2026-11-01; the metadata has them, the bulk jobs that act on them come with the event transport):
 
 | `onDelete`       | Owners                                                                                                | Cost                                | Fits                                                         |
 | ---------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
@@ -180,7 +180,7 @@ A relation may ask for more (proposed, not decided):
 | `mark`           | the portion gets the source's trash id: `brand: { id: 'b1', _trashId: 't-42' }`; `recover` removes it | a bulk job on delete and on recover | lists that filter or show "brand deleted" (`brand._trashId`) |
 | `cascade`        | the owners go to the trash with the source's trash id, and come back with it                          | a bulk job                          | parts of a whole: the lines of an order                      |
 
-- `mark` writes only into `current` portions; a `historical` one stays as written.
+- `mark` writes only into `current` portions; a relation with `mark` and `historical` is refused (`leyyo.entity.mark-needs-current`).
 - `_trashId` is the only field a portion may hold besides ids, and only the repository writes it, like the `_trashId` of a record.
 - `restrict` (no delete while referenced) and `detach` (remove the field) are left out: the first makes a delete depend on millions of owners, the second loses data that `recover` cannot bring back.
 
@@ -474,6 +474,6 @@ The legacy packages (`be-db-common`, `be-couchbase-common`, `be-cache-common`, `
 
 ## 17. Open questions
 
-1. Do relations get `onDelete: 'mark' | 'cascade'` next to the default `keep` (4.3.3)?
+None at the moment.
 
 Answered on 2026-11-01: events carry the URN; dates and their breakdowns are always UTC; views carry the URN, pairs do not; the user comes from `jwt.sub` in the context and every actor is an IAM principal; IAM owns `readonly`, `writable` and `hidden`; the drivers use Couchbase SDK 4.7 and node-redis 6.

@@ -39,6 +39,7 @@ export {
   UniqueConflictError,
   UnknownFieldError,
 } from './errors.ts';
+export { EntityGraph, type GraphEdge, type GraphPath } from './graph.ts';
 export {
   EntityMeta,
   entityMeta,
@@ -51,6 +52,7 @@ export {
   type PortionShape,
   type RelationField,
 } from './meta.ts';
+export { OnDeleteItems, type OnDelete } from './on-delete.ts';
 export { PortionModeItems, type PortionMode } from './portion-mode.ts';
 export { Repo, type ListWindow, type RepoOptions, type UpdateOptions } from './repo.ts';
 export { repositories, type Repositories } from './repositories.ts';
