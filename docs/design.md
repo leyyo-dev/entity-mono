@@ -146,11 +146,11 @@ slug!: string;
 
 Not stored; derived from the entity's prefix, its isolation values and the id (an id is unique only within its isolation, so the URN carries it).
 
-| Shape | URN                       |
-| ----- | ------------------------- |
-| view  | yes                       |
-| pair  | no                        |
-| event | open (see open questions) |
+| Shape | URN                                                                                   |
+| ----- | ------------------------------------------------------------------------------------- |
+| view  | yes                                                                                   |
+| pair  | no                                                                                    |
+| event | yes: generic consumers (propagation, audit, search) know the entity without the topic |
 
 ### 6.3 Unique fields
 
@@ -358,6 +358,6 @@ The legacy packages (`be-db-common`, `be-couchbase-common`, `be-cache-common`, `
 
 ## 17. Open questions
 
-1. Do events carry the URN? Recommended: yes, so generic consumers (propagation, audit, search) know the entity without reading the topic.
+None at the moment.
 
-Answered on 2026-11-01: dates and their breakdowns are always UTC; views carry the URN, pairs do not; the user comes from `jwt.sub` in the context and every actor is an IAM principal; IAM owns `readonly`, `writable` and `hidden`; the drivers use Couchbase SDK 4.7 and node-redis 6.
+Answered on 2026-11-01: events carry the URN; dates and their breakdowns are always UTC; views carry the URN, pairs do not; the user comes from `jwt.sub` in the context and every actor is an IAM principal; IAM owns `readonly`, `writable` and `hidden`; the drivers use Couchbase SDK 4.7 and node-redis 6.
