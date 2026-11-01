@@ -43,6 +43,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
   (`[1.1.2] ...`).
 - Test runs are quiet: console output shows only for failing tests.
+- The repository tests run on the memory store and cache by default. With `COUCHBASE_URL`,
+  `COUCHBASE_USERNAME`, `COUCHBASE_PASSWORD` and `REDIS_URL` set they run on real servers: a scope
+  of their own in `COUCHBASE_BUCKET` (`leyyo_test`), dropped at the end, and a Redis key prefix of
+  their own. The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
+  `infra_test`. The drivers are dev dependencies of the tests only; `src` never imports them.
 
 ## Before committing
 

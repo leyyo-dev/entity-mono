@@ -4,6 +4,8 @@ import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
 import { DocumentCollection, documents } from '@leyyo/document';
 import { MemoryDocumentStore } from '@leyyo/document/testing';
+import { CouchbaseStore } from '@leyyo/document-couchbase';
+import { RedisCache } from '@leyyo/cache-redis';
 import {
   Derived,
   Entity,
@@ -102,9 +104,71 @@ async function inTenant<R>(value: string | undefined, work: () => Promise<R>): P
   }
 }
 
+// With COUCHBASE_URL and REDIS_URL set, the suite runs on real servers: a scope of its own in
+// COUCHBASE_BUCKET (`leyyo_test`), dropped at the end, and a Redis key prefix of its own.
+// Otherwise it runs on the memory store and cache.
+const env = process.env;
+const isReal = env['COUCHBASE_URL'] !== undefined && env['REDIS_URL'] !== undefined;
+const run = `run_${String(process.pid)}_${String(Date.now())}`;
+const COLLECTIONS = ['countries', 'brands', 'products', 'notes', 'trashes'];
+let dropScope: (() => Promise<void>) | undefined;
+
+const wait = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+async function openReal(): Promise<void> {
+  const store = CouchbaseStore.create()
+    .couchbase({
+      url: env['COUCHBASE_URL'] ?? '',
+      username: env['COUCHBASE_USERNAME'] ?? '',
+      password: env['COUCHBASE_PASSWORD'] ?? '',
+      bucket: env['COUCHBASE_BUCKET'] ?? 'leyyo_test',
+      scope: run,
+    })
+    .attach();
+  await store.connect();
+  const manager = store.connected.bucket.collections();
+  await manager.createScope(run);
+  for (const name of COLLECTIONS) {
+    await manager.createCollection(name, run);
+  }
+  for (const name of COLLECTIONS) {
+    const collection = store.collection(name);
+    // A new collection takes a moment before it accepts writes.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await collection.native.upsert('probe', {});
+        await collection.native.remove('probe');
+        break;
+      } catch (e) {
+        if (attempt > 40) {
+          throw e;
+        }
+        await wait(250);
+      }
+    }
+    await store.native.query(`CREATE PRIMARY INDEX ON ${collection.keyspace}`);
+  }
+  dropScope = async () => {
+    await manager.dropScope(run);
+    await store.close();
+  };
+  await RedisCache.create('main')
+    .redis({ url: env['REDIS_URL'] ?? '' })
+    .cache({ prefix: `test-${run}` })
+    .attach()
+    .connect();
+}
+
 beforeAll(async () => {
-  await MemoryDocumentStore.create().attach().connect();
-  await MemoryCache.create('main').cache({ prefix: 'test' }).attach().connect();
+  if (isReal) {
+    await openReal();
+  } else {
+    await MemoryDocumentStore.create().attach().connect();
+    await MemoryCache.create('main').cache({ prefix: 'test' }).attach().connect();
+  }
   entityContext.use({
     user: () => 'u1',
     language: () => 'tr',
@@ -123,7 +187,9 @@ beforeAll(async () => {
   });
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await dropScope?.();
+  await cache.get('main').close();
   documents.$testReset();
   cache.$testReset();
   repositories.$testReset();
@@ -294,7 +360,7 @@ describe('[2.7] lists', () => {
   it('[2.7.2] corrects the window and refuses other fields', async () => {
     const page = await products.list(
       { orderBy: [{ name: 'name', direction: 'asc' }] },
-      { limit: 1000, offset: -5 },
+      { limit: 1000, offset: -5, isConsistent: true },
     );
     expect(page.pagination).toMatchObject({ limit: 100, offset: 0, total: 2 });
     expect(page.items.map((d) => d['name'])).toEqual(['Bike', 'Lamp']);
