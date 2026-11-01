@@ -105,7 +105,7 @@ Built on the field registry of `@leyyo/core` (`@Field`, `@Pii`, validators); eve
 | Flag                               | Meaning                                                                       |
 | ---------------------------------- | ----------------------------------------------------------------------------- |
 | `pii`                              | personal data (from `@leyyo/core`)                                            |
-| `readonly` / `writable` / `hidden` | field access; overlaps with IAM, which reads the same registry                |
+| `readonly` / `writable` / `hidden` | field access; owned by IAM, never declared on the entity                      |
 | `inSearch`                         | feeds the search index (later phase; no effect yet)                           |
 | `inHistory`                        | changes are recorded in the history                                           |
 | `filterable` / `sortable`          | the whitelist of `FilterRequest` fields (`pag.2.8`)                           |
@@ -123,7 +123,7 @@ slug!: string;
 
 - `from` lists the fields it depends on, so a partial update of `name` knows that `slug` must be computed again.
 - `when`: `insert` (once, then fixed; slugs used in URLs), `always` (every time a source changes), `if-empty`.
-- The date breakdown for reports (`year`, `quarter`, `month`, `dateKey`, ...) is a derived field of its date, not a portion. Its time zone is part of the definition (see open questions).
+- The date breakdown for reports (`year`, `quarter`, `month`, `dateKey`, ...) is a derived field of its date, not a portion. It is always computed in UTC, like the date itself.
 
 ### 5.3 Fields the model does not know
 
@@ -144,7 +144,13 @@ slug!: string;
 
 ### 6.2 URN
 
-Not stored. When it is needed it is derived from the entity's prefix and the id, for views, pairs, events and references between services. Whether it is part of the public shape is open.
+Not stored; derived from the entity's prefix, its isolation values and the id (an id is unique only within its isolation, so the URN carries it).
+
+| Shape | URN                       |
+| ----- | ------------------------- |
+| view  | yes                       |
+| pair  | no                        |
+| event | open (see open questions) |
 
 ### 6.3 Unique fields
 
@@ -169,9 +175,10 @@ Not stored. When it is needed it is derived from the entity's prefix and the id,
 type SysUser = [user: string | null, client?: string | null, actor?: string];
 ```
 
-- `user` is `jwt.sub`, `client` is `jwt.azp` (written only when the entity enables it), `actor` is the direct actor of `jwt.act` (delegation, impersonation; the rest of a nested chain is dropped).
+- `user` is `jwt.sub`, read from the call's context: `caller.userId` of `@leyyo/caller` (leyyo/caller-mono), set by `@leyyo/caller-auth`. Service accounts and cron jobs are IAM principals too, so the slot always holds an IAM id.
+- Phase 1 writes only `user`. `client` (`jwt.azp`, when the entity enables it) and `actor` (the direct actor of `jwt.act`) are reserved and filled once the caller context carries them.
 - Trailing empty slots are always removed: `["u1"]`, never `["u1", null]`. `null` stands only in the middle. `[null]` means no user.
-- Values come from the call's context (filled by leyyo/caller-mono), never from parameters.
+- Values come from the call's context, never from parameters; `@leyyo/caller` is a peer dependency of `@leyyo/entity`.
 
 The audit fields carry no prefix: clients show, filter and sort them. The mechanism fields start with `_`; an exception to the leyyo naming rules for document fields only:
 
@@ -351,8 +358,6 @@ The legacy packages (`be-db-common`, `be-couchbase-common`, `be-cache-common`, `
 
 ## 17. Open questions
 
-1. Time zone of derived date breakdowns: the tenant's or the company's? (`full` stays UTC.)
-2. Is the URN part of views, pairs and events?
-3. Are service accounts and cron jobs IAM principals, so every `SysUser` slot is an IAM id?
-4. Which field flags does IAM own, and where does each live?
-5. Couchbase SDK and Redis client versions.
+1. Do events carry the URN? Recommended: yes, so generic consumers (propagation, audit, search) know the entity without reading the topic.
+
+Answered on 2026-11-01: dates and their breakdowns are always UTC; views carry the URN, pairs do not; the user comes from `jwt.sub` in the context and every actor is an IAM principal; IAM owns `readonly`, `writable` and `hidden`; the drivers use Couchbase SDK 4.7 and node-redis 6.
