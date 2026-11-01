@@ -30,7 +30,9 @@ import {
   UniqueConflictError,
   UnknownFieldError,
 } from './errors.ts';
+import type { EntityGraph } from './graph.ts';
 import { entityMeta, type EntityDefinition, type EntityField, type PortionShape } from './meta.ts';
+import { ENTITY_TOPICS, type OutboxEvent } from './outbox.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 
 /** Where a repository keeps its records. */
@@ -41,6 +43,8 @@ export interface RepoOptions {
   readonly collection: string;
   /** The collection of the trash records; `trashes` when missing. */
   readonly trashCollection?: string;
+  /** The collection of outbox events; `outbox` when missing (see `OutboxRelay`). */
+  readonly outboxCollection?: string;
   /** The cache connection, by name; no cache when missing. */
   readonly cache?: string;
   /** Short kebab-case name in cache keys and URNs; from the FQN when missing (`OrderLine` → `order-line`). */
@@ -132,6 +136,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private readonly _options: RepoOptions;
   private readonly _flights = new Map<string, Promise<T | undefined>>();
   private _isVerified = false;
+  private _graphCache: EntityGraph | undefined;
 
   /**
    * Registers the repository of the entity.
@@ -355,7 +360,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const removed = before.filter((b) => !after.some((a) => a.key === b.key));
     const added = after.filter((a) => !before.some((b) => b.key === a.key));
     const col = this._collection();
-    if (removed.length === 0 && added.length === 0) {
+    const changedPortion = this._isSource()
+      ? Object.keys(entityMeta.portion(this.cls)).filter(
+          (f) => JSON.stringify(current[f]) !== JSON.stringify(next[f]),
+        )
+      : [];
+    const event =
+      changedPortion.length === 0
+        ? undefined
+        : this._event(ENTITY_TOPICS.portionChanged, iso, next, { fields: changedPortion });
+    if (removed.length === 0 && added.length === 0 && event === undefined) {
       await col
         .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
         .catch((e: unknown) => this._changed(e, id));
@@ -372,6 +386,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
             .insert(col, u.key, { id: String(id) })
             .catch((e: unknown) => this._conflict(e, u.field));
         }
+        await this._emit(tx, event);
       });
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
@@ -439,6 +454,17 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       };
       def.isolation.forEach((name, i) => (record[name] = { id: iso[i] }));
       await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
+      if (this._deleteMatters()) {
+        await this._emit(
+          tx,
+          this._event(
+            ENTITY_TOPICS.recordTrashed,
+            iso,
+            { ...current, _revision: revision },
+            { trashId },
+          ),
+        );
+      }
     });
     await this._invalidate(iso, String(id), revision, uniques);
     return trashId;
@@ -482,6 +508,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         }
         restored.push([id, revision, uniques]);
         count++;
+        if (this._deleteMatters()) {
+          await this._emit(tx, this._event(ENTITY_TOPICS.recordRecovered, iso, next, { trashId }));
+        }
       }
       await tx.remove(trashCol, trashRecord);
     });
@@ -512,6 +541,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await this._removeKeys(tx, uniques);
       }
       await tx.remove(col, read);
+      if (this._deleteMatters()) {
+        await this._emit(
+          tx,
+          this._event(ENTITY_TOPICS.recordRemoved, iso, { ...read.value, _revision: revision }, {}),
+        );
+      }
     });
     await this._invalidate(iso, String(id), revision, uniques);
   }
@@ -678,6 +713,63 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         this._collect(item, nested, slots);
       }
     }
+  }
+
+  /** The dependency graph of every entity defined so far; built once, at the first write. */
+  private _graph(): EntityGraph {
+    this._graphCache ??= entityMeta.graph();
+    return this._graphCache;
+  }
+
+  /** Whether another entity follows this one's portion (a `current` path to it). */
+  private _isSource(): boolean {
+    return this._graph().currentPathsTo(this.cls).length > 0;
+  }
+
+  /** Whether a relation to this entity marks or cascades when a record is deleted. */
+  private _deleteMatters(): boolean {
+    return this._graph()
+      .edgesTo(this.cls)
+      .some((e) => e.onDelete !== 'keep');
+  }
+
+  /** An outbox event about a record. */
+  private _event(
+    topic: string,
+    iso: readonly string[],
+    doc: EntityDocument,
+    extra: { readonly trashId?: string; readonly fields?: readonly string[] },
+  ): OutboxEvent {
+    const isolation = Object.fromEntries(
+      this.definition.isolation.map((n, i) => [n, iso[i] ?? '']),
+    );
+    const urn = this.urn(doc as T);
+    return {
+      id: randomUUID(),
+      topic,
+      key: urn,
+      data: {
+        urn,
+        entity: this.definition.fqn,
+        id: scalar(doc['id']),
+        revision: doc['_revision'] as number,
+        isolation,
+        ...extra,
+      },
+      dataVersion: 1,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  /** Writes the event to the outbox in the transaction of its record. */
+  private async _emit(tx: DocumentTransaction, event: OutboxEvent | undefined): Promise<void> {
+    if (event !== undefined) {
+      await tx.insert(this._outboxCollection(), event.id, event as unknown as EntityDocument);
+    }
+  }
+
+  private _outboxCollection(): DocumentCollection {
+    return this._store().collection(this._options.outboxCollection ?? 'outbox');
   }
 
   private _found(doc: T | undefined, id: string | number): T {

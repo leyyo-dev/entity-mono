@@ -54,6 +54,13 @@ export {
   type RelationField,
 } from './meta.ts';
 export { OnDeleteItems, type OnDelete } from './on-delete.ts';
+export {
+  ENTITY_TOPICS,
+  OutboxRelay,
+  type EntityEventData,
+  type OutboxEvent,
+  type OutboxRelayOptions,
+} from './outbox.ts';
 export { PortionModeItems, type PortionMode } from './portion-mode.ts';
 export { Repo, type ListWindow, type RepoOptions, type UpdateOptions } from './repo.ts';
 export { repositories, type Repositories } from './repositories.ts';

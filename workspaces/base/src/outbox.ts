@@ -1,0 +1,157 @@
+import { logger } from '@leyyo/core';
+import type { Broker } from '@leyyo/broker';
+import { DocumentMissingError, documents, type DocumentCollection } from '@leyyo/document';
+
+/** The topics of entity events, by what happened. */
+export const ENTITY_TOPICS = Object.freeze({
+  /** A field of a record's portion changed; owners that follow it must be updated. */
+  portionChanged: 'entity.portion-changed',
+  /** A record went to the trash; owners that mark or cascade must act. */
+  recordTrashed: 'entity.record-trashed',
+  /** A record came back from the trash. */
+  recordRecovered: 'entity.record-recovered',
+  /** A record was deleted for good. */
+  recordRemoved: 'entity.record-removed',
+});
+
+/** What an entity event says: which record, at which revision, in which isolation. */
+export interface EntityEventData {
+  readonly urn: string;
+  readonly entity: string;
+  readonly id: string;
+  readonly revision: number;
+  /** The isolation values of the record, by name; empty for a global entity. */
+  readonly isolation: Readonly<Record<string, string>>;
+  /** The trash id, for trash and recover events. */
+  readonly trashId?: string;
+  /** The portion fields that changed, for portion events. */
+  readonly fields?: readonly string[];
+}
+
+/** An event waiting in the outbox; written in the same transaction as its record. */
+export interface OutboxEvent {
+  readonly id: string;
+  readonly topic: string;
+  /** The record's URN, so events of one record keep their order. */
+  readonly key: string;
+  readonly data: EntityEventData;
+  readonly dataVersion: number;
+  readonly createdAt: string;
+}
+
+/** Where the relay reads the outbox and where it publishes. */
+export interface OutboxRelayOptions {
+  /** The broker to publish to. */
+  readonly broker: Broker;
+  /** The document store of the outbox; `default` when missing. */
+  readonly store?: string;
+  /** The outbox collection; `outbox` when missing. */
+  readonly collection?: string;
+  /** Events per round; 100 by default. */
+  readonly batchSize?: number;
+  /** The wait after a round that found less than a batch, in milliseconds; 1000 by default. */
+  readonly intervalMs?: number;
+}
+
+const log = logger.named('leyyo.entity.outbox');
+
+/**
+ * Moves outbox events to the broker: publishes them oldest first, then deletes them. Delivery is at
+ * least once (a crash between publishing and deleting, or two relays, can send an event twice), so
+ * consumers are idempotent; the bulk jobs of entities are by design.
+ *
+ * ```ts
+ * const relay = new OutboxRelay({ broker: brokers.get('main') });
+ * relay.start();      // e.g. in @OnReady
+ * await relay.stop(); // e.g. in @OnDrain
+ * ```
+ */
+export class OutboxRelay {
+  private readonly _options: OutboxRelayOptions;
+  private _running: Promise<void> | undefined;
+  private _isStopping = false;
+  private _hasTopics = false;
+
+  /** Takes the broker and where the outbox is. */
+  constructor(options: OutboxRelayOptions) {
+    this._options = options;
+  }
+
+  /** Publishes one batch of the oldest events and deletes them; returns how many it published. */
+  async runOnce(): Promise<number> {
+    const col = this._collection();
+    const records = await col.find({
+      // Events of one record written in the same millisecond keep their order by revision.
+      orderBy: [
+        { path: 'createdAt', direction: 'asc' },
+        { path: 'data.revision', direction: 'asc' },
+      ],
+      limit: this._options.batchSize ?? 100,
+      isConsistent: true,
+    });
+    if (records.length > 0 && !this._hasTopics) {
+      // Events may go out before any consumer created the topics.
+      await this._options.broker.ensureTopics(Object.values(ENTITY_TOPICS));
+      this._hasTopics = true;
+    }
+    let count = 0;
+    for (const record of records) {
+      const event = record.value as unknown as OutboxEvent;
+      await this._options.broker.publish(event.topic, {
+        key: event.key,
+        data: event.data,
+        dataVersion: event.dataVersion,
+      });
+      await col.remove(record.key).catch((e: unknown) => {
+        // Another relay deleted it after publishing it too.
+        if (!(e instanceof DocumentMissingError)) {
+          throw e;
+        }
+      });
+      count++;
+    }
+    return count;
+  }
+
+  /** Runs rounds until `stop`; a failed round is logged and tried again after the interval. */
+  start(): void {
+    if (this._running !== undefined) {
+      return;
+    }
+    this._isStopping = false;
+    this._running = this._loop();
+  }
+
+  /** Stops after the running round. */
+  async stop(): Promise<void> {
+    this._isStopping = true;
+    await this._running;
+    this._running = undefined;
+  }
+
+  private async _loop(): Promise<void> {
+    const batch = this._options.batchSize ?? 100;
+    while (!this._hasStopped()) {
+      let published = 0;
+      try {
+        published = await this.runOnce();
+      } catch (e) {
+        log.warn('outbox round failed', e instanceof Error ? e : undefined);
+      }
+      if (published < batch && !this._hasStopped()) {
+        await new Promise((resolve) => setTimeout(resolve, this._options.intervalMs ?? 1000));
+      }
+    }
+  }
+
+  /** Read through a method, so a `stop` during a round is seen after it. */
+  private _hasStopped(): boolean {
+    return this._isStopping;
+  }
+
+  private _collection(): DocumentCollection {
+    return documents
+      .get(this._options.store ?? 'default')
+      .collection(this._options.collection ?? 'outbox');
+  }
+}

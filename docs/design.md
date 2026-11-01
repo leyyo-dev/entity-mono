@@ -133,7 +133,7 @@ Everything that crosses entities reads it instead of walking decorators again:
 
 - **The mode belongs to the owner, not to the source.** One source can be embedded `historical` in one entity (a sale keeps the brand's country of its day) and `current` in another (a product follows it). The source only learns from the metadata which owners embed which of its fields.
 - **Paths.** From every entity definition a reverse index is built: for each source entity, the owner paths whose every hop is `current`, e.g. `Country` → `Brand.country`, `Product.brand.country`. A `historical` hop stops the path.
-- **Trigger.** A write of the source that changes a field of its own portion (only ids, so rarely) emits an event after the write: `{ urn, entity, id, revision, isolation }`, through leyyo/broker-mono (Kafka). A change outside the portion emits nothing.
+- **Trigger.** A write of the source that changes a field of its own portion (only ids, so rarely) emits `entity.portion-changed` through the outbox (4.3.5): `{ urn, entity, id, revision, isolation, fields }`. A change outside the portion emits nothing.
 - **Worker.** A consumer group per service handles the events. For each owner path it reads the source's current portion (not the event's copy, so an old event never writes an old value) and updates the owners in batches on the store:
 
   ```sql
@@ -153,7 +153,7 @@ Everything that crosses entities reads it instead of walking decorators again:
 
 Propagation, cascades and schema upgrades share one shape, because each may touch millions of records:
 
-- An event starts the job (Kafka, through leyyo/broker-mono); a consumer group per service runs it.
+- An event starts the job (written to the outbox, 4.3.5, and relayed to Kafka through leyyo/broker-mono); a consumer group per service runs it.
 - The job works in batches of fixed size, each selected by a condition that the batch itself makes false (`brand.country != $portion`, `_trashId IS MISSING`, `_schema < 3`). A finished batch never matches again, so every batch is idempotent and the job resumes after a crash or a redelivered event: no checkpoint, no offset paging, the same cost per batch for 5 million records.
 - Batches are limited per second and in flight, so a large job is slow, never heavy; each batch clears the cache keys of the records it changed.
 
@@ -183,6 +183,22 @@ A relation may ask for more (decided on 2026-11-01; the metadata has them, the b
 - `mark` writes only into `current` portions; a relation with `mark` and `historical` is refused (`leyyo.entity.mark-needs-current`).
 - `_trashId` is the only field a portion may hold besides ids, and only the repository writes it, like the `_trashId` of a record.
 - `restrict` (no delete while referenced) and `detach` (remove the field) are left out: the first makes a delete depend on millions of owners, the second loses data that `recover` cannot bring back.
+
+#### 4.3.5 Outbox
+
+Built on 2026-11-02. An event is written to the `outbox` collection in the same transaction as its record, so a write without its event (or an event without its write) never happens; `OutboxRelay` moves the events to the broker.
+
+| Topic                     | Written when                                                                      | Extra data |
+| ------------------------- | --------------------------------------------------------------------------------- | ---------- |
+| `entity.portion-changed`  | an update changes a field of the record's portion and a `current` path follows it | `fields`   |
+| `entity.record-trashed`   | `trash`, when a relation to the entity has `onDelete` `mark` or `cascade`         | `trashId`  |
+| `entity.record-recovered` | `recover`, under the same condition                                               | `trashId`  |
+| `entity.record-removed`   | `remove`, under the same condition                                                |            |
+
+- Every event carries `{ urn, entity, id, revision, isolation }` (`isolation` by name, empty for a global entity), `dataVersion: 1`, and the URN as its key, so the events of one record stay in one partition, in order.
+- Whether an entity needs events is read from the dependency graph of every entity defined at the repository's first write. An update that writes an event takes the transaction path even when no unique key changed.
+- The relay reads the oldest events (by `createdAt`, then revision), publishes them one by one and deletes each after publishing. Delivery is at least once: a crash between the two, or two relays, sends an event again; the bulk jobs are idempotent (4.3.2), and a worker reads the source's current state, never the event's copy.
+- The relay creates the topics before its first publish, since events may go out before a consumer exists. It is started and stopped by the service (`relay.start()`, `await relay.stop()`); `@leyyo/broker` is an optional peer dependency, needed only by services that run it.
 
 ## 5. Fields
 
@@ -438,7 +454,7 @@ class ProductRepo extends Repo<Product> {
 8. write (optimistic lock on `_revision`; CAS in Couchbase)
 9. cache invalidation
 10. after hooks (`afterInsert`, `afterUpdate`)
-11. propagation event
+11. outbox event, in the transaction of step 8 (4.3.5)
 
 ## 12. Drivers
 

@@ -6,7 +6,7 @@ Postponed on 2026-11-01 while designing (see `design.md`).
 - **YAML query language**: grouping, aggregations, HAVING; a superset of the `FilterRequest` AST.
 - **Search**: `inSearch` fields feeding a search index (Couchbase FTS or a search service).
 - **Trash purge**: when and how trashed records are removed for good.
-- **Propagation transport**: events of `current` portions through leyyo/broker-mono; phase 1 has the interface only.
+- **Propagation workers**: the outbox and its relay write and publish the events (design 4.3.5); the consumers that run propagation, `mark` and `cascade` as bulk jobs come next.
 - **Schema batch upgrade**: a leyyo/cli-mono command that upgrades stored documents with the entity's `upgrades`.
 - **Index command**: apply the indexes generated from entities.
 - **More drivers**: MongoDB, PostgreSQL `jsonb`.

@@ -110,7 +110,7 @@ async function inTenant<R>(value: string | undefined, work: () => Promise<R>): P
 const env = process.env;
 const isReal = env['COUCHBASE_URL'] !== undefined && env['REDIS_URL'] !== undefined;
 const run = `run_${String(process.pid)}_${String(Date.now())}`;
-const COLLECTIONS = ['countries', 'brands', 'products', 'notes', 'trashes'];
+const COLLECTIONS = ['countries', 'brands', 'products', 'notes', 'trashes', 'outbox'];
 let dropScope: (() => Promise<void>) | undefined;
 
 const wait = (ms: number): Promise<void> =>
@@ -185,7 +185,7 @@ beforeAll(async () => {
     brand: { id: acme['id'] },
     status: { id: 'active' },
   });
-});
+}, 60_000);
 
 afterAll(async () => {
   await dropScope?.();
