@@ -1,0 +1,60 @@
+import {
+  ConflictError,
+  ErrorDef,
+  ForbiddenError,
+  NotFoundError,
+  UnprocessableContentError,
+} from '@leyyo/core';
+
+/** No live record of the entity has the id (or the unique value). */
+@ErrorDef({ message: '{{entity}} {{id}} was not found', fqn: 'leyyo.entity.RecordNotFoundError' })
+export class RecordNotFoundError extends NotFoundError {}
+
+/** Another record of the isolation already has the value of a unique field. */
+@ErrorDef({
+  message: 'Another {{entity}} has the same {{field}}',
+  fqn: 'leyyo.entity.UniqueConflictError',
+})
+export class UniqueConflictError extends ConflictError {}
+
+/** The record changed since the revision the caller read. */
+@ErrorDef({
+  message: '{{entity}} {{id}} changed since it was read',
+  fqn: 'leyyo.entity.RevisionConflictError',
+})
+export class RevisionConflictError extends ConflictError {}
+
+/** A relation names a record that does not exist. */
+@ErrorDef({
+  message: '{{entity}}.{{field}} refers to a missing record {{id}}',
+  fqn: 'leyyo.entity.RelationNotFoundError',
+})
+export class RelationNotFoundError extends UnprocessableContentError {}
+
+/** A relation or enum value is not `{ id }` (or `{ id }[]`), or the enum has no such key. */
+@ErrorDef({
+  message: '{{entity}}.{{field}} is not a valid portion',
+  fqn: 'leyyo.entity.InvalidPortionError',
+})
+export class InvalidPortionError extends UnprocessableContentError {}
+
+/** The input has fields the entity does not declare, and the entity rejects them. */
+@ErrorDef({
+  message: '{{entity}} has no fields {{fields}}',
+  fqn: 'leyyo.entity.UnknownFieldError',
+})
+export class UnknownFieldError extends UnprocessableContentError {}
+
+/** A list filters or sorts by a field that does not allow it. */
+@ErrorDef({
+  message: '{{entity}} cannot {{use}} by {{field}}',
+  fqn: 'leyyo.entity.FilterFieldError',
+})
+export class FilterFieldError extends UnprocessableContentError {}
+
+/** The call has no value for an isolation of the entity, e.g. no tenant. */
+@ErrorDef({
+  message: '{{entity}} needs the {{isolation}} of the caller',
+  fqn: 'leyyo.entity.IsolationMissingError',
+})
+export class IsolationMissingError extends ForbiddenError {}

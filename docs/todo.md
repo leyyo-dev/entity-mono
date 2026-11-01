@@ -11,3 +11,12 @@ Postponed on 2026-11-01 while designing (see `design.md`).
 - **Index command**: apply the indexes generated from entities.
 - **More drivers**: MongoDB, PostgreSQL `jsonb`.
 - **Storage per tenant**: a collection or scope per isolation value.
+- **Cascades**: `cascade`, `restrict` and `detach` on relations when a record is trashed; today a
+  trash holds one record.
+- **Propagation**: updating the `current` portions of other entities when a source changes (with the
+  transport above).
+- **Per-call memo**: `asl.memo` for records read more than once in one call.
+- **Search text**: the `query` of a filter request; refused with `FilterFieldError` until search exists.
+- **Value validation**: checking plain field values against their `@Field` types on write; portions
+  are checked already.
+- **Composite `findBy`**: reading by a unique field that is unique together with other fields.

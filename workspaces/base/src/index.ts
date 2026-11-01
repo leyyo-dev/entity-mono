@@ -22,7 +22,23 @@ export {
   type RelationOptions,
   type UniqueOptions,
 } from './decorators.ts';
+export {
+  entityContext,
+  type ContextReader,
+  type EntityContext,
+  type EntityContextOptions,
+} from './context.ts';
 export { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
+export {
+  FilterFieldError,
+  InvalidPortionError,
+  IsolationMissingError,
+  RecordNotFoundError,
+  RelationNotFoundError,
+  RevisionConflictError,
+  UniqueConflictError,
+  UnknownFieldError,
+} from './errors.ts';
 export {
   EntityMeta,
   entityMeta,
@@ -36,4 +52,6 @@ export {
   type RelationField,
 } from './meta.ts';
 export { PortionModeItems, type PortionMode } from './portion-mode.ts';
+export { Repo, type ListWindow, type RepoOptions, type UpdateOptions } from './repo.ts';
+export { repositories, type Repositories } from './repositories.ts';
 export { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';

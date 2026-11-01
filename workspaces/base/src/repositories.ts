@@ -1,0 +1,58 @@
+import { DeveloperError, getFqn, type AnyClass } from '@leyyo/core';
+import type { Repo } from './repo.ts';
+
+/** The repository of each entity class; relations find their targets here. */
+export interface Repositories {
+  /**
+   * The repository of the entity.
+   * @throws {DeveloperError} `leyyo.entity.no-repository` when none was created.
+   */
+  of(cls: AnyClass): Repo;
+  /** The repository of the entity, or `undefined`. */
+  find(cls: AnyClass): Repo | undefined;
+  /** Only for tests: forgets every repository. */
+  $testReset(): void;
+}
+
+/** The registry with the method the repositories use themselves. */
+export class RepositoriesImpl implements Repositories {
+  private readonly _repos = new Map<AnyClass, Repo>();
+
+  of(cls: AnyClass): Repo {
+    const found = this._repos.get(cls);
+    if (found === undefined) {
+      throw new DeveloperError('leyyo.entity.no-repository', 'The entity has no repository', {
+        entity: getFqn(cls) ?? cls.name,
+      });
+    }
+    return found;
+  }
+
+  find(cls: AnyClass): Repo | undefined {
+    return this._repos.get(cls);
+  }
+
+  $testReset(): void {
+    this._repos.clear();
+  }
+
+  /**
+   * Adds the repository of an entity.
+   * @throws {DeveloperError} `leyyo.entity.duplicate-repository`.
+   */
+  add(cls: AnyClass, repo: Repo): void {
+    if (this._repos.has(cls)) {
+      throw new DeveloperError(
+        'leyyo.entity.duplicate-repository',
+        'The entity has a repository already',
+        {
+          entity: getFqn(cls) ?? cls.name,
+        },
+      );
+    }
+    this._repos.set(cls, repo);
+  }
+}
+
+/** The repository of each entity class. */
+export const repositories: Repositories = new RepositoriesImpl();

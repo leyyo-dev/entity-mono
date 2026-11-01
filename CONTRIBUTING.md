@@ -32,7 +32,7 @@ The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: 
 every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
 standard TC39 decorators, `@leyyo/core` imported first.
 
-- `@leyyo/entity-types` holds types only, for Node.js and front ends alike: no runtime code, no
+- `@leyyo/entity-types` holds types and literal lists only, for Node.js and front ends alike: no other runtime code, no
   dependencies, no `packageGuard`, and its tsconfig loads neither Node.js nor DOM types.
 - Every other package registers itself with `packageGuard` of `@leyyo/core` in its `index.ts`.
 - Document fields written by the repository start with `_` (`_revision`, `_trashId`,

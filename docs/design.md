@@ -153,7 +153,7 @@ slug!: string;
 
 - An id is a `string`, an integer or a `bigint`; the entity declares which.
 - JSON has no `bigint`, and Couchbase keeps numbers as doubles. A `bigint` id is stored and sent as a string and converted in the core, never in a driver.
-- An id is unique **within its isolation**. The physical key includes the isolation: `product::t1::101`; a global entity has no isolation part: `country::TR`.
+- An id is unique **within its isolation**. The physical key includes the isolation: `t1::101` in the entity's own collection; a global entity's key is its id: `TR`. Ids never contain `::`. The same collection holds the unique key documents (`unique::code::t1::foo`) and the id counters (`counter::t1`).
 - Numeric ids come from a counter per isolation (a counter document in Couchbase).
 
 ### 6.2 URN
@@ -189,10 +189,18 @@ Not stored; derived from the entity's prefix, its isolation values and the id (a
 type SysUser = [user: string | null, client?: string | null, actor?: string];
 ```
 
-- `user` is `jwt.sub`, read from the call's context: `caller.userId` of `@leyyo/caller` (leyyo/caller-mono), set by `@leyyo/caller-auth`. Service accounts and cron jobs are IAM principals too, so the slot always holds an IAM id.
+- `user` is `jwt.sub`, read from the call's context through `entityContext` (below); applications wire it to `caller.userId` of `@leyyo/caller` (leyyo/caller-mono), set by `@leyyo/caller-auth`. Service accounts and cron jobs are IAM principals too, so the slot always holds an IAM id.
 - Phase 1 writes only `user`. `client` (`jwt.azp`, when the entity enables it) and `actor` (the direct actor of `jwt.act`) are reserved and filled once the caller context carries them.
 - Trailing empty slots are always removed: `["u1"]`, never `["u1", null]`. `null` stands only in the middle. `[null]` means no user.
-- Values come from the call's context, never from parameters; `@leyyo/caller` is a peer dependency of `@leyyo/entity`.
+- Values come from the call's context, never from parameters. `@leyyo/entity` does not depend on `@leyyo/caller`, which needs the HTTP server; cron jobs and consumers use repositories without it. The application wires the readers once:
+
+  ```ts
+  entityContext.use({
+    user: () => caller.userId,
+    language: () => caller.language,
+    isolation: { tenant: () => ctx.tenantId },
+  });
+  ```
 
 The audit fields carry no prefix: clients show, filter and sort them. The mechanism fields start with `_`; an exception to the leyyo naming rules for document fields only:
 
@@ -277,14 +285,14 @@ class ProductRepo extends Repo<Product> {
 
 1. input; `_` fields and unknown fields handled (5.3)
 2. derived fields
-3. before hooks (`@BeforeInsert`, `@BeforeUpdate`, ... on repository methods; may use the store)
+3. before hooks (`beforeInsert`, `beforeUpdate`: protected methods a repository overrides; may use the store)
 4. validation
 5. portions built
 6. unique checks
 7. system fields, isolation, `_revision`
 8. write (optimistic lock on `_revision`; CAS in Couchbase)
 9. cache invalidation
-10. after hooks (`@AfterInsert`, ...)
+10. after hooks (`afterInsert`, `afterUpdate`)
 11. propagation event
 
 ## 12. Drivers
@@ -312,7 +320,7 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 - `getMany` reads links with one `MGET`, then documents with one `MGET`.
 - Values and TTL are written in one command (`SET ... EX`).
 - **Stale writes**: a read that loaded an old document from the store must not overwrite a newer one written meanwhile. Cache writes carry `_revision` and are refused when the cached revision is higher (a small Lua script on Redis).
-- Within one call, documents are memoized in the context (`asl.memo`).
+- Within one call, documents will be memoized in the context (`asl.memo`); a later phase.
 
 ## 14. Queries
 
