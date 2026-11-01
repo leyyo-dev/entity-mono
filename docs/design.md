@@ -262,6 +262,35 @@ slug!: string;
   - `reject`: a write that carries one fails.
 - Fields defined at run time (a tenant adds "age" to its form) live in one container, `ext: { age: 30 }`, never at the root. Their definitions (name, type, flags) come from config or a store and go through the same metadata as declared fields.
 
+### 5.4 Texts (`$i18n`)
+
+Labels come from one file per language, `$i18n/{language}.json` (in a service: `src/assets/$i18n/`, copied to `dist/assets/$i18n/`), keyed by FQN:
+
+```jsonc
+// $i18n/tr.json
+{
+  "com.acme.shop.Product": {
+    "meta": { "title": "Ürün" },
+    "property": { "title": "Başlık", "title#hint": "Buraya başlığı girmelisiniz" },
+    "actions": { "clone": "Kopyala", "clone#confirm": "Bu ürün kopyalansın mı?" },
+  },
+  "com.acme.shop.Region": { "europe": "Avrupa", "asia": "Asya" },
+  "com.acme.shop.error": { "OrderLockedError": "{{orderId}} numaralı sipariş kilitli" },
+}
+```
+
+| Root key              | Holds                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| an entity FQN         | `meta` (the entity's own texts), `property` (field labels), `actions` (action labels) |
+| an enum FQN           | one text per key                                                                      |
+| `<service-fqn>.error` | the error texts of the service, by error class name                                   |
+
+- The loader flattens every file to `key → text` of its language: `com.acme.shop.Region.europe`, `com.acme.shop.Product.property.title#hint`.
+- `#` starts a variation of a property or action (`#hint`, `#placeholder`, `#confirm`, ...). A missing variation is missing; it never falls back to the plain text.
+- A regional language falls back to its base (`tr-TR` → `tr`); the language is the call's (`callLanguage` of `@leyyo/core`).
+- Enum values get their label as the pair name in views and pairs: `region: { id: europe, name: Avrupa }`; an enum needs an FQN for it (`@Enum(RegionItems, { fqn: 'com.acme.shop.Region' })`), and a key without a text keeps the key as its name.
+- Open: whether the text source and the loader live in `@leyyo/core` (shared with error texts) or in `@leyyo/entity` first.
+
 ## 6. Identity and keys
 
 ### 6.1 Ids
