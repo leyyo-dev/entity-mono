@@ -289,7 +289,8 @@ Labels come from one file per language, `$i18n/{language}.json` (in a service: `
 - `#` starts a variation, on any key: a property (`title#hint`, `title#placeholder`), an action (`clone#confirm`), the entity's own texts (`title#plural`), an enum value (`europe#short`) or an error (`OrderLockedError#hint`). A missing variation is missing; it never falls back to the plain text.
 - A regional language falls back to its base (`tr-TR` → `tr`); the language is the call's (`callLanguage` of `@leyyo/core`).
 - Enum values get their label as the pair name in views and pairs: `region: { id: europe, name: Avrupa }`; an enum needs an FQN for it (`@Enum(RegionItems, { fqn: 'com.acme.shop.Region' })`), and a key without a text keeps the key as its name.
-- Open: whether the text source and the loader live in `@leyyo/core` (shared with error texts) or in `@leyyo/entity` first.
+- Decided on 2026-11-02: reading the files is the job of `@leyyo/common-i18n`, a new workspace of leyyo/common-mono, which will also take changes over the air and texts from an i18n server. `@leyyo/entity` asks it for enum labels.
+- How the language of a call is found (mapping unsupported languages, e.g. `pt → es`, `az → tr`; a locale to its language; the default language) is a separate topic, for later.
 
 ## 6. Identity and keys
 

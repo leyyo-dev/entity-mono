@@ -23,3 +23,4 @@ Postponed on 2026-11-01 while designing (see `design.md`).
 - **Route subsets**: serving only some of the standard routes of an entity.
 - **Enum labels**: the pair names of enum values from the translations; enum portions are `{ id }` in views today.
 - **Pair search**: `GET .../pairs?query=` searching the pair name; refused until search exists.
+- **Enum labels**: after `@leyyo/common-i18n` exists, enum portions in views and pairs get `name` from `<enum FQN>.<key>`; enums get an FQN (`@Enum(items, { fqn })`).
