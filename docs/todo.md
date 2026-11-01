@@ -17,6 +17,7 @@ Postponed on 2026-11-01 while designing (see `design.md`).
   transport above).
 - **Per-call memo**: `asl.memo` for records read more than once in one call.
 - **Search text**: the `query` of a filter request; refused with `FilterFieldError` until search exists.
-- **Value validation**: checking plain field values against their `@Field` types on write; portions
-  are checked already.
+- **Value validation in the repository**: the HTTP layer checks `@Field` types already; calls that
+  write through the repository directly are not checked yet.
 - **Composite `findBy`**: reading by a unique field that is unique together with other fields.
+- **Route subsets**: serving only some of the standard routes of an entity.

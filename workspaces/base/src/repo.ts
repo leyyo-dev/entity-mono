@@ -820,7 +820,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       op: 'eq',
       values: [iso[i] ?? ''],
     }));
-    where.push({ path: '_trashId', op: 'undefined' });
+    // Only records have a revision; unique key documents and counters share the collection.
+    where.push({ path: '_revision', op: 'not-undefined' }, { path: '_trashId', op: 'undefined' });
     return where;
   }
 

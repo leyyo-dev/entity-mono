@@ -1,0 +1,272 @@
+import {
+  DeveloperError,
+  Field,
+  fieldsOf,
+  getFqn,
+  Input,
+  OmitType,
+  PartialType,
+  type AnyClass,
+  type DtoClass,
+} from '@leyyo/core';
+import type { HttpList } from '@leyyo/common-http';
+import {
+  contract,
+  Delete,
+  Get,
+  PageQuery,
+  Patch,
+  Path,
+  Post,
+  Put,
+  Query,
+  Status,
+} from '@leyyo/common-http';
+import { entityMeta, type EntityDocument } from '@leyyo/entity';
+import type { FilterCondition, FilterOrder, Pair } from '@leyyo/entity-types';
+
+/** The id of a record, from the path. */
+export interface IdInput {
+  id: string;
+}
+
+/** The id from the path and the revision the caller read (`?revision=3`). */
+export interface RevisionInput extends IdInput {
+  revision?: number;
+}
+
+/** A page: `?limit=20&offset=40`, corrected to 1–100 and a non-negative offset. */
+export interface PageInput {
+  limit: number;
+  offset: number;
+}
+
+/** A page of pairs; `query` is the search text (refused until search exists). */
+export interface PairSearchInput extends PageInput {
+  query?: string;
+}
+
+/** The ids whose pairs are wanted. */
+export interface IdsInput {
+  ids: string[];
+}
+
+/** The body of `POST .../filter` and the page in the query. */
+export interface FilterInput extends PageInput {
+  query?: string;
+  where?: FilterCondition[];
+  orderBy?: FilterOrder[];
+}
+
+/**
+ * The routes of an entity, all contracts. Static paths come before `/:id`, so the router matches
+ * them first.
+ *
+ * | Method | Path | Does |
+ * | --- | --- | --- |
+ * | `pairs` | `GET /pairs?limit&offset` | a page of pairs |
+ * | `pairsOf` | `POST /pairs` | the pairs of the ids in the body |
+ * | `pair` | `GET /pairs/:id` | one pair |
+ * | `filter` | `POST /filter?limit&offset` | a page of views that match the filter in the body |
+ * | `list` | `GET ?limit&offset` | a page of views |
+ * | `create` | `POST` | inserts; 201 |
+ * | `one` | `GET /:id` | one view |
+ * | `replace` | `PUT /:id?revision` | replaces the declared fields |
+ * | `patch` | `PATCH /:id?revision` | changes the given fields |
+ * | `remove` | `DELETE /:id` | to the trash (hard delete without one); 204 |
+ * | `clone` | `POST /:id/clone` | a new record from the clonable fields and the body; 201 |
+ */
+export interface EntityApiShape {
+  pairs(input: PairSearchInput): Promise<HttpList<Pair>>;
+  pairsOf(input: IdsInput): Promise<HttpList<Pair>>;
+  pair(input: IdInput): Promise<Pair>;
+  filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
+  list(input: PageInput): Promise<HttpList<EntityDocument>>;
+  create(input: EntityDocument): Promise<EntityDocument>;
+  one(input: IdInput): Promise<EntityDocument>;
+  replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
+  patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
+  remove(input: IdInput): Promise<void>;
+  clone(input: IdInput & EntityDocument): Promise<EntityDocument>;
+}
+
+/** A class with the routes of an entity. */
+export type EntityApiClass = new () => EntityApiShape;
+
+/**
+ * The input DTOs of an entity's routes, made from the entity class: its `@Field`s are the body,
+ * so plain values are checked against their types before the repository sees them.
+ */
+function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'clone', DtoClass> {
+  const fqn = getFqn(entity) ?? entity.name;
+  const declared = new Set(fieldsOf(entity).map((f) => f.name));
+  for (const field of entityMeta.of(entity).fields.values()) {
+    if ((field.relation !== undefined || field.enum !== undefined) && !declared.has(field.name)) {
+      throw new DeveloperError(
+        'leyyo.entity.http.missing-field-type',
+        "Relations and enums of an entity served over HTTP carry @Field, e.g. @Field('object')",
+        { entity: fqn, field: field.name },
+      );
+    }
+  }
+  const record = entity as DtoClass<EntityDocument>;
+  const body = declared.has('id') ? OmitType(record, ['id']) : record;
+
+  // Sources are declared on subclasses: mapped types copy field types, not HTTP sources.
+  class Create extends body {
+    @Field('text | integer | undefined') id?: string | number;
+  }
+
+  class Replace extends body {
+    @Path() @Field('text') id!: string;
+    @Query() @Field('integer | undefined') revision?: number;
+  }
+
+  class Change extends PartialType(body) {
+    @Path() @Field('text') id!: string;
+    @Query() @Field('integer | undefined') revision?: number;
+  }
+
+  class Clone extends PartialType(body) {
+    @Path() @Field('text') id!: string;
+  }
+
+  return { create: Create, replace: Replace, patch: Change, clone: Clone };
+}
+
+/**
+ * The HTTP contract of an entity: every route returns `contract(input)`; `EntityController` serves
+ * them and `@Remote` calls them.
+ *
+ * ```ts
+ * @HttpApi('/products')
+ * export class ProductApi extends EntityApi(Product) {}
+ * ```
+ * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.http.missing-field-type`.
+ */
+export function EntityApi(entity: AnyClass): EntityApiClass {
+  const inputs = inputsOf(entity);
+
+  class IdOnly {
+    @Path() @Field('text') id!: string;
+  }
+
+  class PairSearch extends PageQuery {
+    @Query() @Field('text | undefined') query?: string;
+  }
+
+  class Ids {
+    @Field('List<text>') ids!: string[];
+  }
+
+  class Filter extends PageQuery {
+    @Field('text | undefined') query?: string;
+    @Field('unknown') where?: FilterCondition[];
+    @Field('unknown') orderBy?: FilterOrder[];
+  }
+
+  class Api implements EntityApiShape {
+    /**
+     *
+     */
+    @Get('/pairs')
+    @Input(PairSearch)
+    pairs(input: PairSearchInput): Promise<HttpList<Pair>> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Post('/pairs')
+    @Input(Ids)
+    @Status(200)
+    pairsOf(input: IdsInput): Promise<HttpList<Pair>> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Get('/pairs/:id')
+    @Input(IdOnly)
+    pair(input: IdInput): Promise<Pair> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Post('/filter')
+    @Input(Filter)
+    @Status(200)
+    filter(input: FilterInput): Promise<HttpList<EntityDocument>> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Get()
+    @Input(PageQuery)
+    list(input: PageInput): Promise<HttpList<EntityDocument>> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Post()
+    @Input(inputs.create)
+    create(input: EntityDocument): Promise<EntityDocument> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Get('/:id')
+    @Input(IdOnly)
+    one(input: IdInput): Promise<EntityDocument> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Put('/:id')
+    @Input(inputs.replace)
+    replace(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Patch('/:id')
+    @Input(inputs.patch)
+    patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Delete('/:id')
+    @Input(IdOnly)
+    remove(input: IdInput): Promise<void> {
+      return contract(input);
+    }
+
+    /**
+     *
+     */
+    @Post('/:id/clone')
+    @Input(inputs.clone)
+    clone(input: IdInput & EntityDocument): Promise<EntityDocument> {
+      return contract(input);
+    }
+  }
+
+  return Api;
+}

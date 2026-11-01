@@ -332,31 +332,37 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 ## 15. HTTP layer
 
 - No generic service layer. Business logic is the application's own service; a controller with nothing to add uses the repository directly.
-- `@leyyo/entity-http` turns an entity's repository into the standard routes of an `@HttpApi` contract (`@leyyo/common-http`), so the server (leyyo/server-mono) serves them and remotes (`@Remote` of leyyo/http-mono) call them without writing them again:
+- `@leyyo/entity-http` gives an entity the standard routes of an `@HttpApi` contract (`@leyyo/common-http`), so the server (leyyo/server-mono) serves them and remotes (`@Remote` of leyyo/http-mono) call them without writing them again. A TC39 class decorator cannot add decorated methods to a class, so the routes come through `extends`:
 
   ```ts
-  @EntityApi(ProductRepo, {
-    routes: ['list', 'filter', 'view', 'pairs', 'insert', 'update', 'trash'],
-  })
-  class ProductApi {}
+  @HttpApi('/products')
+  export class ProductApi extends EntityApi(Product) {}
+
+  @Controller()
+  export class ProductController extends EntityController(ProductApi, Product) {}
+
+  @Remote({ baseUrl: () => config.get(ShopConfig).url })
+  export class ProductRemote extends ProductApi {}
   ```
 
-| Route                                | Name     | Does                                                                   |
-| ------------------------------------ | -------- | ---------------------------------------------------------------------- |
-| `GET /products?limit&offset`         | `list`   | `{ items, pagination }`                                                |
-| `POST /products/filter?limit&offset` | `filter` | body `FilterRequest`; only `filterable` / `sortable` fields            |
-| `GET /products/:id`                  | `view`   | one view                                                               |
-| `GET /products/pairs?query&limit`    | `pairs`  | pair search for combos and auto-suggest; `pagination.more` (`pag.5.1`) |
-| `POST /products/pairs`               | `pairs`  | pairs of the ids in the body; `pagination: {}` (`pag.3.3`)             |
-| `GET /products/pairs/:id`            | `pairs`  | one pair                                                               |
-| `POST /products`                     | `insert` |                                                                        |
-| `PUT /products/:id`                  | `update` | replace, guarded by `_revision`                                        |
-| `PATCH /products/:id`                | `update` | set and unset                                                          |
-| `DELETE /products/:id`               | `trash`  | soft delete; hard delete for entities without it                       |
-| `POST /products/:id/clone`           | `clone`  | copies `clonable` fields                                               |
+| Route                                | Method    | Does                                                           |
+| ------------------------------------ | --------- | -------------------------------------------------------------- |
+| `GET /products/pairs?limit&offset`   | `pairs`   | a page of pairs                                                |
+| `POST /products/pairs`               | `pairsOf` | the pairs of the ids in the body; `pagination: {}` (`pag.3.3`) |
+| `GET /products/pairs/:id`            | `pair`    | one pair                                                       |
+| `POST /products/filter?limit&offset` | `filter`  | body `FilterRequest`; only `filterable` / `sortable` fields    |
+| `GET /products?limit&offset`         | `list`    | `{ items, pagination }` of views                               |
+| `POST /products`                     | `create`  | insert; 201                                                    |
+| `GET /products/:id`                  | `one`     | one view                                                       |
+| `PUT /products/:id?revision`         | `replace` | replaces the declared fields                                   |
+| `PATCH /products/:id?revision`       | `patch`   | changes the given fields                                       |
+| `DELETE /products/:id`               | `remove`  | to the trash, or for good without one; 204                     |
+| `POST /products/:id/clone`           | `clone`   | the clonable fields plus the body; 201                         |
 
+- Static paths come before `/:id`, so the router matches them first.
+- The input DTOs are made from the entity class (`OmitType`, `PartialType`): its `@Field`s are the body, so plain values are checked against their types before the repository sees them. Relations and enums of a served entity therefore carry `@Field` too (`'object'`, `'object[]'`); `EntityApi` refuses one without it (`leyyo.entity.http.missing-field-type`).
 - Request and response shapes are in `@leyyo/entity-types`, so front ends (`ng.14`) and the `PairPool` of leyyo/common-ng rely on one contract for every entity.
-- Own routes are added to the same class; a standard route can be overridden.
+- Own routes are added to the subclass; a standard route is changed by overriding its method. Choosing a subset of the standard routes is a later phase.
 - Recovery belongs to the Trash entity's API: `POST /trashes/:id/recover`.
 - Route permissions attach when the security middleware of leyyo/core is rewritten (postponed); field visibility comes from the field metadata.
 

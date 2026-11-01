@@ -1,0 +1,201 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DeveloperError, Field, provider } from '@leyyo/core';
+import { HttpApi, routesOf } from '@leyyo/common-http';
+import { documents } from '@leyyo/document';
+import { MemoryDocumentStore } from '@leyyo/document/testing';
+import {
+  Clonable,
+  Entity,
+  entityContext,
+  Filterable,
+  Relation,
+  Repo,
+  repositories,
+  Sortable,
+  Unique,
+} from '@leyyo/entity';
+import { EntityApi, EntityController } from '@leyyo/entity-http';
+import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
+
+@Entity('test.http.Country', { mode: 'current' })
+class Country {
+  @Field('text') id!: string;
+  @Field('text') name!: string;
+}
+
+@Entity('test.http.Product', { mode: 'current' })
+class Product {
+  @Field('text') id!: string;
+  @Field('text') @Filterable() @Sortable() @Clonable() name!: string;
+  @Field('text') @Unique() code!: string;
+  @Field('object | undefined') @Relation(() => Country) country?: unknown;
+}
+
+class CountryRepo extends Repo {
+  constructor() {
+    super(Country, { collection: 'countries', ids: 'given' });
+  }
+}
+
+class ProductRepo extends Repo {
+  constructor() {
+    super(Product, { collection: 'products' });
+  }
+}
+
+@HttpApi('/products')
+class ProductApi extends EntityApi(Product) {}
+
+@Controller()
+class ProductController extends EntityController(ProductApi, Product) {}
+
+let http: MemoryHttpProvider;
+
+interface Reply {
+  readonly status: number;
+  readonly body: Record<string, unknown>;
+}
+
+async function call(method: string, path: string, body?: unknown): Promise<Reply> {
+  const reply = await http.inject({
+    method: method as 'GET',
+    path: `/shop/products${path}`,
+    ...(body === undefined ? {} : { body }),
+  });
+  return { status: reply.status, body: (reply.body ?? {}) as Record<string, unknown> };
+}
+
+beforeAll(async () => {
+  await MemoryDocumentStore.create().attach().connect();
+  entityContext.use({ user: () => 'u1' });
+  const countries = new CountryRepo();
+  new ProductRepo();
+  await countries.insert({ id: 'TR', name: 'Türkiye' });
+  http = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
+  httpServer.mount({ controllers: [ProductController] });
+});
+
+afterAll(() => {
+  httpServer.$testReset();
+  provider.$testClear('http-server');
+  documents.$testReset();
+  repositories.$testReset();
+  entityContext.$testReset();
+});
+
+describe('[1.1] contract', () => {
+  it('[1.1.1] has the routes in an order where static paths match first', () => {
+    expect(routesOf(ProductApi, '/products').map((r) => `${r.method} ${r.path}`)).toEqual([
+      'GET /products/pairs',
+      'POST /products/pairs',
+      'GET /products/pairs/:id',
+      'POST /products/filter',
+      'GET /products',
+      'POST /products',
+      'GET /products/:id',
+      'PUT /products/:id',
+      'PATCH /products/:id',
+      'DELETE /products/:id',
+      'POST /products/:id/clone',
+    ]);
+  });
+
+  it('[1.1.2] relations and enums need @Field to be served', () => {
+    @Entity('test.http.Loose', { mode: 'current' })
+    class Loose {
+      @Relation(() => Country) country!: unknown;
+    }
+    expect(() => EntityApi(Loose)).toThrow(DeveloperError);
+  });
+});
+
+describe('[1.2] records', () => {
+  let id: string;
+
+  it('[1.2.1] creates with 201 and answers the view', async () => {
+    const reply = await call('POST', '', { name: 'Bike', code: 'B1', country: { id: 'TR' } });
+    expect(reply.status).toBe(201);
+    expect(reply.body).toMatchObject({ name: 'Bike', code: 'B1', country: { id: 'TR' } });
+    expect(Object.keys(reply.body).some((k) => k.startsWith('_'))).toBe(false);
+    id = reply.body['id'] as string;
+    expect(reply.body['urn']).toBe(`product:${id}`);
+  });
+
+  it('[1.2.2] checks field types before the repository and maps its errors', async () => {
+    expect((await call('POST', '', { code: 'B2' })).status).toBe(422);
+    const taken = await call('POST', '', { name: 'Other', code: 'B1' });
+    expect(taken).toMatchObject({ status: 409, body: { name: 'UniqueConflictError' } });
+    const missing = await call('POST', '', { name: 'X', code: 'X1', country: { id: 'XX' } });
+    expect(missing).toMatchObject({ status: 422, body: { name: 'RelationNotFoundError' } });
+  });
+
+  it('[1.2.3] reads one; a missing one is 404', async () => {
+    expect((await call('GET', `/${id}`)).body).toMatchObject({ id, name: 'Bike' });
+    expect(await call('GET', '/nope')).toMatchObject({
+      status: 404,
+      body: { name: 'RecordNotFoundError' },
+    });
+  });
+
+  it('[1.2.4] patches with the revision; a stale one is 409', async () => {
+    const reply = await call('PATCH', `/${id}?revision=1`, { name: 'Blue Bike' });
+    expect(reply).toMatchObject({ status: 200, body: { name: 'Blue Bike', code: 'B1' } });
+    expect((await call('PATCH', `/${id}?revision=1`, { name: 'X' })).status).toBe(409);
+  });
+
+  it('[1.2.5] replaces the declared fields', async () => {
+    const reply = await call('PUT', `/${id}`, { name: 'Bike', code: 'B1' });
+    expect(reply.status).toBe(200);
+    expect(reply.body['country']).toBeUndefined();
+  });
+
+  it('[1.2.6] clones the clonable fields with the body', async () => {
+    const reply = await call('POST', `/${id}/clone`, { code: 'B9' });
+    expect(reply).toMatchObject({ status: 201, body: { name: 'Bike', code: 'B9' } });
+    expect(reply.body['id']).not.toBe(id);
+  });
+
+  it('[1.2.7] deletes with 204', async () => {
+    const created = await call('POST', '', { name: 'Lamp', code: 'L1' });
+    const lamp = created.body['id'] as string;
+    expect((await call('DELETE', `/${lamp}`)).status).toBe(204);
+    expect((await call('GET', `/${lamp}`)).status).toBe(404);
+  });
+});
+
+describe('[1.3] lists and pairs', () => {
+  it('[1.3.1] lists a page with the paging used', async () => {
+    const reply = await call('GET', '?limit=1');
+    expect(reply.status).toBe(200);
+    expect((reply.body['items'] as unknown[]).length).toBe(1);
+    expect(reply.body['pagination']).toEqual({ limit: 1, offset: 0, total: 2 });
+  });
+
+  it('[1.3.2] filters by the body and refuses fields that are not filterable', async () => {
+    const reply = await call('POST', '/filter?limit=10', {
+      where: [{ name: 'name', op: 'eq', values: ['Bike'] }],
+      orderBy: [{ name: 'name', direction: 'asc' }],
+    });
+    expect(reply.status).toBe(200);
+    expect((reply.body['items'] as { code: string }[]).map((i) => i.code).sort()).toEqual([
+      'B1',
+      'B9',
+    ]);
+    const refused = await call('POST', '/filter', {
+      where: [{ name: 'code', op: 'eq', values: ['B1'] }],
+    });
+    expect(refused).toMatchObject({ status: 422, body: { name: 'FilterFieldError' } });
+  });
+
+  it('[1.3.3] answers pairs: a page, by ids and one', async () => {
+    const page = await call('GET', '/pairs');
+    expect((page.body['items'] as { name: string }[]).map((p) => p.name)).toEqual(['Bike', 'Bike']);
+    const first = (page.body['items'] as { id: string }[])[0]?.id ?? '';
+    const byIds = await call('POST', '/pairs', { ids: [first, 'nope'] });
+    expect(byIds).toMatchObject({
+      status: 200,
+      body: { items: [{ id: first, name: 'Bike' }], pagination: {} },
+    });
+    expect((await call('GET', `/pairs/${first}`)).body).toEqual({ id: first, name: 'Bike' });
+  });
+});

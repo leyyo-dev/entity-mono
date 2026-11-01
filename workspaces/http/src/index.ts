@@ -1,3 +1,14 @@
-import { packageGuard } from '@leyyo/core';
+import './guard.ts';
 
-packageGuard.register('@leyyo/entity-http');
+export {
+  EntityApi,
+  type EntityApiClass,
+  type EntityApiShape,
+  type FilterInput,
+  type IdInput,
+  type IdsInput,
+  type PageInput,
+  type PairSearchInput,
+  type RevisionInput,
+} from './api.ts';
+export { EntityController } from './controller.ts';
