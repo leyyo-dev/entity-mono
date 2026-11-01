@@ -13,7 +13,7 @@ import {
   UnknownFieldError,
   UnknownFieldPolicyItems,
 } from '@leyyo/entity';
-import en from '../src/assets/$i18n/en.json' with { type: 'json' };
+import en from '../src/assets/i18n/en.json' with { type: 'json' };
 
 // Every exported literal value and error class has an en text (the leyyo `txt` rule).
 const texts = en as Record<string, Record<string, string> | undefined>;

@@ -262,12 +262,12 @@ slug!: string;
   - `reject`: a write that carries one fails.
 - Fields defined at run time (a tenant adds "age" to its form) live in one container, `ext: { age: 30 }`, never at the root. Their definitions (name, type, flags) come from config or a store and go through the same metadata as declared fields.
 
-### 5.4 Texts (`$i18n`)
+### 5.4 Texts (`assets/i18n`)
 
-Labels come from one file per language, `$i18n/{language}.json` (in a service: `src/assets/$i18n/`, copied to `dist/assets/$i18n/`), keyed by FQN:
+Labels come from one file per language, `src/assets/i18n/{language}.json` (always inside `assets`, copied to `dist/assets/i18n/` by the build), keyed by FQN:
 
 ```jsonc
-// $i18n/tr.json
+// src/assets/i18n/tr.json
 {
   "com.acme.shop.Product": {
     "meta": { "title": "Ürün", "title#plural": "Ürünler" },
