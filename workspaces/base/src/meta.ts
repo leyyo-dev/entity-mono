@@ -1,0 +1,367 @@
+import {
+  DeveloperError,
+  fieldsOf,
+  getFqn,
+  logger,
+  registry,
+  type AnyClass,
+  type DecoratorDef,
+  type DecoratorEntry,
+  type TypeNode,
+} from '@leyyo/core';
+import { defs, type DerivedDefinition, type EntityOptions } from './decorators.ts';
+import type { DerivedWhen } from './derived-when.ts';
+import type { PortionMode } from './portion-mode.ts';
+import type { UnknownFieldPolicy } from './unknown-field-policy.ts';
+
+/** The flags of a field. */
+export interface FieldFlags {
+  readonly isFilterable: boolean;
+  readonly isSortable: boolean;
+  readonly isInHistory: boolean;
+  readonly isClonable: boolean;
+  readonly isInSearch: boolean;
+  readonly isI18n: boolean;
+}
+
+/** A relation field, resolved. */
+export interface RelationField {
+  readonly target: AnyClass;
+  readonly mode: PortionMode;
+  readonly isInPortion: boolean;
+  readonly isMany: boolean;
+  readonly cycleDepth: number;
+}
+
+/** An enum field, resolved. */
+export interface EnumField {
+  readonly keys: readonly string[];
+  readonly mode: PortionMode;
+  readonly isInPortion: boolean;
+  readonly isMany: boolean;
+}
+
+/** A derived field. */
+export interface DerivedField {
+  readonly from: readonly string[];
+  readonly when: DerivedWhen;
+  readonly compute: DerivedDefinition['compute'];
+}
+
+/** A field of an entity with everything its decorators say. */
+export interface EntityField {
+  readonly name: string;
+  readonly flags: FieldFlags;
+  readonly unique?: { readonly with: readonly string[] };
+  readonly relation?: RelationField;
+  readonly enum?: EnumField;
+  readonly derived?: DerivedField;
+}
+
+/** An entity with its options (defaults applied) and its fields. */
+export interface EntityDefinition {
+  readonly cls: AnyClass;
+  readonly fqn: string;
+  readonly isolation: readonly string[];
+  readonly hasSoftDelete: boolean;
+  readonly mode: PortionMode | undefined;
+  readonly unknownFields: UnknownFieldPolicy;
+  readonly schema: number | undefined;
+  readonly upgrades: EntityOptions['upgrades'];
+  /** The decorated fields, by name. */
+  readonly fields: ReadonlyMap<string, EntityField>;
+}
+
+/**
+ * One field of a portion: a relation or an enum, stored as `{ id }` (or `{ id }[]`) plus the
+ * nested fields of `shape`; an empty shape is a basic portion.
+ */
+export interface PortionNode {
+  readonly kind: 'relation' | 'enum';
+  readonly target?: AnyClass;
+  readonly mode: PortionMode;
+  readonly isMany: boolean;
+  readonly shape: PortionShape;
+}
+
+/** The fields of a portion besides `id`, by name. */
+export type PortionShape = Readonly<Record<string, PortionNode>>;
+
+const FLAG_DEFS = {
+  isFilterable: defs.filterable,
+  isSortable: defs.sortable,
+  isInHistory: defs.inHistory,
+  isClonable: defs.clonable,
+  isInSearch: defs.inSearch,
+  isI18n: defs.i18n,
+} as const;
+
+/** Nesting deeper than this is allowed but warned about. */
+const DEEP = 3;
+
+const log = logger.named('leyyo.entity');
+
+/** Reads entity definitions and the shapes of their portions. */
+export class EntityMeta {
+  private readonly _cache = new WeakMap<AnyClass, EntityDefinition>();
+
+  /** Whether the class carries `@Entity`. */
+  isEntity(cls: AnyClass): boolean {
+    return registry.has(cls, defs.entity);
+  }
+
+  /**
+   * The definition of an entity class.
+   * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.missing-mode`.
+   */
+  of(cls: AnyClass): EntityDefinition {
+    const cached = this._cache.get(cls);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const [entry] = registry.decoratorsOf(cls, { def: defs.entity });
+    if (entry === undefined) {
+      throw new DeveloperError('leyyo.entity.not-entity', 'The class is not an entity', {
+        cls: cls.name,
+      });
+    }
+    const options = entry.options as EntityOptions;
+    const entries = registry
+      .decoratorsOf(cls, { category: 'entity' })
+      .filter((e) => e.member !== undefined);
+    const fields = new Map<string, EntityField>();
+    for (const name of new Set(
+      entries.flatMap((e) => (e.member === undefined ? [] : [e.member])),
+    )) {
+      fields.set(
+        name,
+        this._field(
+          cls,
+          name,
+          entries.filter((e) => e.member === name),
+          options.mode,
+        ),
+      );
+    }
+    const definition: EntityDefinition = {
+      cls,
+      fqn: getFqn(cls) ?? cls.name,
+      isolation: options.isolation ?? [],
+      hasSoftDelete: options.softDelete ?? true,
+      mode: options.mode,
+      unknownFields: options.unknownFields ?? 'preserve',
+      schema: options.schema,
+      upgrades: options.upgrades,
+      fields,
+    };
+    this._cache.set(cls, definition);
+    return definition;
+  }
+
+  /**
+   * The portion of an entity: the fields besides `id` that other entities embed. A target that is
+   * already on the path stays `{ id }` once its relation's `cycleDepth` is used up.
+   */
+  portion(cls: AnyClass): PortionShape {
+    return this._shape(cls, [cls]);
+  }
+
+  /** The depth of a shape: 0 for a basic portion. */
+  depth(shape: PortionShape): number {
+    return Math.max(0, ...Object.values(shape).map((n) => 1 + this.depth(n.shape)));
+  }
+
+  /**
+   * Checks every entity defined so far: targets are entities, isolations fit, derived and unique
+   * fields name existing fields, no field starts with `_`. Warns about plain `...Id` text fields and
+   * portions deeper than three levels. The repository calls it before the first use.
+   * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
+   * `missing-mode`, `invalid-derived`, `invalid-unique`.
+   */
+  verify(classes: readonly AnyClass[] = registry.classesBy(defs.entity)): void {
+    for (const cls of classes) {
+      this._verify(cls);
+    }
+  }
+
+  private _verify(cls: AnyClass): void {
+    const def = this.of(cls);
+    const declared = new Set([
+      ...fieldsOf(cls).map((f) => f.name),
+      ...def.fields.keys(),
+      ...def.isolation,
+    ]);
+    for (const name of declared) {
+      if (name.startsWith('_')) {
+        throw new DeveloperError(
+          'leyyo.entity.reserved-field',
+          'Fields starting with _ belong to the repository',
+          { entity: def.fqn, field: name },
+        );
+      }
+    }
+    for (const field of def.fields.values()) {
+      const params = { entity: def.fqn, field: field.name };
+      if (field.relation !== undefined) {
+        const target = field.relation.target;
+        if (!this.isEntity(target)) {
+          throw new DeveloperError(
+            'leyyo.entity.invalid-relation',
+            'A relation targets an entity',
+            params,
+          );
+        }
+        const targetIsolation = this.of(target).isolation;
+        const fits =
+          targetIsolation.length === 0 ||
+          (targetIsolation.length === def.isolation.length &&
+            targetIsolation.every((n) => def.isolation.includes(n)));
+        if (!fits) {
+          throw new DeveloperError(
+            'leyyo.entity.isolation-mismatch',
+            'An entity embeds only global entities or entities of its own isolation',
+            { ...params, isolation: def.isolation, targetIsolation },
+          );
+        }
+      }
+      for (const name of [...(field.derived?.from ?? []), ...(field.unique?.with ?? [])]) {
+        if (!declared.has(name) || name === field.name) {
+          throw new DeveloperError(
+            field.derived === undefined
+              ? 'leyyo.entity.invalid-unique'
+              : 'leyyo.entity.invalid-derived',
+            'A derived or unique field names other declared fields',
+            { ...params, refers: name },
+          );
+        }
+      }
+    }
+    for (const spec of fieldsOf(cls)) {
+      const field = def.fields.get(spec.name);
+      if (spec.name.endsWith('Id') && field?.relation === undefined && this._isText(spec.node)) {
+        log.warn('a plain text field ends with Id; is it a relation?', {
+          entity: def.fqn,
+          field: spec.name,
+        });
+      }
+    }
+    const depth = this.depth(this.portion(cls));
+    if (depth > DEEP) {
+      log.warn('a portion is nested deeper than three levels', { entity: def.fqn, depth });
+    }
+  }
+
+  private _shape(cls: AnyClass, path: readonly AnyClass[]): PortionShape {
+    const shape: Record<string, PortionNode> = {};
+    for (const field of this.of(cls).fields.values()) {
+      if (field.enum?.isInPortion === true) {
+        const { mode, isMany } = field.enum;
+        shape[field.name] = { kind: 'enum', mode, isMany, shape: {} };
+      }
+      const relation = field.relation;
+      if (relation?.isInPortion === true) {
+        const seen = path.filter((c) => c === relation.target).length;
+        const nested =
+          seen > relation.cycleDepth
+            ? {}
+            : this._shape(relation.target, [...path, relation.target]);
+        shape[field.name] = {
+          kind: 'relation',
+          target: relation.target,
+          mode: relation.mode,
+          isMany: relation.isMany,
+          shape: nested,
+        };
+      }
+    }
+    return shape;
+  }
+
+  private _field(
+    cls: AnyClass,
+    name: string,
+    entries: readonly DecoratorEntry[],
+    entityMode: PortionMode | undefined,
+  ): EntityField {
+    const options = <O>(def: DecoratorDef<O>): O | undefined =>
+      entries.find((e) => e.def.fqn === def.fqn)?.options as O | undefined;
+    const has = (def: { readonly fqn: string }): boolean =>
+      entries.some((e) => e.def.fqn === def.fqn);
+    const flags = Object.fromEntries(
+      Object.entries(FLAG_DEFS).map(([flag, def]) => [flag, has(def)]),
+    ) as unknown as FieldFlags;
+    const mode = (given: PortionMode | undefined): PortionMode => {
+      const resolved = given ?? entityMode;
+      if (resolved === undefined) {
+        throw new DeveloperError(
+          'leyyo.entity.missing-mode',
+          'A relation or enum needs a mode, on the field or on the entity',
+          { entity: getFqn(cls) ?? cls.name, field: name },
+        );
+      }
+      return resolved;
+    };
+    const relation = options(defs.relation);
+    const enumDef = options(defs.enum);
+    const unique = options(defs.unique);
+    const derived = options(defs.derived);
+    if (relation !== undefined && enumDef !== undefined) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-relation',
+        'A field is a relation or an enum, not both',
+        {
+          entity: getFqn(cls) ?? cls.name,
+          field: name,
+        },
+      );
+    }
+    return {
+      name,
+      flags,
+      ...(unique === undefined ? {} : { unique: { with: unique.with ?? [] } }),
+      ...(relation === undefined
+        ? {}
+        : {
+            relation: {
+              target: relation.target(),
+              mode: mode(relation.mode),
+              isInPortion: relation.inPortion ?? false,
+              isMany: relation.isMany ?? false,
+              cycleDepth: relation.cycleDepth ?? 0,
+            },
+          }),
+      ...(enumDef === undefined
+        ? {}
+        : {
+            enum: {
+              keys: enumDef.keys,
+              mode: mode(enumDef.mode),
+              isInPortion: enumDef.inPortion ?? false,
+              isMany: enumDef.isMany ?? false,
+            },
+          }),
+      ...(derived === undefined
+        ? {}
+        : {
+            derived: {
+              from: derived.from,
+              when: derived.when ?? 'always',
+              compute: derived.compute,
+            },
+          }),
+    };
+  }
+
+  private _isText(node: TypeNode): boolean {
+    if (node.kind === 'ref') {
+      return node.name === 'text' || node.name === 'string';
+    }
+    if (node.kind === 'union') {
+      return node.items.some((n) => this._isText(n));
+    }
+    return false;
+  }
+}
+
+/** Reads entity definitions and the shapes of their portions. */
+export const entityMeta = new EntityMeta();

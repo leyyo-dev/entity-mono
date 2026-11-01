@@ -1,0 +1,266 @@
+import {
+  builtin,
+  DeveloperError,
+  registry,
+  setFqn,
+  type AnyClass,
+  type DecoratorDef,
+  type UniversalDecorator,
+} from '@leyyo/core';
+import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
+import { PortionModeItems, type PortionMode } from './portion-mode.ts';
+import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
+
+registry.defineCategory('entity');
+
+/** A document as the upgrade functions and derived fields see it. */
+export type EntityDocument = Record<string, unknown>;
+
+/** Options of `@Entity`. */
+export interface EntityOptions {
+  /** Isolation dimensions, e.g. `['tenant']`; every query and key is limited to the caller's values. */
+  readonly isolation?: readonly string[];
+  /** Soft delete through the trash; `true` by default. */
+  readonly softDelete?: boolean;
+  /** The mode of the entity's relations that set none. */
+  readonly mode?: PortionMode;
+  /** Stored fields the entity does not declare; `preserve` by default. */
+  readonly unknownFields?: UnknownFieldPolicy;
+  /** The schema version; documents of an older one are upgraded when read. */
+  readonly schema?: number;
+  /** The step to each version above 1, keyed by the version it produces. */
+  readonly upgrades?: Readonly<Record<number, (doc: EntityDocument) => void>>;
+}
+
+/** Options of `@Relation`. */
+export interface RelationOptions {
+  /** Whether the embedded portion follows the source; the entity's `mode` when missing. */
+  readonly mode?: PortionMode;
+  /** The field is part of this entity's own portion, so entities that embed it see it too. */
+  readonly inPortion?: boolean;
+  /** The field holds many portions: `{ id }[]`. */
+  readonly isMany?: boolean;
+  /** How many levels of the same entity are expanded on a cycle before it stays `{ id }`; 0 by default. */
+  readonly cycleDepth?: number;
+}
+
+/** The stored options of `@Relation`. */
+export interface RelationDefinition extends RelationOptions {
+  /** The target entity; a function, so entities may refer to each other. */
+  readonly target: () => AnyClass;
+}
+
+/** Options of `@Enum`. */
+export interface EnumOptions {
+  /** Whether the value follows a renamed key; the entity's `mode` when missing. */
+  readonly mode?: PortionMode;
+  /** The field is part of this entity's own portion. */
+  readonly inPortion?: boolean;
+  /** The field holds many values: `{ id }[]`. */
+  readonly isMany?: boolean;
+}
+
+/** The stored options of `@Enum`. */
+export interface EnumDefinition extends EnumOptions {
+  /** The keys of the enum, e.g. a literal's `*Items`. */
+  readonly keys: readonly string[];
+}
+
+/** Options of `@Unique`. */
+export interface UniqueOptions {
+  /** Other fields that make the value unique together with this one. */
+  readonly with?: readonly string[];
+}
+
+/** Options of `@Derived`. */
+export interface DerivedOptions {
+  /** The fields the value is computed from; a write of one of them computes it again. */
+  readonly from: readonly string[];
+  /** When it is computed; `always` by default. */
+  readonly when?: DerivedWhen;
+}
+
+/** The stored options of `@Derived`. */
+export interface DerivedDefinition extends DerivedOptions {
+  /** Computes the value from the document. */
+  readonly compute: (doc: EntityDocument) => unknown;
+}
+
+const NAME = /^[a-z][A-Za-z0-9]*$/;
+
+function fail(key: string, message: string, params: Record<string, unknown>): never {
+  throw new DeveloperError(key, message, params);
+}
+
+function checkMode(mode: string | undefined): void {
+  if (mode !== undefined && !(PortionModeItems as readonly string[]).includes(mode)) {
+    fail('leyyo.entity.invalid-mode', 'The mode is historical or current', { mode });
+  }
+}
+
+function checkEntity(options: EntityOptions): void {
+  const isolation = options.isolation ?? [];
+  if (!isolation.every((n) => NAME.test(n)) || new Set(isolation).size !== isolation.length) {
+    fail('leyyo.entity.invalid-isolation', 'Isolation names are distinct camelCase field names', {
+      isolation,
+    });
+  }
+  checkMode(options.mode);
+  const policy = options.unknownFields;
+  if (policy !== undefined && !(UnknownFieldPolicyItems as readonly string[]).includes(policy)) {
+    fail('leyyo.entity.invalid-unknown-fields', 'unknownFields is preserve, strip or reject', {
+      unknownFields: policy,
+    });
+  }
+  const { schema, upgrades } = options;
+  if (schema !== undefined && (!Number.isSafeInteger(schema) || schema < 1)) {
+    fail('leyyo.entity.invalid-schema', 'The schema version is a positive integer', { schema });
+  }
+  const steps = Object.keys(upgrades ?? {}).map(Number);
+  const expected = Array.from({ length: Math.max((schema ?? 1) - 1, 0) }, (_v, i) => i + 2);
+  if (
+    steps.length !== expected.length ||
+    !expected.every((v) => steps.includes(v) && typeof upgrades?.[v] === 'function')
+  ) {
+    fail(
+      'leyyo.entity.invalid-upgrades',
+      'upgrades has one function for every version from 2 to the schema version',
+      { schema, upgrades: steps },
+    );
+  }
+}
+
+const entityDef = builtin('leyyo.entity.Entity', () =>
+  registry.define<EntityOptions>({
+    fqn: 'leyyo.entity.Entity',
+    targets: ['class'],
+    category: 'entity',
+    inherit: 'none',
+    validate: checkEntity,
+  }),
+);
+
+/**
+ * Makes the class an entity with an FQN: `@Entity('com.acme.sales.Product', { isolation: ['tenant'] })`.
+ * @throws {DeveloperError} `leyyo.entity.invalid-isolation`, `invalid-mode`, `invalid-unknown-fields`,
+ * `invalid-schema`, `invalid-upgrades`.
+ */
+export const Entity = entityDef.factory(
+  (fqn: string, options: EntityOptions = {}): UniversalDecorator =>
+    (value, context) => {
+      entityDef.decorate(options)(value, context);
+      context.addInitializer(function (this: unknown) {
+        setFqn(this as object, fqn);
+      });
+    },
+);
+
+function fieldDef<O>(name: string, validate?: (options: O) => void): DecoratorDef<O> {
+  const fqn = `leyyo.entity.${name}`;
+  return builtin(fqn, () =>
+    registry.define<O>({
+      fqn,
+      targets: ['field'],
+      category: 'entity',
+      requiresClass: [entityDef],
+      ...(validate === undefined ? {} : { validate }),
+    }),
+  );
+}
+
+const filterableDef = fieldDef<undefined>('Filterable');
+const sortableDef = fieldDef<undefined>('Sortable');
+const inHistoryDef = fieldDef<undefined>('InHistory');
+const clonableDef = fieldDef<undefined>('Clonable');
+const inSearchDef = fieldDef<undefined>('InSearch');
+const i18nDef = fieldDef<undefined>('I18n');
+
+/** The field may be used in the conditions of a list filter. */
+export const Filterable = filterableDef.factory(() => filterableDef.decorate());
+/** The field may be used to sort a list. */
+export const Sortable = sortableDef.factory(() => sortableDef.decorate());
+/** Changes of the field are recorded in the history. */
+export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
+/** The field is copied when a record is cloned. */
+export const Clonable = clonableDef.factory(() => clonableDef.decorate());
+/** The field feeds the search index (a later phase; no effect yet). */
+export const InSearch = inSearchDef.factory(() => inSearchDef.decorate());
+/** The value is an I18n map, flattened to the caller's language in views and pairs. */
+export const I18n = i18nDef.factory(() => i18nDef.decorate());
+
+const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
+  checkMode(o.mode);
+  if (typeof o.target !== 'function') {
+    fail('leyyo.entity.invalid-relation', 'A relation takes its target as a function', {});
+  }
+  const depth = o.cycleDepth;
+  if (depth !== undefined && (!Number.isSafeInteger(depth) || depth < 0)) {
+    fail('leyyo.entity.invalid-cycle-depth', 'cycleDepth is a non-negative integer', {
+      cycleDepth: depth,
+    });
+  }
+});
+
+/**
+ * A relation to another entity, stored as its portion: `@Relation(() => Brand, { mode: 'current' })`.
+ * @throws {DeveloperError} `leyyo.entity.invalid-mode`, `invalid-relation`, `invalid-cycle-depth`.
+ */
+export const Relation = relationDef.factory(
+  (target: () => AnyClass, options: RelationOptions = {}) =>
+    relationDef.decorate({ ...options, target }),
+);
+
+const enumDef = fieldDef<EnumDefinition>('Enum', (o) => {
+  checkMode(o.mode);
+  if (o.keys.length === 0 || !o.keys.every((k) => typeof k === 'string' && k !== '')) {
+    fail('leyyo.entity.invalid-enum', 'An enum has at least one non-empty key', {});
+  }
+});
+
+/**
+ * An enum value, stored as `{ id: key }`: `@Enum(StatusItems)`.
+ * @throws {DeveloperError} `leyyo.entity.invalid-mode`, `invalid-enum`.
+ */
+export const Enum = enumDef.factory((keys: readonly string[], options: EnumOptions = {}) =>
+  enumDef.decorate({ ...options, keys }),
+);
+
+const uniqueDef = fieldDef<UniqueOptions>('Unique');
+
+/** The value is unique within the isolation, alone or together with the fields in `with`. */
+export const Unique = uniqueDef.factory((options: UniqueOptions = {}) =>
+  uniqueDef.decorate(options),
+);
+
+const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
+  if (o.from.length === 0) {
+    fail('leyyo.entity.invalid-derived', 'A derived field names the fields it comes from', {});
+  }
+  if (o.when !== undefined && !(DerivedWhenItems as readonly string[]).includes(o.when)) {
+    fail('leyyo.entity.invalid-derived', 'when is insert, always or if-empty', { when: o.when });
+  }
+});
+
+/**
+ * A value computed from other fields: `@Derived((d) => slug(d.name), { from: ['name'], when: 'insert' })`.
+ * @throws {DeveloperError} `leyyo.entity.invalid-derived`.
+ */
+export const Derived = derivedDef.factory(
+  (compute: (doc: EntityDocument) => unknown, options: DerivedOptions) =>
+    derivedDef.decorate({ ...options, compute }),
+);
+
+/** The definitions, for reading the metadata back; not exported from the package. */
+export const defs = {
+  entity: entityDef,
+  filterable: filterableDef,
+  sortable: sortableDef,
+  inHistory: inHistoryDef,
+  clonable: clonableDef,
+  inSearch: inSearchDef,
+  i18n: i18nDef,
+  relation: relationDef,
+  enum: enumDef,
+  unique: uniqueDef,
+  derived: derivedDef,
+} as const;

@@ -75,7 +75,7 @@ Starting with a basic portion keeps the data future-proof: `brand: { id }` can b
 ### 4.2 Cycles
 
 - While a portion is expanded, a target entity that already appears on the path becomes a **basic portion** and stops there: `category: { id, parent: { id } }`, `employee: { id, manager: { id } }`.
-- A self-relation may allow more levels with a cycle depth (default `0`): with `2`, `category: { id, parent: { id, parent: { id } } }`.
+- A self-relation may allow more levels with `cycleDepth` (default `0`): it is how many more times the same entity is expanded; with `1`, `category: { id, parent: { id, parent: { id } } }`.
 - The shape is fixed at definition time (indexes, ClickHouse tuples and filter whitelists need it); the cycle depth is part of the definition, never derived from data.
 - At write time, a chain that reaches an id already seen on it (a root pointing to itself, `A → B → A` in data) stops there; the deeper fields stay empty.
 - Hierarchies of unknown depth use an ancestor list instead: `category: { id, ancestors: { id }[] }`, queried with `includes` on `category.ancestors[].id`.
@@ -100,7 +100,21 @@ Every nested portion is either:
 
 ### 5.1 Metadata
 
-Built on the field registry of `@leyyo/core` (`@Field`, `@Pii`, validators); every decorator is defined through `registry.define(...)`.
+Built on the field registry of `@leyyo/core` (`@Field`, `@Pii`, validators); every decorator is defined through `registry.define(...)`, in the `entity` category, and needs `@Entity` on its class.
+
+```ts
+@Entity('com.acme.sales.Product', { isolation: ['tenant'], mode: 'historical' })
+class Product {
+  @Field('text') @Filterable() @Sortable() name!: string;
+  @Field('text') @Unique() code!: string;
+  @Field('text') @Derived((d) => slug(d.name), { from: ['name'], when: 'insert' }) slug!: string;
+  @Relation(() => Brand, { mode: 'current' }) brand!: BrandPortion;
+  @Enum(StatusItems, { inPortion: true }) status!: Portion<Status>;
+}
+```
+
+- A field enters the entity's own portion only through `inPortion: true` on `@Relation` or `@Enum`, so a portion holds nothing but ids by construction.
+- `entityMeta.of(cls)` reads a definition, `entityMeta.portion(cls)` its portion shape, `entityMeta.verify()` checks every entity (targets, isolation, `_` fields, the fields that `@Derived` and `@Unique` name) and warns about plain `...Id` text fields and portions deeper than three levels.
 
 | Flag                               | Meaning                                                                       |
 | ---------------------------------- | ----------------------------------------------------------------------------- |
@@ -111,7 +125,7 @@ Built on the field registry of `@leyyo/core` (`@Field`, `@Pii`, validators); eve
 | `filterable` / `sortable`          | the whitelist of `FilterRequest` fields (`pag.2.8`)                           |
 | `clonable`                         | copied by clone                                                               |
 | `i18n`                             | value is an `I18n` map, flattened to the caller's language in views and pairs |
-| `portion`                          | relation or enum, with target, mode and cycle depth                           |
+| `@Relation` / `@Enum`              | relation or enum, with target, mode, `inPortion`, `isMany` and `cycleDepth`   |
 | `unique`                           | see 6.3                                                                       |
 
 ### 5.2 Derived fields
