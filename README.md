@@ -1,0 +1,56 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                      ░██   ░██   ░██
+                      ░██         ░██
+ ░███████ ░████████░████████░██░████████░██    ░██
+░██    ░██░██    ░██  ░██   ░██   ░██   ░██    ░██
+░█████████░██    ░██  ░██   ░██   ░██   ░██    ░██
+░██       ░██    ░██  ░██   ░██   ░██   ░██   ░███
+ ░███████ ░██    ░██   ░████░██    ░████ ░█████░██
+                                               ░██
+                                         ░███████
+
+░█████████████  ░███████ ░████████  ░███████
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██ ░███████ ░██    ░██ ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 monorepo
+
+🟦 typescript
+
+🟥 x-monorepo
+
+# @leyyo/entity-mono
+
+Entities of the Leyyo platform for Node.js. One entity definition, with metadata per field,
+drives the shapes that leave a service (view, pair, portion), reads without joins, cache-aside,
+isolation, soft delete, system fields and schema versions. The store and cache drivers live in
+leyyo/document-mono and leyyo/cache-mono. All workspaces share one version.
+
+The design is in [`docs/design.md`](docs/design.md), the later phases in
+[`docs/todo.md`](docs/todo.md).
+
+| Workspace | Folder             | Package               | What it is                                        |
+| --------- | ------------------ | --------------------- | ------------------------------------------------- |
+| types     | `workspaces/types` | `@leyyo/entity-types` | types shared with front ends; no runtime code     |
+| base      | `workspaces/base`  | `@leyyo/entity`       | entity definitions, repositories and cache-aside  |
+| http      | `workspaces/http`  | `@leyyo/entity-http`  | the standard endpoints of an entity as a contract |
+
+## Commands
+
+| Command                    | What it does                                                           |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `npm run check`            | typecheck, lint, format check, knip and the tests                      |
+| `npm run build`            | builds every workspace into its `dist/`                                |
+| `npm test`                 | runs the tests of every workspace                                      |
+| `npm run test:dist`        | runs the tests against the built `dist/` output                        |
+| `npm run fix`              | formats and fixes lint problems                                        |
+| `leyyo commit "<message>"` | commits everything, raising the version of every workspace when needed |
+| `leyyo publish`            | pushes, tests, builds and publishes every workspace the registry lacks |

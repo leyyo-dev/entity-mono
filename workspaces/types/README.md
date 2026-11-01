@@ -1,0 +1,46 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                      ░██   ░██   ░██
+                      ░██         ░██
+ ░███████ ░████████░████████░██░████████░██    ░██
+░██    ░██░██    ░██  ░██   ░██   ░██   ░██    ░██
+░█████████░██    ░██  ░██   ░██   ░██   ░██    ░██
+░██       ░██    ░██  ░██   ░██   ░██   ░██   ░███
+ ░███████ ░██    ░██   ░████░██    ░████ ░█████░██
+                                               ░██
+                                         ░███████
+
+   ░██
+   ░██
+░████████░██    ░██░████████  ░███████  ░███████
+   ░██   ░██    ░██░██    ░██░██    ░██░██
+   ░██   ░██    ░██░██    ░██░█████████ ░███████
+   ░██   ░██   ░███░███   ░██░██              ░██
+    ░████ ░█████░██░██░█████  ░███████  ░███████
+                ░██░██
+          ░███████ ░██
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 entity
+🟩 types
+
+🟦 typescript
+
+🟥 x-js-component
+🟥 x-mr-child
+
+# @leyyo/entity-types
+
+Entity types of the Leyyo platform, for Node.js and front ends alike. Types only: no runtime
+code and no dependencies.
+
+| Type       | What it is                                                             |
+| ---------- | ---------------------------------------------------------------------- |
+| `EntityId` | the id of an entity: a string, a number or a `bigint` (sent as string) |
+| `Portion`  | a relation or enum value embedded in another entity: `{ id }`          |
+| `Pair`     | the short form for combos and auto-suggest: `{ id, name }`             |
+| `SysUser`  | who wrote a record: `[user, client?, actor?]`                          |

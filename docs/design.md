@@ -1,0 +1,358 @@
+# leyyo/entity-mono design
+
+Status: draft, 2026-11-01. Decisions taken so far; open questions are listed at the end.
+
+## 1. Goal and scope
+
+A declarative entity model for Leyyo services. One entity definition, with metadata per field, drives:
+
+- the shapes that leave the service (view, pair, portion),
+- reads without joins (relations are embedded as portions),
+- cache-aside with Redis,
+- isolation (tenant, region, ...) and soft delete on every query,
+- system fields, schema versions and write hooks.
+
+Hand-written `toView` / `toPair` / `toPortion` methods and per-repository flags (`useSoftDelete`, `forbiddenSet`, ...) of the legacy code are gone; everything comes from the definition.
+
+**Stores.** Only stores that hold JSON documents: Couchbase, MongoDB, PostgreSQL `jsonb`, ClickHouse (`Tuple` / `JSON`). Flat relational tables are out of scope.
+
+**Phase 1.** Couchbase and Redis, behind store-agnostic interfaces. ClickHouse, the YAML query language and search come later (see `todo.md`).
+
+## 2. Packages
+
+| Folder             | Package               | Type             | Holds                                                                                                                    |
+| ------------------ | --------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `workspaces/types` | `@leyyo/entity-types` | `x-js-component` | `Portion`, `Pair`, `SysUser`, I18n and filter types; shared with front ends, no runtime code                             |
+| `workspaces/base`  | `@leyyo/entity`       | `x-be-component` | decorators, metadata, projections, hydrator, abstract repository, cache-aside, isolation, trash, unique, schema versions |
+| `workspaces/http`  | `@leyyo/entity-http`  | `x-be-component` | the standard endpoints of an entity as an `@HttpApi` contract (section 15)                                               |
+
+No `entity-contracts`; an exception to `mon.2.2.5` like the other leyyo monorepos, to be added to `mon.11`.
+
+The drivers live in their own monorepos and know nothing about entities:
+
+```
+@leyyo/core
+  ├─ @leyyo/document          leyyo/document-mono: connections, get / insert / replace / patch / remove,
+  │    ├─ document-couchbase  transactions, the query AST and its compilers, index definitions,
+  │    └─ document-mongodb …  shared driver tests (@leyyo/document/testing)
+  ├─ @leyyo/cache             leyyo/cache-mono: get / mget / set with TTL / del, sets, guarded writes,
+  │    └─ cache-redis …       shared driver tests (@leyyo/cache/testing)
+  └─ @leyyo/entity            peers: @leyyo/core, @leyyo/document, @leyyo/cache
+       └─ @leyyo/entity-http  peers: @leyyo/entity, @leyyo/common-http
+```
+
+- Everything entity-specific (portions, isolation, trash, unique, cache-aside, system fields) stays in `@leyyo/entity`; it expresses its conditions in the document query AST (`_trashId` missing, the isolation values), which the driver compiles (`IS MISSING` in Couchbase, `$exists: false` in MongoDB).
+- The application picks and sets up the drivers; `@leyyo/entity` never imports one.
+- `@leyyo/entity` knows nothing about HTTP: cron jobs, event consumers and the propagation worker use repositories without it.
+- Phase 1 needs the first versions of `@leyyo/document`, `@leyyo/document-couchbase`, `@leyyo/cache` and `@leyyo/cache-redis` in their monorepos.
+
+## 3. Concepts
+
+| Term              | Meaning                                                                              | Stored                |
+| ----------------- | ------------------------------------------------------------------------------------ | --------------------- |
+| **Entity**        | the raw record in the store                                                          | yes                   |
+| **View**          | the shape exported to clients                                                        | no, projected         |
+| **Pair**          | `{ id, name }` for combos and auto-suggest; `name` resolved in the caller's language | no, resolved in batch |
+| **Portion**       | a relation embedded in another entity, so filters and groupings need no join         | yes, inside the owner |
+| **Basic portion** | a portion that is only `{ id }`                                                      | yes                   |
+| **Dimension**     | a named projection (`view`, `pair`, `portion`, more can be added)                    | no                    |
+
+## 4. Relations and portions
+
+### 4.1 Shape
+
+- A relation or an enum value is **always an object**, also when it holds only an id. `brandId: string` and `status: Status` are wrong; `brand: { id }` and `status: { id }` are right.
+- A portion holds **only** its `id` and nested portions. No names, texts, numbers or other plain values; those are read through pairs or the hydrator. The leaf of every path is `id`: `brand.id`, `brand.country.id`, `status.id`.
+- Many relations are an array of objects: `tags: { id }[]`, never `string[]`.
+- The `id` inside a portion is the bare id, never a URN. The target entity is known from the field definition.
+- Every entity has **one** portion shape, used everywhere it is embedded.
+- An enum's pair is resolved from the translations instead of a store: `{ id: 'active' }` becomes `{ id: 'active', name: 'Active' }`.
+- The rules are checked when the entity is defined; a violation is a `DeveloperError` at startup (`leyyo.entity.portion.invalid-field`).
+- A plain `string` field whose name ends with `Id` gets a startup warning ("is this a relation?"); a field that really is a plain value is marked to silence it.
+
+Starting with a basic portion keeps the data future-proof: `brand: { id }` can become `brand: { id, country: { id } }` without breaking readers.
+
+### 4.2 Cycles
+
+- While a portion is expanded, a target entity that already appears on the path becomes a **basic portion** and stops there: `category: { id, parent: { id } }`, `employee: { id, manager: { id } }`.
+- A self-relation may allow more levels with a cycle depth (default `0`): with `2`, `category: { id, parent: { id, parent: { id } } }`.
+- The shape is fixed at definition time (indexes, ClickHouse tuples and filter whitelists need it); the cycle depth is part of the definition, never derived from data.
+- At write time, a chain that reaches an id already seen on it (a root pointing to itself, `A → B → A` in data) stops there; the deeper fields stay empty.
+- Hierarchies of unknown depth use an ancestor list instead: `category: { id, ancestors: { id }[] }`, queried with `includes` on `category.ancestors[].id`.
+- A depth above 3 gives a startup warning.
+
+### 4.3 Historical or current
+
+Every nested portion is either:
+
+| Mode         | When the source changes                                                                            |
+| ------------ | -------------------------------------------------------------------------------------------------- |
+| `historical` | nothing; the value stays as it was written (a sale keeps the product group of the day it was sold) |
+| `current`    | every document that embeds it is updated (a product follows the current group of its brand)        |
+
+- The mode is set on the nested portion; the `id` leaf of the relation itself never changes and takes no mode.
+- There is no library default: the entity sets one, a field may override it. Typical: fact entities `historical`, master data `current`.
+- Renaming an enum key is a migration, not a propagation.
+- Propagation is asynchronous (eventual): a change of a source field that some portion embeds as `current` emits an event; a background worker updates the owners in batches, within the same isolation. Phase 1 defines the interface only; the transport comes from leyyo/broker-mono.
+- When a source is deleted, `historical` portions stay; `current` portions keep the id, and pair resolution reports it as deleted.
+
+## 5. Fields
+
+### 5.1 Metadata
+
+Built on the field registry of `@leyyo/core` (`@Field`, `@Pii`, validators); every decorator is defined through `registry.define(...)`.
+
+| Flag                               | Meaning                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| `pii`                              | personal data (from `@leyyo/core`)                                            |
+| `readonly` / `writable` / `hidden` | field access; overlaps with IAM, which reads the same registry                |
+| `inSearch`                         | feeds the search index (later phase; no effect yet)                           |
+| `inHistory`                        | changes are recorded in the history                                           |
+| `filterable` / `sortable`          | the whitelist of `FilterRequest` fields (`pag.2.8`)                           |
+| `clonable`                         | copied by clone                                                               |
+| `i18n`                             | value is an `I18n` map, flattened to the caller's language in views and pairs |
+| `portion`                          | relation or enum, with target, mode and cycle depth                           |
+| `unique`                           | see 6.3                                                                       |
+
+### 5.2 Derived fields
+
+```ts
+@Derived((d) => textSlug.create(d.name), { from: ['name'], when: 'insert' })
+slug!: string;
+```
+
+- `from` lists the fields it depends on, so a partial update of `name` knows that `slug` must be computed again.
+- `when`: `insert` (once, then fixed; slugs used in URLs), `always` (every time a source changes), `if-empty`.
+- The date breakdown for reports (`year`, `quarter`, `month`, `dateKey`, ...) is a derived field of its date, not a portion. Its time zone is part of the definition (see open questions).
+
+### 5.3 Fields the model does not know
+
+- An entity sets a policy for fields in the store that the model does not declare:
+  - `preserve` (default): left as they are on read; `replace` merges with the stored document, so they are never dropped silently,
+  - `strip`: dropped on write,
+  - `reject`: a write that carries one fails.
+- Fields defined at run time (a tenant adds "age" to its form) live in one container, `ext: { age: 30 }`, never at the root. Their definitions (name, type, flags) come from config or a store and go through the same metadata as declared fields.
+
+## 6. Identity and keys
+
+### 6.1 Ids
+
+- An id is a `string`, an integer or a `bigint`; the entity declares which.
+- JSON has no `bigint`, and Couchbase keeps numbers as doubles. A `bigint` id is stored and sent as a string and converted in the core, never in a driver.
+- An id is unique **within its isolation**. The physical key includes the isolation: `product::t1::101`; a global entity has no isolation part: `country::TR`.
+- Numeric ids come from a counter per isolation (a counter document in Couchbase).
+
+### 6.2 URN
+
+Not stored. When it is needed it is derived from the entity's prefix and the id, for views, pairs, events and references between services. Whether it is part of the public shape is open.
+
+### 6.3 Unique fields
+
+- `@Unique()` on a field, or `@Unique(['tenant', 'code'])` for a composite one. Unique is always within the isolation.
+- Read with `repo.getBy('code', 'foo')` (throws when missing) and `repo.findBy('code', 'foo')` (`undefined`); the field name is typed. No generated `getByCode` methods.
+- Values are case-sensitive: `Foo` and `foo` differ. Normalizing (slugs, lower case) happens before the repository.
+- A store with unique indexes (MongoDB, PostgreSQL) enforces it natively. Couchbase has none: every unique value gets a key document (`product::t1::code::foo` → `101`), written with `insert` in the same transaction as the document. The driver reports which way it supports.
+- A conflict throws an error class of its own, extending `ConflictError` of `@leyyo/core`, with the field in its params.
+- A trashed document does not block a new one with the same value.
+
+## 7. System fields
+
+| Field                    | Type            | Notes                                                                                                                        |
+| ------------------------ | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `createdAt`, `updatedAt` | ISO 8601 string | always UTC, always milliseconds: `2026-11-01T09:30:00.000Z`; sorts as text; drivers convert to native types where they exist |
+| `createdBy`, `updatedBy` | `SysUser`       | see below                                                                                                                    |
+| `_revision`              | integer         | starts at 1, raised on every write; optimistic lock                                                                          |
+| `_trashId`               | string          | present only when trashed; the id of a Trash entity                                                                          |
+| `_schema`                | integer         | schema version, present only on versioned entities                                                                           |
+
+```ts
+type SysUser = [user: string | null, client?: string | null, actor?: string];
+```
+
+- `user` is `jwt.sub`, `client` is `jwt.azp` (written only when the entity enables it), `actor` is the direct actor of `jwt.act` (delegation, impersonation; the rest of a nested chain is dropped).
+- Trailing empty slots are always removed: `["u1"]`, never `["u1", null]`. `null` stands only in the middle. `[null]` means no user.
+- Values come from the call's context (filled by leyyo/caller-mono), never from parameters.
+
+The audit fields carry no prefix: clients show, filter and sort them. The mechanism fields start with `_`; an exception to the leyyo naming rules for document fields only:
+
+- every `_` field belongs to the repository: removed from input, hidden from views by default,
+- an application field starting with `_` is a `DeveloperError` at startup,
+- no `forbiddenSet` list is needed.
+
+System fields are exempt from the portion rule (`createdBy` is a tuple, `_trashId` a plain id).
+
+There is one date format; the legacy `useIsoDate` switch is gone.
+
+## 8. Isolation
+
+```ts
+@Entity(FQN.of('Product'), { isolation: ['tenant'] }) // or ['region'], ['tenant', 'region'], none
+```
+
+- Values come from the call's context, never from parameters (`ctx.1.2`).
+- Written on insert, never changed afterwards; the field is a portion: `tenant: { id }`.
+- Added to every read, query, unique lookup and aggregation, to cache keys and to Couchbase key documents.
+- **Fails closed**: a missing context value fails the call; a query never runs without the condition.
+- Portions: an isolated entity may embed a global one (product → country), never the other way round, and never one of another isolation; checked at definition.
+- Crossing it is explicit: `repo.across(...)`, logged and permission-checked.
+- Storage strategy: a field in a shared collection first, behind an interface, so a collection or scope per tenant can come later.
+
+## 9. Soft delete and trash
+
+- `_trashId` instead of `isDeleted`: it names the delete operation. Recovering a trash brings back exactly what that operation deleted; records deleted earlier by other operations stay in the trash.
+- **Trash is an entity of its own**: `id`, system fields, the root record (entity and id), the count. It lives in the isolation of the deleted records and has no soft delete itself.
+- Cascades are declared on the relation: `cascade`, `restrict` (the owner cannot be deleted while it has children), `detach`. A cascade never leaves its isolation.
+- Every read gets `_trashId` missing, next to the isolation. A live document never carries the field, not even `null`:
+
+  | Store              | Not trashed                        |
+  | ------------------ | ---------------------------------- |
+  | Couchbase          | `` `_trashId` IS MISSING ``        |
+  | MongoDB            | `{ _trashId: { $exists: false } }` |
+  | PostgreSQL `jsonb` | `NOT (doc ? '_trashId')`           |
+
+- Trashed records are read only through `repo.trashed(trashId)`.
+- Trashing clears the record's cache keys, links and unique key documents.
+- Recovery checks unique values first; when one is taken, nothing is recovered and the conflict is reported.
+- Purging the trash: later phase.
+
+## 10. Schema versions
+
+```ts
+@Entity(FQN.of('Product'), {
+  schema: 3,
+  upgrades: {
+    2: (d) => { d.brand = { id: d.brandId }; delete d.brandId; },
+    3: (d) => { d.status = { id: d.status }; },
+  },
+})
+```
+
+- An integer per entity, raised only when the model changes; optional. A document without `_schema` is version 1.
+- The project's version is not used: it changes on every commit and covers every entity.
+- Reads upgrade old documents step by step (lazy); the next write stores the new version.
+- Lazy upgrades do not fix queries and indexes, which read the stored data. A batch command (planned for leyyo/cli-mono) upgrades stored documents with the same functions.
+- The schema version is part of the cache key, so a deploy with a new version never reads old shapes from the cache.
+- Code never writes a document whose version is higher than its own; during a rolling deploy an old pod would turn it back into the old shape. Such a write fails.
+
+## 11. Repository
+
+### 11.1 Shape
+
+```ts
+@Injectable()
+class ProductRepo extends Repo<Product> {
+  // db: a named connection and its collection; cache: a named cache channel
+}
+```
+
+- The entity knows nothing about stores; the repository joins entity, db and cache. One entity can later have a Couchbase and a ClickHouse repository.
+- Connections are named and set up once; repositories pick them by name. Databases and caches are not providers (`prv.6.1`); this package sets the shape for them.
+- Public methods (about this set): `get`, `find`, `getMany`, `exists`, `getBy`, `findBy`, `filter`, `count`, `insert`, `replace`, `update`, `set`, `unset`, `upsert`, `trash`, `recover`, `remove`, `pair`, `pairs`, `view`, `views`, `portion`.
+- One key type and one options object (`{ cache: false }`, ...) replace the primary/secondary, cached/uncached (`$`) and `ignoreCheck` variants of the legacy code.
+- Store details (`field`, `value`, `rows`, raw SQL) stay inside the driver.
+- Errors are the error classes of `@leyyo/core`; a driver wraps its library's errors with `from`.
+
+### 11.2 Write pipeline
+
+1. input; `_` fields and unknown fields handled (5.3)
+2. derived fields
+3. before hooks (`@BeforeInsert`, `@BeforeUpdate`, ... on repository methods; may use the store)
+4. validation
+5. portions built
+6. unique checks
+7. system fields, isolation, `_revision`
+8. write (optimistic lock on `_revision`; CAS in Couchbase)
+9. cache invalidation
+10. after hooks (`@AfterInsert`, ...)
+11. propagation event
+
+## 12. Drivers
+
+What `@leyyo/entity` needs from the bases of section 2:
+
+- **`@leyyo/document`**: `get`, `getMany`, `insert`, `replace`, `patch`, `remove`, transactions, the query AST with its compiler, connection handling, wrapping errors. Capabilities a driver reports: native unique, transactions, native date type.
+- **`@leyyo/cache`**: `get`, `mget`, `set` with TTL in one call, `mset`, `del`, sets for links, a write guarded by a revision (section 13), connection handling.
+- **Indexes** are generated from the entity (isolation first, partial on "not trashed", unique keys, filterable fields) as document index definitions and applied by a command, never on connect.
+- Every driver passes the shared tests of its base (`@leyyo/document/testing`, `@leyyo/cache/testing`).
+
+## 13. Cache-aside
+
+Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight per pod, nothing cached when the store is down, invalidation on every pod.
+
+```
+<service>:<entity>:<schema>:<isolation>:id:<id>     → document
+<service>:<entity>:<schema>:<isolation>:code:<v>    → id (link of a unique field)
+<service>:<entity>:<schema>:<isolation>:keys:<id>   → set of every key of the document
+```
+
+- A read through a link checks the value against the document (`doc.code === v`); a mismatch is a miss and deletes the link.
+- The key set of the legacy code stays: clearing a document reads its set and deletes every key in it, also links of old values.
+- Unique lookups have negative entries too; an insert clears the negative entries of all unique values of the new document.
+- `getMany` reads links with one `MGET`, then documents with one `MGET`.
+- Values and TTL are written in one command (`SET ... EX`).
+- **Stale writes**: a read that loaded an old document from the store must not overwrite a newer one written meanwhile. Cache writes carry `_revision` and are refused when the cached revision is higher (a small Lua script on Redis).
+- Within one call, documents are memoized in the context (`asl.memo`).
+
+## 14. Queries
+
+- The body of a list is the `FilterRequest` of `pag` (`query`, `where`, `orderBy`); paging in the query string.
+- Only `filterable` and `sortable` fields are accepted; operators are checked against the field type.
+- Isolation and "not trashed" are always added.
+- Grouping, aggregations and the YAML language come later, as a superset of the same AST; WHERE and HAVING are told apart by node type, not by pattern matching on text.
+
+## 15. HTTP layer
+
+- No generic service layer. Business logic is the application's own service; a controller with nothing to add uses the repository directly.
+- `@leyyo/entity-http` turns an entity's repository into the standard routes of an `@HttpApi` contract (`@leyyo/common-http`), so the server (leyyo/server-mono) serves them and remotes (`@Remote` of leyyo/http-mono) call them without writing them again:
+
+  ```ts
+  @EntityApi(ProductRepo, {
+    routes: ['list', 'filter', 'view', 'pairs', 'insert', 'update', 'trash'],
+  })
+  class ProductApi {}
+  ```
+
+| Route                                | Name     | Does                                                                   |
+| ------------------------------------ | -------- | ---------------------------------------------------------------------- |
+| `GET /products?limit&offset`         | `list`   | `{ items, pagination }`                                                |
+| `POST /products/filter?limit&offset` | `filter` | body `FilterRequest`; only `filterable` / `sortable` fields            |
+| `GET /products/:id`                  | `view`   | one view                                                               |
+| `GET /products/pairs?query&limit`    | `pairs`  | pair search for combos and auto-suggest; `pagination.more` (`pag.5.1`) |
+| `POST /products/pairs`               | `pairs`  | pairs of the ids in the body; `pagination: {}` (`pag.3.3`)             |
+| `GET /products/pairs/:id`            | `pairs`  | one pair                                                               |
+| `POST /products`                     | `insert` |                                                                        |
+| `PUT /products/:id`                  | `update` | replace, guarded by `_revision`                                        |
+| `PATCH /products/:id`                | `update` | set and unset                                                          |
+| `DELETE /products/:id`               | `trash`  | soft delete; hard delete for entities without it                       |
+| `POST /products/:id/clone`           | `clone`  | copies `clonable` fields                                               |
+
+- Request and response shapes are in `@leyyo/entity-types`, so front ends (`ng.14`) and the `PairPool` of leyyo/common-ng rely on one contract for every entity.
+- Own routes are added to the same class; a standard route can be overridden.
+- Recovery belongs to the Trash entity's API: `POST /trashes/:id/recover`.
+- Route permissions attach when the security middleware of leyyo/core is rewritten (postponed); field visibility comes from the field metadata.
+
+## 16. Lessons from the legacy code
+
+The legacy packages (`be-db-common`, `be-couchbase-common`, `be-cache-common`, `be-redis-common`) are reference only; nothing is copied. Each item gets a test here.
+
+1. `updatedBy` was never written; every update overwrote `createdBy`.
+2. `updateBySecondary` called itself instead of `updateByPrimary`.
+3. `existsBySecondary` had an inverted condition; both `exists` queries returned `true` for missing documents.
+4. `_revision` was reset to 1 on update and never raised.
+5. `filter` emitted `SELECT`/`FROM`/`WHERE` twice, never passed its parameters, swapped the `LIKE` patterns of `starts` and `ends`, and put raw fields straight into the statement.
+6. The filter helper was a global that the last repository overwrote.
+7. Reads with soft delete went to N1QL instead of a KV get.
+8. Cache key templates had a stray `}`; primary keys had no prefix.
+9. Values were written without TTL, the TTL set later, fire and forget.
+10. `getDocMore` lost the order of its results.
+11. No negative cache, no single flight, stale writes possible.
+12. Trash left links and unique values behind; no recovery.
+13. Indexes were created on connect.
+
+## 17. Open questions
+
+1. Time zone of derived date breakdowns: the tenant's or the company's? (`full` stays UTC.)
+2. Is the URN part of views, pairs and events?
+3. Are service accounts and cron jobs IAM principals, so every `SysUser` slot is an IAM id?
+4. Which field flags does IAM own, and where does each live?
+5. Couchbase SDK and Redis client versions.

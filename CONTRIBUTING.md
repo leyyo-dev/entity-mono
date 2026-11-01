@@ -1,0 +1,52 @@
+# Contributing
+
+Leyyo monorepo of entities (the leyyo `mon` rules). Every sub-project lives in
+`workspaces/{role}`; the root `workspaces` field lists them in build order. The design and its
+decisions are in `docs/design.md`, the later phases in `docs/todo.md`. The developer tools
+(version, commit, publish, banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`);
+nothing a CI runs needs it.
+
+| Folder             | Package               | Role                                              |
+| ------------------ | --------------------- | ------------------------------------------------- |
+| `workspaces/types` | `@leyyo/entity-types` | types shared with front ends; no runtime code     |
+| `workspaces/base`  | `@leyyo/entity`       | entity definitions, repositories, cache-aside     |
+| `workspaces/http`  | `@leyyo/entity-http`  | the standard endpoints of an entity as a contract |
+
+## Dependencies
+
+- `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It is a peer dependency
+  of every package except `@leyyo/entity-types`, and a dev dependency for its own tests.
+- Store and cache drivers live in leyyo/document-mono and leyyo/cache-mono; `@leyyo/entity`
+  depends only on their base packages (`@leyyo/document`, `@leyyo/cache`) and never imports a
+  driver.
+- `@leyyo/entity-http` builds on `@leyyo/common-http` (from the registry) and `@leyyo/entity`
+  (linked with `"*"`), both peer dependencies.
+- There is no `entity-contracts`.
+- Inside this repository packages resolve to their source through the `@leyyo/entity-mono`
+  condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
+  Every Leyyo monorepo has its own condition, so packages of another one resolve to their `dist/`.
+
+## Code
+
+The code rules of leyyo/common-mono's `CONTRIBUTING.md` apply here as they are: English, JSDoc on
+every export, `.ts` extensions in relative imports, `import type`, full strictness, no `any`,
+standard TC39 decorators, `@leyyo/core` imported first.
+
+- `@leyyo/entity-types` holds types only, for Node.js and front ends alike: no runtime code, no
+  dependencies, no `packageGuard`, and its tsconfig loads neither Node.js nor DOM types.
+- Every other package registers itself with `packageGuard` of `@leyyo/core` in its `index.ts`.
+- Document fields written by the repository start with `_` (`_revision`, `_trashId`,
+  `_schema`); an exception to the naming rules for document fields only.
+
+## Tests
+
+- Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
+  (`[1.1.2] ...`).
+- Test runs are quiet: console output shows only for failing tests.
+
+## Before committing
+
+`npm run check` must pass. Every commit raises the version, the same in every workspace:
+`leyyo commit "<message>"` raises the build number when needed (`leyyo bump minor` and the like for
+a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit whose version is not greater
+than the one in `HEAD`.
