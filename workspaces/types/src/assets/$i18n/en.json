@@ -1,0 +1,43 @@
+{
+  "leyyo.entity.FilterOp": {
+    "null": "is null",
+    "not-null": "is not null",
+    "undefined": "is missing",
+    "not-undefined": "is present",
+    "true": "is true",
+    "false": "is false",
+    "empty-array": "is an empty list",
+    "not-empty-array": "is a non-empty list",
+    "eq": "equals",
+    "not-eq": "does not equal",
+    "gt": "is greater than",
+    "gte": "is at least",
+    "lt": "is less than",
+    "lte": "is at most",
+    "starts": "starts with",
+    "not-starts": "does not start with",
+    "ends": "ends with",
+    "not-ends": "does not end with",
+    "matches": "matches",
+    "not-matches": "does not match",
+    "contains": "contains",
+    "not-contains": "does not contain",
+    "between": "is between",
+    "not-between": "is not between",
+    "in": "is one of",
+    "not-in": "is none of",
+    "includes": "includes all of",
+    "not-includes": "does not include all of",
+    "intersects": "includes any of",
+    "not-intersects": "includes none of",
+    "exists": "has the keys",
+    "not-exists": "lacks the keys"
+  },
+  "leyyo.entity.PairKey": {
+    "name": "Name",
+    "icon": "Icon",
+    "color": "Color",
+    "bgColor": "Background color",
+    "url": "Link"
+  }
+}

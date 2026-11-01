@@ -1,0 +1,31 @@
+{
+  "leyyo.entity.PortionMode": {
+    "historical": "Historical",
+    "current": "Current"
+  },
+  "leyyo.entity.UnknownFieldPolicy": {
+    "preserve": "Keep",
+    "strip": "Drop",
+    "reject": "Refuse"
+  },
+  "leyyo.entity.DerivedWhen": {
+    "insert": "On insert",
+    "always": "Always",
+    "if-empty": "When empty"
+  },
+  "leyyo.entity.OnDelete": {
+    "keep": "Keep",
+    "mark": "Mark as deleted",
+    "cascade": "Delete too"
+  },
+  "leyyo.entity.error": {
+    "RecordNotFoundError": "{{entity}} {{id}} was not found",
+    "UniqueConflictError": "Another {{entity}} has the same {{field}}",
+    "RevisionConflictError": "{{entity}} {{id}} changed since it was read",
+    "RelationNotFoundError": "{{entity}}.{{field}} refers to a missing record {{id}}",
+    "InvalidPortionError": "{{entity}}.{{field}} is not a valid portion",
+    "UnknownFieldError": "{{entity}} has no fields {{fields}}",
+    "FilterFieldError": "{{entity}} cannot {{use}} by {{field}}",
+    "IsolationMissingError": "{{entity}} needs the {{isolation}} of the caller"
+  }
+}
