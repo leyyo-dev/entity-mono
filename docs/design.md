@@ -113,7 +113,34 @@ Every nested portion is either:
 - **Load.** The worker limits batches per second and in flight; a large fan-out is slow, never heavy. Each path needs an index on its id field (`brand.id`), generated with the entity's indexes.
 - **Isolation.** An isolated source updates owners of its own isolation; a global source (a country) updates owners in every isolation.
 - **What it does not touch.** `updatedAt` and `updatedBy` stay as they are (no user changed the owner); `_revision` rises so caches and optimistic locks see the change. History records it as a system change.
-- When a source is deleted, `historical` portions stay; `current` portions keep the id, and pair resolution reports it as deleted.
+- When a source is deleted: open, see 4.3.3.
+
+#### 4.3.2 Bulk jobs
+
+Propagation, cascades and schema upgrades share one shape, because each may touch millions of records:
+
+- An event starts the job (Kafka, through leyyo/broker-mono); a consumer group per service runs it.
+- The job works in batches of fixed size, each selected by a condition that the batch itself makes false (`brand.country != $portion`, `_trashId IS MISSING`, `_schema < 3`). A finished batch never matches again, so every batch is idempotent and the job resumes after a crash or a redelivered event: no checkpoint, no offset paging, the same cost per batch for 5 million records.
+- Batches are limited per second and in flight, so a large job is slow, never heavy; each batch clears the cache keys of the records it changed.
+
+| Job            | Trigger                                          | Batch                                                                                                              | Ends when          |
+| -------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| propagation    | a source's portion changed                       | `UPDATE ... SET path = $portion WHERE path.id = $id AND path != $portion LIMIT n`                                  | no owner differs   |
+| cascade        | a record was trashed                             | `UPDATE ... SET _trashId = $t WHERE parent.id = $id AND _trashId IS MISSING LIMIT n`, unique keys freed per record | no child is live   |
+| schema upgrade | a deploy with a higher `schema` (or the command) | read `n` records with `_schema < v`, run `upgrades` in code, replace with CAS                                      | no record is older |
+
+A cascade gives every child the parent's trash id, so `recover` brings them all back; the trash record keeps the count, and recovery finds the children by `_trashId`, not by a list of ids.
+
+#### 4.3.3 When a source is deleted (open)
+
+Every relation says what happens to it, with a default by its mode:
+
+| `onDelete` | Owners                                                                                                 | Fits                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `restrict` | the source cannot be deleted while an owner embeds it (`RelationInUseError`, 409); one `LIMIT 1` query | default of `current`: a product's brand                   |
+| `keep`     | the portion stays as it is; the pair reports the source as deleted                                     | default of `historical`: a sale keeps its deleted product |
+| `cascade`  | the owners go to the trash with the source's trash id (a bulk job), and come back with it              | parts of a whole: the lines of an order                   |
+| `detach`   | the field is removed from the owners (a bulk job); `recover` does not bring it back                    | optional links: a product's campaign                      |
 
 ## 5. Fields
 
@@ -405,6 +432,6 @@ The legacy packages (`be-db-common`, `be-couchbase-common`, `be-cache-common`, `
 
 ## 17. Open questions
 
-None at the moment.
+1. What happens to the portions of a deleted source (4.3.3)? Recommended: `onDelete` per relation, `restrict` by default for `current`, `keep` for `historical`.
 
 Answered on 2026-11-01: events carry the URN; dates and their breakdowns are always UTC; views carry the URN, pairs do not; the user comes from `jwt.sub` in the context and every actor is an IAM principal; IAM owns `readonly`, `writable` and `hidden`; the drivers use Couchbase SDK 4.7 and node-redis 6.
