@@ -113,7 +113,7 @@ Every nested portion is either:
 - **Load.** The worker limits batches per second and in flight; a large fan-out is slow, never heavy. Each path needs an index on its id field (`brand.id`), generated with the entity's indexes.
 - **Isolation.** An isolated source updates owners of its own isolation; a global source (a country) updates owners in every isolation.
 - **What it does not touch.** `updatedAt` and `updatedBy` stay as they are (no user changed the owner); `_revision` rises so caches and optimistic locks see the change. History records it as a system change.
-- When a source is deleted: open, see 4.3.3.
+- When a source is deleted, its portions stay by default (4.3.3).
 
 #### 4.3.2 Bulk jobs
 
@@ -131,16 +131,24 @@ Propagation, cascades and schema upgrades share one shape, because each may touc
 
 A cascade gives every child the parent's trash id, so `recover` brings them all back; the trash record keeps the count, and recovery finds the children by `_trashId`, not by a list of ids.
 
-#### 4.3.3 When a source is deleted (open)
+#### 4.3.3 When a source is deleted
 
-Every relation says what happens to it, with a default by its mode:
+Decided on 2026-11-01: by default the portions **stay** as they are (`onDelete: 'keep'`). Nothing is written to the owners; a deleted source is found when it is read:
 
-| `onDelete` | Owners                                                                                                 | Fits                                                      |
-| ---------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| `restrict` | the source cannot be deleted while an owner embeds it (`RelationInUseError`, 409); one `LIMIT 1` query | default of `current`: a product's brand                   |
-| `keep`     | the portion stays as it is; the pair reports the source as deleted                                     | default of `historical`: a sale keeps its deleted product |
-| `cascade`  | the owners go to the trash with the source's trash id (a bulk job), and come back with it              | parts of a whole: the lines of an order                   |
-| `detach`   | the field is removed from the owners (a bulk job); `recover` does not bring it back                    | optional links: a product's campaign                      |
+- pairs and the hydrator look the source up (through its cache, negative entries included) and report it as deleted;
+- a historical portion keeps meaning what it meant (a sale of a product that no longer exists).
+
+A relation may ask for more (proposed, not decided):
+
+| `onDelete`       | Owners                                                                                                | Cost                                | Fits                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
+| `keep` (default) | nothing changes                                                                                       | none                                | most relations                                               |
+| `mark`           | the portion gets the source's trash id: `brand: { id: 'b1', _trashId: 't-42' }`; `recover` removes it | a bulk job on delete and on recover | lists that filter or show "brand deleted" (`brand._trashId`) |
+| `cascade`        | the owners go to the trash with the source's trash id, and come back with it                          | a bulk job                          | parts of a whole: the lines of an order                      |
+
+- `mark` writes only into `current` portions; a `historical` one stays as written.
+- `_trashId` is the only field a portion may hold besides ids, and only the repository writes it, like the `_trashId` of a record.
+- `restrict` (no delete while referenced) and `detach` (remove the field) are left out: the first makes a delete depend on millions of owners, the second loses data that `recover` cannot bring back.
 
 ## 5. Fields
 
@@ -432,6 +440,6 @@ The legacy packages (`be-db-common`, `be-couchbase-common`, `be-cache-common`, `
 
 ## 17. Open questions
 
-1. What happens to the portions of a deleted source (4.3.3)? Recommended: `onDelete` per relation, `restrict` by default for `current`, `keep` for `historical`.
+1. Do relations get `onDelete: 'mark' | 'cascade'` next to the default `keep` (4.3.3)?
 
 Answered on 2026-11-01: events carry the URN; dates and their breakdowns are always UTC; views carry the URN, pairs do not; the user comes from `jwt.sub` in the context and every actor is an IAM principal; IAM owns `readonly`, `writable` and `hidden`; the drivers use Couchbase SDK 4.7 and node-redis 6.
