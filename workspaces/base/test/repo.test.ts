@@ -443,3 +443,37 @@ describe('[2.10] hooks', () => {
     expect(seen).toEqual([2]);
   });
 });
+
+describe('[2.11] filled views', () => {
+  it("[2.11.1] fills nested portions with their sources' pairs, one read per target", async () => {
+    const brand = await brands.insert({ name: 'Globex', country: { id: 'TR' } });
+    const a = await products.insert({ name: 'Kettle', code: 'K1', brand: { id: brand['id'] } });
+    const b = await products.insert({ name: 'Toaster', code: 'T1', brand: { id: brand['id'] } });
+    const reads = vi.spyOn(Repo.prototype, 'getMany');
+    const [first, second] = await products.views([a, b]);
+    expect(first?.['brand']).toEqual({
+      id: brand['id'],
+      name: 'Globex',
+      country: { id: 'TR', name: 'Türkiye' },
+    });
+    expect(second?.['brand']).toEqual(first?.['brand']);
+    expect(reads.mock.calls.map((c) => (c[0] as unknown[]).length)).toEqual([1, 1]);
+    expect(Object.keys(first ?? {}).some((k) => k.startsWith('_'))).toBe(false);
+  });
+
+  it('[2.11.2] a deleted source is reported, and the record keeps its portion', async () => {
+    const brand = await brands.insert({ name: 'Initech', country: { id: 'TR' } });
+    const item = await products.insert({ name: 'Stapler', code: 'S1', brand: { id: brand['id'] } });
+    await brands.trash(brand['id'] as string);
+    const view = await products.viewOf(item);
+    expect(view['brand']).toMatchObject({
+      id: brand['id'],
+      isDeleted: true,
+      country: { id: 'TR', name: 'Türkiye' },
+    });
+    expect((await products.get(item['id'] as string))['brand']).toEqual({
+      id: brand['id'],
+      country: { id: 'TR' },
+    });
+  });
+});

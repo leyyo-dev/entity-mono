@@ -21,3 +21,5 @@ Postponed on 2026-11-01 while designing (see `design.md`).
   write through the repository directly are not checked yet.
 - **Composite `findBy`**: reading by a unique field that is unique together with other fields.
 - **Route subsets**: serving only some of the standard routes of an entity.
+- **Enum labels**: the pair names of enum values from the translations; enum portions are `{ id }` in views today.
+- **Pair search**: `GET .../pairs?query=` searching the pair name; refused until search exists.

@@ -71,6 +71,19 @@ interface UniqueEntry {
   readonly value: string;
 }
 
+/** A relation to follow while filling views. */
+interface Edge {
+  readonly name: string;
+  readonly target: AnyClass;
+  readonly shape: PortionShape;
+}
+
+/** A portion found in a view, waiting for its source's pair. */
+interface Slot {
+  readonly target: AnyClass;
+  readonly portion: EntityDocument;
+}
+
 const SYSTEM = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
 const ALWAYS_LISTABLE = ['id', 'createdAt', 'updatedAt'];
 const NEGATIVE = '!';
@@ -519,6 +532,61 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
+   * Views with their portions filled: every portion, nested ones included, gets the pair of its
+   * source (`brand: { id, name, country: { id, name } }`), read with one `getMany` per target
+   * entity. A source that no longer exists (or is marked deleted) gives `isDeleted: true`.
+   */
+  async views(docs: readonly T[]): Promise<EntityDocument[]> {
+    const views = docs.map((d) => structuredClone(this.view(d)));
+    const slots: Slot[] = [];
+    for (const view of views) {
+      this._collect(view, this._ownEdges(), slots);
+    }
+    const byTarget = new Map<AnyClass, Slot[]>();
+    for (const slot of slots) {
+      byTarget.set(slot.target, [...(byTarget.get(slot.target) ?? []), slot]);
+    }
+    for (const [target, group] of byTarget) {
+      const repo = registry.find(target);
+      if (repo === undefined) {
+        continue;
+      }
+      const ids = [...new Set(group.map((g) => scalar(g.portion['id'])))];
+      const found = await repo.getMany(ids);
+      const pairs = new Map(
+        found.flatMap((d) => {
+          if (d === undefined) {
+            return [];
+          }
+          const pair = repo.pair(d);
+          return [[pair.id, pair] as const];
+        }),
+      );
+      for (const { portion } of group) {
+        const pair = pairs.get(scalar(portion['id']));
+        const isMarked = portion['_trashId'] !== undefined;
+        Reflect.deleteProperty(portion, '_trashId');
+        if (pair === undefined || isMarked) {
+          portion['isDeleted'] = true;
+        } else {
+          for (const key of PairKeyItems) {
+            if (pair[key] !== undefined) {
+              portion[key] = pair[key];
+            }
+          }
+        }
+      }
+    }
+    return views;
+  }
+
+  /** One view with its portions filled; see `views`. */
+  async viewOf(doc: T): Promise<EntityDocument> {
+    const [view] = await this.views([doc]);
+    return view ?? this.view(doc);
+  }
+
+  /**
    * The pair for combos and auto-suggest: `{ id, name, icon, color, bgColor, url }`, each key from
    * its field or function; texts in the caller's language; the name falls back to the id, the other
    * keys are left out when empty.
@@ -576,6 +644,41 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   // endregion
   // region internals
+
+  /** The relation fields of the entity, with their targets and the shapes they store. */
+  private _ownEdges(): Edge[] {
+    return [...this.definition.fields.values()].flatMap((f) =>
+      f.relation === undefined
+        ? []
+        : [
+            {
+              name: f.name,
+              target: f.relation.target,
+              shape: entityMeta.portion(f.relation.target),
+            },
+          ],
+    );
+  }
+
+  /** Every portion under `holder` along the edges, nested ones included. */
+  private _collect(holder: EntityDocument, edges: readonly Edge[], slots: Slot[]): void {
+    for (const edge of edges) {
+      const value = holder[edge.name];
+      const items = Array.isArray(value) ? (value as unknown[]) : [value];
+      for (const item of items) {
+        if (!isObject(item) || item['id'] === undefined) {
+          continue;
+        }
+        slots.push({ target: edge.target, portion: item });
+        const nested = Object.entries(edge.shape).flatMap(([name, node]) =>
+          node.kind === 'relation' && node.target !== undefined
+            ? [{ name, target: node.target, shape: node.shape }]
+            : [],
+        );
+        this._collect(item, nested, slots);
+      }
+    }
+  }
 
   private _found(doc: T | undefined, id: string | number): T {
     if (doc === undefined) {

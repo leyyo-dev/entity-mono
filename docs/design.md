@@ -216,6 +216,18 @@ class Product {
 | `@Relation` / `@Enum`              | relation or enum, with target, mode, `inPortion`, `isMany` and `cycleDepth`   |
 | `unique`                           | see 6.3                                                                       |
 
+### 5.1.1 Filled views
+
+`repo.view(doc)` gives a record as stored, without `_` fields; `repo.views(docs)` (and `viewOf`) fill every portion, nested ones included, with its source's pair:
+
+```ts
+brand: { id: 'b1', name: 'Acme', icon: 'acme.svg', country: { id: 'TR', name: 'Türkiye' } }
+```
+
+- One `getMany` per target entity for the whole list, through the cache: no read per record.
+- A source that no longer exists, or a portion marked deleted (`_trashId`), gives `isDeleted: true`; the stored portion stays as it is.
+- The HTTP controller answers filled views.
+
 ### 5.2 Pairs
 
 The pair has fixed keys and types, the same for every entity, so a list item looks the same everywhere: `id`, `name` and the optional `icon`, `color`, `bgColor`, `url`, all strings.

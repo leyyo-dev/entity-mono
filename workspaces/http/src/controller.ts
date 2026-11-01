@@ -32,8 +32,6 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
  */
 export function EntityController<A extends EntityApiClass>(api: A, entity: AnyClass): A {
   const repo = (): Repo => repositories.of(entity);
-  const views = (r: Repo, items: readonly EntityDocument[]): EntityDocument[] =>
-    items.map((d) => r.view(d));
 
   class Controller extends (api as EntityApiClass) {
     /**
@@ -79,7 +77,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         },
         { limit: input.limit, offset: input.offset },
       );
-      return HttpList.of(views(r, page.items), page.pagination);
+      return HttpList.of(await r.views(page.items), page.pagination);
     }
 
     /**
@@ -88,7 +86,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     override async list(input: PageInput): Promise<HttpList<EntityDocument>> {
       const r = repo();
       const page = await r.list({}, { limit: input.limit, offset: input.offset });
-      return HttpList.of(views(r, page.items), page.pagination);
+      return HttpList.of(await r.views(page.items), page.pagination);
     }
 
     /**
@@ -96,7 +94,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
      */
     override async create(input: EntityDocument): Promise<EntityDocument> {
       const r = repo();
-      return r.view(await r.insert(recordOf(input, [])));
+      return r.viewOf(await r.insert(recordOf(input, [])));
     }
 
     /**
@@ -104,7 +102,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
      */
     override async one(input: IdInput): Promise<EntityDocument> {
       const r = repo();
-      return r.view(await r.get(input.id));
+      return r.viewOf(await r.get(input.id));
     }
 
     /**
@@ -113,7 +111,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     override async replace(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       const r = repo();
       const options = input.revision === undefined ? {} : { revision: input.revision };
-      return r.view(await r.replace(input.id, recordOf(input, ['id', 'revision']), options));
+      return r.viewOf(await r.replace(input.id, recordOf(input, ['id', 'revision']), options));
     }
 
     /**
@@ -122,7 +120,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     override async patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       const r = repo();
       const options = input.revision === undefined ? {} : { revision: input.revision };
-      return r.view(await r.update(input.id, recordOf(input, ['id', 'revision']), options));
+      return r.viewOf(await r.update(input.id, recordOf(input, ['id', 'revision']), options));
     }
 
     /**
@@ -149,7 +147,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       const copied = Object.fromEntries(
         clonable.filter((n) => source[n] !== undefined).map((n) => [n, source[n]]),
       );
-      return r.view(await r.insert({ ...copied, ...recordOf(input, ['id']) }));
+      return r.viewOf(await r.insert({ ...copied, ...recordOf(input, ['id']) }));
     }
   }
 
