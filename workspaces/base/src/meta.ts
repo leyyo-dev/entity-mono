@@ -96,6 +96,12 @@ const FLAG_DEFS = {
   isI18n: defs.i18n,
 } as const;
 
+/**
+ * Fields the repository writes. They are never relations or enums of the entity, so no source
+ * change ever rewrites them; isolation fields stay `{ id }` as written.
+ */
+const SYSTEM_FIELDS = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
+
 /** Nesting deeper than this is allowed but warned about. */
 const DEEP = 3;
 
@@ -202,6 +208,14 @@ export class EntityMeta {
     }
     for (const field of def.fields.values()) {
       const params = { entity: def.fqn, field: field.name };
+      const isSystem = SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name);
+      if (isSystem && (field.relation !== undefined || field.enum !== undefined)) {
+        throw new DeveloperError(
+          'leyyo.entity.system-portion',
+          'System and isolation fields are written by the repository and never follow a source',
+          params,
+        );
+      }
       if (field.relation !== undefined) {
         const target = field.relation.target;
         if (!this.isEntity(target)) {

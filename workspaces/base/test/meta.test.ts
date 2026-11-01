@@ -272,4 +272,25 @@ describe('[1.3] rules', () => {
       'a plain text field ends with Id; is it a relation?',
     );
   });
+
+  it('[1.3.9] system and isolation fields are never relations or enums', () => {
+    @Entity('test.entity.SystemRelation', { mode: 'current' })
+    class SystemRelation {
+      @Relation(() => Country) createdBy!: unknown;
+    }
+    @Entity('test.entity.IsolationRelation', { isolation: ['tenant'], mode: 'current' })
+    class IsolationRelation {
+      @Relation(() => Country) tenant!: unknown;
+    }
+    expect(
+      codeOf(() => {
+        entityMeta.verify([SystemRelation]);
+      }),
+    ).toBe('leyyo.entity.system-portion');
+    expect(
+      codeOf(() => {
+        entityMeta.verify([IsolationRelation]);
+      }),
+    ).toBe('leyyo.entity.system-portion');
+  });
 });

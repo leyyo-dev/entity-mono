@@ -93,7 +93,26 @@ Every nested portion is either:
 - The mode is set on the nested portion; the `id` leaf of the relation itself never changes and takes no mode.
 - There is no library default: the entity sets one, a field may override it. Typical: fact entities `historical`, master data `current`.
 - Renaming an enum key is a migration, not a propagation.
-- Propagation is asynchronous (eventual): a change of a source field that some portion embeds as `current` emits an event; a background worker updates the owners in batches, within the same isolation. Phase 1 defines the interface only; the transport comes from leyyo/broker-mono.
+- System fields (`id`, `createdAt`, `createdBy`, `updatedAt`, `updatedBy`) and isolation fields are never relations or enums of their entity (`leyyo.entity.system-portion`), so no source change ever rewrites them; an isolation stays `{ id }` as written.
+
+#### 4.3.1 Propagation (proposed)
+
+- **The mode belongs to the owner, not to the source.** One source can be embedded `historical` in one entity (a sale keeps the brand's country of its day) and `current` in another (a product follows it). The source only learns from the metadata which owners embed which of its fields.
+- **Paths.** From every entity definition a reverse index is built: for each source entity, the owner paths whose every hop is `current`, e.g. `Country` → `Brand.country`, `Product.brand.country`. A `historical` hop stops the path.
+- **Trigger.** A write of the source that changes a field of its own portion (only ids, so rarely) emits an event after the write: `{ urn, entity, id, revision, isolation }`, through leyyo/broker-mono (Kafka). A change outside the portion emits nothing.
+- **Worker.** A consumer group per service handles the events. For each owner path it reads the source's current portion (not the event's copy, so an old event never writes an old value) and updates the owners in batches on the store:
+
+  ```sql
+  UPDATE products SET brand.country = $portion, _revision = _revision + 1
+  WHERE brand.id = $id AND brand.country != $portion
+  LIMIT 1000 RETURNING META().id
+  ```
+
+  It repeats the batch until no row changes. The `!= $portion` condition makes every batch idempotent and the whole run resumable: a crash or a redelivered event continues where it stopped, with no checkpoint and no offset paging, so 5 million owners are 5,000 batches of fixed cost. Each batch's returned keys are cleared from the cache.
+
+- **Load.** The worker limits batches per second and in flight; a large fan-out is slow, never heavy. Each path needs an index on its id field (`brand.id`), generated with the entity's indexes.
+- **Isolation.** An isolated source updates owners of its own isolation; a global source (a country) updates owners in every isolation.
+- **What it does not touch.** `updatedAt` and `updatedBy` stay as they are (no user changed the owner); `_revision` rises so caches and optimistic locks see the change. History records it as a system change.
 - When a source is deleted, `historical` portions stay; `current` portions keep the id, and pair resolution reports it as deleted.
 
 ## 5. Fields
