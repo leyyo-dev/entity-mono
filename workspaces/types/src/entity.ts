@@ -15,13 +15,22 @@ export interface Portion<I extends EntityId = string> {
 }
 
 /**
- * The short form of an entity for combos and auto-suggest; `name` is in the caller's language.
+ * The short form of an entity for combos and auto-suggest, the same shape for every entity:
+ * `name` in the caller's language, and what a list item shows next to it.
  */
 export interface Pair<I extends EntityId = string> {
   /** The id of the entity, or the key of the enum value. */
   id: I;
   /** The display name. */
   name: string;
+  /** An icon name or URL. */
+  icon?: string;
+  /** The text color, e.g. `#d32f2f`. */
+  color?: string;
+  /** The background color. */
+  bgColor?: string;
+  /** A link to the record, e.g. its page. */
+  url?: string;
 }
 
 /**

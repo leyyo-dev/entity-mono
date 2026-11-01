@@ -7,6 +7,7 @@ import {
   type DecoratorDef,
   type UniversalDecorator,
 } from '@leyyo/core';
+import { PairKeyItems, type PairKey } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { PortionModeItems, type PortionMode } from './portion-mode.ts';
@@ -33,6 +34,11 @@ export interface EntityOptions {
   readonly schema?: number;
   /** The step to each version above 1, keyed by the version it produces. */
   readonly upgrades?: Readonly<Record<number, (doc: EntityDocument) => void>>;
+  /**
+   * Pair fields computed from the document, e.g. `{ name: (d) => \`${d.first} ${d.last}\`` }` or a
+   * color from a status; a key comes from a function here or from one `@InPair` field, not both.
+   */
+  readonly pair?: Readonly<Partial<Record<PairKey, (doc: EntityDocument) => string | undefined>>>;
 }
 
 /** Options of `@Relation`. */
@@ -111,6 +117,17 @@ function checkOnDelete(onDelete: string | undefined): void {
 
 function checkEntity(options: EntityOptions): void {
   checkOnDelete(options.onDelete);
+  for (const [key, compute] of Object.entries(options.pair ?? {})) {
+    if (!(PairKeyItems as readonly string[]).includes(key) || typeof compute !== 'function') {
+      fail(
+        'leyyo.entity.invalid-pair',
+        'pair maps name, icon, color, bgColor or url to a function',
+        {
+          key,
+        },
+      );
+    }
+  }
   const isolation = options.isolation ?? [];
   if (!isolation.every((n) => NAME.test(n)) || new Set(isolation).size !== isolation.length) {
     fail('leyyo.entity.invalid-isolation', 'Isolation names are distinct camelCase field names', {
@@ -186,6 +203,13 @@ const inHistoryDef = fieldDef<undefined>('InHistory');
 const clonableDef = fieldDef<undefined>('Clonable');
 const inSearchDef = fieldDef<undefined>('InSearch');
 const i18nDef = fieldDef<undefined>('I18n');
+const inPairDef = fieldDef<{ readonly key: PairKey }>('InPair', (o) => {
+  if (!(PairKeyItems as readonly string[]).includes(o.key)) {
+    fail('leyyo.entity.invalid-pair', 'A pair field is name, icon, color, bgColor or url', {
+      key: o.key,
+    });
+  }
+});
 
 /** The field may be used in the conditions of a list filter. */
 export const Filterable = filterableDef.factory(() => filterableDef.decorate());
@@ -199,6 +223,11 @@ export const Clonable = clonableDef.factory(() => clonableDef.decorate());
 export const InSearch = inSearchDef.factory(() => inSearchDef.decorate());
 /** The value is an I18n map, flattened to the caller's language in views and pairs. */
 export const I18n = i18nDef.factory(() => i18nDef.decorate());
+/**
+ * The field fills a field of the entity's pair (`{ id, name, icon, color, bgColor, url }`): a text,
+ * or an I18n text for `name`. Without a name the pair takes the `name` field, else the id.
+ */
+export const InPair = inPairDef.factory((key: PairKey) => inPairDef.decorate({ key }));
 
 const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
   checkMode(o.mode);
@@ -272,6 +301,7 @@ export const defs = {
   clonable: clonableDef,
   inSearch: inSearchDef,
   i18n: i18nDef,
+  inPair: inPairDef,
   relation: relationDef,
   enum: enumDef,
   unique: uniqueDef,

@@ -11,7 +11,13 @@ import {
   type DocumentStore,
   type DocumentTransaction,
 } from '@leyyo/document';
-import type { FilterRequest, ListResponse, Pair, SysUser } from '@leyyo/entity-types';
+import {
+  PairKeyItems,
+  type FilterRequest,
+  type ListResponse,
+  type Pair,
+  type SysUser,
+} from '@leyyo/entity-types';
 import { entityContext } from './context.ts';
 import type { EntityDocument } from './decorators.ts';
 import {
@@ -512,10 +518,29 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return out;
   }
 
-  /** `{ id, name }` for combos and auto-suggest; the name in the caller's language, else the id. */
+  /**
+   * The pair for combos and auto-suggest: `{ id, name, icon, color, bgColor, url }`, each key from
+   * its field or function; texts in the caller's language; the name falls back to the id, the other
+   * keys are left out when empty.
+   */
   pair(doc: T): Pair {
     const id = String(doc['id']);
-    return { id, name: this._text(doc['name']) ?? id };
+    const { fields, computed } = this.definition.pair;
+    const pair: Pair = { id, name: id };
+    for (const key of PairKeyItems) {
+      const compute = computed[key];
+      const field = fields[key];
+      const value =
+        compute !== undefined
+          ? compute(doc)
+          : field === undefined
+            ? undefined
+            : this._text(doc[field]);
+      if (value !== undefined && value !== '') {
+        pair[key] = value;
+      }
+    }
+    return pair;
   }
 
   /** The record as other entities embed it: `{ id }` and the fields of its portion. */

@@ -10,6 +10,7 @@ import {
   type TypeNode,
 } from '@leyyo/core';
 import { defs, type DerivedDefinition, type EntityOptions } from './decorators.ts';
+import type { PairKey } from '@leyyo/entity-types';
 import type { DerivedWhen } from './derived-when.ts';
 import { EntityGraph } from './graph.ts';
 import type { OnDelete } from './on-delete.ts';
@@ -59,6 +60,19 @@ export interface EntityField {
   readonly relation?: RelationField;
   readonly enum?: EnumField;
   readonly derived?: DerivedField;
+  /** The pair key the field fills (`@InPair`). */
+  readonly pairKey?: PairKey;
+}
+
+/**
+ * The pair of an entity, the same keys for every entity; each key comes from a field or a function.
+ * A missing name falls back to the `name` field, else the id.
+ */
+export interface PairSpec {
+  /** The field of each pair key that comes from a field. */
+  readonly fields: Readonly<Partial<Record<PairKey, string>>>;
+  /** The function of each pair key that is computed. */
+  readonly computed: NonNullable<EntityOptions['pair']>;
 }
 
 /** An entity with its options (defaults applied) and its fields. */
@@ -72,6 +86,8 @@ export interface EntityDefinition {
   readonly unknownFields: UnknownFieldPolicy;
   readonly schema: number | undefined;
   readonly upgrades: EntityOptions['upgrades'];
+  /** What the entity's pair holds besides `id`. */
+  readonly pair: PairSpec;
   /** The decorated fields, by name. */
   readonly fields: ReadonlyMap<string, EntityField>;
 }
@@ -163,6 +179,7 @@ export class EntityMeta {
       unknownFields: options.unknownFields ?? 'preserve',
       schema: options.schema,
       upgrades: options.upgrades,
+      pair: this._pair(cls, fields, options),
       fields,
     };
     this._cache.set(cls, definition);
@@ -263,6 +280,19 @@ export class EntityMeta {
         }
       }
     }
+    for (const [key, name] of Object.entries(def.pair.fields)) {
+      const field = def.fields.get(name);
+      const node = fieldsOf(cls).find((f) => f.name === name)?.node;
+      const isText = node !== undefined && this._isText(node);
+      const ok = key === 'name' ? isText || field?.flags.isI18n === true : isText;
+      if (!ok) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-pair-field',
+          'A pair field is a text (or an I18n text for name)',
+          { entity: def.fqn, field: name, key },
+        );
+      }
+    }
     for (const spec of fieldsOf(cls)) {
       const field = def.fields.get(spec.name);
       if (spec.name.endsWith('Id') && field?.relation === undefined && this._isText(spec.node)) {
@@ -333,6 +363,7 @@ export class EntityMeta {
     const enumDef = options(defs.enum);
     const unique = options(defs.unique);
     const derived = options(defs.derived);
+    const inPair = options(defs.inPair);
     if (relation !== undefined && enumDef !== undefined) {
       throw new DeveloperError(
         'leyyo.entity.invalid-relation',
@@ -378,7 +409,41 @@ export class EntityMeta {
               compute: derived.compute,
             },
           }),
+      ...(inPair === undefined ? {} : { pairKey: inPair.key }),
     };
+  }
+
+  /**
+   * The pair spec: each key from one field or one function; `name` from the `name` field when
+   * nothing else gives it.
+   * @throws {DeveloperError} `leyyo.entity.invalid-pair` for a key given twice.
+   */
+  private _pair(
+    cls: AnyClass,
+    fields: ReadonlyMap<string, EntityField>,
+    options: EntityOptions,
+  ): PairSpec {
+    const computed = options.pair ?? {};
+    const byKey: Partial<Record<PairKey, string>> = {};
+    for (const field of fields.values()) {
+      const key = field.pairKey;
+      if (key === undefined) {
+        continue;
+      }
+      if (byKey[key] !== undefined || computed[key] !== undefined) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-pair',
+          'A pair key comes from one field or one function',
+          { entity: getFqn(cls) ?? cls.name, key },
+        );
+      }
+      byKey[key] = field.name;
+    }
+    const hasName = fields.has('name') || fieldsOf(cls).some((f) => f.name === 'name');
+    if (byKey.name === undefined && computed.name === undefined && hasName) {
+      byKey.name = 'name';
+    }
+    return { fields: byKey, computed };
   }
 
   /**

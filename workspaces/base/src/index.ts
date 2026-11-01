@@ -8,6 +8,7 @@ export {
   Filterable,
   I18n,
   InHistory,
+  InPair,
   InSearch,
   Relation,
   Sortable,

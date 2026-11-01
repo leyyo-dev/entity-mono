@@ -7,8 +7,15 @@ describe('[1.1] portion and pair', () => {
     expectTypeOf<Portion<number>['id']>().toEqualTypeOf<number>();
   });
 
-  it('[1.1.2] a pair holds an id and a name', () => {
-    expectTypeOf<Pair>().toEqualTypeOf<{ id: string; name: string }>();
+  it('[1.1.2] a pair holds an id, a name and the fixed display fields', () => {
+    expectTypeOf<Pair>().toEqualTypeOf<{
+      id: string;
+      name: string;
+      icon?: string;
+      color?: string;
+      bgColor?: string;
+      url?: string;
+    }>();
   });
 });
 

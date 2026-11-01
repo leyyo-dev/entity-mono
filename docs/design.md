@@ -48,14 +48,14 @@ The drivers live in their own monorepos and know nothing about entities:
 
 ## 3. Concepts
 
-| Term              | Meaning                                                                              | Stored                |
-| ----------------- | ------------------------------------------------------------------------------------ | --------------------- |
-| **Entity**        | the raw record in the store                                                          | yes                   |
-| **View**          | the shape exported to clients                                                        | no, projected         |
-| **Pair**          | `{ id, name }` for combos and auto-suggest; `name` resolved in the caller's language | no, resolved in batch |
-| **Portion**       | a relation embedded in another entity, so filters and groupings need no join         | yes, inside the owner |
-| **Basic portion** | a portion that is only `{ id }`                                                      | yes                   |
-| **Dimension**     | a named projection (`view`, `pair`, `portion`, more can be added)                    | no                    |
+| Term              | Meaning                                                                                                                                   | Stored                |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| **Entity**        | the raw record in the store                                                                                                               | yes                   |
+| **View**          | the shape exported to clients                                                                                                             | no, projected         |
+| **Pair**          | `{ id, name, icon?, color?, bgColor?, url? }` for combos and auto-suggest, the same keys for every entity; texts in the caller's language | no, made when read    |
+| **Portion**       | a relation embedded in another entity, so filters and groupings need no join                                                              | yes, inside the owner |
+| **Basic portion** | a portion that is only `{ id }`                                                                                                           | yes                   |
+| **Dimension**     | a named projection (`view`, `pair`, `portion`, more can be added)                                                                         | no                    |
 
 ## 4. Relations and portions
 
@@ -215,6 +215,21 @@ class Product {
 | `i18n`                             | value is an `I18n` map, flattened to the caller's language in views and pairs |
 | `@Relation` / `@Enum`              | relation or enum, with target, mode, `inPortion`, `isMany` and `cycleDepth`   |
 | `unique`                           | see 6.3                                                                       |
+
+### 5.2 Pairs
+
+The pair has fixed keys and types, the same for every entity, so a list item looks the same everywhere: `id`, `name` and the optional `icon`, `color`, `bgColor`, `url`, all strings.
+
+```ts
+@Entity('com.acme.Status', { pair: { color: (d) => (d.isActive ? '#2e7d32' : '#c62828') } })
+class Status {
+  @Field('unknown') @I18n() @InPair('name') title!: I18nText;
+  @Field('text | undefined') @InPair('icon') icon?: string;
+}
+```
+
+- A key comes from one field (`@InPair(key)`) or one function of the entity's `pair` option, not both; a field filling a key is a text, or an I18n text for `name`.
+- Without a name source the pair takes the `name` field, else the id; empty keys are left out.
 
 ### 5.2 Derived fields
 
