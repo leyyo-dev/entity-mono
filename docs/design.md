@@ -95,6 +95,40 @@ Every nested portion is either:
 - Renaming an enum key is a migration, not a propagation.
 - System fields (`id`, `createdAt`, `createdBy`, `updatedAt`, `updatedBy`) and isolation fields are never relations or enums of their entity (`leyyo.entity.system-portion`), so no source change ever rewrites them; an isolation stays `{ id }` as written.
 
+#### 4.3.0 Two settings per edge
+
+Every relation (an edge from an owner field to a source entity) carries two settings:
+
+| Setting    | Question                                                        | Values                                      |
+| ---------- | --------------------------------------------------------------- | ------------------------------------------- |
+| `mode`     | a field of the source's portion changed: does the owner follow? | `historical`, `current`                     |
+| `onDelete` | the source was deleted: what happens to the owner?              | `keep` (default), `mark`, `cascade` (4.3.3) |
+
+They sit on the edge, not on the source, because one source answers differently to different owners: a deleted `Product` is kept by `Sale.product` (history), marked by `Cart.product` (show "no longer sold"), and cascades into `ProductImage.product` (a part of it). The owner entity's options give the defaults of its edges; a field overrides them.
+
+```ts
+@Relation(() => Product, { mode: 'historical', onDelete: 'keep' }) product!: ProductPortion;
+@Relation(() => Order, { mode: 'current', onDelete: 'cascade' }) order!: OrderPortion;
+```
+
+#### 4.3.4 The dependency graph
+
+`entityMeta.graph()` is built once from every entity definition, when they are verified:
+
+- **Nodes** are entities; **edges** are relations with their owner field, `mode`, `onDelete`, `isMany`, `inPortion` and `cycleDepth`.
+- **Paths**: for each source, every place it is stored in another entity, nested ones included, with the settings along the way. `Country` is stored at `Brand.country` and, through Brand's portion, at `Product.brand.country`; that second path is `current` only when both hops are.
+- Cycles are cut as the portions are (4.2), so the graph is finite.
+
+Everything that crosses entities reads it instead of walking decorators again:
+
+| User          | Reads                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| propagation   | the `current` paths of a changed source                                                                      |
+| delete        | the `mark` and `cascade` edges of a deleted source, level by level (an order's lines, then the lines' notes) |
+| indexes       | one index per path id (`brand.id`, `brand.country.id`)                                                       |
+| checks        | isolation of every path, depth, unknown targets                                                              |
+| documentation | the graph itself, e.g. as a diagram                                                                          |
+
 #### 4.3.1 Propagation (proposed)
 
 - **The mode belongs to the owner, not to the source.** One source can be embedded `historical` in one entity (a sale keeps the brand's country of its day) and `current` in another (a product follows it). The source only learns from the metadata which owners embed which of its fields.
