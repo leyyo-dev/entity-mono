@@ -4,10 +4,12 @@ import { cache, CacheUnavailableError, type CacheConnection } from '@leyyo/cache
 import {
   DocumentChangedError,
   DocumentExistsError,
+  DocumentMissingError,
   documents,
   type DocumentCollection,
   type DocumentCondition,
   type DocumentOrder,
+  type DocumentRecord,
   type DocumentStore,
   type DocumentTransaction,
 } from '@leyyo/document';
@@ -18,6 +20,7 @@ import {
   type Pair,
   type SysUser,
 } from '@leyyo/entity-types';
+import type { CascadeAction } from './cascade-action.ts';
 import { entityContext } from './context.ts';
 import type { EntityDocument } from './decorators.ts';
 import {
@@ -30,10 +33,21 @@ import {
   UniqueConflictError,
   UnknownFieldError,
 } from './errors.ts';
-import type { EntityGraph } from './graph.ts';
+import type { EntityGraph, GraphPath } from './graph.ts';
 import { entityMeta, type EntityDefinition, type EntityField, type PortionShape } from './meta.ts';
 import { ENTITY_TOPICS, type OutboxEvent } from './outbox.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
+
+/** The isolation values of a record, by name; empty for a global entity. */
+export type EntityIsolation = Readonly<Record<string, string>>;
+
+/** How a bulk job of the entity workers runs. */
+export interface BulkOptions {
+  /** Records per batch; 500 by default. */
+  readonly batchSize?: number;
+  /** The wait between batches, in milliseconds, so a large job stays light; none by default. */
+  readonly pauseMs?: number;
+}
 
 /** Where a repository keeps its records. */
 export interface RepoOptions {
@@ -87,6 +101,12 @@ interface Slot {
   readonly target: AnyClass;
   readonly portion: EntityDocument;
 }
+
+/** What a bulk job did with one record: changed it, left it for good, or met a concurrent write. */
+type BulkStep = 'done' | 'skip' | 'retry';
+
+/** A record `recover` brought back: its id, its new revision and its unique keys. */
+type RestoredRecord = [string, number, UniqueEntry[]];
 
 const SYSTEM = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
 const ALWAYS_LISTABLE = ['id', 'createdAt', 'updatedAt'];
@@ -414,59 +434,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * @throws {RecordNotFoundError}; {DeveloperError} `leyyo.entity.no-soft-delete`.
    */
   async trash(id: string | number): Promise<string> {
-    const def = this.definition;
-    if (!def.hasSoftDelete) {
+    if (!this.definition.hasSoftDelete) {
       throw new DeveloperError('leyyo.entity.no-soft-delete', 'The entity has no trash', {
-        entity: def.fqn,
+        entity: this.definition.fqn,
       });
     }
-    const iso = this._iso();
-    const key = this._docKey(iso, String(id));
-    const col = this._collection();
     const trashId = randomUUID();
-    const now = new Date().toISOString();
-    const user = this._user();
-    let revision = 0;
-    let uniques: UniqueEntry[] = [];
-    await this._transaction(async (tx) => {
-      const read = await tx.get(col, key);
-      if (read === undefined || read.value['_trashId'] !== undefined) {
-        throw new RecordNotFoundError({ entity: def.fqn, id });
-      }
-      const current = this._upgrade(read.value) as EntityDocument;
-      revision = (current['_revision'] as number) + 1;
-      uniques = this._uniques(current, iso);
-      await tx.replace(col, read, {
-        ...current,
-        _trashId: trashId,
-        updatedAt: now,
-        updatedBy: user,
-        _revision: revision,
-      });
-      await this._removeKeys(tx, uniques);
-      const record: EntityDocument = {
-        id: trashId,
-        entity: def.fqn,
-        ids: [String(id)],
-        count: 1,
-        createdAt: now,
-        createdBy: user,
-      };
-      def.isolation.forEach((name, i) => (record[name] = { id: iso[i] }));
-      await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
-      if (this._deleteMatters()) {
-        await this._emit(
-          tx,
-          this._event(
-            ENTITY_TOPICS.recordTrashed,
-            iso,
-            { ...current, _revision: revision },
-            { trashId },
-          ),
-        );
-      }
-    });
-    await this._invalidate(iso, String(id), revision, uniques);
+    if (!(await this._trashIn(this._iso(), String(id), trashId, true))) {
+      throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    }
     return trashId;
   }
 
@@ -478,38 +454,20 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    */
   async recover(trashId: string): Promise<number> {
     const iso = this._iso();
-    const col = this._collection();
     const trashCol = this._trashCollection();
     const trashKey = this._docKey(iso, trashId);
     let count = 0;
-    const restored: [string, number, UniqueEntry[]][] = [];
+    const restored: RestoredRecord[] = [];
     await this._transaction(async (tx) => {
       const trashRecord = await tx.get(trashCol, trashKey);
       if (trashRecord?.value['entity'] !== this.definition.fqn) {
         throw new RecordNotFoundError({ entity: 'trash', id: trashId });
       }
       for (const id of trashRecord.value['ids'] as string[]) {
-        const read = await tx.get(col, this._docKey(iso, id));
-        if (read?.value['_trashId'] !== trashId) {
-          continue;
-        }
-        const next: EntityDocument = { ...this._upgrade(read.value) };
-        delete next['_trashId'];
-        const revision = (next['_revision'] as number) + 1;
-        Object.assign(next, {
-          updatedAt: new Date().toISOString(),
-          updatedBy: this._user(),
-          _revision: revision,
-        });
-        await tx.replace(col, read, next);
-        const uniques = this._uniques(next, iso);
-        for (const u of uniques) {
-          await tx.insert(col, u.key, { id }).catch((e: unknown) => this._conflict(e, u.field));
-        }
-        restored.push([id, revision, uniques]);
-        count++;
-        if (this._deleteMatters()) {
-          await this._emit(tx, this._event(ENTITY_TOPICS.recordRecovered, iso, next, { trashId }));
+        const done = await this._recoverOne(tx, iso, id, trashId);
+        if (done !== undefined) {
+          restored.push(done);
+          count++;
         }
       }
       await tx.remove(trashCol, trashRecord);
@@ -525,30 +483,161 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * @throws {RecordNotFoundError} When there is none.
    */
   async remove(id: string | number): Promise<void> {
-    const iso = this._iso();
-    const key = this._docKey(iso, String(id));
-    const col = this._collection();
-    let uniques: UniqueEntry[] = [];
-    let revision = 0;
-    await this._transaction(async (tx) => {
-      const read = await tx.get(col, key);
-      if (read === undefined) {
-        throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    if (!(await this._removeIn(this._iso(), String(id)))) {
+      throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    }
+  }
+
+  // endregion
+  // region bulk jobs
+
+  /** The live record of the id in the given isolation, for jobs that run outside a request. */
+  async readIn(isolation: EntityIsolation, id: string): Promise<T | undefined> {
+    return this._load(
+      this.definition.isolation.map((n) => isolation[n] ?? ''),
+      id,
+    );
+  }
+
+  /**
+   * A bulk job of `EntityWorker`: writes the source's current portion into the owners of this
+   * entity that embed it at `path` and differ from it in `field`, batch by batch, until none
+   * differs. Returns how many owners changed. Paths through a `many` relation are left out.
+   */
+  async refreshPortions(
+    path: GraphPath,
+    field: string,
+    source: EntityDocument,
+    isolation: EntityIsolation,
+    options: BulkOptions = {},
+  ): Promise<number> {
+    const shape = this._shapeAt(path);
+    if (path.isMany || shape === undefined || !(field in shape)) {
+      return 0;
+    }
+    const portion = this._pick(source, shape);
+    const base: DocumentCondition[] = [
+      { path: `${path.path}.id`, op: 'eq', values: [scalar(source['id'])] },
+      ...this._isoConditions(isolation),
+    ];
+    const write = (r: DocumentRecord): Promise<BulkStep> => {
+      const current = this._at(r.value, path.path);
+      const next = { ...portion };
+      if (isObject(current) && current['_trashId'] !== undefined) {
+        // A mark belongs to the owner; the new portion keeps it.
+        next['_trashId'] = current['_trashId'];
       }
-      revision = (read.value['_revision'] as number) + 1;
-      if (read.value['_trashId'] === undefined) {
-        uniques = this._uniques(read.value, iso);
-        await this._removeKeys(tx, uniques);
+      return this._patchOwner(r, { [path.path]: next }, []);
+    };
+    const value = portion[field];
+    const at = `${path.path}.${field}`;
+    if (value === undefined) {
+      return this._bulk([...base, { path: at, op: 'not-undefined' }], options, write);
+    }
+    if (isObject(value) && (typeof value['id'] === 'string' || typeof value['id'] === 'number')) {
+      // Each pass ends when its condition matches nothing: an owner it wrote never matches again.
+      const id = value['id'];
+      return (
+        (await this._bulk(
+          [...base, { path: `${at}.id`, op: 'not-eq', values: [id] }],
+          options,
+          write,
+        )) + (await this._bulk([...base, { path: `${at}.id`, op: 'undefined' }], options, write))
+      );
+    }
+    // A list of ids has no condition that a written owner makes false: page through all owners.
+    const wanted = JSON.stringify(value);
+    return this._page(base, options, (r) =>
+      JSON.stringify(this._at(r.value, at)) === wanted ? Promise.resolve('skip') : write(r),
+    );
+  }
+
+  /**
+   * A bulk job of `EntityWorker` for a relation with `onDelete: 'mark'`: gives the portion at
+   * `field` of every owner the source's trash id, or takes it away again (`isMarked` false, after a
+   * recover). Returns how many owners changed.
+   */
+  async markOwners(
+    field: string,
+    sourceId: string,
+    isolation: EntityIsolation,
+    trashId: string,
+    isMarked: boolean,
+    options: BulkOptions = {},
+  ): Promise<number> {
+    const at = `${field}._trashId`;
+    return this._bulk(
+      [
+        { path: `${field}.id`, op: 'eq', values: [sourceId] },
+        ...this._isoConditions(isolation),
+        isMarked ? { path: at, op: 'undefined' } : { path: at, op: 'eq', values: [trashId] },
+      ],
+      options,
+      (r) => this._patchOwner(r, isMarked ? { [at]: trashId } : {}, isMarked ? [] : [at]),
+    );
+  }
+
+  /**
+   * A bulk job of `EntityWorker` for a relation with `onDelete: 'cascade'`: the owners whose
+   * `field` is the source go to the trash with the source's trash id, come back with it, or are
+   * deleted for good with it. Each owner writes its own events, so a cascade goes on down the
+   * graph. An owner that cannot come back (a unique value taken meanwhile) stays in the trash and
+   * is logged. Returns how many owners changed.
+   */
+  async cascadeOwners(
+    field: string,
+    sourceId: string,
+    isolation: EntityIsolation,
+    action: CascadeAction,
+    trashId: string | undefined,
+    options: BulkOptions = {},
+  ): Promise<number> {
+    const where: DocumentCondition[] = [
+      { path: `${field}.id`, op: 'eq', values: [sourceId] },
+      ...this._isoConditions(isolation),
+    ];
+    if (action === 'remove') {
+      return this._bulk(where, options, async (r) =>
+        (await this._removeIn(this._isoOf(r.value), scalar(r.value['id']))) ? 'done' : 'skip',
+      );
+    }
+    if (trashId === undefined) {
+      return 0;
+    }
+    if (action === 'trash') {
+      where.push({ path: '_trashId', op: 'undefined' });
+      return this._bulk(where, options, async (r) =>
+        (await this._trashIn(this._isoOf(r.value), scalar(r.value['id']), trashId, false))
+          ? 'done'
+          : 'skip',
+      );
+    }
+    where.push({ path: '_trashId', op: 'eq', values: [trashId] });
+    return this._bulk(where, options, async (r) => {
+      const iso = this._isoOf(r.value);
+      const id = scalar(r.value['id']);
+      let done: RestoredRecord | undefined;
+      try {
+        await this._transaction(async (tx) => {
+          done = await this._recoverOne(tx, iso, id, trashId);
+        });
+      } catch (e) {
+        if (e instanceof UniqueConflictError) {
+          log.warn('a cascaded record stays in the trash', {
+            entity: this.definition.fqn,
+            id,
+            trashId,
+          });
+          return 'skip';
+        }
+        throw e;
       }
-      await tx.remove(col, read);
-      if (this._deleteMatters()) {
-        await this._emit(
-          tx,
-          this._event(ENTITY_TOPICS.recordRemoved, iso, { ...read.value, _revision: revision }, {}),
-        );
+      if (done === undefined) {
+        return 'skip';
       }
+      await this._invalidate(iso, ...done);
+      return 'done';
     });
-    await this._invalidate(iso, String(id), revision, uniques);
   }
 
   // endregion
@@ -713,6 +802,270 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         this._collect(item, nested, slots);
       }
     }
+  }
+
+  /**
+   * Moves a live record to the trash in a transaction of its own; `isFirst` writes the trash record
+   * (a cascaded record shares its source's). Returns false when there is no live record.
+   */
+  private async _trashIn(
+    iso: readonly string[],
+    id: string,
+    trashId: string,
+    isFirst: boolean,
+  ): Promise<boolean> {
+    const def = this.definition;
+    const col = this._collection();
+    const now = new Date().toISOString();
+    const user = this._user();
+    let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
+    await this._transaction(async (tx) => {
+      const read = await tx.get(col, this._docKey(iso, id));
+      if (read === undefined || read.value['_trashId'] !== undefined) {
+        return;
+      }
+      const current = this._upgrade(read.value) as EntityDocument;
+      const revision = (current['_revision'] as number) + 1;
+      const uniques = this._uniques(current, iso);
+      found = { revision, uniques };
+      await tx.replace(col, read, {
+        ...current,
+        _trashId: trashId,
+        updatedAt: now,
+        updatedBy: user,
+        _revision: revision,
+      });
+      await this._removeKeys(tx, uniques);
+      if (isFirst) {
+        const record: EntityDocument = {
+          id: trashId,
+          entity: def.fqn,
+          ids: [id],
+          count: 1,
+          createdAt: now,
+          createdBy: user,
+        };
+        def.isolation.forEach((name, i) => (record[name] = { id: iso[i] }));
+        await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
+      }
+      if (this._deleteMatters()) {
+        await this._emit(
+          tx,
+          this._event(
+            ENTITY_TOPICS.recordTrashed,
+            iso,
+            { ...current, _revision: revision },
+            { trashId },
+          ),
+        );
+      }
+    });
+    if (found === undefined) {
+      return false;
+    }
+    await this._invalidate(iso, id, found.revision, found.uniques);
+    return true;
+  }
+
+  /** Brings one record of the trash id back, inside the caller's transaction. */
+  private async _recoverOne(
+    tx: DocumentTransaction,
+    iso: readonly string[],
+    id: string,
+    trashId: string,
+  ): Promise<RestoredRecord | undefined> {
+    const col = this._collection();
+    const read = await tx.get(col, this._docKey(iso, id));
+    if (read?.value['_trashId'] !== trashId) {
+      return undefined;
+    }
+    const next: EntityDocument = { ...this._upgrade(read.value) };
+    delete next['_trashId'];
+    const revision = (next['_revision'] as number) + 1;
+    Object.assign(next, {
+      updatedAt: new Date().toISOString(),
+      updatedBy: this._user(),
+      _revision: revision,
+    });
+    await tx.replace(col, read, next);
+    const uniques = this._uniques(next, iso);
+    for (const u of uniques) {
+      await tx.insert(col, u.key, { id }).catch((e: unknown) => this._conflict(e, u.field));
+    }
+    if (this._deleteMatters()) {
+      await this._emit(tx, this._event(ENTITY_TOPICS.recordRecovered, iso, next, { trashId }));
+    }
+    return [id, revision, uniques];
+  }
+
+  /** Deletes a record for good, trashed or not; returns false when there is none. */
+  private async _removeIn(iso: readonly string[], id: string): Promise<boolean> {
+    const col = this._collection();
+    let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
+    await this._transaction(async (tx) => {
+      const read = await tx.get(col, this._docKey(iso, id));
+      if (read === undefined) {
+        return;
+      }
+      const revision = (read.value['_revision'] as number) + 1;
+      const uniques = read.value['_trashId'] === undefined ? this._uniques(read.value, iso) : [];
+      found = { revision, uniques };
+      await this._removeKeys(tx, uniques);
+      await tx.remove(col, read);
+      if (this._deleteMatters()) {
+        await this._emit(
+          tx,
+          this._event(ENTITY_TOPICS.recordRemoved, iso, { ...read.value, _revision: revision }, {}),
+        );
+      }
+    });
+    if (found === undefined) {
+      return false;
+    }
+    await this._invalidate(iso, id, found.revision, found.uniques);
+    return true;
+  }
+
+  /**
+   * Runs a batch job whose condition the job itself makes false: reads a batch, handles each
+   * record, and repeats until nothing matches. Records handled as `skip` are left out of later
+   * batches; a batch that only meets concurrent writes is read again, a few times at most.
+   */
+  private async _bulk(
+    where: readonly DocumentCondition[],
+    options: BulkOptions,
+    handle: (r: DocumentRecord) => Promise<BulkStep>,
+  ): Promise<number> {
+    const size = options.batchSize ?? 500;
+    const skipped = new Set<string>();
+    let count = 0;
+    let stalls = 0;
+    for (;;) {
+      const records = (
+        await this._collection().find({ where, limit: size + skipped.size, isConsistent: true })
+      ).filter((r) => !skipped.has(r.key));
+      if (records.length === 0) {
+        return count;
+      }
+      let done = 0;
+      for (const r of records) {
+        const step = await handle(r);
+        if (step === 'done') {
+          done++;
+        } else if (step === 'skip') {
+          skipped.add(r.key);
+        }
+      }
+      count += done;
+      stalls = done === 0 && records.some((r) => !skipped.has(r.key)) ? stalls + 1 : 0;
+      if (stalls > 5) {
+        throw new RevisionConflictError({ entity: this.definition.fqn, id: records[0]?.key ?? '' });
+      }
+      await this._pause(options);
+    }
+  }
+
+  /** Runs a batch job by paging through every match in a fixed order; for conditions it can't close. */
+  private async _page(
+    where: readonly DocumentCondition[],
+    options: BulkOptions,
+    handle: (r: DocumentRecord) => Promise<BulkStep>,
+  ): Promise<number> {
+    const size = options.batchSize ?? 500;
+    const orderBy: DocumentOrder[] = [
+      ...this.definition.isolation.map((n): DocumentOrder => ({
+        path: `${n}.id`,
+        direction: 'asc',
+      })),
+      { path: 'id', direction: 'asc' },
+    ];
+    let count = 0;
+    for (let offset = 0; ; offset += size) {
+      const records = await this._collection().find({
+        where,
+        orderBy,
+        limit: size,
+        offset,
+        isConsistent: true,
+      });
+      for (const r of records) {
+        if ((await handle(r)) === 'done') {
+          count++;
+        }
+      }
+      if (records.length < size) {
+        return count;
+      }
+      await this._pause(options);
+    }
+  }
+
+  private async _pause(options: BulkOptions): Promise<void> {
+    if ((options.pauseMs ?? 0) > 0) {
+      await new Promise((resolve) => setTimeout(resolve, options.pauseMs));
+    }
+  }
+
+  /** Patches an owner under its CAS, raising its revision; `retry` when it changed meanwhile. */
+  private async _patchOwner(
+    r: DocumentRecord,
+    set: Readonly<Record<string, unknown>>,
+    unset: readonly string[],
+  ): Promise<BulkStep> {
+    const revision = (r.value['_revision'] as number) + 1;
+    try {
+      await this._collection().patch(
+        r.key,
+        { set: { ...set, _revision: revision }, unset },
+        r.cas === undefined ? {} : { cas: r.cas },
+      );
+    } catch (e) {
+      if (e instanceof DocumentChangedError) {
+        return 'retry';
+      }
+      if (e instanceof DocumentMissingError) {
+        return 'skip';
+      }
+      throw e;
+    }
+    await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
+    return 'done';
+  }
+
+  /** The conditions that keep a job inside the source's isolation; none for a global source. */
+  private _isoConditions(isolation: EntityIsolation): DocumentCondition[] {
+    return Object.entries(isolation).map(([name, value]) => ({
+      path: `${name}.id`,
+      op: 'eq',
+      values: [value],
+    }));
+  }
+
+  /** The isolation values of a stored record, in the order of the entity's names. */
+  private _isoOf(doc: EntityDocument): string[] {
+    return this.definition.isolation.map((name) => scalar(doc[name]));
+  }
+
+  /** The shape of the portion this entity stores at a path; `undefined` past a cut cycle. */
+  private _shapeAt(path: GraphPath): PortionShape | undefined {
+    const [first, ...rest] = path.hops;
+    if (first === undefined) {
+      return undefined;
+    }
+    let shape: PortionShape | undefined = entityMeta.portion(first.target);
+    for (const hop of rest) {
+      shape = shape?.[hop.field]?.shape;
+    }
+    return shape;
+  }
+
+  /** The value at a dotted path of a document. */
+  private _at(doc: EntityDocument, path: string): unknown {
+    let value: unknown = doc;
+    for (const part of path.split('.')) {
+      value = isObject(value) ? value[part] : undefined;
+    }
+    return value;
   }
 
   /** The dependency graph of every entity defined so far; built once, at the first write. */

@@ -449,16 +449,38 @@ export class EntityMeta {
   /**
    * The resolved `onDelete` of a relation.
    * @throws {DeveloperError} `leyyo.entity.mark-needs-current`: a mark is written only into
-   * portions that follow their source.
+   * portions that follow their source; `leyyo.entity.cascade-needs-trash`: cascaded owners go to
+   * the trash; `leyyo.entity.on-delete-many`: `mark` and `cascade` work on single relations only.
    */
   private _onDelete(
     cls: AnyClass,
     name: string,
-    relation: { readonly onDelete?: OnDelete; readonly mode?: PortionMode },
+    relation: {
+      readonly onDelete?: OnDelete;
+      readonly mode?: PortionMode;
+      readonly isMany?: boolean;
+    },
     entityOptions: EntityOptions,
   ): OnDelete {
-    const onDelete = relation.onDelete ?? entityOptions.onDelete ?? 'keep';
+    // The entity's default reaches single relations only; a many relation keeps unless it says so.
+    const onDelete =
+      relation.onDelete ?? (relation.isMany === true ? 'keep' : entityOptions.onDelete) ?? 'keep';
     const mode = relation.mode ?? entityOptions.mode;
+    const params = { entity: getFqn(cls) ?? cls.name, field: name };
+    if (onDelete !== 'keep' && relation.isMany === true) {
+      throw new DeveloperError(
+        'leyyo.entity.on-delete-many',
+        'onDelete mark and cascade work on single relations only',
+        params,
+      );
+    }
+    if (onDelete === 'cascade' && entityOptions.softDelete === false) {
+      throw new DeveloperError(
+        'leyyo.entity.cascade-needs-trash',
+        'onDelete cascade moves owners to the trash; the owner entity needs softDelete',
+        params,
+      );
+    }
     if (onDelete === 'mark' && mode !== 'current') {
       throw new DeveloperError(
         'leyyo.entity.mark-needs-current',

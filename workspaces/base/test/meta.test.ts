@@ -293,4 +293,29 @@ describe('[1.3] rules', () => {
       }),
     ).toBe('leyyo.entity.system-portion');
   });
+
+  it('[1.3.10] mark and cascade need a single current relation, cascade an owner with a trash', () => {
+    @Entity('test.entity.MarkHistorical', { mode: 'historical' })
+    class MarkHistorical {
+      @Relation(() => Country, { onDelete: 'mark' }) country!: unknown;
+    }
+    @Entity('test.entity.MarkMany', { mode: 'current' })
+    class MarkMany {
+      @Relation(() => Country, { onDelete: 'mark', isMany: true }) countries!: unknown;
+    }
+    @Entity('test.entity.CascadeNoTrash', { mode: 'current', softDelete: false })
+    class CascadeNoTrash {
+      @Relation(() => Country, { onDelete: 'cascade' }) country!: unknown;
+    }
+    const codes = [MarkHistorical, MarkMany, CascadeNoTrash].map((cls) =>
+      codeOf(() => {
+        entityMeta.verify([cls]);
+      }),
+    );
+    expect(codes).toEqual([
+      'leyyo.entity.mark-needs-current',
+      'leyyo.entity.on-delete-many',
+      'leyyo.entity.cascade-needs-trash',
+    ]);
+  });
 });

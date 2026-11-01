@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CascadeActionItems,
   DerivedWhenItems,
   FilterFieldError,
   InvalidPortionError,
@@ -27,6 +28,7 @@ describe('[7.1] en texts', () => {
     check('leyyo.entity.UnknownFieldPolicy', UnknownFieldPolicyItems);
     check('leyyo.entity.DerivedWhen', DerivedWhenItems);
     check('leyyo.entity.OnDelete', OnDeleteItems);
+    check('leyyo.entity.CascadeAction', CascadeActionItems);
   });
 
   it('[7.1.2] every error class has a text', () => {

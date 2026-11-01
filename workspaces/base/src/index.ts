@@ -62,6 +62,15 @@ export {
   type OutboxRelayOptions,
 } from './outbox.ts';
 export { PortionModeItems, type PortionMode } from './portion-mode.ts';
-export { Repo, type ListWindow, type RepoOptions, type UpdateOptions } from './repo.ts';
+export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
+export {
+  Repo,
+  type BulkOptions,
+  type EntityIsolation,
+  type ListWindow,
+  type RepoOptions,
+  type UpdateOptions,
+} from './repo.ts';
 export { repositories, type Repositories } from './repositories.ts';
+export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
 export { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';

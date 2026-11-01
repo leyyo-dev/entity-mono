@@ -18,6 +18,11 @@
     "mark": "Mark as deleted",
     "cascade": "Delete too"
   },
+  "leyyo.entity.CascadeAction": {
+    "trash": "Move to the trash",
+    "recover": "Bring back",
+    "remove": "Delete for good"
+  },
   "leyyo.entity.error": {
     "RecordNotFoundError": "{{entity}} {{id}} was not found",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
