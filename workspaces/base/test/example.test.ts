@@ -1,0 +1,243 @@
+/**
+ * An example schema with portions four levels deep: a product stores its supplier, the supplier's
+ * city, the city's country and the country's region. Order lines keep the product as it was sold.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Field } from '@leyyo/core';
+import { cache } from '@leyyo/cache';
+import { MemoryCache } from '@leyyo/cache/testing';
+import { documents } from '@leyyo/document';
+import { MemoryDocumentStore } from '@leyyo/document/testing';
+import {
+  Entity,
+  entityContext,
+  entityMeta,
+  Enum,
+  Filterable,
+  I18n,
+  InPair,
+  Relation,
+  Repo,
+  repositories,
+  Sortable,
+  Unique,
+  type EntityDocument,
+} from '@leyyo/entity';
+
+// samet-define:literal
+const RegionItems = ['europe', 'asia', 'america'] as const;
+// samet-define:literal
+const ProductStatusItems = ['draft', 'active', 'retired'] as const;
+
+// ── Global reference data ────────────────────────────────────────────────
+
+@Entity('com.acme.shop.Country', { mode: 'current' })
+class Country {
+  @Field('text') id!: string;
+  @Field('unknown') @I18n() @InPair('name') name!: Record<string, string>;
+  @Field('text') @InPair('icon') flag!: string;
+  @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
+}
+
+@Entity('com.acme.shop.City', { mode: 'current' })
+class City {
+  @Field('text') id!: string;
+  @Field('text') name!: string;
+  @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
+}
+
+// ── Data of a tenant ─────────────────────────────────────────────────────
+
+@Entity('com.acme.shop.Supplier', { isolation: ['tenant'], mode: 'current' })
+class Supplier {
+  @Field('text') id!: string;
+  @Field('text') @Unique() name!: string;
+  @Field('object') @Relation(() => City, { inPortion: true }) city!: { id: string };
+}
+
+@Entity('com.acme.shop.Category', { isolation: ['tenant'], mode: 'current' })
+class Category {
+  @Field('text') id!: string;
+  @Field('text') name!: string;
+  @Field('object | undefined')
+  @Relation(() => Category, { inPortion: true, cycleDepth: 1 })
+  parent?: { id: string };
+}
+
+@Entity('com.acme.shop.Product', { isolation: ['tenant'], mode: 'current' })
+class Product {
+  @Field('text') id!: string;
+  @Field('text') @Unique() code!: string;
+  @Field('text') @InPair('name') @Filterable() @Sortable() title!: string;
+  @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
+  @Field('object') @Relation(() => Category, { inPortion: true }) category!: { id: string };
+  @Field('object') @Enum(ProductStatusItems, { inPortion: true }) @Filterable() status!: {
+    id: string;
+  };
+}
+
+// ── Facts: they keep history ─────────────────────────────────────────────
+
+@Entity('com.acme.shop.Order', { isolation: ['tenant'], mode: 'historical' })
+class Order {
+  @Field('text') id!: string;
+  @Field('text') @Unique() number!: string;
+}
+
+@Entity('com.acme.shop.OrderLine', { isolation: ['tenant'], mode: 'historical' })
+class OrderLine {
+  @Field('text') id!: string;
+  @Field('object') @Relation(() => Order, { onDelete: 'cascade' }) order!: { id: string };
+  @Field('object') @Relation(() => Product) product!: { id: string };
+  @Field('integer') quantity!: number;
+}
+
+// ── Repositories ─────────────────────────────────────────────────────────
+
+class CountryRepo extends Repo {
+  constructor() {
+    super(Country, { collection: 'countries', cache: 'main', ids: 'given' });
+  }
+}
+class CityRepo extends Repo {
+  constructor() {
+    super(City, { collection: 'cities', cache: 'main', ids: 'given' });
+  }
+}
+class SupplierRepo extends Repo {
+  constructor() {
+    super(Supplier, { collection: 'suppliers', cache: 'main' });
+  }
+}
+class CategoryRepo extends Repo {
+  constructor() {
+    super(Category, { collection: 'categories', cache: 'main', ids: 'given' });
+  }
+}
+class ProductRepo extends Repo {
+  constructor() {
+    super(Product, { collection: 'products', cache: 'main' });
+  }
+}
+class OrderRepo extends Repo {
+  constructor() {
+    super(Order, { collection: 'orders', cache: 'main' });
+  }
+}
+class OrderLineRepo extends Repo {
+  constructor() {
+    super(OrderLine, { collection: 'order_lines', cache: 'main' });
+  }
+}
+
+let products: ProductRepo;
+let lines: OrderLineRepo;
+let product: EntityDocument;
+let line: EntityDocument;
+
+beforeAll(async () => {
+  await MemoryDocumentStore.create().attach().connect();
+  await MemoryCache.create('main').cache({ prefix: 'example' }).attach().connect();
+  entityContext.use({ user: () => 'u-1', language: () => 'tr', isolation: { tenant: () => 't1' } });
+
+  const countries = new CountryRepo();
+  const cities = new CityRepo();
+  const suppliers = new SupplierRepo();
+  const categories = new CategoryRepo();
+  products = new ProductRepo();
+  const orders = new OrderRepo();
+  lines = new OrderLineRepo();
+
+  await countries.insert({
+    id: 'TR',
+    name: { tr: 'Türkiye', en: 'Turkey' },
+    flag: 'flag-tr.svg',
+    region: { id: 'europe' },
+  });
+  await cities.insert({ id: 'IST', name: 'İstanbul', country: { id: 'TR' } });
+  const supplier = await suppliers.insert({ name: 'Anadolu Tekstil', city: { id: 'IST' } });
+  await categories.insert({ id: 'c1', name: 'Giyim' });
+  await categories.insert({ id: 'c2', name: 'Erkek', parent: { id: 'c1' } });
+  await categories.insert({ id: 'c3', name: 'Gömlek', parent: { id: 'c2' } });
+
+  // Only ids go in; the repository fills every portion from the stored sources.
+  product = await products.insert({
+    code: 'SH-1',
+    title: 'Keten Gömlek',
+    supplier: { id: supplier['id'] },
+    category: { id: 'c3' },
+    status: { id: 'active' },
+  });
+  const order = await orders.insert({ number: 'O-1001' });
+  line = await lines.insert({
+    order: { id: order['id'] },
+    product: { id: product['id'] },
+    quantity: 2,
+  });
+});
+
+afterAll(() => {
+  documents.$testReset();
+  cache.$testReset();
+  repositories.$testReset();
+  entityContext.$testReset();
+});
+
+describe('[5.1] stored portions', () => {
+  it('[5.1.1] a product stores its supplier four levels deep, and the category twice up', () => {
+    expect(product['supplier']).toEqual({
+      id: expect.any(String) as string,
+      city: { id: 'IST', country: { id: 'TR', region: { id: 'europe' } } },
+    });
+    expect(product['category']).toEqual({ id: 'c3', parent: { id: 'c2', parent: { id: 'c1' } } });
+  });
+
+  it('[5.1.2] an order line stores the product as it was sold, its portion included', () => {
+    expect(line['product']).toEqual({
+      id: product['id'],
+      supplier: product['supplier'],
+      category: product['category'],
+      status: { id: 'active' },
+    });
+  });
+});
+
+describe('[5.2] filled views', () => {
+  it('[5.2.1] every level gets its pair, in the caller language', async () => {
+    const view = await lines.viewOf(line);
+    expect(view['product']).toMatchObject({
+      name: 'Keten Gömlek',
+      supplier: {
+        name: 'Anadolu Tekstil',
+        city: {
+          name: 'İstanbul',
+          country: { id: 'TR', name: 'Türkiye', icon: 'flag-tr.svg', region: { id: 'europe' } },
+        },
+      },
+      category: { name: 'Gömlek', parent: { name: 'Erkek', parent: { name: 'Giyim' } } },
+    });
+  });
+});
+
+describe('[5.3] dependency graph', () => {
+  it('[5.3.1] finds a country through every level, and stops following at a historical hop', () => {
+    const paths = entityMeta
+      .graph([Country, City, Supplier, Category, Product, Order, OrderLine])
+      .pathsTo(Country)
+      .map((p) => `${p.owner.name}.${p.path} ${p.isCurrent ? 'current' : 'historical'}`)
+      .sort();
+    expect(paths).toEqual([
+      'City.country current',
+      'OrderLine.product.supplier.city.country historical',
+      'Product.supplier.city.country current',
+      'Supplier.city.country current',
+    ]);
+  });
+
+  it('[5.3.2] a deleted order takes its lines with it', () => {
+    const edges = entityMeta.graph([Order, OrderLine]).edgesTo(Order);
+    expect(edges.map((e) => `${e.owner.name}.${e.field} ${e.onDelete}`)).toEqual([
+      'OrderLine.order cascade',
+    ]);
+  });
+});
