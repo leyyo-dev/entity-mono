@@ -39,5 +39,12 @@
     "color": "Color",
     "bgColor": "Background color",
     "url": "Link"
+  },
+  "leyyo.entity.ReportFn": {
+    "count": "Count",
+    "sum": "Sum",
+    "avg": "Average",
+    "min": "Minimum",
+    "max": "Maximum"
   }
 }

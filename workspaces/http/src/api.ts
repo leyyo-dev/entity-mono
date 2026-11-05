@@ -23,7 +23,14 @@ import {
   Status,
 } from '@leyyo/common-http';
 import { entityMeta, type EntityDocument } from '@leyyo/entity';
-import type { FilterCondition, FilterOrder, Pair } from '@leyyo/entity-types';
+import type {
+  FilterCondition,
+  FilterOrder,
+  Pair,
+  ReportRequest,
+  ReportRow,
+  ReportValue,
+} from '@leyyo/entity-types';
 
 /** The id of a record, from the path. */
 export interface IdInput {
@@ -58,6 +65,11 @@ export interface FilterInput extends PageInput {
   orderBy?: FilterOrder[];
 }
 
+/** The body of `POST .../report`: a `ReportRequest`, or its YAML in `yaml`; the page in the query. */
+export interface ReportInput extends PageInput, ReportRequest {
+  yaml?: string;
+}
+
 /**
  * The routes of an entity, all contracts. Static paths come before `/:id`, so the router matches
  * them first.
@@ -68,6 +80,7 @@ export interface FilterInput extends PageInput {
  * | `pairsOf` | `POST /pairs` | the pairs of the ids in the body |
  * | `pair` | `GET /pairs/:id` | one pair |
  * | `filter` | `POST /filter?limit&offset` | a page of views that match the filter in the body |
+ * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
  * | `list` | `GET ?limit&offset` | a page of views |
  * | `create` | `POST` | inserts; 201 |
  * | `one` | `GET /:id` | one view |
@@ -81,6 +94,7 @@ export interface EntityApiShape {
   pairsOf(input: IdsInput): Promise<HttpList<Pair>>;
   pair(input: IdInput): Promise<Pair>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
+  report(input: ReportInput): Promise<HttpList<ReportRow>>;
   list(input: PageInput): Promise<HttpList<EntityDocument>>;
   create(input: EntityDocument): Promise<EntityDocument>;
   one(input: IdInput): Promise<EntityDocument>;
@@ -165,6 +179,15 @@ export function EntityApi(entity: AnyClass): EntityApiClass {
     @Field('unknown') orderBy?: FilterOrder[];
   }
 
+  class Report extends PageQuery {
+    @Field('text | undefined') yaml?: string;
+    @Field('unknown') groupBy?: string[];
+    @Field('unknown') values?: ReportValue[];
+    @Field('unknown') where?: FilterCondition[];
+    @Field('unknown') having?: FilterCondition[];
+    @Field('unknown') orderBy?: FilterOrder[];
+  }
+
   class Api implements EntityApiShape {
     /**
      *
@@ -201,6 +224,14 @@ export function EntityApi(entity: AnyClass): EntityApiClass {
     @Input(Filter)
     @Status(200)
     filter(input: FilterInput): Promise<HttpList<EntityDocument>> {
+      return contract(input);
+    }
+
+    /** The groups of a report: grouped fields with their names and the values per group. */
+    @Post('/report')
+    @Input(Report)
+    @Status(200)
+    report(input: ReportInput): Promise<HttpList<ReportRow>> {
       return contract(input);
     }
 

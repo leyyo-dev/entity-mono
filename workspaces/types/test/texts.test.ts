@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FilterOpItems, PairKeyItems } from '@leyyo/entity-types';
+import { FilterOpItems, PairKeyItems, ReportFnItems } from '@leyyo/entity-types';
 import en from '../src/assets/i18n/en.json' with { type: 'json' };
 
 // Every exported literal value and error class has an en text (the leyyo `txt` rule).
@@ -12,5 +12,6 @@ describe('[2.1] en texts', () => {
     };
     check('leyyo.entity.FilterOp', FilterOpItems);
     check('leyyo.entity.PairKey', PairKeyItems);
+    check('leyyo.entity.ReportFn', ReportFnItems);
   });
 });

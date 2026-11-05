@@ -5,6 +5,7 @@ import {
   CascadeActionItems,
   DerivedWhenItems,
   FilterFieldError,
+  ReportSyntaxError,
   InvalidPortionError,
   IsolationMissingError,
   OnDeleteItems,
@@ -39,6 +40,7 @@ describe('[7.1] en texts', () => {
     const errors = texts['leyyo.entity.error'] ?? {};
     for (const cls of [
       FilterFieldError,
+      ReportSyntaxError,
       InvalidPortionError,
       IsolationMissingError,
       RecordNotFoundError,

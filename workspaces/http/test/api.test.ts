@@ -90,6 +90,7 @@ describe('[1.1] contract', () => {
       'POST /products/pairs',
       'GET /products/pairs/:id',
       'POST /products/filter',
+      'POST /products/report',
       'GET /products',
       'POST /products',
       'GET /products/:id',
@@ -197,5 +198,22 @@ describe('[1.3] lists and pairs', () => {
       body: { items: [{ id: first, name: 'Bike' }], pagination: {} },
     });
     expect((await call('GET', `/pairs/${first}`)).body).toEqual({ id: first, name: 'Bike' });
+  });
+
+  it('[1.3.4] reports from a request or from YAML', async () => {
+    const byRequest = await call('POST', '/report', {
+      groupBy: ['name'],
+      values: [{ as: 'count', fn: 'count' }],
+    });
+    expect(byRequest).toMatchObject({
+      status: 200,
+      body: { items: [{ name: 'Bike', count: 2 }], pagination: { total: 1 } },
+    });
+    const byYaml = await call('POST', '/report?limit=5', {
+      yaml: 'select: [name, { count: count() }]\nwhere: [{ count: { gt: 5 } }]',
+    });
+    expect(byYaml).toMatchObject({ status: 200, body: { items: [], pagination: { limit: 5 } } });
+    const refused = await call('POST', '/report', { yaml: 'select: [code]' });
+    expect(refused).toMatchObject({ status: 422, body: { name: 'FilterFieldError' } });
   });
 });

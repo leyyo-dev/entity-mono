@@ -9,6 +9,7 @@ import {
   documents,
   type DocumentCollection,
   type DocumentCondition,
+  type DocumentHaving,
   type DocumentOrder,
   type DocumentRecord,
   type DocumentStore,
@@ -20,10 +21,13 @@ import {
   type FilterRequest,
   type ListResponse,
   type Pair,
+  type ReportRequest,
+  type ReportRow,
   type SysUser,
 } from '@leyyo/entity-types';
 import type { CascadeAction } from './cascade-action.ts';
 import { entityContext } from './context.ts';
+import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
 import {
@@ -32,6 +36,7 @@ import {
   IsolationMissingError,
   RecordNotFoundError,
   RelationNotFoundError,
+  ReportSyntaxError,
   RevisionConflictError,
   UniqueConflictError,
   UnknownFieldError,
@@ -304,6 +309,126 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       items: records.map((r) => this._upgrade(r.value)),
       pagination: { limit, offset, total },
     };
+  }
+
+  /**
+   * A report of the records: grouped by `groupBy` fields with `values` per group (see
+   * `ReportRequest`), from a request or from YAML (`reportYaml`). Grouping and filtering take
+   * filterable fields; a relation or an enum is grouped by its id and named in the rows like in
+   * views. Isolation and "not trashed" are always added. The rows are paged like a list; a YAML's
+   * `limit` and `offset` come before the window's.
+   * @throws {ReportSyntaxError} For YAML that is not a report, or one of another entity.
+   * @throws {FilterFieldError} For a field that does not allow it.
+   */
+  async report(
+    input: string | ReportRequest,
+    window: ListWindow = {},
+  ): Promise<ListResponse<ReportRow>> {
+    const def = this.definition;
+    let request: ReportRequest;
+    let paging: ListWindow = window;
+    if (typeof input === 'string') {
+      const query = reportYaml.parse(input);
+      if (query.from !== undefined && query.from !== def.fqn) {
+        throw new ReportSyntaxError({ problem: `from ${query.from} is not ${def.fqn}` });
+      }
+      request = query.request;
+      paging = {
+        ...window,
+        ...(query.limit === undefined ? {} : { limit: query.limit }),
+        ...(query.offset === undefined ? {} : { offset: query.offset }),
+      };
+    } else {
+      request = input;
+    }
+    const shape = this._ownShape();
+    const nodeAt = (path: string): PortionNode | undefined => {
+      let current: PortionShape = shape;
+      let node: PortionNode | undefined;
+      for (const segment of path.split('.')) {
+        node = current[segment];
+        if (node === undefined) {
+          return undefined;
+        }
+        current = node.shape;
+      }
+      return node;
+    };
+    const groups = (request.groupBy ?? []).map((name) => {
+      this._checkListField(name, 'group');
+      const node = nodeAt(name);
+      return { name, node, path: node === undefined ? name : `${name}.id` };
+    });
+    const values = (request.values ?? []).map((v) => {
+      if (v.name !== undefined) {
+        this._checkListField(v.name, 'filter');
+      }
+      return { as: v.as, fn: v.fn, ...(v.name === undefined ? {} : { path: v.name }) };
+    });
+    const aliases = new Set(values.map((v) => v.as));
+    const where: DocumentWhere[] = this._baseWhere(this._iso());
+    const having: DocumentHaving[] = [];
+    for (const c of [...(request.where ?? []), ...(request.having ?? [])]) {
+      const rest = c.values === undefined ? {} : { values: c.values };
+      if (aliases.has(c.name)) {
+        having.push({ as: c.name, op: c.op, ...rest });
+      } else if ((request.having ?? []).includes(c)) {
+        throw new FilterFieldError({ entity: def.fqn, field: c.name, use: 'having' });
+      } else {
+        this._checkListField(c.name, 'filter');
+        where.push({ path: c.name, op: c.op, ...rest });
+      }
+    }
+    const orderBy = (request.orderBy ?? []).map((o) => {
+      const group = groups.find((g) => g.name === o.name);
+      if (group === undefined && !aliases.has(o.name)) {
+        throw new FilterFieldError({ entity: def.fqn, field: o.name, use: 'sort' });
+      }
+      return { by: group?.path ?? o.name, direction: o.direction };
+    });
+    const limit = Math.min(
+      LIMIT.max,
+      Math.max(LIMIT.min, Math.trunc(paging.limit ?? LIMIT.default)),
+    );
+    const offset = Math.max(0, Math.trunc(paging.offset ?? 0));
+    const result = await this._collection().aggregate({
+      where,
+      groupBy: groups.map((g) => g.path),
+      values,
+      having,
+      orderBy,
+      limit,
+      offset,
+      isConsistent: paging.isConsistent === true,
+    });
+    const slots: Slot[] = [];
+    const enums: EnumSlot[] = [];
+    const items = result.groups.map((group) => {
+      const row: ReportRow = {};
+      groups.forEach((g, i) => {
+        const key = group.keys[i] ?? null;
+        if (g.node === undefined || key === null) {
+          row[g.name] = key;
+          return;
+        }
+        // A relation or an enum is a portion of its id, named like in views.
+        const portion: EntityDocument = { id: key };
+        row[g.name] = portion;
+        if (g.node.kind === 'enum') {
+          if (g.node.keys !== undefined) {
+            enums.push({ keys: g.node.keys, portion });
+          }
+        } else if (g.node.target !== undefined) {
+          slots.push({ target: g.node.target, portion });
+        }
+      });
+      for (const v of values) {
+        row[v.as] = group.values[v.as] ?? null;
+      }
+      return row;
+    });
+    await this._fill(slots, enums);
+    return { items, pagination: { limit, offset, total: result.total } };
   }
 
   // endregion
@@ -711,6 +836,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     for (const view of views) {
       this._collect(view, shape, slots, enums);
     }
+    await this._fill(slots, enums);
+    return views;
+  }
+
+  /** Names the portions: an enum value by its text, a relation by its source's pair. */
+  private async _fill(slots: readonly Slot[], enums: readonly EnumSlot[]): Promise<void> {
     const language = entityContext.language();
     for (const { keys, portion } of enums) {
       const id = scalar(portion['id']);
@@ -757,7 +888,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         }
       }
     }
-    return views;
   }
 
   /** One view with its portions filled; see `views`. */
@@ -1517,12 +1647,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return where;
   }
 
-  private _checkListField(path: string, use: 'filter' | 'sort'): void {
+  /** Grouping takes filterable fields, like filtering. */
+  private _checkListField(path: string, use: 'filter' | 'sort' | 'group'): void {
     const root = path.split('.')[0] ?? path;
     const flags = this.definition.fields.get(root)?.flags;
     const ok =
       ALWAYS_LISTABLE.includes(path) ||
-      (use === 'filter' ? flags?.isFilterable : flags?.isSortable) === true;
+      (use === 'sort' ? flags?.isSortable : flags?.isFilterable) === true;
     if (!ok) {
       throw new FilterFieldError({ entity: this.definition.fqn, field: path, use });
     }

@@ -34,6 +34,7 @@ export {
 export { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 export {
   FilterFieldError,
+  ReportSyntaxError,
   InvalidPortionError,
   IsolationMissingError,
   RecordNotFoundError,
@@ -75,6 +76,7 @@ export {
   type RepoOptions,
   type UpdateOptions,
 } from './repo.ts';
+export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
 export { WorkerSettings } from './worker.settings.ts';

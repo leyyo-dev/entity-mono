@@ -31,6 +31,7 @@
     "InvalidPortionError": "{{entity}}.{{field}} is not a valid portion",
     "UnknownFieldError": "{{entity}} has no fields {{fields}}",
     "FilterFieldError": "{{entity}} cannot {{use}} by {{field}}",
-    "IsolationMissingError": "{{entity}} needs the {{isolation}} of the caller"
+    "IsolationMissingError": "{{entity}} needs the {{isolation}} of the caller",
+    "ReportSyntaxError": "The report is not valid: {{problem}}"
   }
 }

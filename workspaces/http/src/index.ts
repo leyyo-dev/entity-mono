@@ -5,6 +5,7 @@ export {
   type EntityApiClass,
   type EntityApiShape,
   type FilterInput,
+  type ReportInput,
   type IdInput,
   type IdsInput,
   type PageInput,

@@ -52,6 +52,13 @@ export class UnknownFieldError extends UnprocessableContentError {}
 })
 export class FilterFieldError extends UnprocessableContentError {}
 
+/** A report (its YAML or its request) cannot be read: `problem` says why. */
+@ErrorDef({
+  message: 'The report is not valid: {{problem}}',
+  fqn: 'leyyo.entity.ReportSyntaxError',
+})
+export class ReportSyntaxError extends UnprocessableContentError {}
+
 /** The call has no value for an isolation of the entity, e.g. no tenant. */
 @ErrorDef({
   message: '{{entity}} needs the {{isolation}} of the caller',

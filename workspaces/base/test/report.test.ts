@@ -1,0 +1,217 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { defineLiteral, Field } from '@leyyo/core';
+import { cache } from '@leyyo/cache';
+import { MemoryCache } from '@leyyo/cache/testing';
+import { documents } from '@leyyo/document';
+import { MemoryDocumentStore } from '@leyyo/document/testing';
+import {
+  Entity,
+  entityContext,
+  Enum,
+  Filterable,
+  FilterFieldError,
+  InPair,
+  Relation,
+  Repo,
+  ReportSyntaxError,
+  reportYaml,
+  repositories,
+} from '@leyyo/entity';
+
+// samet-define:literal
+const StatusItems = ['draft', 'active'] as const;
+defineLiteral(StatusItems, 'test.report.ProductStatus');
+
+@Entity('test.report.Supplier', { isolation: ['tenant'], mode: 'current' })
+class Supplier {
+  @Field('text') id!: string;
+  @Field('text') @InPair('name') name!: string;
+}
+
+@Entity('test.report.Product', { isolation: ['tenant'], mode: 'current' })
+class Product {
+  @Field('text') id!: string;
+  @Field('text') @InPair('name') title!: string;
+  @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
+  @Field('object') @Enum(StatusItems, { inPortion: true }) status!: { id: string };
+}
+
+@Entity('test.report.OrderLine', { isolation: ['tenant'], mode: 'historical' })
+class OrderLine {
+  @Field('text') id!: string;
+  @Field('object') @Relation(() => Product) @Filterable() product!: { id: string };
+  @Field('integer') @Filterable() quantity!: number;
+  @Field('text') note!: string;
+}
+
+const repo = (cls: new () => object, collection: string): Repo => {
+  const Named = class extends Repo {
+    constructor() {
+      super(cls, { collection, ids: 'given' });
+    }
+  };
+  return new Named();
+};
+
+let lines: Repo;
+
+beforeAll(async () => {
+  await MemoryDocumentStore.create().attach().connect();
+  await MemoryCache.create().cache({ prefix: 'report' }).attach().connect();
+  entityContext.use({ isolation: { tenant: () => 't1' } });
+  const suppliers = repo(Supplier, 'suppliers');
+  const products = repo(Product, 'products');
+  lines = repo(OrderLine, 'order_lines');
+  await suppliers.insert({ id: 's1', name: 'Anadolu' });
+  await suppliers.insert({ id: 's2', name: 'Ege' });
+  await products.insert({
+    id: 'p1',
+    title: 'Gömlek',
+    supplier: { id: 's1' },
+    status: { id: 'active' },
+  });
+  await products.insert({
+    id: 'p2',
+    title: 'Etek',
+    supplier: { id: 's1' },
+    status: { id: 'draft' },
+  });
+  await products.insert({
+    id: 'p3',
+    title: 'Ceket',
+    supplier: { id: 's2' },
+    status: { id: 'active' },
+  });
+  for (const [id, product, quantity] of [
+    ['l1', 'p1', 2],
+    ['l2', 'p1', 3],
+    ['l3', 'p2', 1],
+    ['l4', 'p3', 10],
+  ] as const) {
+    await lines.insert({ id, product: { id: product }, quantity, note: '' });
+  }
+});
+
+afterAll(() => {
+  documents.$testReset();
+  cache.$testReset();
+  repositories.$testReset();
+  entityContext.$testReset();
+});
+
+describe('[10.1] reports', () => {
+  it('[10.1.1] a YAML report groups by a relation in a portion and names it', async () => {
+    const report = await lines.report(`
+from: test.report.OrderLine
+select:
+  - product.supplier
+  - total: sum(quantity)
+  - lines: count()
+orderBy: [-total]
+`);
+    expect(report).toEqual({
+      items: [
+        { 'product.supplier': { id: 's2', name: 'Ege' }, total: 10, lines: 1 },
+        { 'product.supplier': { id: 's1', name: 'Anadolu' }, total: 6, lines: 3 },
+      ],
+      pagination: { limit: 20, offset: 0, total: 2 },
+    });
+  });
+
+  it('[10.1.2] a condition on a value filters the groups, the others the records', async () => {
+    const report = await lines.report(`
+select:
+  - product.status
+  - total: sum(quantity)
+where:
+  - product.supplier.id: { eq: s1 }
+  - total: { gt: 1 }
+`);
+    expect(report.items).toEqual([
+      { 'product.status': { id: 'active', name: 'active' }, total: 5 },
+    ]);
+  });
+
+  it('[10.1.3] a request without groupBy is one row of all records, paged', async () => {
+    const report = await lines.report(
+      {
+        values: [
+          { as: 'lines', fn: 'count' },
+          { as: 'most', fn: 'max', name: 'quantity' },
+        ],
+      },
+      { limit: 1000 },
+    );
+    expect(report).toEqual({
+      items: [{ lines: 4, most: 10 }],
+      pagination: { limit: 100, offset: 0, total: 1 },
+    });
+  });
+
+  it('[10.1.4] refuses fields that are not filterable, conditions on unknown values and YAML of another entity', async () => {
+    await expect(lines.report('select: [note]')).rejects.toThrow(FilterFieldError);
+    await expect(
+      lines.report({ groupBy: ['product'], having: [{ name: 'quantity', op: 'gt', values: [1] }] }),
+    ).rejects.toThrow(FilterFieldError);
+    await expect(lines.report('from: test.report.Product\nselect: [product]')).rejects.toThrow(
+      ReportSyntaxError,
+    );
+    await expect(lines.report('select: [product]\norderBy: [quantity]')).rejects.toThrow(
+      FilterFieldError,
+    );
+  });
+});
+
+describe('[10.2] YAML', () => {
+  it('[10.2.1] reads groups, values, conditions with and without values, order and window', () => {
+    expect(
+      reportYaml.parse(`
+select: [product, { lines: count() }, { total: "sum( quantity )" }]
+where:
+  - product.status: { in: [draft, active], not-null: true }
+orderBy: [-lines, product]
+limit: 5
+offset: 10
+`),
+    ).toEqual({
+      request: {
+        groupBy: ['product'],
+        values: [
+          { as: 'lines', fn: 'count' },
+          { as: 'total', fn: 'sum', name: 'quantity' },
+        ],
+        where: [
+          { name: 'product.status', op: 'in', values: ['draft', 'active'] },
+          { name: 'product.status', op: 'not-null' },
+        ],
+        having: [],
+        orderBy: [
+          { name: 'lines', direction: 'desc' },
+          { name: 'product', direction: 'asc' },
+        ],
+      },
+      limit: 5,
+      offset: 10,
+    });
+  });
+
+  it('[10.2.2] says what is wrong with a report', () => {
+    const problem = (text: string): unknown => {
+      try {
+        reportYaml.parse(text);
+        return undefined;
+      } catch (e) {
+        return e instanceof ReportSyntaxError ? e.params['problem'] : e;
+      }
+    };
+    expect(problem('[a')).toBeTypeOf('string');
+    expect(problem('select: [{ total: median(quantity) }]')).toBe(
+      'total is not a value such as sum(field) or count()',
+    );
+    expect(problem('where: [{ status: { near: 1 } }]')).toBe('near of status is not an operator');
+    expect(problem('where: [{ status: { null: 1 } }]')).toBe(
+      'null of status takes no value: write true',
+    );
+    expect(problem('top: 1')).toBe('unknown key top');
+  });
+});

@@ -1,10 +1,11 @@
 import type { AnyClass } from '@leyyo/core';
 import { HttpList } from '@leyyo/common-http';
 import { entityMeta, repositories, type EntityDocument, type Repo } from '@leyyo/entity';
-import type { Pair } from '@leyyo/entity-types';
+import type { Pair, ReportRequest, ReportRow } from '@leyyo/entity-types';
 import type {
   EntityApiClass,
   FilterInput,
+  ReportInput,
   IdInput,
   IdsInput,
   PageInput,
@@ -62,6 +63,15 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     override async pair(input: IdInput): Promise<Pair> {
       const r = repo();
       return r.pair(await r.get(input.id));
+    }
+
+    /**
+     *
+     */
+    override async report(input: ReportInput): Promise<HttpList<ReportRow>> {
+      const request = input.yaml ?? (recordOf(input, ['yaml', 'limit', 'offset']) as ReportRequest);
+      const page = await repo().report(request, { limit: input.limit, offset: input.offset });
+      return HttpList.of(page.items, page.pagination);
     }
 
     /**

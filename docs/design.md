@@ -510,7 +510,25 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 - The body of a list is the `FilterRequest` of `pag` (`query`, `where`, `orderBy`); paging in the query string.
 - Only `filterable` and `sortable` fields are accepted; operators are checked against the field type.
 - Isolation and "not trashed" are always added.
-- Grouping, aggregations and the YAML language come later, as a superset of the same AST; WHERE and HAVING are told apart by node type, not by pattern matching on text.
+- **Reports** (built on 2026-11-06): `repo.report(yamlOrRequest, window)` and `POST .../report`. A `ReportRequest` (`@leyyo/entity-types`) has `groupBy` (filterable fields), `values` (`count`, `sum`, `avg`, `min`, `max` of a filterable field, over numbers), `where`, `having` and `orderBy` (a group field or a value). A condition of `where` that names a value goes to HAVING: told apart by what the name is, never by the text. The rows are `{ items, pagination }`; a relation or an enum is grouped by its id and named like in views (one `getMany` per target).
+- YAML is the text form of the same request (`reportYaml`), also in the `yaml` field of the HTTP body:
+
+  ```yaml
+  from: com.acme.shop.OrderLine # optional; must be the repository's entity
+  select:
+    - product.supplier # a group
+    - total: sum(quantity) # a value
+    - lines: count()
+  where:
+    - product.status: { eq: active }
+    - total: { gt: 100 } # names a value: HAVING
+  orderBy: [-total]
+  limit: 20
+  ```
+
+  `groupBy` defaults to the groups of `select`; an operator without values takes `true` (`{ not-null: true }`). Mistakes are `ReportSyntaxError` (422) with the problem.
+
+- The store groups with `aggregate` of `@leyyo/document` (SQL++ `GROUP BY ... HAVING` on Couchbase), which also counts the groups for the paging.
 
 ## 15. HTTP layer
 

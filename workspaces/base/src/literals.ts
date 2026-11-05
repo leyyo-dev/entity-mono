@@ -1,7 +1,7 @@
 // The literals of the package and of @leyyo/entity-types get their FQNs here (the literal files
 // hold only their lists): their texts are under these FQNs, and they are `literal` stereotypes.
 import { defineLiteral } from '@leyyo/core';
-import { FilterOpItems, PairKeyItems } from '@leyyo/entity-types';
+import { FilterOpItems, PairKeyItems, ReportFnItems } from '@leyyo/entity-types';
 import { CascadeActionItems } from './cascade-action.ts';
 import { DerivedWhenItems } from './derived-when.ts';
 import { OnDeleteItems } from './on-delete.ts';
@@ -15,3 +15,4 @@ defineLiteral(UnknownFieldPolicyItems, 'leyyo.entity.UnknownFieldPolicy');
 defineLiteral(CascadeActionItems, 'leyyo.entity.CascadeAction');
 defineLiteral(FilterOpItems, 'leyyo.entity.FilterOp');
 defineLiteral(PairKeyItems, 'leyyo.entity.PairKey');
+defineLiteral(ReportFnItems, 'leyyo.entity.ReportFn');
