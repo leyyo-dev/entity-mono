@@ -13,6 +13,7 @@ import {
   type DocumentRecord,
   type DocumentStore,
   type DocumentTransaction,
+  type DocumentWhere,
 } from '@leyyo/document';
 import {
   PairKeyItems,
@@ -108,6 +109,12 @@ interface EnumSlot {
 interface Slot {
   readonly target: AnyClass;
   readonly portion: EntityDocument;
+}
+
+/** One step of a path to a portion: the field, and whether it holds a list. */
+interface PathHop {
+  readonly field: string;
+  readonly isMany: boolean;
 }
 
 /** What a bulk job did with one record: changed it, left it for good, or met a concurrent write. */
@@ -511,7 +518,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /**
    * A bulk job of `EntityWorker`: writes the source's current portion into the owners of this
    * entity that embed it at `path` and differ from it in `field`, batch by batch, until none
-   * differs. Returns how many owners changed. Paths through a `many` relation are left out.
+   * differs. A path may go through lists (`many` relations): the portions of the source in them are
+   * written, the other elements stay. Returns how many owners changed.
    */
   async refreshPortions(
     path: GraphPath,
@@ -521,50 +529,63 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     options: BulkOptions = {},
   ): Promise<number> {
     const shape = this._shapeAt(path);
-    if (path.isMany || shape === undefined || !(field in shape)) {
+    if (shape === undefined || !(field in shape)) {
       return 0;
     }
+    const sourceId = scalar(source['id']);
     const portion = this._pick(source, shape);
-    const base: DocumentCondition[] = [
-      { path: `${path.path}.id`, op: 'eq', values: [scalar(source['id'])] },
+    const hops = path.hops.map((h) => ({ field: h.field, isMany: h.isMany }));
+    const where = (inner: (at: (p: string) => string) => DocumentWhere[]): DocumentWhere[] => [
       ...this._isoConditions(isolation),
+      ...this._nest(hops, (at) => [{ path: at('id'), op: 'eq', values: [sourceId] }, ...inner(at)]),
     ];
-    const write = (r: DocumentRecord): Promise<BulkStep> => {
-      const current = this._at(r.value, path.path);
-      const next = { ...portion };
-      if (isObject(current) && current['_trashId'] !== undefined) {
-        // A mark belongs to the owner; the new portion keeps it.
-        next['_trashId'] = current['_trashId'];
-      }
-      return this._patchOwner(r, { [path.path]: next }, []);
-    };
+    const write = (r: DocumentRecord): Promise<BulkStep> =>
+      this._rewrite(r, hops, sourceId, (current) => {
+        const next = { ...portion };
+        if (current['_trashId'] !== undefined) {
+          // A mark belongs to the owner; the new portion keeps it.
+          next['_trashId'] = current['_trashId'];
+        }
+        return next;
+      });
     const value = portion[field];
-    const at = `${path.path}.${field}`;
     if (value === undefined) {
-      return this._bulk([...base, { path: at, op: 'not-undefined' }], options, write);
+      return this._bulk(
+        where((at) => [{ path: at(field), op: 'not-undefined' }]),
+        options,
+        write,
+      );
     }
     if (isObject(value) && (typeof value['id'] === 'string' || typeof value['id'] === 'number')) {
       // Each pass ends when its condition matches nothing: an owner it wrote never matches again.
       const id = value['id'];
       return (
         (await this._bulk(
-          [...base, { path: `${at}.id`, op: 'not-eq', values: [id] }],
+          where((at) => [{ path: at(`${field}.id`), op: 'not-eq', values: [id] }]),
           options,
           write,
-        )) + (await this._bulk([...base, { path: `${at}.id`, op: 'undefined' }], options, write))
+        )) +
+        (await this._bulk(
+          where((at) => [{ path: at(`${field}.id`), op: 'undefined' }]),
+          options,
+          write,
+        ))
       );
     }
-    // A list of ids has no condition that a written owner makes false: page through all owners.
-    const wanted = JSON.stringify(value);
-    return this._page(base, options, (r) =>
-      JSON.stringify(this._at(r.value, at)) === wanted ? Promise.resolve('skip') : write(r),
+    // A list of ids has no condition that a written owner makes false: page through all owners;
+    // an owner whose portions are already equal is left as it is.
+    return this._page(
+      where(() => []),
+      options,
+      write,
     );
   }
 
   /**
    * A bulk job of `EntityWorker` for a relation with `onDelete: 'mark'`: gives the portion at
    * `field` of every owner the source's trash id, or takes it away again (`isMarked` false, after a
-   * recover). Returns how many owners changed.
+   * recover); in a list (a `many` relation) only the portions of the source. Returns how many
+   * owners changed.
    */
   async markOwners(
     field: string,
@@ -574,15 +595,28 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     isMarked: boolean,
     options: BulkOptions = {},
   ): Promise<number> {
-    const at = `${field}._trashId`;
+    const hops = [{ field, isMany: this.definition.fields.get(field)?.relation?.isMany === true }];
     return this._bulk(
       [
-        { path: `${field}.id`, op: 'eq', values: [sourceId] },
         ...this._isoConditions(isolation),
-        isMarked ? { path: at, op: 'undefined' } : { path: at, op: 'eq', values: [trashId] },
+        ...this._nest(hops, (at) => [
+          { path: at('id'), op: 'eq', values: [sourceId] },
+          isMarked
+            ? { path: at('_trashId'), op: 'undefined' }
+            : { path: at('_trashId'), op: 'eq', values: [trashId] },
+        ]),
       ],
       options,
-      (r) => this._patchOwner(r, isMarked ? { [at]: trashId } : {}, isMarked ? [] : [at]),
+      (r) =>
+        this._rewrite(r, hops, sourceId, (current) => {
+          const next = { ...current };
+          if (isMarked) {
+            next['_trashId'] = trashId;
+          } else if (next['_trashId'] === trashId) {
+            delete next['_trashId'];
+          }
+          return next;
+        }),
     );
   }
 
@@ -964,12 +998,69 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
+   * The conditions that reach a portion along `hops`: a hop through a list becomes an `any` of
+   * the list, so the conditions of `inner` hold for one element. `inner` gets the path of a field
+   * of the portion, from where its conditions are.
+   */
+  private _nest(
+    hops: readonly PathHop[],
+    inner: (at: (p: string) => string) => DocumentWhere[],
+  ): DocumentWhere[] {
+    const prefix: string[] = [];
+    for (const [index, hop] of hops.entries()) {
+      prefix.push(hop.field);
+      if (hop.isMany) {
+        return [{ any: prefix.join('.'), where: this._nest(hops.slice(index + 1), inner) }];
+      }
+    }
+    const base = prefix.join('.');
+    return inner((p) => (base === '' ? p : `${base}.${p}`));
+  }
+
+  /**
+   * Changes every portion of the source along `hops` in an owner, the elements of lists on the way
+   * included, and patches the owner's first field under its CAS; `skip` when nothing changed.
+   */
+  private _rewrite(
+    r: DocumentRecord,
+    hops: readonly PathHop[],
+    sourceId: string,
+    change: (portion: EntityDocument) => EntityDocument,
+  ): Promise<BulkStep> {
+    const walk = (value: unknown, rest: readonly PathHop[]): unknown => {
+      const [hop, ...tail] = rest;
+      if (hop === undefined) {
+        return isObject(value) && scalar(value['id']) === sourceId ? change(value) : value;
+      }
+      if (!isObject(value)) {
+        return value;
+      }
+      const inner = value[hop.field];
+      const next =
+        hop.isMany && Array.isArray(inner)
+          ? inner.map((item: unknown) => walk(item, tail))
+          : hop.isMany
+            ? inner
+            : walk(inner, tail);
+      return { ...value, [hop.field]: next };
+    };
+    const first = hops[0]?.field;
+    if (first === undefined) {
+      return Promise.resolve('skip');
+    }
+    const next = (walk(r.value, hops) as EntityDocument)[first];
+    return JSON.stringify(next) === JSON.stringify(r.value[first])
+      ? Promise.resolve('skip')
+      : this._patchOwner(r, { [first]: next }, []);
+  }
+
+  /**
    * Runs a batch job whose condition the job itself makes false: reads a batch, handles each
    * record, and repeats until nothing matches. Records handled as `skip` are left out of later
    * batches; a batch that only meets concurrent writes is read again, a few times at most.
    */
   private async _bulk(
-    where: readonly DocumentCondition[],
+    where: readonly DocumentWhere[],
     options: BulkOptions,
     handle: (r: DocumentRecord) => Promise<BulkStep>,
   ): Promise<number> {
@@ -1004,7 +1095,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /** Runs a batch job by paging through every match in a fixed order; for conditions it can't close. */
   private async _page(
-    where: readonly DocumentCondition[],
+    where: readonly DocumentWhere[],
     options: BulkOptions,
     handle: (r: DocumentRecord) => Promise<BulkStep>,
   ): Promise<number> {
@@ -1094,15 +1185,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       shape = shape?.[hop.field]?.shape;
     }
     return shape;
-  }
-
-  /** The value at a dotted path of a document. */
-  private _at(doc: EntityDocument, path: string): unknown {
-    let value: unknown = doc;
-    for (const part of path.split('.')) {
-      value = isObject(value) ? value[part] : undefined;
-    }
-    return value;
   }
 
   /** The dependency graph of every entity defined so far; built once, at the first write. */

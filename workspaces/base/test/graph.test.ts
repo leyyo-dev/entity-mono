@@ -55,7 +55,7 @@ describe('[3.1] edges', () => {
   it('[3.1.1] takes the settings from the field, else the entity, else keep', () => {
     expect(graph.edgesFrom(Product).map((e) => [e.field, e.mode, e.onDelete, e.isMany])).toEqual([
       ['brand', 'current', 'mark', false],
-      ['markets', 'current', 'keep', true],
+      ['markets', 'current', 'mark', true],
     ]);
     expect(graph.edgesFrom(Sale).map((e) => e.onDelete)).toEqual(['keep', 'keep']);
     expect(graph.edgesTo(Sale).map((e) => `${e.owner.name}.${e.field} ${e.onDelete}`)).toEqual([
@@ -84,7 +84,7 @@ describe('[3.2] paths', () => {
     expect(summary(Country)).toEqual([
       'Brand.country current mark',
       'Product.brand.country current mark',
-      'Product.markets current keep',
+      'Product.markets current mark',
       'Sale.brand.country historical mark',
     ]);
     // Product puts nothing in its own portion, so a sale stores only the product's id.

@@ -15,7 +15,6 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 - **YAML query language**: grouping, aggregations, HAVING; a superset of the `FilterRequest` AST.
 - **Search**: `inSearch` fields feeding a search index (Couchbase FTS or a search service).
-- **Propagation through many relations**: the workers (design 4.3.6) skip paths through a `many` relation and a portion's list fields have no closing condition; a `many` relation with `mark` or `cascade` is refused for now.
 - **Schema batch upgrade**: a leyyo/cli-mono command that upgrades stored documents with the entity's `upgrades`.
 - **Index command**: apply the indexes generated from entities.
 - **Storage per tenant**: a collection or scope per isolation value.

@@ -51,6 +51,20 @@ class OrderLine {
   @Field('object') @Relation(() => Order, { onDelete: 'cascade' }) order!: { id: string };
 }
 
+@Entity('test.worker.Shop', { isolation: ['tenant'], mode: 'current' })
+class Shop {
+  @Field('text') id!: string;
+  @Field('object[]')
+  @Relation(() => Country, { isMany: true, inPortion: true, onDelete: 'mark' })
+  countries!: { id: string }[];
+}
+
+@Entity('test.worker.Mall', { isolation: ['tenant'], mode: 'current' })
+class Mall {
+  @Field('text') id!: string;
+  @Field('object[]') @Relation(() => Shop, { isMany: true }) shops!: { id: string }[];
+}
+
 const repo = (cls: new () => object, collection: string, ids?: 'given'): Repo => {
   const Named = class extends Repo {
     constructor() {
@@ -67,6 +81,8 @@ let products: Repo;
 let orders: Repo;
 let lines: Repo;
 let relay: OutboxRelay;
+let shops: Repo;
+let malls: Repo;
 
 /** Publishes what waits in the outbox and lets the worker handle it, until nothing is left. */
 async function settle(broker: MemoryBroker): Promise<void> {
@@ -81,7 +97,17 @@ let worker: EntityWorker;
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['countries', 'brands', 'products', 'orders', 'order_lines', 'trashes', 'outbox'],
+    [
+      'countries',
+      'brands',
+      'products',
+      'orders',
+      'order_lines',
+      'shops',
+      'malls',
+      'trashes',
+      'outbox',
+    ],
     'worker',
   );
   broker = MemoryBroker.create().attach();
@@ -92,6 +118,8 @@ beforeAll(async () => {
   products = repo(Product, 'products');
   orders = repo(Order, 'orders');
   lines = repo(OrderLine, 'order_lines');
+  shops = repo(Shop, 'shops');
+  malls = repo(Mall, 'malls');
   relay = new OutboxRelay({ broker });
   worker = new EntityWorker({ broker, batchSize: 2 });
   await worker.start();
@@ -182,5 +210,48 @@ describe('[8.3] cascade', () => {
     await settle(broker);
     expect(await lines.find(ids[1] ?? '')).toBeUndefined();
     await expect(lines.recover(trashId)).rejects.toThrow();
+  });
+});
+
+describe('[8.4] lists', () => {
+  it('[8.4.1] a changed portion reaches its elements in lists, two lists deep; the others stay', async () => {
+    tenant = 't1';
+    await countries.insert({ id: 'DE', region: { id: 'europe' } });
+    await countries.insert({ id: 'FR', region: { id: 'europe' } });
+    const shop = await shops.insert({ countries: [{ id: 'FR' }, { id: 'DE' }] });
+    const mall = await malls.insert({ shops: [{ id: shop['id'] }] });
+    await countries.update('DE', { region: { id: 'asia' } });
+    await settle(broker);
+
+    expect((await shops.get(shop['id'] as string))['countries']).toEqual([
+      { id: 'FR', region: { id: 'europe' } },
+      { id: 'DE', region: { id: 'asia' } },
+    ]);
+    expect((await malls.get(mall['id'] as string))['shops']).toEqual([
+      {
+        id: shop['id'],
+        countries: [
+          { id: 'FR', region: { id: 'europe' } },
+          { id: 'DE', region: { id: 'asia' } },
+        ],
+      },
+    ]);
+  });
+
+  it('[8.4.2] a trashed source marks only its own element of a list, and recover unmarks it', async () => {
+    tenant = 't1';
+    const shop = await shops.insert({ countries: [{ id: 'FR' }, { id: 'DE' }] });
+    const trashId = await countries.trash('FR');
+    await settle(broker);
+    expect((await shops.get(shop['id'] as string))['countries']).toEqual([
+      { id: 'FR', region: { id: 'europe' }, _trashId: trashId },
+      { id: 'DE', region: { id: 'asia' } },
+    ]);
+    await countries.recover(trashId);
+    await settle(broker);
+    expect((await shops.get(shop['id'] as string))['countries']).toEqual([
+      { id: 'FR', region: { id: 'europe' } },
+      { id: 'DE', region: { id: 'asia' } },
+    ]);
   });
 });

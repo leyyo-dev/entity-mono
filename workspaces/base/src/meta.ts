@@ -483,7 +483,7 @@ export class EntityMeta {
    * The resolved `onDelete` of a relation.
    * @throws {DeveloperError} `leyyo.entity.mark-needs-current`: a mark is written only into
    * portions that follow their source; `leyyo.entity.cascade-needs-trash`: cascaded owners go to
-   * the trash; `leyyo.entity.on-delete-many`: `mark` and `cascade` work on single relations only.
+   * the trash; `leyyo.entity.cascade-many`: `cascade` works on single relations only.
    */
   private _onDelete(
     cls: AnyClass,
@@ -495,15 +495,19 @@ export class EntityMeta {
     },
     entityOptions: EntityOptions,
   ): OnDelete {
-    // The entity's default reaches single relations only; a many relation keeps unless it says so.
-    const onDelete =
-      relation.onDelete ?? (relation.isMany === true ? 'keep' : entityOptions.onDelete) ?? 'keep';
+    // An entity's default of cascade reaches single relations only; a many relation keeps then.
+    const byEntity =
+      relation.isMany === true && entityOptions.onDelete === 'cascade'
+        ? 'keep'
+        : entityOptions.onDelete;
+    const onDelete = relation.onDelete ?? byEntity ?? 'keep';
     const mode = relation.mode ?? entityOptions.mode;
     const params = { entity: getFqn(cls) ?? cls.name, field: name };
-    if (onDelete !== 'keep' && relation.isMany === true) {
+    if (onDelete === 'cascade' && relation.isMany === true) {
+      // An owner of many sources would go to the trash with any one of them.
       throw new DeveloperError(
-        'leyyo.entity.on-delete-many',
-        'onDelete mark and cascade work on single relations only',
+        'leyyo.entity.cascade-many',
+        'onDelete cascade works on single relations only',
         params,
       );
     }
