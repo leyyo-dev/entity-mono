@@ -12,6 +12,7 @@ import {
   Entity,
   entityContext,
   Enum,
+  entityMeta,
   Relation,
   Repo,
   repositories,
@@ -60,7 +61,15 @@ beforeAll(async () => {
   mkdirSync(join(root, 'i18n'));
   writeFileSync(
     join(root, 'i18n', 'tr.json'),
-    JSON.stringify({ 'test.labels.Region': { europe: 'Avrupa', asia: 'Asya' } }),
+    JSON.stringify({
+      'test.labels.Region': { europe: 'Avrupa', asia: 'Asya' },
+      'test.labels.Product': {
+        meta: { title: 'Ürün', 'title#plural': 'Ürünler' },
+        property: { status: 'Durum', 'status#hint': 'Satışta mı' },
+        actions: { clone: 'Kopyala' },
+        other: { x: 'not a group' },
+      },
+    }),
   );
   packageAssets.useAppDir(root);
   texts.load();
@@ -114,5 +123,20 @@ describe('[9.2] enum labels', () => {
     ]);
     expect(view['status']).toEqual({ id: 'active', name: 'active' });
     language = 'tr';
+  });
+});
+
+describe('[9.3] entity texts', () => {
+  it('[9.3.1] an entity has its meta, property and actions texts in the caller language', () => {
+    expect(entityMeta.texts(Product)).toEqual({
+      meta: { title: 'Ürün', 'title#plural': 'Ürünler' },
+      property: { status: 'Durum', 'status#hint': 'Satışta mı' },
+      actions: { clone: 'Kopyala' },
+    });
+    expect(entityMeta.texts(Product, { language: 'en' })).toEqual({
+      meta: {},
+      property: {},
+      actions: {},
+    });
   });
 });

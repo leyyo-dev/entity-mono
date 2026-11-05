@@ -9,6 +9,8 @@ import {
   type DecoratorEntry,
   type TypeNode,
 } from '@leyyo/core';
+import { texts } from '@leyyo/common-i18n';
+import { entityContext } from './context.ts';
 import { defs, type DerivedDefinition, type EntityOptions } from './decorators.ts';
 import type { PairKey } from '@leyyo/entity-types';
 import type { DerivedWhen } from './derived-when.ts';
@@ -129,6 +131,13 @@ const DEEP = 3;
 
 const log = logger.named('leyyo.entity');
 
+/** The texts of an entity by group, each by key (`title`, `title#hint`); see `entityMeta.texts`. */
+export interface EntityTexts {
+  readonly meta: Readonly<Record<string, string>>;
+  readonly property: Readonly<Record<string, string>>;
+  readonly actions: Readonly<Record<string, string>>;
+}
+
 /** Reads entity definitions and the shapes of their portions. */
 export class EntityMeta {
   private readonly _cache = new WeakMap<AnyClass, EntityDefinition>();
@@ -202,6 +211,28 @@ export class EntityMeta {
    */
   graph(classes: readonly AnyClass[] = registry.classesBy(defs.entity)): EntityGraph {
     return new EntityGraph(classes, this);
+  }
+
+  /**
+   * The texts of an entity from the files of `@leyyo/common-i18n`, under its FQN: `meta` (its own
+   * texts, `title`, `title#plural`), `property` (field labels, `title#hint`) and `actions` (action
+   * labels). The language is the entity context's, else the call's; a missing text is left out.
+   */
+  texts(cls: AnyClass, options: { readonly language?: string } = {}): EntityTexts {
+    const language = options.language ?? entityContext.language();
+    const all = texts.entries(this.of(cls).fqn, language === undefined ? {} : { language });
+    const out = { meta: {}, property: {}, actions: {} } as Record<
+      keyof EntityTexts,
+      Record<string, string>
+    >;
+    for (const [key, text] of Object.entries(all)) {
+      const at = key.indexOf('.');
+      const group = key.slice(0, at);
+      if (at > 0 && (group === 'meta' || group === 'property' || group === 'actions')) {
+        out[group][key.slice(at + 1)] = text;
+      }
+    }
+    return out;
   }
 
   /** The depth of a shape: 0 for a basic portion. */

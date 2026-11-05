@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { texts as i18n } from '@leyyo/common-i18n';
+import { getFqn } from '@leyyo/core';
 import {
   CascadeActionItems,
   DerivedWhenItems,
@@ -23,6 +24,8 @@ const texts = en as Record<string, Record<string, string> | undefined>;
 describe('[7.1] en texts', () => {
   it('[7.1.1] every literal value has a text', () => {
     const check = (fqn: string, items: readonly string[]): void => {
+      // The list carries the FQN its texts are under.
+      expect(getFqn(items), fqn).toBe(fqn);
       expect(Object.keys(texts[fqn] ?? {}).sort(), fqn).toEqual([...items].sort());
     };
     check('leyyo.entity.PortionMode', PortionModeItems);

@@ -1,5 +1,6 @@
 import './guard.ts';
 import './stereotypes.ts';
+import './literals.ts';
 
 export {
   Clonable,
@@ -48,6 +49,7 @@ export {
   type DerivedField,
   type EntityDefinition,
   type EntityField,
+  type EntityTexts,
   type EnumField,
   type FieldFlags,
   type PortionNode,
