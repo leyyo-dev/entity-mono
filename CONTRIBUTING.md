@@ -21,6 +21,8 @@ nothing a CI runs needs it.
   driver.
 - `@leyyo/entity-http` builds on `@leyyo/common-http` (from the registry) and `@leyyo/entity`
   (linked with `"*"`), both peer dependencies.
+- `@leyyo/common-i18n` (from the registry) is a peer dependency of `@leyyo/entity`: enum labels
+  come from its texts.
 - There is no `entity-contracts`.
 - Inside this repository packages resolve to their source through the `@leyyo/entity-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.

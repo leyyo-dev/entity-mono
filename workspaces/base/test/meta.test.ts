@@ -117,7 +117,13 @@ describe('[1.2] portions', () => {
       country: { kind: 'relation', target: Country, mode: 'current', isMany: false, shape: {} },
     });
     expect(entityMeta.portion(Product)).toEqual({
-      status: { kind: 'enum', mode: 'historical', isMany: false, shape: {} },
+      status: {
+        kind: 'enum',
+        mode: 'historical',
+        isMany: false,
+        keys: ['active', 'passive'],
+        shape: {},
+      },
     });
     expect(entityMeta.portion(Country)).toEqual({});
   });

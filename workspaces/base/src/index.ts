@@ -1,4 +1,5 @@
 import './guard.ts';
+import './stereotypes.ts';
 
 export {
   Clonable,

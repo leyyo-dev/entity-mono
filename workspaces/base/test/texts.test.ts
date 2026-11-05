@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { texts as i18n } from '@leyyo/common-i18n';
 import {
   CascadeActionItems,
   DerivedWhenItems,
@@ -45,5 +46,15 @@ describe('[7.1] en texts', () => {
     ]) {
       expect(errors[cls.name], cls.name).toBeTypeOf('string');
     }
+  });
+});
+
+describe('[7.2] reading', () => {
+  it('[7.2.1] @leyyo/common-i18n finds the texts of this package and of entity-types', () => {
+    expect(i18n.find('leyyo.entity.OnDelete', 'mark', { language: 'en' })).toBe('Mark as deleted');
+    expect(i18n.find('leyyo.entity.FilterOp', 'null', { language: 'en' })).toBe('is null');
+    expect(i18n.find('leyyo.entity.error', 'RecordNotFoundError', { language: 'en' })).toBeTypeOf(
+      'string',
+    );
   });
 });

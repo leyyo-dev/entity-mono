@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { DeveloperError, fieldsOf, logger, type AnyClass } from '@leyyo/core';
+import { DeveloperError, fieldsOf, getFqn, logger, stereotypes, type AnyClass } from '@leyyo/core';
+import { texts } from '@leyyo/common-i18n';
 import { cache, CacheUnavailableError, type CacheConnection } from '@leyyo/cache';
 import {
   DocumentChangedError,
@@ -22,6 +23,7 @@ import {
 } from '@leyyo/entity-types';
 import type { CascadeAction } from './cascade-action.ts';
 import { entityContext } from './context.ts';
+import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
 import {
   FilterFieldError,
@@ -34,7 +36,13 @@ import {
   UnknownFieldError,
 } from './errors.ts';
 import type { EntityGraph, GraphPath } from './graph.ts';
-import { entityMeta, type EntityDefinition, type EntityField, type PortionShape } from './meta.ts';
+import {
+  entityMeta,
+  type EntityDefinition,
+  type EntityField,
+  type PortionNode,
+  type PortionShape,
+} from './meta.ts';
 import { ENTITY_TOPICS, type OutboxEvent } from './outbox.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 
@@ -90,10 +98,10 @@ interface UniqueEntry {
 }
 
 /** A relation to follow while filling views. */
-interface Edge {
-  readonly name: string;
-  readonly target: AnyClass;
-  readonly shape: PortionShape;
+/** An enum portion of a view, with the values its texts are found by. */
+interface EnumSlot {
+  readonly keys: readonly string[];
+  readonly portion: EntityDocument;
 }
 
 /** A portion found in a view, waiting for its source's pair. */
@@ -168,6 +176,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     this._options = options;
     this.name = options.name ?? kebab(def.fqn.split('.').pop() ?? cls.name);
     registry.add(cls, this);
+    stereotypes.$leyyo.mark(this.constructor, 'repository');
   }
 
   /** The definition of the entity. */
@@ -663,8 +672,21 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   async views(docs: readonly T[]): Promise<EntityDocument[]> {
     const views = docs.map((d) => structuredClone(this.view(d)));
     const slots: Slot[] = [];
+    const enums: EnumSlot[] = [];
+    const shape = this._ownShape();
     for (const view of views) {
-      this._collect(view, this._ownEdges(), slots);
+      this._collect(view, shape, slots, enums);
+    }
+    const language = entityContext.language();
+    for (const { keys, portion } of enums) {
+      const id = scalar(portion['id']);
+      const fqn = getFqn(keys);
+      // A list defined with defineLiteral has its texts under its FQN; else the value is the name.
+      const label =
+        fqn === undefined
+          ? undefined
+          : texts.find(fqn, id, language === undefined ? {} : { language });
+      portion['name'] = label ?? id;
     }
     const byTarget = new Map<AnyClass, Slot[]>();
     for (const slot of slots) {
@@ -770,36 +792,51 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   // region internals
 
   /** The relation fields of the entity, with their targets and the shapes they store. */
-  private _ownEdges(): Edge[] {
-    return [...this.definition.fields.values()].flatMap((f) =>
-      f.relation === undefined
-        ? []
-        : [
-            {
-              name: f.name,
-              target: f.relation.target,
-              shape: entityMeta.portion(f.relation.target),
-            },
-          ],
-    );
+  /** The relations and enums of the entity, each with the portion shape below it. */
+  private _ownShape(): PortionShape {
+    const shape: Record<string, PortionNode> = {};
+    for (const f of this.definition.fields.values()) {
+      if (f.relation !== undefined) {
+        const { target, mode, isMany } = f.relation;
+        shape[f.name] = {
+          kind: 'relation',
+          target,
+          mode,
+          isMany,
+          shape: entityMeta.portion(target),
+        };
+      } else if (f.enum !== undefined) {
+        const { mode, isMany, keys } = f.enum;
+        shape[f.name] = { kind: 'enum', mode, isMany, keys, shape: {} };
+      }
+    }
+    return shape;
   }
 
-  /** Every portion under `holder` along the edges, nested ones included. */
-  private _collect(holder: EntityDocument, edges: readonly Edge[], slots: Slot[]): void {
-    for (const edge of edges) {
-      const value = holder[edge.name];
+  /** Every relation and enum portion under `holder` along the shape, nested ones included. */
+  private _collect(
+    holder: EntityDocument,
+    shape: PortionShape,
+    slots: Slot[],
+    enums: EnumSlot[],
+  ): void {
+    for (const [name, node] of Object.entries(shape)) {
+      const value = holder[name];
       const items = Array.isArray(value) ? (value as unknown[]) : [value];
       for (const item of items) {
         if (!isObject(item) || item['id'] === undefined) {
           continue;
         }
-        slots.push({ target: edge.target, portion: item });
-        const nested = Object.entries(edge.shape).flatMap(([name, node]) =>
-          node.kind === 'relation' && node.target !== undefined
-            ? [{ name, target: node.target, shape: node.shape }]
-            : [],
-        );
-        this._collect(item, nested, slots);
+        if (node.kind === 'enum') {
+          if (node.keys !== undefined) {
+            enums.push({ keys: node.keys, portion: item });
+          }
+          continue;
+        }
+        if (node.target !== undefined) {
+          slots.push({ target: node.target, portion: item });
+        }
+        this._collect(item, node.shape, slots, enums);
       }
     }
   }

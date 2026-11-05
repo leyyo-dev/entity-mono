@@ -102,6 +102,8 @@ export interface PortionNode {
   readonly mode: PortionMode;
   readonly isMany: boolean;
   readonly shape: PortionShape;
+  /** The allowed values of an enum; their texts are under the FQN of the list (`defineLiteral`). */
+  readonly keys?: readonly string[];
 }
 
 /** The fields of a portion besides `id`, by name. */
@@ -312,8 +314,8 @@ export class EntityMeta {
     const shape: Record<string, PortionNode> = {};
     for (const field of this.of(cls).fields.values()) {
       if (field.enum?.isInPortion === true) {
-        const { mode, isMany } = field.enum;
-        shape[field.name] = { kind: 'enum', mode, isMany, shape: {} };
+        const { mode, isMany, keys } = field.enum;
+        shape[field.name] = { kind: 'enum', mode, isMany, keys, shape: {} };
       }
       const relation = field.relation;
       if (relation?.isInPortion === true) {

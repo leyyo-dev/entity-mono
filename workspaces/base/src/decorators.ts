@@ -6,8 +6,10 @@ import {
   type AnyClass,
   type DecoratorDef,
   type UniversalDecorator,
+  stereotypes,
 } from '@leyyo/core';
 import { PairKeyItems, type PairKey } from '@leyyo/entity-types';
+import './stereotypes.ts';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { PortionModeItems, type PortionMode } from './portion-mode.ts';
@@ -180,6 +182,7 @@ export const Entity = entityDef.factory(
       entityDef.decorate(options)(value, context);
       context.addInitializer(function (this: unknown) {
         setFqn(this as object, fqn);
+        stereotypes.$leyyo.mark(this as object, 'dto', { sub: 'entity' });
       });
     },
 );
