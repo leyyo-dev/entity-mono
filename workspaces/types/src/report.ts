@@ -17,6 +17,12 @@ export interface ReportValue {
  */
 export interface ReportRequest {
   groupBy?: string[];
+  /**
+   * Fields of the records of a grouped relation that its portion does not hold, read from them:
+   * `product.title` when `product` is grouped, through relations too (`product.supplier.name`).
+   * A `groupBy` field below a grouped relation that is not stored there is a column as well.
+   */
+  columns?: string[];
   values?: ReportValue[];
   where?: FilterCondition[];
   having?: FilterCondition[];
@@ -25,6 +31,6 @@ export interface ReportRequest {
 
 /**
  * A row of a report: each `groupBy` field with its value (a relation or an enum as its pair,
- * `{ id, name }`) and each value by its `as` (`null` when no record of the group has a number).
+ * `{ id, name }`), each column with its value and each value by its `as` (`null` when no record of the group has a number).
  */
 export type ReportRow = Record<string, unknown>;

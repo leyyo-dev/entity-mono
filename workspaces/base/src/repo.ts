@@ -116,6 +116,16 @@ interface Slot {
   readonly portion: EntityDocument;
 }
 
+/** A column of a report: a field read from the records of a grouped relation. */
+interface ReportColumn {
+  readonly name: string;
+  /** The grouped relation it is read below. */
+  readonly group: string;
+  readonly target: AnyClass;
+  /** The fields from the related record on: relations, then the field. */
+  readonly rest: readonly string[];
+}
+
 /** One step of a path to a portion: the field, and whether it holds a list. */
 interface PathHop {
   readonly field: string;
@@ -354,11 +364,41 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
       return node;
     };
-    const groups = (request.groupBy ?? []).map((name) => {
-      this._checkListField(name, 'group');
-      const node = nodeAt(name);
-      return { name, node, path: node === undefined ? name : `${name}.id` };
+    // A field below a grouped relation that the relation's portion does not hold is a column:
+    // read from the related records, not grouped.
+    const asked = request.groupBy ?? [];
+    const columnOf = (name: string, isAsked = false): ReportColumn | undefined => {
+      // A field of groupBy that the portion holds is a group; one asked as a column is read anyway.
+      if (!isAsked && nodeAt(name) !== undefined) {
+        return undefined;
+      }
+      const parts = name.split('.');
+      for (let i = parts.length - 1; i > 0; i--) {
+        const group = parts.slice(0, i).join('.');
+        const target = nodeAt(group)?.target;
+        if (target !== undefined && asked.includes(group)) {
+          return { name, group, target, rest: parts.slice(i) };
+        }
+      }
+      return undefined;
+    };
+    const columns = [
+      ...(request.columns ?? []).map((n) => ({ n, isAsked: true })),
+      ...asked.filter((n) => columnOf(n) !== undefined).map((n) => ({ n, isAsked: false })),
+    ].map(({ n: name, isAsked }) => {
+      const column = columnOf(name, isAsked);
+      if (column === undefined || !this._isColumn(column.target, column.rest)) {
+        throw new FilterFieldError({ entity: def.fqn, field: name, use: 'select' });
+      }
+      return column;
     });
+    const groups = asked
+      .filter((n) => columnOf(n) === undefined)
+      .map((name) => {
+        this._checkListField(name, 'group');
+        const node = nodeAt(name);
+        return { name, node, path: node === undefined ? name : `${name}.id` };
+      });
     const values = (request.values ?? []).map((v) => {
       if (v.name !== undefined) {
         this._checkListField(v.name, 'filter');
@@ -427,6 +467,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
       return row;
     });
+    await this._columns(items, columns);
     await this._fill(slots, enums);
     return { items, pagination: { limit, offset, total: result.total } };
   }
@@ -891,6 +932,76 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     await this._fill(slots, enums);
     return views;
+  }
+
+  /**
+   * Whether `rest` names a field of `target` through single relations: every step but the last a
+   * relation, the last any declared field.
+   */
+  private _isColumn(target: AnyClass, rest: readonly string[]): boolean {
+    let current: AnyClass = target;
+    for (const [i, segment] of rest.entries()) {
+      const field: EntityField | undefined = entityMeta.of(current).fields.get(segment);
+      if (field === undefined || field.relation?.isMany === true) {
+        return false;
+      }
+      if (i < rest.length - 1) {
+        const next = field.relation?.target;
+        if (next === undefined) {
+          return false;
+        }
+        current = next;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Fills the columns of report rows from the related records: one `getMany` per column and step.
+   * A relation at the end gives its pair, an I18n field its text in the caller's language, a
+   * missing record `null`.
+   */
+  private async _columns(rows: ReportRow[], columns: readonly ReportColumn[]): Promise<void> {
+    for (const column of columns) {
+      let refs = rows.map((row) => {
+        const portion = row[column.group];
+        return isObject(portion) ? scalar(portion['id']) : undefined;
+      });
+      let target: AnyClass = column.target;
+      let values: unknown[] = rows.map(() => null);
+      for (const [i, segment] of [...column.rest, ''].entries()) {
+        const repo = registry.find(target);
+        const ids = [...new Set(refs.filter((r): r is string => r !== undefined))];
+        const found = repo === undefined || ids.length === 0 ? [] : await repo.getMany(ids);
+        const byId = new Map(found.flatMap((d) => (d === undefined ? [] : [[String(d['id']), d]])));
+        const docs = refs.map((r) => (r === undefined ? undefined : byId.get(r)));
+        if (segment === '') {
+          // The last field was a relation: its pair.
+          values = docs.map((d) => (d === undefined || repo === undefined ? null : repo.pair(d)));
+          break;
+        }
+        const field = entityMeta.of(target).fields.get(segment);
+        const next = field?.relation?.target;
+        if (i === column.rest.length - 1 && next === undefined) {
+          values = docs.map((d) => {
+            const value = d?.[segment];
+            if (value === undefined || repo === undefined) {
+              return null;
+            }
+            return field?.flags.isI18n === true ? (repo._text(value) ?? null) : value;
+          });
+          break;
+        }
+        refs = docs.map((d) => {
+          const portion = d?.[segment];
+          return isObject(portion) ? scalar(portion['id']) : undefined;
+        });
+        target = next ?? target;
+      }
+      rows.forEach((row, index) => {
+        row[column.name] = values[index] ?? null;
+      });
+    }
   }
 
   /** Names the portions: an enum value by its text, a relation by its source's pair. */

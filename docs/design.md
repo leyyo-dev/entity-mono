@@ -531,6 +531,7 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 
   `groupBy` defaults to the groups of `select`; an operator without values takes `true` (`{ not-null: true }`). Mistakes are `ReportSyntaxError` (422) with the problem.
 
+- **Columns** (built on 2026-11-06): fields of the records of a grouped relation that its portion does not hold, read from them like the names of groups (one `getMany` per column and step): `product.title` when `product` is grouped, through single relations too (`product.supplier.name`); a relation at the end gives its pair, an I18n field its text. In `groupBy` (and in YAML's `select` without an explicit `groupBy`) such a field is a column by itself; `columns` of the request asks for one explicitly, also for a field the portion holds (the current value instead of the stored one). With an explicit `groupBy`, the other fields of YAML's `select` are columns.
 - The store groups with `aggregate` of `@leyyo/document` (SQL++ `GROUP BY ... HAVING` on Couchbase), which also counts the groups for the paging.
 
 ## 15. HTTP layer

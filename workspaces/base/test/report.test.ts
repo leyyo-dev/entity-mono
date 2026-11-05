@@ -215,3 +215,63 @@ offset: 10
     expect(problem('top: 1')).toBe('unknown key top');
   });
 });
+
+describe('[10.3] columns', () => {
+  it('[10.3.1] a field below a grouped relation that its portion does not hold is read from the records', async () => {
+    const report = await lines.report(`
+select:
+  - product
+  - product.title
+  - product.supplier.name
+  - total: sum(quantity)
+orderBy: [product]
+`);
+    expect(report.items).toEqual([
+      {
+        product: { id: 'p1', name: 'Gömlek' },
+        'product.title': 'Gömlek',
+        'product.supplier.name': 'Anadolu',
+        total: 5,
+      },
+      {
+        product: { id: 'p2', name: 'Etek' },
+        'product.title': 'Etek',
+        'product.supplier.name': 'Anadolu',
+        total: 1,
+      },
+      {
+        product: { id: 'p3', name: 'Ceket' },
+        'product.title': 'Ceket',
+        'product.supplier.name': 'Ege',
+        total: 10,
+      },
+    ]);
+  });
+
+  it('[10.3.2] columns of a request: a relation at the end gives its pair; unknown fields are refused', async () => {
+    const report = await lines.report({
+      groupBy: ['product'],
+      columns: ['product.supplier'],
+      values: [{ as: 'lines', fn: 'count' }],
+      orderBy: [{ name: 'lines', direction: 'desc' }],
+    });
+    expect(report.items[0]).toEqual({
+      product: { id: 'p1', name: 'Gömlek' },
+      'product.supplier': { id: 's1', name: 'Anadolu' },
+      lines: 2,
+    });
+    await expect(lines.report({ groupBy: ['product'], columns: ['product.nope'] })).rejects.toThrow(
+      FilterFieldError,
+    );
+    await expect(lines.report({ columns: ['product.title'] })).rejects.toThrow(FilterFieldError);
+  });
+
+  it('[10.3.3] with an explicit groupBy, the other fields of select are columns', () => {
+    expect(
+      reportYaml.parse('select: [product, product.supplier]\ngroupBy: [product]').request,
+    ).toMatchObject({
+      groupBy: ['product'],
+      columns: ['product.supplier'],
+    });
+  });
+});

@@ -14,8 +14,6 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 ## Later
 
-- **Report columns that are not stored**: `select` of fields of related records that are not in a portion (`product.name`), filled per target like the names of groups.
-
 - **Search** (postponed on 2026-11-06 for three days; design proposed): `@leyyo/search` in leyyo/search-mono (named indexes: `ensureIndex`, `upsert`, `remove`, `search` with the `pag` filter shape; a memory index and `searchSuite`), the first driver Meilisearch or OpenSearch. `@InSearch`, `@Filterable` and `@Sortable` fields, the id, the isolation and the revision make the search document; an `entity.record-written` event through the outbox feeds it, a consumer reads the current record (revision-guarded), trash and remove delete it. `FilterRequest.query` and `GET .../pairs?query=` go through the index, then the store by id in its order; `repo.reindex()` fills it.
 - **Index command**: apply the indexes generated from entities.
 - **Storage per tenant**: a collection or scope per isolation value.

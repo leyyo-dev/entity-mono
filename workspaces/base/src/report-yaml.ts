@@ -36,7 +36,9 @@ export interface ReportQuery {
  * limit: 20
  * ```
  *
- * `groupBy` defaults to the groups of `select`; an operator without values takes `true`
+ * `groupBy` defaults to the fields of `select`; there a field below a grouped relation that its
+ * portion does not hold is a column, read from the related records (`product.title`). With an
+ * explicit `groupBy`, the other fields of `select` are columns. An operator without values takes `true`
  * (`{ not-null: true }`), one with several takes a list (`{ in: [a, b] }`).
  */
 export interface ReportYaml {
@@ -99,8 +101,11 @@ class ReportYamlImpl implements ReportYaml {
       doc['groupBy'] === undefined
         ? groups
         : this._list(doc['groupBy'], 'groupBy').map((g) => this._text(g, 'groupBy'));
+    // With an explicit groupBy, the other fields of select are columns.
+    const columns = groups.filter((g) => !groupBy.includes(g));
     const request: ReportRequest = {
       groupBy,
+      ...(columns.length > 0 ? { columns } : {}),
       values,
       where: this._conditions(doc['where'], 'where'),
       having: this._conditions(doc['having'], 'having'),
