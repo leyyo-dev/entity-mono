@@ -157,11 +157,11 @@ Propagation, cascades and schema upgrades share one shape, because each may touc
 - The job works in batches of fixed size, each selected by a condition that the batch itself makes false (`brand.country != $portion`, `_trashId IS MISSING`, `_schema < 3`). A finished batch never matches again, so every batch is idempotent and the job resumes after a crash or a redelivered event: no checkpoint, no offset paging, the same cost per batch for 5 million records.
 - Batches are limited per second and in flight, so a large job is slow, never heavy; each batch clears the cache keys of the records it changed.
 
-| Job            | Trigger                                          | Batch                                                                                                              | Ends when          |
-| -------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------ |
-| propagation    | a source's portion changed                       | `UPDATE ... SET path = $portion WHERE path.id = $id AND path != $portion LIMIT n`                                  | no owner differs   |
-| cascade        | a record was trashed                             | `UPDATE ... SET _trashId = $t WHERE parent.id = $id AND _trashId IS MISSING LIMIT n`, unique keys freed per record | no child is live   |
-| schema upgrade | a deploy with a higher `schema` (or the command) | read `n` records with `_schema < v`, run `upgrades` in code, replace with CAS                                      | no record is older |
+| Job            | Trigger                                                                     | Batch                                                                                                              | Ends when          |
+| -------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| propagation    | a source's portion changed                                                  | `UPDATE ... SET path = $portion WHERE path.id = $id AND path != $portion LIMIT n`                                  | no owner differs   |
+| cascade        | a record was trashed                                                        | `UPDATE ... SET _trashId = $t WHERE parent.id = $id AND _trashId IS MISSING LIMIT n`, unique keys freed per record | no child is live   |
+| schema upgrade | a deploy with a higher `schema` (`entity.schema-outdated`, at worker start) | read `n` records with `_schema < v`, run `upgrades` in code, replace with CAS                                      | no record is older |
 
 A cascade gives every child the parent's trash id, so `recover` brings them all back; the trash record keeps the count, and recovery finds the children by `_trashId`, not by a list of ids.
 
@@ -442,7 +442,10 @@ There is one date format; the legacy `useIsoDate` switch is gone.
 - An integer per entity, raised only when the model changes; optional. A document without `_schema` is version 1.
 - The project's version is not used: it changes on every commit and covers every entity.
 - Reads upgrade old documents step by step (lazy); the next write stores the new version.
-- Lazy upgrades do not fix queries and indexes, which read the stored data. A batch command (planned for leyyo/cli-mono) upgrades stored documents with the same functions.
+- Lazy upgrades do not fix queries and indexes, which read the stored data. Stored documents are upgraded with the same functions, automatically after a deploy (decided and built on 2026-11-06; no command):
+  - When `EntityWorker` starts, every repository whose entity has a `schema` counts its records with an older `_schema` (or none, version 1), across every isolation. If there are any, it writes an `entity.schema-outdated` event (`{ entity, schema }`, keyed by the entity's FQN) to the outbox. Every pod does it; the consumer group gives each event to one worker, and a second run finds nothing to do.
+  - The worker runs `repo.upgradeStored()`: batches of `_schema < v`, then of no `_schema`. Each record is upgraded in a transaction of its own under its CAS, with its unique keys moved when an upgrade changed a unique value (a trashed record has none), `_revision` raised and the cache cleared; `updatedAt` stays.
+  - A record whose upgraded unique value is taken is logged and keeps its old schema; reads still upgrade it lazily.
 - The schema version is part of the cache key, so a deploy with a new version never reads old shapes from the cache.
 - Code never writes a document whose version is higher than its own; during a rolling deploy an old pod would turn it back into the old shape. Such a write fails.
 

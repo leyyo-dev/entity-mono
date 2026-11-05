@@ -138,8 +138,8 @@ describe('[6.1] writes', () => {
       ENTITY_TOPICS.recordTrashed,
       ENTITY_TOPICS.recordRecovered,
     ]);
-    expect(events.map((e) => e.data.trashId)).toEqual([trashId, trashId]);
-    expect(events[0]?.data.isolation).toEqual({ tenant: 't1' });
+    expect(events.map((e) => (e.data as EntityEventData).trashId)).toEqual([trashId, trashId]);
+    expect((events[0]?.data as EntityEventData | undefined)?.isolation).toEqual({ tenant: 't1' });
   });
 
   it('[6.1.4] a delete nobody marks or cascades writes nothing', async () => {

@@ -10,6 +10,8 @@ export interface Repositories {
   of(cls: AnyClass): Repo;
   /** The repository of the entity, or `undefined`. */
   find(cls: AnyClass): Repo | undefined;
+  /** Every repository, in the order they were made. */
+  list(): readonly Repo[];
   /** Only for tests: forgets every repository. */
   $testReset(): void;
 }
@@ -30,6 +32,10 @@ export class RepositoriesImpl implements Repositories {
 
   find(cls: AnyClass): Repo | undefined {
     return this._repos.get(cls);
+  }
+
+  list(): readonly Repo[] {
+    return [...this._repos.values()];
   }
 
   $testReset(): void {

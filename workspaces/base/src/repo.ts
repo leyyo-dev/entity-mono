@@ -707,6 +707,59 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
+   * Whether stored records are older than the entity's `schema`, and if so writes an
+   * `entity.schema-outdated` event to the outbox, so one worker upgrades them
+   * (`upgradeStored`). `EntityWorker` calls it for every repository when it starts. Returns
+   * whether it wrote the event.
+   */
+  async requestUpgrade(): Promise<boolean> {
+    const { schema, fqn } = this.definition;
+    if (schema === undefined || schema <= 1) {
+      return false;
+    }
+    const col = this._collection();
+    const isOutdated = await Promise.all(
+      // Once per start: consistent, so records written just before are counted too.
+      this._outdated(schema).map(
+        async (where) => (await col.count(where, { isConsistent: true })) > 0,
+      ),
+    );
+    if (!isOutdated.includes(true)) {
+      return false;
+    }
+    const event: OutboxEvent = {
+      id: randomUUID(),
+      topic: ENTITY_TOPICS.schemaOutdated,
+      // One key per entity: its events go to one consumer, one after another.
+      key: fqn,
+      data: { entity: fqn, schema },
+      dataVersion: 1,
+      createdAt: new Date().toISOString(),
+    };
+    await this._outboxCollection().insert(event.id, event as unknown as EntityDocument);
+    return true;
+  }
+
+  /**
+   * A bulk job of `EntityWorker`: brings every stored record older than the entity's `schema` up
+   * to it with the `upgrades` of the entity, in every isolation, trashed ones included. Each
+   * record is replaced in a transaction of its own, under its CAS, with its unique keys moved
+   * when an upgrade changed a unique value; `updatedAt` stays. A record whose new unique value is
+   * taken is logged and left as it is (reads still upgrade it lazily). Returns how many changed.
+   */
+  async upgradeStored(options: BulkOptions = {}): Promise<number> {
+    const { schema } = this.definition;
+    if (schema === undefined || schema <= 1) {
+      return 0;
+    }
+    let count = 0;
+    for (const where of this._outdated(schema)) {
+      count += await this._bulk(where, options, (r) => this._upgradeOne(r, schema));
+    }
+    return count;
+  }
+
+  /**
    * A bulk job of `EntityWorker` for a relation with `onDelete: 'mark'`: gives the portion at
    * `field` of every owner the source's trash id, or takes it away again (`isMarked` false, after a
    * recover); in a list (a `many` relation) only the portions of the source. Returns how many
@@ -1125,6 +1178,62 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     await this._invalidate(iso, id, found.revision, found.uniques);
     return true;
+  }
+
+  /** The records older than `schema`: an older `_schema`, or none (version 1). */
+  private _outdated(schema: number): DocumentWhere[][] {
+    const records: DocumentWhere = { path: '_revision', op: 'not-undefined' };
+    return [
+      [records, { path: '_schema', op: 'lt', values: [schema] }],
+      [records, { path: '_schema', op: 'undefined' }],
+    ];
+  }
+
+  private async _upgradeOne(r: DocumentRecord, schema: number): Promise<BulkStep> {
+    const col = this._collection();
+    const iso = this._isoOf(r.value);
+    const id = scalar(r.value['id']);
+    let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
+    try {
+      await this._transaction(async (tx) => {
+        const read = await tx.get(col, r.key);
+        const version = (read?.value['_schema'] as number | undefined) ?? 1;
+        if (read === undefined || version >= schema) {
+          return;
+        }
+        const revision = (read.value['_revision'] as number) + 1;
+        const next: EntityDocument = { ...this._upgrade(read.value), _revision: revision };
+        // A trashed record holds no unique keys.
+        const isLive = read.value['_trashId'] === undefined;
+        const before = isLive ? this._uniques(read.value, iso) : [];
+        const after = isLive ? this._uniques(next, iso) : [];
+        const removed = before.filter((b) => !after.some((a) => a.key === b.key));
+        const added = after.filter((a) => !before.some((b) => b.key === a.key));
+        await tx.replace(col, read, next);
+        await this._removeKeys(tx, removed);
+        for (const u of added) {
+          await tx.insert(col, u.key, { id }).catch((e: unknown) => this._conflict(e, u.field));
+        }
+        found = { revision, uniques: [...removed, ...added] };
+      });
+    } catch (e) {
+      if (e instanceof UniqueConflictError) {
+        log.warn('a record keeps its old schema: an upgraded unique value is taken', {
+          entity: this.definition.fqn,
+          id,
+        });
+        return 'skip';
+      }
+      if (e instanceof DocumentChangedError) {
+        return 'retry';
+      }
+      throw e;
+    }
+    if (found === undefined) {
+      return 'skip';
+    }
+    await this._invalidate(iso, id, found.revision, found.uniques);
+    return 'done';
   }
 
   /**

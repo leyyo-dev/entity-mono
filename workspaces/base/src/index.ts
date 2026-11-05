@@ -64,6 +64,7 @@ export {
   type EntityEventData,
   type OutboxEvent,
   type OutboxRelayOptions,
+  type SchemaEventData,
 } from './outbox.ts';
 export { OutboxSettings } from './outbox.settings.ts';
 export { PortionModeItems, type PortionMode } from './portion-mode.ts';

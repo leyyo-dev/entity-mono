@@ -3,7 +3,7 @@ import type { Broker, BrokerMessage, Subscription } from '@leyyo/broker';
 import type { CascadeAction } from './cascade-action.ts';
 import type { EntityGraph } from './graph.ts';
 import { entityMeta } from './meta.ts';
-import { ENTITY_TOPICS, type EntityEventData } from './outbox.ts';
+import { ENTITY_TOPICS, type EntityEventData, type SchemaEventData } from './outbox.ts';
 import type { BulkOptions } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { WorkerSettings } from './worker.settings.ts';
@@ -46,13 +46,26 @@ export class EntityWorker {
     this._options = options;
   }
 
-  /** Starts consuming the entity topics. */
+  /**
+   * Starts consuming the entity topics, then asks every repository whether its stored records are
+   * older than its schema (`requestUpgrade`): after a deploy that raised a schema, one worker of
+   * the group upgrades them.
+   */
   async start(): Promise<void> {
-    this._subscription ??= await this._options.broker.subscribe<EntityEventData>({
+    if (this._subscription !== undefined) {
+      return;
+    }
+    this._subscription = await this._options.broker.subscribe<EntityEventData | SchemaEventData>({
       topics: Object.values(ENTITY_TOPICS),
       purpose: this._options.purpose ?? 'entity-worker',
-      handler: (m: BrokerMessage<EntityEventData>) => this.handle(m.topic, m.data),
+      handler: (m: BrokerMessage<EntityEventData | SchemaEventData>) =>
+        this.handle(m.topic, m.data),
     });
+    for (const repo of repositories.list()) {
+      if (await repo.requestUpgrade()) {
+        log.info('stored records are older than the schema', { entity: repo.definition.fqn });
+      }
+    }
   }
 
   /** Stops consuming after the running message. */
@@ -63,7 +76,24 @@ export class EntityWorker {
   }
 
   /** Runs the jobs of one event; the consumer calls it, tests and other transports may too. */
-  async handle(topic: string, data: EntityEventData): Promise<void> {
+  async handle(topic: string, data: EntityEventData | SchemaEventData): Promise<void> {
+    if (topic === ENTITY_TOPICS.schemaOutdated) {
+      await this._upgrade(data as SchemaEventData);
+      return;
+    }
+    await this._record(topic, data as EntityEventData);
+  }
+
+  /** Upgrades the stored records of the entity, when this service has its repository. */
+  private async _upgrade(data: SchemaEventData): Promise<void> {
+    const repo = repositories.list().find((r) => r.definition.fqn === data.entity);
+    const count = (await repo?.upgradeStored(this._bulk())) ?? 0;
+    if (count > 0) {
+      log.info('stored records upgraded', { entity: data.entity, schema: data.schema, count });
+    }
+  }
+
+  private async _record(topic: string, data: EntityEventData): Promise<void> {
     const source = this._graph().nodes.find((c) => entityMeta.of(c).fqn === data.entity);
     if (source === undefined) {
       log.debug('event of an unknown entity', { entity: data.entity, topic });

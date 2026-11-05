@@ -13,6 +13,8 @@ export const ENTITY_TOPICS = Object.freeze({
   recordRecovered: 'entity.record-recovered',
   /** A record was deleted for good. */
   recordRemoved: 'entity.record-removed',
+  /** Stored records of an entity are older than its schema; a worker upgrades them. */
+  schemaOutdated: 'entity.schema-outdated',
 });
 
 /** What an entity event says: which record, at which revision, in which isolation. */
@@ -29,13 +31,19 @@ export interface EntityEventData {
   readonly fields?: readonly string[];
 }
 
+/** What `entity.schema-outdated` says: the entity and the schema its records are brought to. */
+export interface SchemaEventData {
+  readonly entity: string;
+  readonly schema: number;
+}
+
 /** An event waiting in the outbox; written in the same transaction as its record. */
 export interface OutboxEvent {
   readonly id: string;
   readonly topic: string;
   /** The record's URN, so events of one record keep their order. */
   readonly key: string;
-  readonly data: EntityEventData;
+  readonly data: EntityEventData | SchemaEventData;
   readonly dataVersion: number;
   readonly createdAt: string;
 }
