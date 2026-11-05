@@ -1,4 +1,4 @@
-import { logger, type AnyClass } from '@leyyo/core';
+import { logger, settings, type AnyClass } from '@leyyo/core';
 import type { Broker, BrokerMessage, Subscription } from '@leyyo/broker';
 import type { CascadeAction } from './cascade-action.ts';
 import type { EntityGraph } from './graph.ts';
@@ -6,8 +6,12 @@ import { entityMeta } from './meta.ts';
 import { ENTITY_TOPICS, type EntityEventData } from './outbox.ts';
 import type { BulkOptions } from './repo.ts';
 import { repositories } from './repositories.ts';
+import { WorkerSettings } from './worker.settings.ts';
 
-/** What the entity workers consume and how hard they work. */
+/**
+ * What the entity workers consume and how hard they work; a batch setting left out is read from
+ * `WorkerSettings` at every event, so a change of the settings is seen while running.
+ */
 export interface EntityWorkerOptions extends BulkOptions {
   /** The broker the outbox relay publishes to. */
   readonly broker: Broker;
@@ -95,7 +99,7 @@ export class EntityWorker {
       const owner = repositories.find(path.owner);
       for (const field of data.fields ?? []) {
         const count =
-          (await owner?.refreshPortions(path, field, current, data.isolation, this._options)) ?? 0;
+          (await owner?.refreshPortions(path, field, current, data.isolation, this._bulk())) ?? 0;
         if (count > 0) {
           log.info('portions refreshed', { urn: data.urn, path: path.path, field, count });
         }
@@ -121,7 +125,7 @@ export class EntityWorker {
           data.isolation,
           action,
           data.trashId,
-          this._options,
+          this._bulk(),
         );
       } else if (action !== 'remove' && data.trashId !== undefined) {
         // A remove keeps the marks its trash wrote.
@@ -131,7 +135,7 @@ export class EntityWorker {
           data.isolation,
           data.trashId,
           action === 'trash',
-          this._options,
+          this._bulk(),
         );
       }
       if (count > 0) {
@@ -144,6 +148,15 @@ export class EntityWorker {
         });
       }
     }
+  }
+
+  /** The batch settings of a job: the options', else the current settings. */
+  private _bulk(): BulkOptions {
+    const current = settings.get(WorkerSettings);
+    return {
+      batchSize: Math.max(1, this._options.batchSize ?? current.batchSize),
+      pauseMs: this._options.pauseMs ?? current.pauseMs,
+    };
   }
 
   private _graph(): EntityGraph {

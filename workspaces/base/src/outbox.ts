@@ -1,6 +1,7 @@
-import { logger } from '@leyyo/core';
+import { logger, settings } from '@leyyo/core';
 import type { Broker } from '@leyyo/broker';
 import { DocumentMissingError, documents, type DocumentCollection } from '@leyyo/document';
+import { OutboxSettings } from './outbox.settings.ts';
 
 /** The topics of entity events, by what happened. */
 export const ENTITY_TOPICS = Object.freeze({
@@ -47,9 +48,12 @@ export interface OutboxRelayOptions {
   readonly store?: string;
   /** The outbox collection; `outbox` when missing. */
   readonly collection?: string;
-  /** Events per round; 100 by default. */
+  /** Events per round; `OutboxSettings.batchSize` (100) when missing. */
   readonly batchSize?: number;
-  /** The wait after a round that found less than a batch, in milliseconds; 1000 by default. */
+  /**
+   * The wait after a round that found less than a batch, in milliseconds;
+   * `OutboxSettings.intervalMs` (1000) when missing.
+   */
   readonly intervalMs?: number;
 }
 
@@ -86,7 +90,7 @@ export class OutboxRelay {
         { path: 'createdAt', direction: 'asc' },
         { path: 'data.revision', direction: 'asc' },
       ],
-      limit: this._options.batchSize ?? 100,
+      limit: this._batchSize(),
       isConsistent: true,
     });
     if (records.length > 0 && !this._hasTopics) {
@@ -130,7 +134,6 @@ export class OutboxRelay {
   }
 
   private async _loop(): Promise<void> {
-    const batch = this._options.batchSize ?? 100;
     while (!this._hasStopped()) {
       let published = 0;
       try {
@@ -138,10 +141,16 @@ export class OutboxRelay {
       } catch (e) {
         log.warn('outbox round failed', e instanceof Error ? e : undefined);
       }
-      if (published < batch && !this._hasStopped()) {
-        await new Promise((resolve) => setTimeout(resolve, this._options.intervalMs ?? 1000));
+      if (published < this._batchSize() && !this._hasStopped()) {
+        const wait = this._options.intervalMs ?? settings.get(OutboxSettings).intervalMs;
+        await new Promise((resolve) => setTimeout(resolve, wait));
       }
     }
+  }
+
+  /** The options' size, else the current settings, read every round so changes are seen. */
+  private _batchSize(): number {
+    return Math.max(1, this._options.batchSize ?? settings.get(OutboxSettings).batchSize);
   }
 
   /** Read through a method, so a `stop` during a round is seen after it. */

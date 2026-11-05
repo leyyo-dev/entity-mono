@@ -1,0 +1,14 @@
+import { Field, Settings } from '@leyyo/core';
+
+/**
+ * How `EntityWorker` runs its bulk jobs; the application's `assets/settings/default.json` (in
+ * Kubernetes its ConfigMap) or OTA may change them while it runs:
+ * `{ "leyyo.entity.WorkerSettings": { "batchSize": 200, "pauseMs": 50 } }`.
+ */
+@Settings('leyyo.entity.WorkerSettings')
+export class WorkerSettings {
+  /** Records per batch; at least 1. */
+  @Field('integer') batchSize = 500;
+  /** The wait between batches, in milliseconds, so a large job stays light. */
+  @Field('integer') pauseMs = 0;
+}

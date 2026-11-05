@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Field } from '@leyyo/core';
+import { Field, settings } from '@leyyo/core';
 import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { MemoryBroker } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
@@ -12,8 +12,10 @@ import {
   ENTITY_TOPICS,
   Enum,
   OutboxRelay,
+  OutboxSettings,
   Relation,
   Repo,
+  WorkerSettings,
   repositories,
   type EntityEventData,
   type OutboxEvent,
@@ -96,6 +98,7 @@ afterAll(() => {
   brokers.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
+  settings.$testReset();
 });
 
 describe('[6.1] writes', () => {
@@ -174,5 +177,24 @@ describe('[6.2] relay', () => {
     expect(received.map((m) => m.data.id)).toEqual([brand['id'], brand['id'], 'TR']);
     expect(received[0]?.key).toBe(brands.urn(brand));
     expect(await waiting()).toEqual([]);
+  });
+});
+
+describe('[6.3] settings', () => {
+  it('[6.3.1] the worker and the relay have their batch settings in code', () => {
+    expect(settings.get(WorkerSettings)).toMatchObject({ batchSize: 500, pauseMs: 0 });
+    expect(settings.get(OutboxSettings)).toMatchObject({ batchSize: 100, intervalMs: 1000 });
+  });
+
+  it('[6.3.2] a relay without a batch size reads it from the settings at every round', async () => {
+    await clear();
+    await countries.update('TR', { region: { id: 'asia' } });
+    await countries.update('TR', { region: { id: 'europe' } });
+    settings.$testSet(OutboxSettings, { batchSize: 1 });
+    const relay = new OutboxRelay({ broker });
+    expect(await relay.runOnce()).toBe(1);
+    settings.$testSet(OutboxSettings, { batchSize: 10 });
+    expect(await relay.runOnce()).toBe(1);
+    expect(await relay.runOnce()).toBe(0);
   });
 });

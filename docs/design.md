@@ -216,7 +216,7 @@ Built on 2026-11-02. `EntityWorker` consumes the four entity topics (group `<ser
 - **Owners.** A propagation or a mark patches the owner under its CAS, raises `_revision` and clears the owner's cache key; `updatedAt` and `updatedBy` stay. A mark already in a portion is kept when the portion is written again. A cascade trashes, recovers or removes each owner in a transaction of its own, with its unique keys and its own events, so a cascade goes on down the graph.
 - **Failures.** An owner that changed meanwhile is read again in the next batch; a batch that only meets concurrent writes six times fails the message, which the broker retries. A cascaded owner whose unique value was taken meanwhile stays in the trash and is logged.
 - **Isolation.** A job of an isolated source stays in its isolation; a job of a global source reaches every isolation.
-- **Settings.** `batchSize` (500) and `pauseMs` (none) on the worker; paths through a `many` relation are not propagated yet (`docs/todo.md`).
+- **Settings.** `WorkerSettings` (`leyyo.entity.WorkerSettings`: `batchSize` 500, `pauseMs` 0) and `OutboxSettings` (`leyyo.entity.OutboxSettings`: `batchSize` 100, `intervalMs` 1000) are `@Settings` of `@leyyo/core`: the application's `assets/settings/default.json`, in Kubernetes its ConfigMap, or OTA change them, and the worker and the relay read them at every event and round, so a change is seen while running. A value given in the constructor's options wins over them. Paths through a `many` relation are not propagated yet (`docs/todo.md`).
 
 ## 5. Fields
 
