@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "4.1.30",
+  "version": "4.1.31",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -54,21 +54,21 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/broker": "^4.1.0",
-    "@leyyo/cache": "^4.1.0",
-    "@leyyo/common-i18n": "^4.1.37",
-    "@leyyo/core": "^4.1.37",
-    "@leyyo/document": "^4.1.0",
+    "@leyyo/broker": "^4.1.8",
+    "@leyyo/cache": "^4.1.5",
+    "@leyyo/common-i18n": "^4.1.50",
+    "@leyyo/core": "^4.1.50",
+    "@leyyo/document": "^4.1.8",
     "@leyyo/entity-types": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/broker": "^4.1.0",
-    "@leyyo/cache": "^4.1.0",
-    "@leyyo/cache-redis": "^4.1.0",
-    "@leyyo/common-i18n": "^4.1.42",
-    "@leyyo/core": "^4.1.42",
-    "@leyyo/document": "^4.1.5",
-    "@leyyo/document-couchbase": "^4.1.5",
+    "@leyyo/broker": "^4.1.8",
+    "@leyyo/cache": "^4.1.5",
+    "@leyyo/cache-redis": "^4.1.5",
+    "@leyyo/common-i18n": "^4.1.50",
+    "@leyyo/core": "^4.1.50",
+    "@leyyo/document": "^4.1.8",
+    "@leyyo/document-couchbase": "^4.1.8",
     "@leyyo/entity-types": "*"
   },
   "peerDependenciesMeta": {
