@@ -15,6 +15,8 @@ export const ENTITY_TOPICS = Object.freeze({
   recordRemoved: 'entity.record-removed',
   /** Stored records of an entity are older than its schema; a worker upgrades them. */
   schemaOutdated: 'entity.schema-outdated',
+  /** Stored exchange amounts of an entity lack a currency; a worker fills it. */
+  exchangeOutdated: 'entity.exchange-outdated',
 });
 
 /** What an entity event says: which record, at which revision, in which isolation. */
@@ -37,13 +39,18 @@ export interface SchemaEventData {
   readonly schema: number;
 }
 
+/** What `entity.exchange-outdated` says: the entity whose amounts lack a currency. */
+export interface ExchangeEventData {
+  readonly entity: string;
+}
+
 /** An event waiting in the outbox; written in the same transaction as its record. */
 export interface OutboxEvent {
   readonly id: string;
   readonly topic: string;
   /** The record's URN, so events of one record keep their order. */
   readonly key: string;
-  readonly data: EntityEventData | SchemaEventData;
+  readonly data: EntityEventData | SchemaEventData | ExchangeEventData;
   readonly dataVersion: number;
   readonly createdAt: string;
 }

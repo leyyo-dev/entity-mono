@@ -9,8 +9,7 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 - **PostgreSQL driver**: `jsonb` columns, a `@leyyo/document` driver.
 - **MongoDB driver**: a `@leyyo/document` driver (a replica set, for transactions).
 - **ClickHouse driver**: `Tuple` / `JSON` columns, data fed by CDC from Couchbase instead of dual writes.
-- **Trash purge**: when and how trashed records are removed for good.
-- **Date portions**: dates stored with their parts (`dateKey`, `year`, `quarter`, `month`, `week`, `day`, `dayOfWeek`, `hour`) for reports, with ClickHouse.
+- **ClickHouse columns**: the date parts (`@DateParts`) and exchange values (`@Exchange`), built on 2026-11-06, as plain columns of the ClickHouse tables.
 
 ## Later
 

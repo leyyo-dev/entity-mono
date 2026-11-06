@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { DeveloperError, fieldsOf, getFqn, logger, stereotypes, type AnyClass } from '@leyyo/core';
+import {
+  DeveloperError,
+  fieldsOf,
+  getFqn,
+  logger,
+  settings,
+  stereotypes,
+  type AnyClass,
+} from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
 import { cache, CacheUnavailableError, type CacheConnection } from '@leyyo/cache';
 import {
@@ -18,6 +26,7 @@ import {
 } from '@leyyo/document';
 import {
   PairKeyItems,
+  type ExchangePortion,
   type FilterRequest,
   type ListResponse,
   type Pair,
@@ -27,11 +36,14 @@ import {
 } from '@leyyo/entity-types';
 import type { CascadeAction } from './cascade-action.ts';
 import { entityContext } from './context.ts';
+import { datePartsTool } from './date-parts.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
 import {
+  ExchangeRateMissingError,
   FilterFieldError,
+  InvalidExchangeError,
   InvalidPortionError,
   IsolationMissingError,
   RecordNotFoundError,
@@ -51,6 +63,7 @@ import {
 } from './meta.ts';
 import { ENTITY_TOPICS, type OutboxEvent } from './outbox.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
+import { TrashSettings } from './trash.settings.ts';
 
 /** The isolation values of a record, by name; empty for a global entity. */
 export type EntityIsolation = Readonly<Record<string, string>>;
@@ -134,6 +147,9 @@ interface PathHop {
 
 /** What a bulk job did with one record: changed it, left it for good, or met a concurrent write. */
 type BulkStep = 'done' | 'skip' | 'retry';
+
+/** An exchange field as stored. */
+type StoredExchange = ExchangePortion & { readonly values: Record<string, number> };
 
 /** A record `recover` brought back: its id, its new revision and its unique keys. */
 type RestoredRecord = [string, number, UniqueEntry[]];
@@ -488,6 +504,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     doc['id'] = await this._newId(iso, (input as EntityDocument)['id']);
     def.isolation.forEach((name, i) => (doc[name] = { id: iso[i] }));
     this._derive(doc, undefined, Object.keys(doc));
+    await this._exchange(doc, undefined, Object.keys(doc));
     await this.beforeInsert?.(doc as T);
     await this._portions(doc, Object.keys(doc));
     const now = new Date().toISOString();
@@ -502,6 +519,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (def.schema !== undefined) {
       doc['_schema'] = def.schema;
     }
+    this._writeParts(doc);
     const id = String(doc['id']);
     const key = this._docKey(iso, id);
     const uniques = this._uniques(doc, iso);
@@ -547,6 +565,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     unset.forEach((n) => Reflect.deleteProperty(next, n));
     const changed = [...Object.keys(patch), ...unset];
     this._derive(next, current, changed);
+    await this._exchange(next, current, changed);
     await this.beforeUpdate?.(next as T, current as T);
     await this._portions(next, changed);
     Object.assign(next, {
@@ -557,6 +576,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (this.definition.schema !== undefined) {
       next['_schema'] = this.definition.schema;
     }
+    this._writeParts(next);
     const before = this._uniques(current, iso);
     const after = this._uniques(next, iso);
     const removed = before.filter((b) => !after.some((a) => a.key === b.key));
@@ -798,6 +818,103 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       count += await this._bulk(where, options, (r) => this._upgradeOne(r, schema));
     }
     return count;
+  }
+
+  /**
+   * Asks the workers to fill a new exchange currency into stored amounts: when a record of the
+   * entity has an exchange field without the value of a currency of `entityContext.exchange()`,
+   * across every isolation, writes an `entity.exchange-outdated` event to the outbox. Returns
+   * whether it did. `EntityWorker.start` calls it for every repository.
+   * @throws {DeveloperError} `leyyo.entity.no-exchange-source`.
+   */
+  async requestExchange(): Promise<boolean> {
+    const { fqn } = this.definition;
+    if (this._exchangeFields().length === 0) {
+      return false;
+    }
+    const col = this._collection();
+    let isOutdated = false;
+    for (const where of this._exchangeMissing()) {
+      if ((await col.count(where, { isConsistent: true })) > 0) {
+        isOutdated = true;
+        break;
+      }
+    }
+    if (!isOutdated) {
+      return false;
+    }
+    const event: OutboxEvent = {
+      id: randomUUID(),
+      topic: ENTITY_TOPICS.exchangeOutdated,
+      key: fqn,
+      data: { entity: fqn },
+      dataVersion: 1,
+      createdAt: new Date().toISOString(),
+    };
+    await this._outboxCollection().insert(event.id, event as unknown as EntityDocument);
+    return true;
+  }
+
+  /**
+   * A bulk job of `EntityWorker`: fills the currencies an exchange amount lacks, at the rates of
+   * its `rateAt`, in every isolation, trashed records included; the values it has stay. A record
+   * whose rates are missing is logged and left. `updatedAt` stays. Returns how many changed.
+   */
+  async fillExchange(options: BulkOptions = {}): Promise<number> {
+    let count = 0;
+    for (const where of this._exchangeMissing()) {
+      count += await this._bulk(where, options, (r) => this._fillOne(r));
+    }
+    return count;
+  }
+
+  /**
+   * Removes for good the records trashed before `before` (by default the retention of the
+   * entity, else of `TrashSettings`), in every isolation, with their trash records; records
+   * cascaded with them follow through `entity.record-removed`. A record recovered or trashed again
+   * since stays. `EntityWorker` runs it at intervals. Returns how many trash records it purged.
+   */
+  async purgeTrash(before?: Date | string, options: BulkOptions = {}): Promise<number> {
+    const def = this.definition;
+    if (!def.hasSoftDelete) {
+      return 0;
+    }
+    const days = def.trashRetentionDays ?? settings.get(TrashSettings).retentionDays;
+    const cutoff =
+      before === undefined
+        ? new Date(Date.now() - days * 86_400_000).toISOString()
+        : new Date(before).toISOString();
+    const col = this._trashCollection();
+    let count = 0;
+    for (;;) {
+      const records = await col.find({
+        where: [
+          { path: 'entity', op: 'eq', values: [def.fqn] },
+          { path: 'createdAt', op: 'lt', values: [cutoff] },
+        ],
+        orderBy: [{ path: 'createdAt', direction: 'asc' }],
+        limit: options.batchSize ?? 500,
+        isConsistent: true,
+      });
+      if (records.length === 0) {
+        return count;
+      }
+      for (const r of records) {
+        const iso = this._isoOf(r.value);
+        const trashId = scalar(r.value['id']);
+        for (const id of r.value['ids'] as string[]) {
+          await this._removeIn(iso, id, trashId);
+        }
+        await col.remove(r.key).catch((e: unknown) => {
+          // Another worker purged it meanwhile.
+          if (!(e instanceof DocumentMissingError)) {
+            throw e;
+          }
+        });
+        count++;
+      }
+      await this._pause(options);
+    }
   }
 
   /**
@@ -1193,13 +1310,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       const revision = (current['_revision'] as number) + 1;
       const uniques = this._uniques(current, iso);
       found = { revision, uniques };
-      await tx.replace(col, read, {
+      const next: EntityDocument = {
         ...current,
         _trashId: trashId,
         updatedAt: now,
         updatedBy: user,
         _revision: revision,
-      });
+      };
+      this._writeParts(next);
+      await tx.replace(col, read, next);
       await this._removeKeys(tx, uniques);
       if (isFirst) {
         const record: EntityDocument = {
@@ -1252,6 +1371,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       updatedBy: this._user(),
       _revision: revision,
     });
+    this._writeParts(next);
     await tx.replace(col, read, next);
     const uniques = this._uniques(next, iso);
     for (const u of uniques) {
@@ -1263,13 +1383,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return [id, revision, uniques];
   }
 
-  /** Deletes a record for good, trashed or not; returns false when there is none. */
-  private async _removeIn(iso: readonly string[], id: string): Promise<boolean> {
+  /**
+   * Deletes a record for good, trashed or not, or only while it is in the trash `trashId`; returns
+   * false when there is none.
+   */
+  private async _removeIn(iso: readonly string[], id: string, trashId?: string): Promise<boolean> {
     const col = this._collection();
     let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
     await this._transaction(async (tx) => {
       const read = await tx.get(col, this._docKey(iso, id));
-      if (read === undefined) {
+      if (read === undefined || (trashId !== undefined && read.value['_trashId'] !== trashId)) {
         return;
       }
       const revision = (read.value['_revision'] as number) + 1;
@@ -1289,6 +1412,74 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     await this._invalidate(iso, id, found.revision, found.uniques);
     return true;
+  }
+
+  private _exchangeFields(): EntityField[] {
+    return [...this.definition.fields.values()].filter((f) => f.exchange !== undefined);
+  }
+
+  /** The records with an exchange amount that lacks a currency: one condition list per pair. */
+  private _exchangeMissing(): DocumentWhere[][] {
+    const fields = this._exchangeFields();
+    if (fields.length === 0) {
+      return [];
+    }
+    const { currencies } = entityContext.exchange();
+    return fields.flatMap((f) =>
+      currencies.map((c): DocumentWhere[] => [
+        { path: `${f.name}.amount`, op: 'not-undefined' },
+        { path: `${f.name}.values.${c}`, op: 'undefined' },
+      ]),
+    );
+  }
+
+  /** Fills the missing currencies of one record's exchange amounts, under its CAS. */
+  private async _fillOne(r: DocumentRecord): Promise<BulkStep> {
+    const { currencies } = entityContext.exchange();
+    const next: EntityDocument = { ...r.value };
+    let isChanged = false;
+    for (const field of this._exchangeFields()) {
+      const stored = next[field.name] as StoredExchange | undefined;
+      const missing = currencies.filter((c) => stored?.values[c] === undefined);
+      if (stored === undefined || missing.length === 0) {
+        continue;
+      }
+      try {
+        const values = await this._exchangeValues(
+          stored.currency.id,
+          stored.amount,
+          stored.rateAt,
+          missing,
+        );
+        next[field.name] = { ...stored, values: { ...stored.values, ...values } };
+        isChanged = true;
+      } catch (e) {
+        if (!(e instanceof ExchangeRateMissingError)) {
+          throw e;
+        }
+        log.warn('an exchange amount stays without some currencies: no rates', {
+          entity: this.definition.fqn,
+          id: scalar(r.value['id']),
+          day: stored.rateAt,
+          currencies: missing,
+        });
+      }
+    }
+    if (!isChanged) {
+      return 'skip';
+    }
+    const revision = (r.value['_revision'] as number) + 1;
+    next['_revision'] = revision;
+    try {
+      await this._collection().replace(r.key, next, r.cas === undefined ? {} : { cas: r.cas });
+    } catch (e) {
+      if (e instanceof DocumentChangedError || e instanceof DocumentMissingError) {
+        return 'retry';
+      }
+      throw e;
+    }
+    await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
+    return 'done';
   }
 
   /** The records older than `schema`: an older `_schema`, or none (version 1). */
@@ -1688,9 +1879,118 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   private _isProtected(name: string): boolean {
+    const def = this.definition;
     return (
-      name.startsWith('_') || SYSTEM.includes(name) || this.definition.isolation.includes(name)
+      name.startsWith('_') ||
+      SYSTEM.includes(name) ||
+      def.isolation.includes(name) ||
+      // Date parts are written by the repository.
+      (name.endsWith('Parts') && def.dateParts.includes(name.slice(0, -'Parts'.length)))
     );
+  }
+
+  /** Writes the parts of every date that keeps them, or removes them when the date is gone. */
+  private _writeParts(doc: EntityDocument): void {
+    for (const name of this.definition.dateParts) {
+      const parts = datePartsTool.of(doc[name]);
+      if (parts === undefined) {
+        Reflect.deleteProperty(doc, `${name}Parts`);
+      } else {
+        doc[`${name}Parts`] = parts;
+      }
+    }
+  }
+
+  /**
+   * Writes the exchange fields among `changed`: `values` and `rateAt` at the rates of the day of
+   * `at` (or of today), kept from `current` while the amount, the currency and that day stay.
+   * @throws {InvalidExchangeError}, {ExchangeRateMissingError}.
+   */
+  private async _exchange(
+    doc: EntityDocument,
+    current: EntityDocument | undefined,
+    changed: readonly string[],
+  ): Promise<void> {
+    for (const field of this.definition.fields.values()) {
+      const at = field.exchange?.at;
+      if (
+        field.exchange === undefined ||
+        !(changed.includes(field.name) || (at !== undefined && changed.includes(at)))
+      ) {
+        continue;
+      }
+      const value = doc[field.name];
+      if (value === undefined || value === null) {
+        continue;
+      }
+      const source = entityContext.exchange();
+      const { currency, amount } = this._exchangeInput(field.name, value, source.currencies);
+      const day = datePartsTool.dayOf(at === undefined ? undefined : doc[at]) ?? this._today();
+      const before = current?.[field.name] as StoredExchange | undefined;
+      if (
+        before?.amount === amount &&
+        before.currency.id === currency &&
+        (at === undefined || before.rateAt === day)
+      ) {
+        doc[field.name] = before;
+        continue;
+      }
+      doc[field.name] = {
+        currency: { id: currency },
+        amount,
+        rateAt: day,
+        values: await this._exchangeValues(currency, amount, day, source.currencies),
+      } satisfies StoredExchange;
+    }
+  }
+
+  /**
+   * The currency and amount of an exchange input.
+   * @throws {InvalidExchangeError}.
+   */
+  private _exchangeInput(
+    field: string,
+    value: unknown,
+    currencies: readonly string[],
+  ): { readonly currency: string; readonly amount: number } {
+    const currency = isObject(value) && isObject(value['currency']) ? value['currency']['id'] : '';
+    const amount = isObject(value) ? value['amount'] : undefined;
+    if (
+      typeof currency !== 'string' ||
+      !currencies.includes(currency) ||
+      typeof amount !== 'number' ||
+      !Number.isFinite(amount)
+    ) {
+      throw new InvalidExchangeError({ entity: this.definition.fqn, field });
+    }
+    return { currency, amount };
+  }
+
+  /**
+   * The amount in each of `targets` at the rates of `day`, rounded to 2 decimals.
+   * @throws {ExchangeRateMissingError}.
+   */
+  private async _exchangeValues(
+    currency: string,
+    amount: number,
+    day: string,
+    targets: readonly string[],
+  ): Promise<Record<string, number>> {
+    const others = targets.filter((c) => c !== currency);
+    const rates = others.length === 0 ? {} : await entityContext.exchange().rates(day, currency);
+    const values: Record<string, number> = {};
+    for (const target of targets) {
+      const rate = target === currency ? 1 : rates?.[target];
+      if (rate === undefined || !Number.isFinite(rate)) {
+        throw new ExchangeRateMissingError({ day, currency: target });
+      }
+      values[target] = Math.round(amount * rate * 100) / 100;
+    }
+    return values;
+  }
+
+  private _today(): string {
+    return new Date().toISOString().slice(0, 10);
   }
 
   /** The input without repository fields, after the entity's policy for unknown fields. */
@@ -1868,14 +2168,21 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /** Grouping takes filterable fields, like filtering. */
-  private _checkListField(path: string, use: 'filter' | 'sort' | 'group'): void {
-    const root = path.split('.')[0] ?? path;
+  private _checkListField(field: string, use: 'filter' | 'sort' | 'group'): void {
+    let path = field;
+    let root = path.split('.')[0] ?? path;
+    // The parts of a date (`saleDateParts.month`) are listed like the date.
+    const date = root.slice(0, -'Parts'.length);
+    if (root.endsWith('Parts') && this.definition.dateParts.includes(date)) {
+      root = date;
+      path = date;
+    }
     const flags = this.definition.fields.get(root)?.flags;
     const ok =
       ALWAYS_LISTABLE.includes(path) ||
       (use === 'sort' ? flags?.isSortable : flags?.isFilterable) === true;
     if (!ok) {
-      throw new FilterFieldError({ entity: this.definition.fqn, field: path, use });
+      throw new FilterFieldError({ entity: this.definition.fqn, field, use });
     }
   }
 

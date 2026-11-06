@@ -205,18 +205,21 @@ Built on 2026-11-02. An event is written to the `outbox` collection in the same 
 
 Built on 2026-11-02. `EntityWorker` consumes the four entity topics (group `<service>.entity-worker`) and runs the bulk jobs of 4.3.2 through the repositories of the owners; an owner entity without a repository in the service is left to the service that has it.
 
-| Event              | Job                                                                                                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `portion-changed`  | reads the source's current record; for every `current` path and every changed field, writes the portion into owners whose copy differs (`Repo.refreshPortions`) |
-| `record-trashed`   | `mark`: owners get `field._trashId` (`Repo.markOwners`); `cascade`: owners go to the trash with the source's trash id (`Repo.cascadeOwners`)                    |
-| `record-recovered` | `mark`: the mark goes; `cascade`: owners with the trash id come back                                                                                            |
-| `record-removed`   | `cascade`: owners are deleted for good; `mark`: the marks of the trash stay                                                                                     |
+| Event               | Job                                                                                                                                                             |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `portion-changed`   | reads the source's current record; for every `current` path and every changed field, writes the portion into owners whose copy differs (`Repo.refreshPortions`) |
+| `record-trashed`    | `mark`: owners get `field._trashId` (`Repo.markOwners`); `cascade`: owners go to the trash with the source's trash id (`Repo.cascadeOwners`)                    |
+| `record-recovered`  | `mark`: the mark goes; `cascade`: owners with the trash id come back                                                                                            |
+| `record-removed`    | `cascade`: owners are deleted for good; `mark`: the marks of the trash stay                                                                                     |
+| `schema-outdated`   | upgrades the stored records of the entity (section 10)                                                                                                          |
+| `exchange-outdated` | fills a new currency into stored exchange amounts (5.5)                                                                                                         |
 
 - **Batches.** A batch is selected by a condition the batch makes false: `path.id = $id AND path.field.id != $new` (then `path.field.id IS MISSING`, a second pass, since the condition list is AND only); `field._trashId IS MISSING` for a mark; `_trashId IS MISSING` for a cascade. A portion field holding a list has no such condition; its owners are paged through in a fixed order and compared in code.
 - **Owners.** A propagation or a mark patches the owner under its CAS, raises `_revision` and clears the owner's cache key; `updatedAt` and `updatedBy` stay. A mark already in a portion is kept when the portion is written again. A cascade trashes, recovers or removes each owner in a transaction of its own, with its unique keys and its own events, so a cascade goes on down the graph.
 - **Failures.** An owner that changed meanwhile is read again in the next batch; a batch that only meets concurrent writes six times fails the message, which the broker retries. A cascaded owner whose unique value was taken meanwhile stays in the trash and is logged.
 - **Isolation.** A job of an isolated source stays in its isolation; a job of a global source reaches every isolation.
-- **Settings.** `WorkerSettings` (`leyyo.entity.WorkerSettings`: `batchSize` 500, `pauseMs` 0) and `OutboxSettings` (`leyyo.entity.OutboxSettings`: `batchSize` 100, `intervalMs` 1000) are `@Settings` of `@leyyo/core`: the application's `assets/settings/default.json`, in Kubernetes its ConfigMap, or OTA change them, and the worker and the relay read them at every event and round, so a change is seen while running. A value given in the constructor's options wins over them.
+- **Trash purge.** Besides the events, every worker removes expired trash at intervals (section 9); `purgesTrash: false` turns it off.
+- **Settings.** `WorkerSettings` (`leyyo.entity.WorkerSettings`: `batchSize` 500, `pauseMs` 0), `TrashSettings` (`leyyo.entity.TrashSettings`: `retentionDays` 30, `intervalMs` 3600000) and `OutboxSettings` (`leyyo.entity.OutboxSettings`: `batchSize` 100, `intervalMs` 1000) are `@Settings` of `@leyyo/core`: the application's `assets/settings/default.json`, in Kubernetes its ConfigMap, or OTA change them, and the worker and the relay read them at every event and round, so a change is seen while running. A value given in the constructor's options wins over them.
 - **Lists.** A path through a `many` relation (`Mall.shops.countries`, two lists) is found with `any` conditions of `@leyyo/document` (one element matches all of them: `ANY v IN shops SATISFIES ... END` in Couchbase), and only the source's elements are changed in code; the owner's first field is patched under its CAS. The closing conditions are the same, inside the `any`, so a batch still ends when nothing differs. A portion field that holds a list (a `many` relation or enum inside a portion) has no such condition: its owners are paged in a fixed order and only those that differ are written.
 
 ## 5. Fields
@@ -287,7 +290,7 @@ slug!: string;
 
 - `from` lists the fields it depends on, so a partial update of `name` knows that `slug` must be computed again.
 - `when`: `insert` (once, then fixed; slugs used in URLs), `always` (every time a source changes), `if-empty`.
-- The date breakdown for reports (`year`, `quarter`, `month`, `dateKey`, ...) is a derived field of its date, not a portion. It is always computed in UTC, like the date itself.
+- The date breakdown for reports is not a `@Derived` field: it has a decorator of its own, `@DateParts` (5.6).
 
 ### 5.3 Fields the model does not know
 
@@ -329,6 +332,39 @@ Labels come from one file per language, `src/assets/i18n/{language}.json` (alway
 - Reading the files is the job of `@leyyo/common-i18n` (leyyo/common-mono, built on 2026-11-02), which also takes texts from a text server and over the air. `@leyyo/entity` registers its guard with `import.meta.url`, so its `assets/i18n` is found, and registers the folder of `@leyyo/entity-types` too, which has no runtime code of its own.
 - Stereotypes (`stereotypes` of `@leyyo/core`): an `@Entity` class is a `dto:entity`, a subclass of `Repo` a `repository` (over `service`, so an injectable repository stays a repository). `pair` and `portion` are types, not classes, so they have no stereotype.
 - How the language of a call is found (mapping unsupported languages, e.g. `pt → es`, `az → tr`; a locale to its language; the default language) is a separate topic, for later.
+
+### 5.5 Exchange amounts
+
+Built on 2026-11-06. An amount is stored with its value in every exchange currency, so lists and reports sum it in any of them without rates:
+
+```ts
+@Field('object') @Exchange({ at: 'saleDate' }) total!: ExchangePortion<ExchangeCurrency>;
+// stored: { currency: { id: 'usd' }, amount: 100, rateAt: '2026-11-06',
+//           values: { try: 3450, usd: 100, eur: 86.25, inr: 8625 } }
+```
+
+- `ExchangePortion` is in `@leyyo/entity-types`, generic over the currency so it needs no dependency; the currencies are `ExchangeCurrency` of `@leyyo/caller-geo` (`try`, `usd`, `eur`, `inr`, lower case like every literal). The list may grow, never shrink; a test of caller-geo fails when a published value is gone.
+- The application gives the currencies and the rates once: `entityContext.use({ exchange: { currencies: ExchangeCurrencyItems, rates: (day, from) => ... } })`; `rates` says what one unit of `from` is worth in each currency on a day. Where the rates come from (a central bank, a service) is the application's business.
+- Clients write `currency` (`{ id }`, an enum value is an object) and `amount`; the repository writes `values` and `rateAt`, input for them is ignored. The day is the UTC day of the `at` field, else of the write.
+- Historical: the values stay while the amount, the currency and the day stay, also when rates change later. A changed one computes them again.
+- Values are rounded to 2 decimals. An unknown currency or a non-finite amount is `InvalidExchangeError` (422); a day without rates is `ExchangeRateMissingError` (503).
+- A new currency: when `EntityWorker` starts, every repository with exchange fields counts the amounts that lack a currency, across every isolation; if there are any, it writes `entity.exchange-outdated` (`{ entity }`). The worker that gets it runs `repo.fillExchange()`: each record under its CAS, the missing currencies at the rates of its `rateAt`, `_revision` raised, `updatedAt` kept. A record whose rates are missing is logged and left.
+
+### 5.6 Date parts
+
+Built on 2026-11-06. `@DateParts()` on a date field stores its parts next to it, so lists and reports filter and group by them without date functions (and ClickHouse later gets plain columns):
+
+```ts
+@Field('text') @DateParts() @Filterable() saleDate!: string;
+// stored: saleDateParts: { dateKey: 20261106, year: 2026, quarter: 4, month: 11, week: 45,
+//                          weekYear: 2026, day: 6, dayOfWeek: 5, hour: 9 }
+```
+
+- Always UTC, like the date. `week` is the ISO 8601 week, which belongs to `weekYear` (1 January 2027 is in week 53 of 2026); `dayOfWeek` is 1 (Monday) to 7.
+- The repository writes them on every write, and removes them when the date is gone; input for them is ignored. An entity never declares a `...Parts` field of such a date (`leyyo.entity.invalid-date-parts`).
+- System dates take the entity option: `dateParts: ['createdAt']` writes `createdAtParts`.
+- The parts are filtered, sorted and grouped like their date: `saleDateParts.month` when `saleDate` is filterable; `createdAtParts.*` always.
+- `datePartsTool.of(date)` gives the same parts in code.
 
 ## 6. Identity and keys
 
@@ -425,7 +461,7 @@ There is one date format; the legacy `useIsoDate` switch is gone.
 - Trashed records are read only through `repo.trashed(trashId)`.
 - Trashing clears the record's cache keys, links and unique key documents.
 - Recovery checks unique values first; when one is taken, nothing is recovered and the conflict is reported.
-- Purging the trash: later phase.
+- Purging the trash (built on 2026-11-06): a trashed record waits `trashRetentionDays` of its entity, else `TrashSettings.retentionDays` (30), counted from its trash record's `createdAt`. Every `EntityWorker` runs `repo.purgeTrash()` for every repository at the start and every `TrashSettings.intervalMs` (an hour); a second pod finds nothing to do. It removes the records of each expired trash record that are still in that trash (a record recovered or trashed again since stays), then the trash record. The records cascaded with them have no trash record of their own; they follow through `entity.record-removed`. `repo.purgeTrash(before)` removes earlier, e.g. from a job.
 
 ## 10. Schema versions
 

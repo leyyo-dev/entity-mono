@@ -3,6 +3,7 @@ import {
   ErrorDef,
   ForbiddenError,
   NotFoundError,
+  ServiceUnavailableError,
   UnprocessableContentError,
 } from '@leyyo/core';
 
@@ -65,3 +66,17 @@ export class ReportSyntaxError extends UnprocessableContentError {}
   fqn: 'leyyo.entity.IsolationMissingError',
 })
 export class IsolationMissingError extends ForbiddenError {}
+
+/** An exchange amount has no known currency or no finite amount. */
+@ErrorDef({
+  message: '{{entity}}.{{field}} is not a valid exchange amount',
+  fqn: 'leyyo.entity.InvalidExchangeError',
+})
+export class InvalidExchangeError extends UnprocessableContentError {}
+
+/** The rates of a day are not available (yet) from the exchange rate source. */
+@ErrorDef({
+  message: 'No exchange rates of {{day}} for {{currency}}',
+  fqn: 'leyyo.entity.ExchangeRateMissingError',
+})
+export class ExchangeRateMissingError extends ServiceUnavailableError {}

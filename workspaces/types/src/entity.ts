@@ -42,3 +42,43 @@ export interface Pair<I extends EntityId = string> {
  * - `[null]` means there was no user.
  */
 export type SysUser = [user: string | null, client?: string | null, actor?: string];
+
+/**
+ * The parts of a date, stored next to it (`saleDate` → `saleDateParts`) so lists and reports filter
+ * and group by them without date functions; always UTC, like the date.
+ */
+export interface DatePortion {
+  /** `yyyymmdd` as a number: `20261106`. */
+  readonly dateKey: number;
+  readonly year: number;
+  /** 1 to 4. */
+  readonly quarter: number;
+  /** 1 to 12. */
+  readonly month: number;
+  /** The ISO 8601 week, 1 to 53; it belongs to `weekYear`. */
+  readonly week: number;
+  /** The year of the ISO week: the first days of January may belong to the week of last year. */
+  readonly weekYear: number;
+  /** The day of the month, 1 to 31. */
+  readonly day: number;
+  /** ISO: Monday is 1, Sunday 7. */
+  readonly dayOfWeek: number;
+  /** 0 to 23. */
+  readonly hour: number;
+}
+
+/**
+ * An amount with its value in every exchange currency, at the rates of one day
+ * (`ExchangePortion<ExchangeCurrency>` of `@leyyo/caller-geo`). Clients write `currency` and
+ * `amount`; the repository writes `values` and `rateAt` and keeps them when the rates change later.
+ */
+export interface ExchangePortion<C extends string = string> {
+  /** The currency the amount really is in. */
+  readonly currency: Portion<C>;
+  /** The real amount, in `currency`. */
+  readonly amount: number;
+  /** The day of the rates used, `yyyy-mm-dd` (UTC). */
+  readonly rateAt: string;
+  /** The amount in every exchange currency, rounded to 2 decimals; `values[currency]` is `amount`. */
+  readonly values: Readonly<Partial<Record<C, number>>>;
+}

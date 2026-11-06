@@ -4,9 +4,11 @@ import './literals.ts';
 
 export {
   Clonable,
+  DateParts,
   Derived,
   Entity,
   Enum,
+  Exchange,
   Filterable,
   I18n,
   InHistory,
@@ -21,6 +23,7 @@ export {
   type EntityOptions,
   type EnumDefinition,
   type EnumOptions,
+  type ExchangeOptions,
   type RelationDefinition,
   type RelationOptions,
   type UniqueOptions,
@@ -30,10 +33,14 @@ export {
   type ContextReader,
   type EntityContext,
   type EntityContextOptions,
+  type ExchangeSource,
 } from './context.ts';
+export { datePartsTool, type DatePartsTool } from './date-parts.ts';
 export { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 export {
+  ExchangeRateMissingError,
   FilterFieldError,
+  InvalidExchangeError,
   ReportSyntaxError,
   InvalidPortionError,
   IsolationMissingError,
@@ -62,6 +69,7 @@ export {
   ENTITY_TOPICS,
   OutboxRelay,
   type EntityEventData,
+  type ExchangeEventData,
   type OutboxEvent,
   type OutboxRelayOptions,
   type SchemaEventData,
@@ -80,5 +88,6 @@ export {
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
+export { TrashSettings } from './trash.settings.ts';
 export { WorkerSettings } from './worker.settings.ts';
 export { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';

@@ -11,6 +11,27 @@ export interface EntityContextOptions {
   readonly language?: ContextReader;
   /** One reader per isolation name, e.g. `{ tenant: () => ctx.tenantId }`. */
   readonly isolation?: Readonly<Record<string, ContextReader>>;
+  /** The currencies and rates of `@Exchange` fields. */
+  readonly exchange?: ExchangeSource;
+}
+
+/**
+ * Where `@Exchange` fields find their currencies and rates; the application gives it, e.g. with
+ * `ExchangeCurrencyItems` of `@leyyo/caller-geo` and a rate service:
+ * `{ currencies: ExchangeCurrencyItems, rates: (day, from) => rateService.of(day, from) }`.
+ */
+export interface ExchangeSource {
+  /**
+   * The currencies every amount is stored in. The list may grow, never shrink: when it grows,
+   * `EntityWorker` fills the new currency into the stored amounts.
+   */
+  readonly currencies: readonly string[];
+  /**
+   * What one unit of `from` is worth in each currency on `day` (`yyyy-mm-dd`, UTC):
+   * `{ try: 1, usd: 0.029, ... }` for `from` `try`. A day whose rates are not known yet (e.g. a
+   * future date) gives `undefined`, which fails the write with `ExchangeRateMissingError`.
+   */
+  rates(day: string, from: string): Promise<Readonly<Record<string, number>> | undefined>;
 }
 
 /**
@@ -32,6 +53,11 @@ export interface EntityContext {
    * @throws {DeveloperError} `leyyo.entity.no-isolation-reader` when nothing reads it.
    */
   isolation(name: string): string | undefined;
+  /**
+   * The source of exchange currencies and rates.
+   * @throws {DeveloperError} `leyyo.entity.no-exchange-source` when none was given.
+   */
+  exchange(): ExchangeSource;
   /** Only for tests: forgets every reader. */
   $testReset(): void;
 }
@@ -65,6 +91,18 @@ class EntityContextImpl implements EntityContext {
       );
     }
     return reader();
+  }
+
+  exchange(): ExchangeSource {
+    const source = this._options.exchange;
+    if (source === undefined) {
+      throw new DeveloperError(
+        'leyyo.entity.no-exchange-source',
+        'Tell entityContext.use({ exchange }) where currencies and rates come from',
+        {},
+      );
+    }
+    return source;
   }
 
   $testReset(): void {

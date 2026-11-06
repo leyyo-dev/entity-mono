@@ -3,9 +3,15 @@ import type { Broker, BrokerMessage, Subscription } from '@leyyo/broker';
 import type { CascadeAction } from './cascade-action.ts';
 import type { EntityGraph } from './graph.ts';
 import { entityMeta } from './meta.ts';
-import { ENTITY_TOPICS, type EntityEventData, type SchemaEventData } from './outbox.ts';
+import {
+  ENTITY_TOPICS,
+  type EntityEventData,
+  type ExchangeEventData,
+  type SchemaEventData,
+} from './outbox.ts';
 import type { BulkOptions } from './repo.ts';
 import { repositories } from './repositories.ts';
+import { TrashSettings } from './trash.settings.ts';
 import { WorkerSettings } from './worker.settings.ts';
 
 /**
@@ -17,7 +23,11 @@ export interface EntityWorkerOptions extends BulkOptions {
   readonly broker: Broker;
   /** The purpose of the consumer group (`<service>.<purpose>`); `entity-worker` by default. */
   readonly purpose?: string;
+  /** Whether it removes expired trash at the intervals of `TrashSettings`; `true` by default. */
+  readonly purgesTrash?: boolean;
 }
+
+type WorkerEventData = EntityEventData | SchemaEventData | ExchangeEventData;
 
 const log = logger.named('leyyo.entity.worker');
 
@@ -40,6 +50,8 @@ export class EntityWorker {
   private readonly _options: EntityWorkerOptions;
   private _subscription: Subscription | undefined;
   private _graphCache: EntityGraph | undefined;
+  private _purging: Promise<void> | undefined;
+  private _wake: (() => void) | undefined;
 
   /** Takes the broker and the batch settings. */
   constructor(options: EntityWorkerOptions) {
@@ -48,37 +60,64 @@ export class EntityWorker {
 
   /**
    * Starts consuming the entity topics, then asks every repository whether its stored records are
-   * older than its schema (`requestUpgrade`): after a deploy that raised a schema, one worker of
-   * the group upgrades them.
+   * older than its schema (`requestUpgrade`) or lack an exchange currency (`requestExchange`):
+   * after a deploy that raised a schema or added a currency, one worker of the group brings them
+   * up to date. Then it removes expired trash (`purgeTrash`) at intervals, in every pod; a second
+   * pod finds nothing to do.
    */
   async start(): Promise<void> {
     if (this._subscription !== undefined) {
       return;
     }
-    this._subscription = await this._options.broker.subscribe<EntityEventData | SchemaEventData>({
+    this._subscription = await this._options.broker.subscribe<WorkerEventData>({
       topics: Object.values(ENTITY_TOPICS),
       purpose: this._options.purpose ?? 'entity-worker',
-      handler: (m: BrokerMessage<EntityEventData | SchemaEventData>) =>
-        this.handle(m.topic, m.data),
+      handler: (m: BrokerMessage<WorkerEventData>) => this.handle(m.topic, m.data),
     });
     for (const repo of repositories.list()) {
       if (await repo.requestUpgrade()) {
         log.info('stored records are older than the schema', { entity: repo.definition.fqn });
       }
+      if (await repo.requestExchange()) {
+        log.info('stored exchange amounts lack a currency', { entity: repo.definition.fqn });
+      }
     }
+    if (this._options.purgesTrash ?? true) {
+      this._purging = this._purgeLoop();
+    }
+  }
+
+  /** Removes expired trash of every repository once; returns how many trash records went. */
+  async purgeTrash(): Promise<number> {
+    let count = 0;
+    for (const repo of repositories.list()) {
+      const purged = await repo.purgeTrash(undefined, this._bulk());
+      if (purged > 0) {
+        log.info('expired trash removed', { entity: repo.definition.fqn, count: purged });
+      }
+      count += purged;
+    }
+    return count;
   }
 
   /** Stops consuming after the running message. */
   async stop(): Promise<void> {
     const subscription = this._subscription;
     this._subscription = undefined;
+    this._wake?.();
+    await this._purging;
+    this._purging = undefined;
     await subscription?.stop();
   }
 
   /** Runs the jobs of one event; the consumer calls it, tests and other transports may too. */
-  async handle(topic: string, data: EntityEventData | SchemaEventData): Promise<void> {
+  async handle(topic: string, data: WorkerEventData): Promise<void> {
     if (topic === ENTITY_TOPICS.schemaOutdated) {
       await this._upgrade(data as SchemaEventData);
+      return;
+    }
+    if (topic === ENTITY_TOPICS.exchangeOutdated) {
+      await this._fillExchange(data);
       return;
     }
     await this._record(topic, data as EntityEventData);
@@ -91,6 +130,42 @@ export class EntityWorker {
     if (count > 0) {
       log.info('stored records upgraded', { entity: data.entity, schema: data.schema, count });
     }
+  }
+
+  /** Fills the missing exchange currencies of the entity, when this service has its repository. */
+  private async _fillExchange(data: ExchangeEventData): Promise<void> {
+    const repo = repositories.list().find((r) => r.definition.fqn === data.entity);
+    const count = (await repo?.fillExchange(this._bulk())) ?? 0;
+    if (count > 0) {
+      log.info('exchange currencies filled', { entity: data.entity, count });
+    }
+  }
+
+  /** Purges, then waits `TrashSettings.intervalMs`, until `stop`; a failed round is logged. */
+  private async _purgeLoop(): Promise<void> {
+    while (this._isRunning()) {
+      try {
+        await this.purgeTrash();
+      } catch (e) {
+        log.warn('trash purge failed', e instanceof Error ? e : undefined);
+      }
+      if (!this._isRunning()) {
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, settings.get(TrashSettings).intervalMs);
+        this._wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      this._wake = undefined;
+    }
+  }
+
+  /** Read through a method, so a `stop` during a round is seen after it. */
+  private _isRunning(): boolean {
+    return this._subscription !== undefined;
   }
 
   private async _record(topic: string, data: EntityEventData): Promise<void> {

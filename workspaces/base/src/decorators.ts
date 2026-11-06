@@ -41,6 +41,16 @@ export interface EntityOptions {
    * color from a status; a key comes from a function here or from one `@InPair` field, not both.
    */
   readonly pair?: Readonly<Partial<Record<PairKey, (doc: EntityDocument) => string | undefined>>>;
+  /**
+   * System dates whose parts are stored next to them, like `@DateParts` fields:
+   * `['createdAt']` writes `createdAtParts`.
+   */
+  readonly dateParts?: readonly ('createdAt' | 'updatedAt')[];
+  /**
+   * Days a trashed record waits before it is removed for good; `TrashSettings.retentionDays` (30)
+   * when missing.
+   */
+  readonly trashRetentionDays?: number;
 }
 
 /** Options of `@Relation`. */
@@ -83,6 +93,14 @@ export interface EnumDefinition extends EnumOptions {
 export interface UniqueOptions {
   /** Other fields that make the value unique together with this one. */
   readonly with?: readonly string[];
+}
+
+/** Options of `@Exchange`. */
+export interface ExchangeOptions {
+  /**
+   * The date field whose day gives the rates (`saleDate`); the day of the write when missing.
+   */
+  readonly at?: string;
 }
 
 /** Options of `@Derived`. */
@@ -143,6 +161,17 @@ function checkEntity(options: EntityOptions): void {
       unknownFields: policy,
     });
   }
+  for (const name of options.dateParts ?? []) {
+    if (!(['createdAt', 'updatedAt'] as readonly string[]).includes(name)) {
+      fail('leyyo.entity.invalid-date-parts', 'dateParts lists createdAt or updatedAt', { name });
+    }
+  }
+  const days = options.trashRetentionDays;
+  if (days !== undefined && (!Number.isSafeInteger(days) || days < 0)) {
+    fail('leyyo.entity.invalid-trash-retention', 'trashRetentionDays is a non-negative integer', {
+      trashRetentionDays: days,
+    });
+  }
   const { schema, upgrades } = options;
   if (schema !== undefined && (!Number.isSafeInteger(schema) || schema < 1)) {
     fail('leyyo.entity.invalid-schema', 'The schema version is a positive integer', { schema });
@@ -174,7 +203,7 @@ const entityDef = builtin('leyyo.entity.Entity', () =>
 /**
  * Makes the class an entity with an FQN: `@Entity('com.acme.sales.Product', { isolation: ['tenant'] })`.
  * @throws {DeveloperError} `leyyo.entity.invalid-isolation`, `invalid-mode`, `invalid-unknown-fields`,
- * `invalid-schema`, `invalid-upgrades`.
+ * `invalid-schema`, `invalid-upgrades`, `invalid-date-parts`, `invalid-trash-retention`.
  */
 export const Entity = entityDef.factory(
   (fqn: string, options: EntityOptions = {}): UniversalDecorator =>
@@ -295,6 +324,27 @@ export const Derived = derivedDef.factory(
     derivedDef.decorate({ ...options, compute }),
 );
 
+const datePartsDef = fieldDef<undefined>('DateParts');
+
+/**
+ * The parts of the date (an ISO 8601 text) are stored next to it as a `DatePortion`: `saleDate` →
+ * `saleDateParts: { dateKey, year, quarter, month, week, weekYear, day, dayOfWeek, hour }`, always
+ * UTC. The repository writes them on every write; input for them is ignored.
+ */
+export const DateParts = datePartsDef.factory(() => datePartsDef.decorate());
+
+const exchangeDef = fieldDef<ExchangeOptions>('Exchange');
+
+/**
+ * An amount stored with its value in every exchange currency, as an `ExchangePortion`: clients
+ * write `{ currency: { id }, amount }`, the repository adds `values` and `rateAt` at the rates of the
+ * day of `at` (or of the write) and keeps them until the amount, the currency or that date changes:
+ * `@Exchange({ at: 'saleDate' })`. The currencies and rates come from `entityContext.use({ exchange })`.
+ */
+export const Exchange = exchangeDef.factory((options: ExchangeOptions = {}) =>
+  exchangeDef.decorate(options),
+);
+
 /** The definitions, for reading the metadata back; not exported from the package. */
 export const defs = {
   entity: entityDef,
@@ -309,4 +359,6 @@ export const defs = {
   enum: enumDef,
   unique: uniqueDef,
   derived: derivedDef,
+  dateParts: datePartsDef,
+  exchange: exchangeDef,
 } as const;

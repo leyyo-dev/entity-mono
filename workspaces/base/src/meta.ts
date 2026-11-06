@@ -64,6 +64,10 @@ export interface EntityField {
   readonly derived?: DerivedField;
   /** The pair key the field fills (`@InPair`). */
   readonly pairKey?: PairKey;
+  /** Its parts are stored next to it (`@DateParts`). */
+  readonly hasDateParts: boolean;
+  /** An exchange amount (`@Exchange`). */
+  readonly exchange?: { readonly at?: string };
 }
 
 /**
@@ -92,6 +96,10 @@ export interface EntityDefinition {
   readonly pair: PairSpec;
   /** The decorated fields, by name. */
   readonly fields: ReadonlyMap<string, EntityField>;
+  /** The date fields whose parts are stored, `@DateParts` fields and system dates. */
+  readonly dateParts: readonly string[];
+  /** Days a trashed record waits before it is removed; `undefined` for the settings' value. */
+  readonly trashRetentionDays: number | undefined;
 }
 
 /**
@@ -192,6 +200,11 @@ export class EntityMeta {
       upgrades: options.upgrades,
       pair: this._pair(cls, fields, options),
       fields,
+      dateParts: [
+        ...[...fields.values()].filter((f) => f.hasDateParts).map((f) => f.name),
+        ...(options.dateParts ?? []),
+      ],
+      trashRetentionDays: options.trashRetentionDays,
     };
     this._cache.set(cls, definition);
     return definition;
@@ -245,7 +258,7 @@ export class EntityMeta {
    * fields name existing fields, no field starts with `_`. Warns about plain `...Id` text fields and
    * portions deeper than three levels. The repository calls it before the first use.
    * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
-   * `missing-mode`, `invalid-derived`, `invalid-unique`.
+   * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`.
    */
   verify(classes: readonly AnyClass[] = registry.classesBy(defs.entity)): void {
     for (const cls of classes) {
@@ -300,6 +313,21 @@ export class EntityMeta {
             { ...params, isolation: def.isolation, targetIsolation },
           );
         }
+      }
+      const at = field.exchange?.at;
+      if (at !== undefined && (!declared.has(at) || at === field.name)) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-exchange',
+          'The at of an exchange field names another declared field',
+          { ...params, at },
+        );
+      }
+      if (field.hasDateParts && declared.has(`${field.name}Parts`)) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-date-parts',
+          'The parts of a date are written by the repository; the entity does not declare them',
+          { ...params, parts: `${field.name}Parts` },
+        );
       }
       for (const name of [...(field.derived?.from ?? []), ...(field.unique?.with ?? [])]) {
         if (!declared.has(name) || name === field.name) {
@@ -397,6 +425,7 @@ export class EntityMeta {
     const unique = options(defs.unique);
     const derived = options(defs.derived);
     const inPair = options(defs.inPair);
+    const exchange = options(defs.exchange);
     if (relation !== undefined && enumDef !== undefined) {
       throw new DeveloperError(
         'leyyo.entity.invalid-relation',
@@ -443,6 +472,10 @@ export class EntityMeta {
             },
           }),
       ...(inPair === undefined ? {} : { pairKey: inPair.key }),
+      hasDateParts: has(defs.dateParts),
+      ...(exchange === undefined
+        ? {}
+        : { exchange: exchange.at === undefined ? {} : { at: exchange.at } }),
     };
   }
 
