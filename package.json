@@ -24,7 +24,8 @@
   "workspaces": [
     "workspaces/types",
     "workspaces/base",
-    "workspaces/http"
+    "workspaces/http",
+    "workspaces/graphql"
   ],
   "engines": {
     "node": ">=26"

@@ -37,11 +37,12 @@ leyyo/document-mono and leyyo/cache-mono. All workspaces share one version.
 The design is in [`docs/design.md`](docs/design.md), the later phases in
 [`docs/todo.md`](docs/todo.md).
 
-| Workspace | Folder             | Package               | What it is                                        |
-| --------- | ------------------ | --------------------- | ------------------------------------------------- |
-| types     | `workspaces/types` | `@leyyo/entity-types` | types shared with front ends; no runtime code     |
-| base      | `workspaces/base`  | `@leyyo/entity`       | entity definitions, repositories and cache-aside  |
-| http      | `workspaces/http`  | `@leyyo/entity-http`  | the standard endpoints of an entity as a contract |
+| Workspace | Folder               | Package                 | What it is                                        |
+| --------- | -------------------- | ----------------------- | ------------------------------------------------- |
+| types     | `workspaces/types`   | `@leyyo/entity-types`   | types shared with front ends; no runtime code     |
+| base      | `workspaces/base`    | `@leyyo/entity`         | entity definitions, repositories and cache-aside  |
+| http      | `workspaces/http`    | `@leyyo/entity-http`    | the standard endpoints of an entity as a contract |
+| graphql   | `workspaces/graphql` | `@leyyo/entity-graphql` | the standard GraphQL fields of an entity          |
 
 ## Commands
 

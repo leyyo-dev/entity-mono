@@ -6,11 +6,12 @@ decisions are in `docs/design.md`, the later phases in `docs/todo.md`. The devel
 (version, commit, publish, banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`);
 nothing a CI runs needs it.
 
-| Folder             | Package               | Role                                              |
-| ------------------ | --------------------- | ------------------------------------------------- |
-| `workspaces/types` | `@leyyo/entity-types` | types shared with front ends; no runtime code     |
-| `workspaces/base`  | `@leyyo/entity`       | entity definitions, repositories, cache-aside     |
-| `workspaces/http`  | `@leyyo/entity-http`  | the standard endpoints of an entity as a contract |
+| Folder               | Package                 | Role                                              |
+| -------------------- | ----------------------- | ------------------------------------------------- |
+| `workspaces/types`   | `@leyyo/entity-types`   | types shared with front ends; no runtime code     |
+| `workspaces/base`    | `@leyyo/entity`         | entity definitions, repositories, cache-aside     |
+| `workspaces/http`    | `@leyyo/entity-http`    | the standard endpoints of an entity as a contract |
+| `workspaces/graphql` | `@leyyo/entity-graphql` | the standard GraphQL fields of an entity          |
 
 ## Dependencies
 
@@ -21,6 +22,8 @@ nothing a CI runs needs it.
   driver.
 - `@leyyo/entity-http` builds on `@leyyo/common-http` (from the registry) and `@leyyo/entity`
   (linked with `"*"`), both peer dependencies.
+- `@leyyo/entity-graphql` builds on `@leyyo/graphql` and `@leyyo/common-http` (from the registry)
+  and `@leyyo/entity` (linked with `"*"`), all peer dependencies.
 - `@leyyo/common-i18n` (from the registry) is a peer dependency of `@leyyo/entity`: enum labels
   come from its texts.
 - There is no `entity-contracts`.
