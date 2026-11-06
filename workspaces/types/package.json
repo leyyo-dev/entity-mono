@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-types",
-  "version": "4.1.29",
+  "version": "4.1.30",
   "description": "Entity types of the Leyyo platform, for Node.js and front ends alike: portions, pairs, system users and lists",
   "keywords": [
     "leyyo",
@@ -38,7 +38,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\"",
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
