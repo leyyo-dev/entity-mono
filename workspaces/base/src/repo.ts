@@ -11,20 +11,20 @@ import {
 import { texts } from '@leyyo/common-i18n';
 import { cache, CacheUnavailableError, type CacheConnection } from '@leyyo/cache';
 import {
-  DocumentChangedError,
-  DocumentExistsError,
-  DocumentMissingError,
-  documents,
-  type DocumentCollection,
-  type DocumentCondition,
-  type DocumentHaving,
-  type DocumentOrder,
-  type DocumentRecord,
-  type DocumentStore,
-  type DocumentTransaction,
-  type DocumentValue,
-  type DocumentWhere,
-} from '@leyyo/document';
+  StoreChangedError,
+  StoreExistsError,
+  StoreMissingError,
+  entityStores,
+  type StoreCollection,
+  type StoreCondition,
+  type StoreHaving,
+  type StoreOrder,
+  type StoreRecord,
+  type EntityStore,
+  type StoreTransaction,
+  type StoreValue,
+  type StoreWhere,
+} from './store/index.ts';
 import {
   PairKeyItems,
   type ExchangePortion,
@@ -79,7 +79,7 @@ export interface BulkOptions {
 
 /** Where a repository keeps its records. */
 export interface RepoOptions {
-  /** The document store, by name; `default` when missing. */
+  /** The entity store, by name; `default` when missing. */
   readonly store?: string;
   /** The collection of the records. */
   readonly collection: string;
@@ -203,9 +203,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private readonly _options: RepoOptions;
   private readonly _flights = new Map<string, Promise<T | undefined>>();
   private _isVerified = false;
-  private _checkedStore: DocumentStore | undefined;
+  private _checkedStore: EntityStore | undefined;
   // The keys a running transaction inserts, with the field each one claims.
-  private readonly _claims = new WeakMap<DocumentTransaction, Map<string, string>>();
+  private readonly _claims = new WeakMap<StoreTransaction, Map<string, string>>();
   private _graphCache: EntityGraph | undefined;
 
   /**
@@ -320,7 +320,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         ...(c.values === undefined ? {} : { values: c.values }),
       });
     }
-    const orderBy: DocumentOrder[] = (request.orderBy ?? []).map((o) => {
+    const orderBy: StoreOrder[] = (request.orderBy ?? []).map((o) => {
       this._checkListField(o.name, 'sort');
       return { path: o.name, direction: o.direction };
     });
@@ -426,8 +426,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       return { as: v.as, fn: v.fn, ...(v.name === undefined ? {} : { path: v.name }) };
     });
     const aliases = new Set(values.map((v) => v.as));
-    const where: DocumentWhere[] = this._baseWhere(this._iso());
-    const having: DocumentHaving[] = [];
+    const where: StoreWhere[] = this._baseWhere(this._iso());
+    const having: StoreHaving[] = [];
     for (const c of [...(request.where ?? []), ...(request.having ?? [])]) {
       const rest = c.values === undefined ? {} : { values: c.values };
       if (aliases.has(c.name)) {
@@ -723,11 +723,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const sourceId = scalar(source['id']);
     const portion = this._pick(source, shape);
     const hops = path.hops.map((h) => ({ field: h.field, isMany: h.isMany }));
-    const where = (inner: (at: (p: string) => string) => DocumentWhere[]): DocumentWhere[] => [
+    const where = (inner: (at: (p: string) => string) => StoreWhere[]): StoreWhere[] => [
       ...this._isoConditions(isolation),
       ...this._nest(hops, (at) => [{ path: at('id'), op: 'eq', values: [sourceId] }, ...inner(at)]),
     ];
-    const write = (r: DocumentRecord): Promise<BulkStep> =>
+    const write = (r: StoreRecord): Promise<BulkStep> =>
       this._rewrite(r, hops, sourceId, (current) => {
         const next = { ...portion };
         if (current['_trashId'] !== undefined) {
@@ -909,7 +909,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         }
         await col.remove(r.key).catch((e: unknown) => {
           // Another worker purged it meanwhile.
-          if (!(e instanceof DocumentMissingError)) {
+          if (!(e instanceof StoreMissingError)) {
             throw e;
           }
         });
@@ -973,7 +973,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     trashId: string | undefined,
     options: BulkOptions = {},
   ): Promise<number> {
-    const where: DocumentCondition[] = [
+    const where: StoreCondition[] = [
       { path: `${field}.id`, op: 'eq', values: [sourceId] },
       ...this._isoConditions(isolation),
     ];
@@ -1355,7 +1355,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /** Brings one record of the trash id back, inside the caller's transaction. */
   private async _recoverOne(
-    tx: DocumentTransaction,
+    tx: StoreTransaction,
     iso: readonly string[],
     id: string,
     trashId: string,
@@ -1421,14 +1421,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /** The records with an exchange amount that lacks a currency: one condition list per pair. */
-  private _exchangeMissing(): DocumentWhere[][] {
+  private _exchangeMissing(): StoreWhere[][] {
     const fields = this._exchangeFields();
     if (fields.length === 0) {
       return [];
     }
     const { currencies } = entityContext.exchange();
     return fields.flatMap((f) =>
-      currencies.map((c): DocumentWhere[] => [
+      currencies.map((c): StoreWhere[] => [
         { path: `${f.name}.amount`, op: 'not-undefined' },
         { path: `${f.name}.values.${c}`, op: 'undefined' },
       ]),
@@ -1436,7 +1436,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /** Fills the missing currencies of one record's exchange amounts, under its CAS. */
-  private async _fillOne(r: DocumentRecord): Promise<BulkStep> {
+  private async _fillOne(r: StoreRecord): Promise<BulkStep> {
     const { currencies } = entityContext.exchange();
     const next: EntityDocument = { ...r.value };
     let isChanged = false;
@@ -1475,7 +1475,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     try {
       await this._collection().replace(r.key, next, r.cas === undefined ? {} : { cas: r.cas });
     } catch (e) {
-      if (e instanceof DocumentChangedError || e instanceof DocumentMissingError) {
+      if (e instanceof StoreChangedError || e instanceof StoreMissingError) {
         return 'retry';
       }
       throw e;
@@ -1485,15 +1485,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /** The records older than `schema`: an older `_schema`, or none (version 1). */
-  private _outdated(schema: number): DocumentWhere[][] {
-    const records: DocumentWhere = { path: '_revision', op: 'not-undefined' };
+  private _outdated(schema: number): StoreWhere[][] {
+    const records: StoreWhere = { path: '_revision', op: 'not-undefined' };
     return [
       [records, { path: '_schema', op: 'lt', values: [schema] }],
       [records, { path: '_schema', op: 'undefined' }],
     ];
   }
 
-  private async _upgradeOne(r: DocumentRecord, schema: number): Promise<BulkStep> {
+  private async _upgradeOne(r: StoreRecord, schema: number): Promise<BulkStep> {
     const col = this._collection();
     const iso = this._isoOf(r.value);
     const id = scalar(r.value['id']);
@@ -1528,7 +1528,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         });
         return 'skip';
       }
-      if (e instanceof DocumentChangedError) {
+      if (e instanceof StoreChangedError) {
         return 'retry';
       }
       throw e;
@@ -1547,8 +1547,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    */
   private _nest(
     hops: readonly PathHop[],
-    inner: (at: (p: string) => string) => DocumentWhere[],
-  ): DocumentWhere[] {
+    inner: (at: (p: string) => string) => StoreWhere[],
+  ): StoreWhere[] {
     const prefix: string[] = [];
     for (const [index, hop] of hops.entries()) {
       prefix.push(hop.field);
@@ -1565,7 +1565,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * included, and patches the owner's first field under its CAS; `skip` when nothing changed.
    */
   private _rewrite(
-    r: DocumentRecord,
+    r: StoreRecord,
     hops: readonly PathHop[],
     sourceId: string,
     change: (portion: EntityDocument) => EntityDocument,
@@ -1603,9 +1603,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * batches; a batch that only meets concurrent writes is read again, a few times at most.
    */
   private async _bulk(
-    where: readonly DocumentWhere[],
+    where: readonly StoreWhere[],
     options: BulkOptions,
-    handle: (r: DocumentRecord) => Promise<BulkStep>,
+    handle: (r: StoreRecord) => Promise<BulkStep>,
   ): Promise<number> {
     const size = options.batchSize ?? 500;
     const skipped = new Set<string>();
@@ -1638,13 +1638,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /** Runs a batch job by paging through every match in a fixed order; for conditions it can't close. */
   private async _page(
-    where: readonly DocumentWhere[],
+    where: readonly StoreWhere[],
     options: BulkOptions,
-    handle: (r: DocumentRecord) => Promise<BulkStep>,
+    handle: (r: StoreRecord) => Promise<BulkStep>,
   ): Promise<number> {
     const size = options.batchSize ?? 500;
-    const orderBy: DocumentOrder[] = [
-      ...this.definition.isolation.map((n): DocumentOrder => ({
+    const orderBy: StoreOrder[] = [
+      ...this.definition.isolation.map((n): StoreOrder => ({
         path: `${n}.id`,
         direction: 'asc',
       })),
@@ -1679,7 +1679,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /** Patches an owner under its CAS, raising its revision; `retry` when it changed meanwhile. */
   private async _patchOwner(
-    r: DocumentRecord,
+    r: StoreRecord,
     set: Readonly<Record<string, unknown>>,
     unset: readonly string[],
   ): Promise<BulkStep> {
@@ -1691,10 +1691,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         r.cas === undefined ? {} : { cas: r.cas },
       );
     } catch (e) {
-      if (e instanceof DocumentChangedError) {
+      if (e instanceof StoreChangedError) {
         return 'retry';
       }
-      if (e instanceof DocumentMissingError) {
+      if (e instanceof StoreMissingError) {
         return 'skip';
       }
       throw e;
@@ -1704,7 +1704,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /** The conditions that keep a job inside the source's isolation; none for a global source. */
-  private _isoConditions(isolation: EntityIsolation): DocumentCondition[] {
+  private _isoConditions(isolation: EntityIsolation): StoreCondition[] {
     return Object.entries(isolation).map(([name, value]) => ({
       path: `${name}.id`,
       op: 'eq',
@@ -1777,13 +1777,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /** Writes the event to the outbox in the transaction of its record. */
-  private async _emit(tx: DocumentTransaction, event: OutboxEvent | undefined): Promise<void> {
+  private async _emit(tx: StoreTransaction, event: OutboxEvent | undefined): Promise<void> {
     if (event !== undefined) {
       await tx.insert(this._outboxCollection(), event.id, event as unknown as EntityDocument);
     }
   }
 
-  private _outboxCollection(): DocumentCollection {
+  private _outboxCollection(): StoreCollection {
     return this._store().collection(this._options.outboxCollection ?? 'outbox');
   }
 
@@ -1799,13 +1799,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * written with their unique keys, trash records and outbox events in one.
    * @throws {DeveloperError} `leyyo.entity.no-transactions` when the store has none.
    */
-  private _store(): DocumentStore {
-    const store = documents.get(this._options.store ?? 'default');
+  private _store(): EntityStore {
+    const store = entityStores.get(this._options.store ?? 'default');
     if (store !== this._checkedStore) {
       if (!store.capabilities.hasTransactions) {
         throw new DeveloperError(
           'leyyo.entity.no-transactions',
-          'The document store of a repository has no transactions',
+          'The entity store of a repository has no transactions',
           { entity: this.definition.fqn, store: store.name, driver: store.tech },
         );
       }
@@ -1814,12 +1814,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return store;
   }
 
-  private _collection(): DocumentCollection {
+  private _collection(): StoreCollection {
     this._verify();
     return this._store().collection(this._options.collection);
   }
 
-  private _trashCollection(): DocumentCollection {
+  private _trashCollection(): StoreCollection {
     return this._store().collection(this._options.trashCollection ?? 'trashes');
   }
 
@@ -2143,10 +2143,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return out;
   }
 
-  private async _removeKeys(
-    tx: DocumentTransaction,
-    uniques: readonly UniqueEntry[],
-  ): Promise<void> {
+  private async _removeKeys(tx: StoreTransaction, uniques: readonly UniqueEntry[]): Promise<void> {
     const col = this._collection();
     for (const u of uniques) {
       const read = await tx.get(col, u.key);
@@ -2160,7 +2157,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * Runs the work in a transaction. A store that buffers its writes (DynamoDB) reports a taken key
    * only when it commits, after `_claim` returned; that conflict is mapped to its field here.
    */
-  private async _transaction(work: (tx: DocumentTransaction) => Promise<void>): Promise<void> {
+  private async _transaction(work: (tx: StoreTransaction) => Promise<void>): Promise<void> {
     let claims = new Map<string, string>();
     try {
       await this._store().transaction(async (tx) => {
@@ -2169,8 +2166,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await work(tx);
       });
     } catch (e) {
-      const field =
-        e instanceof DocumentExistsError ? claims.get(String(e.params['key'])) : undefined;
+      const field = e instanceof StoreExistsError ? claims.get(String(e.params['key'])) : undefined;
       if (field !== undefined) {
         this._conflict(e, field);
       }
@@ -2180,10 +2176,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /** Inserts a key that a field claims (the record's own key claims `id`) inside a transaction. */
   private async _claim(
-    tx: DocumentTransaction,
-    col: DocumentCollection,
+    tx: StoreTransaction,
+    col: StoreCollection,
     key: string,
-    value: DocumentValue,
+    value: StoreValue,
     field: string,
   ): Promise<void> {
     this._claims.get(tx)?.set(key, field);
@@ -2191,21 +2187,21 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   private _conflict(e: unknown, field: string): never {
-    if (e instanceof DocumentExistsError) {
+    if (e instanceof StoreExistsError) {
       throw new UniqueConflictError({ entity: this.definition.fqn, field });
     }
     throw e;
   }
 
   private _changed(e: unknown, id: string | number): never {
-    if (e instanceof DocumentChangedError) {
+    if (e instanceof StoreChangedError) {
       throw new RevisionConflictError({ entity: this.definition.fqn, id });
     }
     throw e;
   }
 
-  private _baseWhere(iso: readonly string[]): DocumentCondition[] {
-    const where: DocumentCondition[] = this.definition.isolation.map((name, i) => ({
+  private _baseWhere(iso: readonly string[]): StoreCondition[] {
+    const where: StoreCondition[] = this.definition.isolation.map((name, i) => ({
       path: `${name}.id`,
       op: 'eq',
       values: [iso[i] ?? ''],

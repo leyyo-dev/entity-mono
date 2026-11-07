@@ -1,0 +1,397 @@
+import { storeMatcher } from '../store/matcher.ts';
+import {
+  StoreChangedError,
+  StoreCollection,
+  StoreExistsError,
+  StoreMissingError,
+  EntityStoreSetup,
+  EntityStore,
+  type StoreCapabilities,
+  type StoreGroupQuery,
+  type StoreIndex,
+  type StoreGroupResult,
+  type StorePatch,
+  type StoreQuery,
+  type StoreRecord,
+  type StoreTransaction,
+  type StoreValue,
+  type StoreWhere,
+  type StoreWriteOptions,
+} from '../index.ts';
+
+interface Stored {
+  readonly value: StoreValue;
+  readonly cas: string;
+}
+
+type Data = Map<string, Map<string, Stored>>;
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * The values of the fields of a unique index as one comparable string, or `undefined` when one of
+ * them is missing (such a record is left out of the index).
+ */
+function uniqueTuple(value: StoreValue, fields: readonly string[]): string | undefined {
+  const values: unknown[] = [];
+  for (const field of fields) {
+    let current: unknown = value;
+    for (const segment of field.split('.')) {
+      if (!isObject(current) || !Object.hasOwn(current, segment)) {
+        return undefined;
+      }
+      current = current[segment];
+    }
+    values.push(current);
+  }
+  return JSON.stringify(values);
+}
+
+/** The parent segments of a checked path and its last segment. */
+function splitPath(path: string): [string[], string] {
+  const at = path.lastIndexOf('.');
+  return at === -1 ? [[], path] : [path.slice(0, at).split('.'), path.slice(at + 1)];
+}
+
+const copy = (value: StoreValue): StoreValue => structuredClone(value);
+
+/** The setup of `MemoryEntityStore`: `.attach()`. */
+export class MemoryStoreSetup extends EntityStoreSetup<MemoryEntityStore> {}
+
+/**
+ * An entity store in the process's memory, for tests of code that uses a entity store:
+ * `MemoryEntityStore.create().attach()`. Queries follow the semantics of `StoreCondition`,
+ * like the Couchbase driver; when the work of a transaction fails, its own writes are undone and
+ * writes made meanwhile by others stay.
+ */
+export class MemoryEntityStore extends EntityStore<Data> {
+  private readonly _data: Data = new Map();
+  private readonly _counters = new Map<string, number>();
+  private readonly _uniques = new Map<string, Map<string, StoreIndex>>();
+  private _isConnected = false;
+  private _cas = 0;
+
+  /** The setup of a memory entity store. */
+  static create(name?: string): MemoryStoreSetup {
+    return new MemoryStoreSetup(name, (_o, n) => new MemoryEntityStore(n));
+  }
+
+  protected constructor(name: string | undefined) {
+    super('memory', name);
+  }
+
+  /**
+   *
+   */
+  get native(): Data {
+    return this._data;
+  }
+
+  /**
+   *
+   */
+  get isConnected(): boolean {
+    return this._isConnected;
+  }
+
+  /**
+   *
+   */
+  get capabilities(): StoreCapabilities {
+    return { hasUniqueIndexes: true, hasTransactions: true };
+  }
+
+  /**
+   *
+   */
+  connect(): Promise<void> {
+    this._isConnected = true;
+    return Promise.resolve();
+  }
+
+  /**
+   *
+   */
+  close(): Promise<void> {
+    this._isConnected = false;
+    return Promise.resolve();
+  }
+
+  /**
+   *
+   */
+  collection(name: string): MemoryStoreCollection {
+    return new MemoryStoreCollection(this, name);
+  }
+
+  /** The records of a collection; created on first use. */
+  docs(collection: string): Map<string, Stored> {
+    let docs = this._data.get(collection);
+    if (docs === undefined) {
+      docs = new Map();
+      this._data.set(collection, docs);
+    }
+    return docs;
+  }
+
+  /** The unique indexes of a collection, by name; created on first use. */
+  uniques(collection: string): Map<string, StoreIndex> {
+    let found = this._uniques.get(collection);
+    if (found === undefined) {
+      found = new Map();
+      this._uniques.set(collection, found);
+    }
+    return found;
+  }
+
+  /**
+   * Checks a body about to be written under a key against the unique indexes of its collection,
+   * among the records given (the collection's by default).
+   * @throws {StoreExistsError} With the index, when another record has the same values.
+   */
+  checkUnique(
+    collection: string,
+    key: string,
+    value: StoreValue,
+    docs: ReadonlyMap<string, Stored> = this.docs(collection),
+  ): void {
+    for (const index of this.uniques(collection).values()) {
+      const where = index.where ?? [];
+      const tuple = uniqueTuple(value, index.fields);
+      if (tuple === undefined || !storeMatcher.matches(value, where)) {
+        continue;
+      }
+      for (const [other, d] of docs) {
+        if (
+          other !== key &&
+          uniqueTuple(d.value, index.fields) === tuple &&
+          storeMatcher.matches(d.value, where)
+        ) {
+          throw new StoreExistsError({ key, collection, index: index.name });
+        }
+      }
+    }
+  }
+
+  /** A new CAS. */
+  nextCas(): string {
+    this._cas++;
+    return String(this._cas);
+  }
+
+  /** Adds to a counter of a collection. */
+  increment(key: string, delta: number, initial: number): number {
+    const current = this._counters.get(key);
+    const next = current === undefined ? initial : current + delta;
+    this._counters.set(key, next);
+    return next;
+  }
+
+  protected sendPing(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected async runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
+    // What each key held before the transaction first wrote it; restored in reverse on failure.
+    const undo: [Map<string, Stored>, string, Stored | undefined][] = [];
+    const touched = new Set<string>();
+    const remember = (collection: StoreCollection, key: string): void => {
+      const id = `${collection.name}\u0000${key}`;
+      if (!touched.has(id)) {
+        touched.add(id);
+        const docs = this.docs(collection.name);
+        undo.push([docs, key, docs.get(key)]);
+      }
+    };
+    const tx: StoreTransaction = {
+      get: (collection, key) => collection.get(key),
+      insert: async (collection, key, value) => {
+        remember(collection, key);
+        await collection.insert(key, value);
+      },
+      replace: async (collection, record, value) => {
+        remember(collection, record.key);
+        await collection.replace(
+          record.key,
+          value,
+          record.cas === undefined ? {} : { cas: record.cas },
+        );
+      },
+      remove: async (collection, record) => {
+        remember(collection, record.key);
+        await collection.remove(record.key, record.cas === undefined ? {} : { cas: record.cas });
+      },
+    };
+    try {
+      return await work(tx);
+    } catch (e) {
+      for (const [docs, key, before] of undo.reverse()) {
+        if (before === undefined) {
+          docs.delete(key);
+        } else {
+          docs.set(key, before);
+        }
+      }
+      throw e;
+    }
+  }
+}
+
+/** A collection of `MemoryEntityStore`. */
+export class MemoryStoreCollection extends StoreCollection<Map<string, Stored>> {
+  private readonly _store: MemoryEntityStore;
+
+  /** Takes the store and the name. */
+  constructor(store: MemoryEntityStore, name: string) {
+    super(store, name);
+    this._store = store;
+  }
+
+  /** The records of the collection, by key. */
+  get native(): Map<string, Stored> {
+    return this._store.docs(this.name);
+  }
+
+  protected readOne(key: string): Promise<StoreRecord | undefined> {
+    const found = this.native.get(key);
+    return Promise.resolve(
+      found === undefined ? undefined : { key, value: copy(found.value), cas: found.cas },
+    );
+  }
+
+  protected async readMany(keys: readonly string[]): Promise<(StoreRecord | undefined)[]> {
+    return Promise.all(keys.map((k) => this.readOne(k)));
+  }
+
+  protected checkExists(key: string): Promise<boolean> {
+    return Promise.resolve(this.native.has(key));
+  }
+
+  protected writeNew(key: string, value: StoreValue): Promise<string | undefined> {
+    if (this.native.has(key)) {
+      throw new StoreExistsError({ key, collection: this.name });
+    }
+    return Promise.resolve(this._write(key, value));
+  }
+
+  protected writeReplace(
+    key: string,
+    value: StoreValue,
+    options: StoreWriteOptions,
+  ): Promise<string | undefined> {
+    this._existing(key, options);
+    return Promise.resolve(this._write(key, value));
+  }
+
+  protected writeUpsert(key: string, value: StoreValue): Promise<string | undefined> {
+    return Promise.resolve(this._write(key, value));
+  }
+
+  protected writePatch(
+    key: string,
+    patch: StorePatch,
+    options: StoreWriteOptions,
+  ): Promise<string | undefined> {
+    const value = copy(this._existing(key, options).value);
+    for (const [path, v] of Object.entries(patch.set ?? {})) {
+      const [parents, last] = splitPath(path);
+      let target: Record<string, unknown> = value;
+      for (const segment of parents) {
+        const next = target[segment];
+        target = isObject(next) ? next : (target[segment] = {});
+      }
+      target[last] = structuredClone(v);
+    }
+    for (const path of patch.unset ?? []) {
+      const [parents, last] = splitPath(path);
+      let parent: unknown = value;
+      for (const segment of parents) {
+        parent = isObject(parent) ? parent[segment] : undefined;
+      }
+      if (isObject(parent)) {
+        Reflect.deleteProperty(parent, last);
+      }
+    }
+    return Promise.resolve(this._write(key, value));
+  }
+
+  protected writeRemove(key: string, options: StoreWriteOptions): Promise<void> {
+    this._existing(key, options);
+    this.native.delete(key);
+    return Promise.resolve();
+  }
+
+  protected writeIncrement(key: string, delta: number, initial: number): Promise<number> {
+    return Promise.resolve(this._store.increment(`${this.name}/${key}`, delta, initial));
+  }
+
+  protected readQuery(query: StoreQuery): Promise<StoreRecord[]> {
+    const where = query.where ?? [];
+    const found = [...this.native]
+      .filter(([, d]) => storeMatcher.matches(d.value, where))
+      .sort(([, a], [, b]) => storeMatcher.compare(a.value, b.value, query.orderBy ?? []));
+    return Promise.resolve(
+      storeMatcher
+        .window(found, query.offset, query.limit)
+        .map(([key, d]) => ({ key, value: copy(d.value), cas: d.cas })),
+    );
+  }
+
+  protected readCount(where: readonly StoreWhere[]): Promise<number> {
+    return Promise.resolve(
+      [...this.native.values()].filter((d) => storeMatcher.matches(d.value, where)).length,
+    );
+  }
+
+  protected readGroups(query: StoreGroupQuery): Promise<StoreGroupResult> {
+    const where = query.where ?? [];
+    const values = [...this.native.values()]
+      .map((d) => d.value)
+      .filter((d) => storeMatcher.matches(d, where));
+    return Promise.resolve(storeMatcher.group(values, query));
+  }
+
+  /**
+   * Only unique indexes are kept, to be checked on every write; the others the memory store needs
+   * not. A unique index that the records already break is not made.
+   * @throws {StoreExistsError} With the index, for the first record that breaks it.
+   */
+  protected writeIndex(index: StoreIndex): Promise<void> {
+    if (index.unique !== true) {
+      return Promise.resolve();
+    }
+    const uniques = this._store.uniques(this.name);
+    if (!uniques.has(index.name)) {
+      uniques.set(index.name, index);
+      try {
+        // The other indexes hold already, so a failure here is this one's.
+        for (const [key, d] of this.native) {
+          this._store.checkUnique(this.name, key, d.value);
+        }
+      } catch (e) {
+        uniques.delete(index.name);
+        throw e;
+      }
+    }
+    return Promise.resolve();
+  }
+
+  private _existing(key: string, options: StoreWriteOptions): Stored {
+    const found = this.native.get(key);
+    if (found === undefined) {
+      throw new StoreMissingError({ key, collection: this.name });
+    }
+    if (options.cas !== undefined && options.cas !== found.cas) {
+      throw new StoreChangedError({ key, collection: this.name });
+    }
+    return found;
+  }
+
+  private _write(key: string, value: StoreValue): string {
+    this._store.checkUnique(this.name, key, value);
+    const cas = this._store.nextCas();
+    this.native.set(key, { value: copy(value), cas });
+    return cas;
+  }
+}

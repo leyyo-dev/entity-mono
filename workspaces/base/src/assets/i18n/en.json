@@ -34,6 +34,11 @@
     "IsolationMissingError": "{{entity}} needs the {{isolation}} of the caller",
     "ReportSyntaxError": "The report is not valid: {{problem}}",
     "InvalidExchangeError": "{{entity}}.{{field}} is not a valid exchange amount",
-    "ExchangeRateMissingError": "No exchange rates of {{day}} for {{currency}}"
+    "ExchangeRateMissingError": "No exchange rates of {{day}} for {{currency}}",
+    "StoreExistsError": "Record {{key}} already exists in {{collection}}",
+    "StoreChangedError": "Record {{key}} in {{collection}} changed since it was read",
+    "StoreMissingError": "Record {{key}} does not exist in {{collection}}",
+    "StoreUnavailableError": "Entity store {{store}} is unavailable ({{op}})",
+    "StoreFailedError": "Entity store {{store}} failed ({{op}})"
   }
 }

@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DeveloperError, Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
-import { DocumentCollection, documents } from '@leyyo/document';
 import {
   Derived,
   Entity,
@@ -23,6 +22,8 @@ import {
   UniqueConflictError,
   UnknownFieldError,
   type EntityDocument,
+  entityStores,
+  StoreCollection,
 } from '@leyyo/entity';
 import { openStores } from './stores.ts';
 
@@ -127,7 +128,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeStores();
-  documents.$testReset();
+  entityStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
@@ -150,14 +151,14 @@ describe('[2.1] insert and read', () => {
   });
 
   it('[2.1.2] reads through the cache: the store once, then the cache', async () => {
-    const reads = vi.spyOn(DocumentCollection.prototype, 'get');
+    const reads = vi.spyOn(StoreCollection.prototype, 'get');
     expect(await products.find(bike['id'] as string)).toEqual(bike);
     expect(await products.find(bike['id'] as string)).toEqual(bike);
     expect(reads).toHaveBeenCalledTimes(1);
   });
 
   it('[2.1.3] remembers a missing record and get throws for it', async () => {
-    const reads = vi.spyOn(DocumentCollection.prototype, 'get');
+    const reads = vi.spyOn(StoreCollection.prototype, 'get');
     expect(await products.find('nope')).toBeUndefined();
     expect(await products.exists('nope')).toBe(false);
     expect(reads).toHaveBeenCalledTimes(1);
@@ -331,7 +332,7 @@ describe('[2.8] projections', () => {
 
 describe('[2.9] schema versions and failures', () => {
   it('[2.9.1] upgrades an old document when it is read', async () => {
-    await documents
+    await entityStores
       .get()
       .collection('products')
       .insert('t1::old', {

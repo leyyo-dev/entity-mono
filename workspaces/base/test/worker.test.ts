@@ -3,7 +3,6 @@ import { Field } from '@leyyo/core';
 import { brokers } from '@leyyo/broker';
 import { MemoryBroker } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
-import { documents } from '@leyyo/document';
 import {
   Entity,
   entityContext,
@@ -15,6 +14,7 @@ import {
   repositories,
   Unique,
   type EntityDocument,
+  entityStores,
 } from '@leyyo/entity';
 import { openStores } from './stores.ts';
 
@@ -128,7 +128,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await worker.stop();
   await closeStores();
-  documents.$testReset();
+  entityStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();

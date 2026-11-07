@@ -3,7 +3,6 @@ import { DeveloperError, Field } from '@leyyo/core';
 import { brokers } from '@leyyo/broker';
 import { MemoryBroker } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
-import { documents, type DocumentCollection } from '@leyyo/document';
 import type { ExchangePortion } from '@leyyo/entity-types';
 import {
   DateParts,
@@ -21,6 +20,8 @@ import {
   Repo,
   repositories,
   type EntityDocument,
+  entityStores,
+  type StoreCollection,
 } from '@leyyo/entity';
 import { openStores } from './stores.ts';
 
@@ -60,7 +61,7 @@ let currencies = ['try', 'usd', 'eur', 'inr'];
 let sales: Repo;
 let baskets: Repo;
 let basketItems: Repo;
-let col: DocumentCollection;
+let col: StoreCollection;
 let broker: MemoryBroker;
 let relay: OutboxRelay;
 let closeStores: () => Promise<void>;
@@ -76,7 +77,7 @@ beforeAll(async () => {
     ['sales', 'baskets', 'basket_items', 'outbox', 'trashes'],
     'portions',
   );
-  col = documents.get().collection('sales');
+  col = entityStores.get().collection('sales');
   broker = MemoryBroker.create().attach();
   await broker.connect();
   relay = new OutboxRelay({ broker });
@@ -105,7 +106,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeStores();
-  documents.$testReset();
+  entityStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();
@@ -272,15 +273,17 @@ describe('[12.3] trash purge', () => {
     await basketItems.insert({ id: 'i1', basket: { id: 'b1' } });
     await baskets.trash('b1');
     await settle();
-    const items = documents.get().collection('basket_items');
+    const items = entityStores.get().collection('basket_items');
     expect((await items.get('t1::i1'))?.value['_trashId']).toBeDefined();
     // Within the retention (30 days) nothing goes.
     expect(await baskets.purgeTrash()).toBe(0);
     expect(await baskets.purgeTrash(new Date(Date.now() + 1000))).toBe(1);
     await settle();
-    expect(await documents.get().collection('baskets').get('t1::b1')).toBeUndefined();
+    expect(await entityStores.get().collection('baskets').get('t1::b1')).toBeUndefined();
     expect(await items.get('t1::i1')).toBeUndefined();
-    expect(await documents.get().collection('trashes').count([], { isConsistent: true })).toBe(0);
+    expect(await entityStores.get().collection('trashes').count([], { isConsistent: true })).toBe(
+      0,
+    );
     await worker.stop();
   });
 
@@ -292,7 +295,7 @@ describe('[12.3] trash purge', () => {
     await baskets.trash('b3');
     const later = new Date(Date.now() + 1000);
     // A trash record whose record moved on to another trash.
-    await documents
+    await entityStores
       .get()
       .collection('trashes')
       .insert('t1::old', {
@@ -305,12 +308,12 @@ describe('[12.3] trash purge', () => {
       });
     expect(await baskets.purgeTrash('2026-02-01T00:00:00.000Z')).toBe(1);
     expect((await baskets.find('b2'))?.['id']).toBe('b2');
-    expect(await documents.get().collection('baskets').get('t1::b3')).toBeDefined();
+    expect(await entityStores.get().collection('baskets').get('t1::b3')).toBeDefined();
     const worker = new EntityWorker({ broker });
     await worker.start();
     await worker.stop();
     expect(await worker.purgeTrash()).toBe(0);
     expect(await baskets.purgeTrash(later)).toBe(1);
-    expect(await documents.get().collection('baskets').get('t1::b3')).toBeUndefined();
+    expect(await entityStores.get().collection('baskets').get('t1::b3')).toBeUndefined();
   });
 });

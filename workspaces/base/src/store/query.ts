@@ -1,0 +1,375 @@
+import { DeveloperError } from '@leyyo/core';
+import { FilterOpItems, ReportFnItems, type FilterOp, type ReportFn } from '@leyyo/entity-types';
+
+/** A plain value a condition compares with. */
+export type StoreScalar = string | number | boolean;
+
+/**
+ * One condition: the field at `path` (dotted for nested fields) against the values.
+ *
+ * - Every operator except `null`, `not-null`, `undefined` and `not-undefined` is false for a field
+ *   that is missing or `null`, also the `not-` ones.
+ * - Comparisons (`gt` ... `between`) only match a field of the value's own type.
+ * - `starts`, `ends`, `contains` and `matches` only match strings; `matches` takes `*` and `?`, or
+ *   a regular expression written as `/.../`.
+ * - `includes` (all values) and `intersects` (any value) only match arrays; `exists` (all keys)
+ *   only matches objects.
+ */
+export interface StoreCondition {
+  readonly path: string;
+  readonly op: FilterOp;
+  readonly values?: readonly StoreScalar[];
+}
+
+/**
+ * One element of the list at `any` (dotted, from the record or from the element around it)
+ * matches every condition of `where`, whose paths start at the element:
+ * `{ any: 'lines', where: [{ path: 'sku', op: 'eq', values: ['a'] }, { path: 'qty', op: 'gt',
+ * values: [1] }] }` matches a record with one line of `a` over 1, not one line of `a` and another
+ * over 1. Elements that are not objects never match; a missing field or one that is not a list
+ * never matches.
+ */
+export interface StoreAny {
+  readonly any: string;
+  readonly where: readonly StoreWhere[];
+}
+
+/** A part of a query's conditions: a condition, or a condition on the elements of a list. */
+export type StoreWhere = StoreCondition | StoreAny;
+
+/** A sort key. */
+export interface StoreOrder {
+  readonly path: string;
+  readonly direction: 'asc' | 'desc';
+}
+
+/** What `find` reads: conditions joined with AND, the order and the window. */
+export interface StoreQuery {
+  readonly where?: readonly StoreWhere[];
+  readonly orderBy?: readonly StoreOrder[];
+  readonly limit?: number;
+  readonly offset?: number;
+  /** Reads its own writes made just before (slower); for tests and read-after-write flows. */
+  readonly isConsistent?: boolean;
+}
+
+/** A value of a group: `fn` over the field at `path` (`count` without a path counts records). */
+export interface StoreGroupValue {
+  /** Its name in the result, in `having` and in `orderBy`. */
+  readonly as: string;
+  readonly fn: ReportFn;
+  readonly path?: string;
+}
+
+/** A condition on a value of a group (HAVING); only the operators of numbers and of null. */
+export interface StoreHaving {
+  /** The `as` of a value. */
+  readonly as: string;
+  readonly op: FilterOp;
+  readonly values?: readonly StoreScalar[];
+}
+
+/** A sort key of groups: a path of `groupBy`, or the `as` of a value. */
+export interface StoreGroupOrder {
+  readonly by: string;
+  readonly direction: 'asc' | 'desc';
+}
+
+/**
+ * What `aggregate` reads: the records that match `where`, grouped by the fields at `groupBy`
+ * (one group of all of them when it is empty), with a value of each group per `values`; the groups
+ * that match `having`, in the order and the window.
+ */
+export interface StoreGroupQuery {
+  readonly where?: readonly StoreWhere[];
+  readonly groupBy: readonly string[];
+  readonly values: readonly StoreGroupValue[];
+  readonly having?: readonly StoreHaving[];
+  readonly orderBy?: readonly StoreGroupOrder[];
+  readonly limit?: number;
+  readonly offset?: number;
+  /** Reads its own writes made just before (slower). */
+  readonly isConsistent?: boolean;
+}
+
+/** A group: the values of its `groupBy` fields in order (`null` for a missing one) and its values. */
+export interface StoreGroup {
+  readonly keys: readonly unknown[];
+  /** By `as`; `null` when no record of the group has a number at the path. */
+  readonly values: Readonly<Record<string, number | null>>;
+}
+
+/** The groups of a window, and how many groups match in all. */
+export interface StoreGroupResult {
+  readonly groups: readonly StoreGroup[];
+  readonly total: number;
+}
+
+// The operators a HAVING takes.
+const HAVING_OPS: ReadonlySet<FilterOp> = new Set([
+  'null',
+  'not-null',
+  'eq',
+  'not-eq',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'between',
+  'not-between',
+] as FilterOp[]);
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// How many values each operator takes; `-1` is one or more.
+const ARITY: Readonly<Record<FilterOp, number>> = {
+  null: 0,
+  'not-null': 0,
+  undefined: 0,
+  'not-undefined': 0,
+  true: 0,
+  false: 0,
+  'empty-array': 0,
+  'not-empty-array': 0,
+  eq: 1,
+  'not-eq': 1,
+  gt: 1,
+  gte: 1,
+  lt: 1,
+  lte: 1,
+  starts: 1,
+  'not-starts': 1,
+  ends: 1,
+  'not-ends': 1,
+  matches: 1,
+  'not-matches': 1,
+  contains: 1,
+  'not-contains': 1,
+  between: 2,
+  'not-between': 2,
+  in: -1,
+  'not-in': -1,
+  includes: -1,
+  'not-includes': -1,
+  intersects: -1,
+  'not-intersects': -1,
+  exists: -1,
+  'not-exists': -1,
+};
+
+// Operators whose values must be strings.
+const STRING_OPS: ReadonlySet<FilterOp> = new Set([
+  'starts',
+  'not-starts',
+  'ends',
+  'not-ends',
+  'matches',
+  'not-matches',
+  'contains',
+  'not-contains',
+  'exists',
+  'not-exists',
+]);
+
+// Operators whose values are compared by order: numbers or strings, all of one type.
+const ORDER_OPS: ReadonlySet<FilterOp> = new Set([
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'between',
+  'not-between',
+]);
+
+const SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Checks queries before a driver sees them, so drivers can trust paths and values. */
+export class StoreCheck {
+  /**
+   * Checks a path: dotted segments of letters, digits and `_`, not starting with a digit.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`.
+   */
+  path(path: string): string[] {
+    const segments = path.split('.');
+    if (!segments.every((s) => SEGMENT.test(s))) {
+      throw new DeveloperError('leyyo.entity.store.invalid-path', 'A record path is not valid', {
+        path,
+      });
+    }
+    return segments;
+  }
+
+  /**
+   * Checks the conditions, the order and the window of a query.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`,
+   * `leyyo.entity.store.invalid-window`.
+   */
+  query(query: StoreQuery): void {
+    for (const part of query.where ?? []) {
+      this.where(part);
+    }
+    for (const order of query.orderBy ?? []) {
+      this.path(order.path);
+    }
+    for (const [name, value] of [
+      ['limit', query.limit],
+      ['offset', query.offset],
+    ] as const) {
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+        throw new DeveloperError(
+          'leyyo.entity.store.invalid-window',
+          'limit and offset are non-negative integers',
+          { [name]: value },
+        );
+      }
+    }
+  }
+
+  /**
+   * Checks a query of groups: its conditions, paths, value names (letters, digits and `_`, each
+   * once), functions, HAVING on known values with numbers only, sort keys and window.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`,
+   * `leyyo.entity.store.invalid-group`, `leyyo.entity.store.invalid-window`.
+   */
+  group(query: StoreGroupQuery): void {
+    this.query({
+      ...(query.where === undefined ? {} : { where: query.where }),
+      ...(query.limit === undefined ? {} : { limit: query.limit }),
+      ...(query.offset === undefined ? {} : { offset: query.offset }),
+    });
+    const fail = (reason: string, params: Record<string, unknown>): never => {
+      throw new DeveloperError('leyyo.entity.store.invalid-group', reason, params);
+    };
+    query.groupBy.forEach((p) => this.path(p));
+    if (query.values.length === 0 && query.groupBy.length === 0) {
+      fail('a query of groups has a groupBy or a value', {});
+    }
+    const names = new Set<string>();
+    for (const value of query.values) {
+      if (!NAME.test(value.as) || names.has(value.as)) {
+        fail('a value has a name of its own: letters, digits and _', { as: value.as });
+      }
+      names.add(value.as);
+      if (!(ReportFnItems as readonly string[]).includes(value.fn)) {
+        fail('unknown function', { as: value.as, fn: value.fn });
+      }
+      if (value.path !== undefined) {
+        this.path(value.path);
+      } else if (value.fn !== 'count') {
+        fail('only count takes no path', { as: value.as, fn: value.fn });
+      }
+    }
+    for (const having of query.having ?? []) {
+      if (!names.has(having.as)) {
+        fail('a HAVING names a value', { as: having.as });
+      }
+      if (!HAVING_OPS.has(having.op)) {
+        fail('a HAVING compares numbers', { as: having.as, op: having.op });
+      }
+      this.condition({
+        path: having.as,
+        op: having.op,
+        ...(having.values === undefined ? {} : { values: having.values }),
+      });
+      if ((having.values ?? []).some((v) => typeof v !== 'number')) {
+        fail('a HAVING compares numbers', { as: having.as, op: having.op });
+      }
+    }
+    for (const order of query.orderBy ?? []) {
+      if (!names.has(order.by) && !query.groupBy.includes(order.by)) {
+        fail('groups are sorted by a groupBy path or a value', { by: order.by });
+      }
+    }
+  }
+
+  /**
+   * Checks a part of the conditions; the conditions of an `any` need at least one.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`.
+   */
+  where(part: StoreWhere): void {
+    if (!('any' in part)) {
+      this.condition(part);
+      return;
+    }
+    this.path(part.any);
+    if (part.where.length === 0) {
+      throw new DeveloperError('leyyo.entity.store.invalid-condition', 'any needs a condition', {
+        path: part.any,
+      });
+    }
+    for (const inner of part.where) {
+      this.where(inner);
+    }
+  }
+
+  /**
+   * Checks one condition: a known operator, the number and the types of its values.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`.
+   */
+  condition(condition: StoreCondition): void {
+    this.path(condition.path);
+    const { op } = condition;
+    const values = condition.values ?? [];
+    const fail = (reason: string): never => {
+      throw new DeveloperError('leyyo.entity.store.invalid-condition', reason, {
+        path: condition.path,
+        op,
+      });
+    };
+    if (!(FilterOpItems as readonly string[]).includes(op)) {
+      fail('unknown operator');
+    }
+    const arity = ARITY[op];
+    if (arity === -1 ? values.length === 0 : values.length !== arity) {
+      fail(
+        arity === -1
+          ? 'the operator takes one or more values'
+          : `the operator takes ${String(arity)} values`,
+      );
+    }
+    if (!values.every((v) => ['string', 'number', 'boolean'].includes(typeof v))) {
+      fail('values are strings, numbers or booleans');
+    }
+    if (values.some((v) => typeof v === 'number' && !Number.isFinite(v))) {
+      fail('numbers are finite');
+    }
+    if (STRING_OPS.has(op) && !values.every((v) => typeof v === 'string')) {
+      fail('the operator takes strings');
+    }
+    if (ORDER_OPS.has(op)) {
+      const type = typeof values[0];
+      if ((type !== 'string' && type !== 'number') || !values.every((v) => typeof v === type)) {
+        fail('the operator takes numbers or strings of one type');
+      }
+    }
+    if (op.endsWith('matches')) {
+      this.pattern(values[0] as string);
+    }
+  }
+
+  /**
+   * The regular expression of a `matches` value: `*` and `?` as wildcards of the whole string, or
+   * the expression between slashes.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-condition` for an expression that does not compile.
+   */
+  pattern(value: string): RegExp {
+    if (value.length > 1 && value.startsWith('/') && value.endsWith('/')) {
+      try {
+        return new RegExp(value.slice(1, -1));
+      } catch {
+        throw new DeveloperError(
+          'leyyo.entity.store.invalid-condition',
+          'The regular expression does not compile',
+          { pattern: value },
+        );
+      }
+    }
+    const escaped = value
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.');
+    return new RegExp(`^${escaped}$`);
+  }
+}
+
+/** Checks queries before a driver sees them. */
+export const storeCheck = new StoreCheck();

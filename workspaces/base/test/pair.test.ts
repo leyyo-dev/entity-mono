@@ -1,8 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DeveloperError, Field } from '@leyyo/core';
-import { documents } from '@leyyo/document';
-import { MemoryDocumentStore } from '@leyyo/document/testing';
-import { Entity, entityContext, entityMeta, I18n, InPair, Repo, repositories } from '@leyyo/entity';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
+import {
+  Entity,
+  entityContext,
+  entityMeta,
+  I18n,
+  InPair,
+  Repo,
+  repositories,
+  entityStores,
+} from '@leyyo/entity';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 function codeOf(call: () => unknown): string | undefined {
@@ -60,7 +68,7 @@ let people: PersonRepo;
 let tags: TagRepo;
 
 beforeAll(async () => {
-  await MemoryDocumentStore.create().attach().connect();
+  await MemoryEntityStore.create().attach().connect();
   entityContext.use({ language: () => 'tr' });
   statuses = new StatusRepo();
   people = new PersonRepo();
@@ -68,7 +76,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  documents.$testReset();
+  entityStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });

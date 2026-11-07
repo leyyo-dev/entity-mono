@@ -1,0 +1,124 @@
+import { BaseError, DeveloperError } from '@leyyo/core';
+import type { StoreCollection, StoreRecord, StoreValue } from './collection.ts';
+import { StoreFailedError, StoreUnavailableError } from './errors.ts';
+
+/** What an adapter can do natively; a caller checks it before it relies on one of them. */
+export interface StoreCapabilities {
+  /** The store enforces unique indexes (`StoreIndex.unique`). */
+  readonly hasUniqueIndexes: boolean;
+  /** `transaction` is atomic across records and collections. */
+  readonly hasTransactions: boolean;
+}
+
+/**
+ * The work of a transaction: every read and write goes through it, and either all writes happen
+ * or none. Replace and remove take a record read in the same transaction.
+ */
+export interface StoreTransaction {
+  /** Reads a record inside the transaction. */
+  get(collection: StoreCollection, key: string): Promise<StoreRecord | undefined>;
+  /** Inserts; fails with `StoreExistsError` when the key is taken (some stores only at commit). */
+  insert(collection: StoreCollection, key: string, value: StoreValue): Promise<void>;
+  /** Replaces a record read by this transaction. */
+  replace(collection: StoreCollection, record: StoreRecord, value: StoreValue): Promise<void>;
+  /** Removes a record read by this transaction. */
+  remove(collection: StoreCollection, record: StoreRecord): Promise<void>;
+}
+
+const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+
+/**
+ * A named store where repositories keep their records, on any kind of database: an adapter of
+ * `@leyyo/entity-couchbase`, `@leyyo/entity-postgres`, ... or the memory store of
+ * `@leyyo/entity/testing`. Adapters extend it; the lifecycle opens it at bootstrap and closes it at
+ * shutdown. `@leyyo/entity` itself depends on no database.
+ */
+export abstract class EntityStore<N = unknown> {
+  /** The name of the store, unique among the entity stores of the process. */
+  readonly name: string;
+  /** The database of the adapter, e.g. `couchbase`, `postgres`. */
+  readonly tech: string;
+
+  /**
+   * Takes the database and the name.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-name`.
+   */
+  protected constructor(tech: string, name: string | undefined) {
+    const given = name ?? 'default';
+    if (!NAME.test(given)) {
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-name',
+        'An entity store name is kebab-case',
+        {
+          name: given,
+        },
+      );
+    }
+    this.tech = tech;
+    this.name = given;
+  }
+
+  /** The object of the adapter's library (a document store, a database), for what Leyyo does not offer. */
+  abstract get native(): N;
+
+  /** Whether the store is connected. */
+  abstract get isConnected(): boolean;
+
+  /** What the adapter supports natively. */
+  abstract get capabilities(): StoreCapabilities;
+
+  /** Connects; the lifecycle calls it at bootstrap. */
+  abstract connect(): Promise<void>;
+
+  /** Lets go of the connection; the lifecycle calls it at shutdown. */
+  abstract close(): Promise<void>;
+
+  /**
+   * The collection (or table) of the name; created by a command, not here.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-collection`.
+   */
+  abstract collection(name: string): StoreCollection;
+
+  /**
+   * Answers when the store does; for health checks.
+   * @throws {StoreUnavailableError} When it does not.
+   */
+  async ping(): Promise<void> {
+    await this._guarded('ping', () => this.sendPing());
+  }
+
+  /**
+   * Runs the work in a transaction; an error thrown by the work rolls it back and comes out as it
+   * was thrown.
+   * @throws {DeveloperError} `leyyo.entity.store.no-transactions` when the adapter has none.
+   */
+  async transaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
+    if (!this.capabilities.hasTransactions) {
+      throw new DeveloperError(
+        'leyyo.entity.store.no-transactions',
+        'This entity store has no transactions',
+        { store: this.name, tech: this.tech },
+      );
+    }
+    return this._guarded('transaction', () => this.runTransaction(work));
+  }
+
+  /** Sends a ping. */
+  protected abstract sendPing(): Promise<void>;
+  /** Runs the work atomically; rethrows the work's own error. */
+  protected abstract runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T>;
+
+  private async _guarded<T>(op: string, call: () => Promise<T>): Promise<T> {
+    if (!this.isConnected) {
+      throw new StoreUnavailableError({ store: this.name, op });
+    }
+    try {
+      return await call();
+    } catch (e) {
+      if (e instanceof BaseError) {
+        throw e;
+      }
+      throw StoreFailedError.from(e, { store: this.name, op });
+    }
+  }
+}

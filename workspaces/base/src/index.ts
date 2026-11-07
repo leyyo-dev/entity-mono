@@ -85,6 +85,7 @@ export {
   type RepoOptions,
   type UpdateOptions,
 } from './repo.ts';
+export * from './store/index.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';

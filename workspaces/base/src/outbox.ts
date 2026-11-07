@@ -1,6 +1,6 @@
 import { logger, settings } from '@leyyo/core';
 import type { Broker } from '@leyyo/broker';
-import { DocumentMissingError, documents, type DocumentCollection } from '@leyyo/document';
+import { entityStores, StoreMissingError, type StoreCollection } from './store/index.ts';
 import { OutboxSettings } from './outbox.settings.ts';
 
 /** The topics of entity events, by what happened. */
@@ -59,7 +59,7 @@ export interface OutboxEvent {
 export interface OutboxRelayOptions {
   /** The broker to publish to. */
   readonly broker: Broker;
-  /** The document store of the outbox; `default` when missing. */
+  /** The entity store of the outbox; `default` when missing. */
   readonly store?: string;
   /** The outbox collection; `outbox` when missing. */
   readonly collection?: string;
@@ -123,7 +123,7 @@ export class OutboxRelay {
       });
       await col.remove(record.key).catch((e: unknown) => {
         // Another relay deleted it after publishing it too.
-        if (!(e instanceof DocumentMissingError)) {
+        if (!(e instanceof StoreMissingError)) {
           throw e;
         }
       });
@@ -173,8 +173,8 @@ export class OutboxRelay {
     return this._isStopping;
   }
 
-  private _collection(): DocumentCollection {
-    return documents
+  private _collection(): StoreCollection {
+    return entityStores
       .get(this._options.store ?? 'default')
       .collection(this._options.collection ?? 'outbox');
   }

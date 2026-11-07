@@ -3,7 +3,6 @@ import { Field } from '@leyyo/core';
 import { brokers } from '@leyyo/broker';
 import { MemoryBroker } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
-import { documents, type DocumentCollection } from '@leyyo/document';
 import {
   Entity,
   entityContext,
@@ -13,6 +12,8 @@ import {
   repositories,
   Unique,
   type EntityDocument,
+  entityStores,
+  type StoreCollection,
 } from '@leyyo/entity';
 import { openStores } from './stores.ts';
 
@@ -44,7 +45,7 @@ class ItemRepo extends Repo {
 }
 
 let items: ItemRepo;
-let col: DocumentCollection;
+let col: StoreCollection;
 let broker: MemoryBroker;
 let relay: OutboxRelay;
 let closeStores: () => Promise<void>;
@@ -71,7 +72,7 @@ async function settle(): Promise<void> {
 
 beforeAll(async () => {
   closeStores = await openStores(['items', 'outbox', 'trashes'], 'upgrade');
-  col = documents.get().collection('items');
+  col = entityStores.get().collection('items');
   broker = MemoryBroker.create().attach();
   await broker.connect();
   relay = new OutboxRelay({ broker });
@@ -87,7 +88,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeStores();
-  documents.$testReset();
+  entityStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();

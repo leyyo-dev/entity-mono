@@ -4,8 +4,7 @@ import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { MemoryBroker } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
-import { documents } from '@leyyo/document';
-import { MemoryDocumentStore } from '@leyyo/document/testing';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
   entityContext,
@@ -19,6 +18,7 @@ import {
   repositories,
   type EntityEventData,
   type OutboxEvent,
+  entityStores,
 } from '@leyyo/entity';
 
 // samet-define:literal
@@ -66,7 +66,7 @@ let broker: MemoryBroker;
 
 /** The events waiting in the outbox, oldest first. */
 async function waiting(): Promise<OutboxEvent[]> {
-  const records = await documents
+  const records = await entityStores
     .get()
     .collection('outbox')
     .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
@@ -74,14 +74,14 @@ async function waiting(): Promise<OutboxEvent[]> {
 }
 
 async function clear(): Promise<void> {
-  const col = documents.get().collection('outbox');
+  const col = entityStores.get().collection('outbox');
   for (const e of await waiting()) {
     await col.remove(e.id);
   }
 }
 
 beforeAll(async () => {
-  await MemoryDocumentStore.create().attach().connect();
+  await MemoryEntityStore.create().attach().connect();
   await MemoryCache.create().cache({ prefix: 'outbox' }).attach().connect();
   broker = MemoryBroker.create().attach();
   await broker.connect();
@@ -93,7 +93,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  documents.$testReset();
+  entityStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();

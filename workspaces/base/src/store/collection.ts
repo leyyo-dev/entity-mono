@@ -1,0 +1,307 @@
+import { BaseError, DeveloperError } from '@leyyo/core';
+import { StoreFailedError, StoreUnavailableError } from './errors.ts';
+import {
+  storeCheck,
+  type StoreCondition,
+  type StoreGroupQuery,
+  type StoreGroupResult,
+  type StoreQuery,
+  type StoreWhere,
+} from './query.ts';
+import type { EntityStore } from './store.ts';
+
+/** The body of a stored record: a JSON object. */
+export type StoreValue = Record<string, unknown>;
+
+/** A record as read: its key, its body and the CAS that guards the next write. */
+export interface StoreRecord {
+  readonly key: string;
+  readonly value: StoreValue;
+  /** Changes on every write; `replace`, `patch` and `remove` refuse a stale one. */
+  readonly cas?: string;
+}
+
+/** Guards a write: it fails with `StoreChangedError` when the record's CAS differs. */
+export interface StoreWriteOptions {
+  readonly cas?: string;
+}
+
+/** Fields to write and to remove in one `patch`; paths are dotted. */
+export interface StorePatch {
+  readonly set?: Readonly<Record<string, unknown>>;
+  readonly unset?: readonly string[];
+}
+
+/** A counter step: `delta` is added; a missing counter starts at `initial`. */
+export interface StoreIncrement {
+  readonly delta?: number;
+  readonly initial?: number;
+}
+
+/** A secondary index: its fields in order and, for a partial one, its conditions. */
+export interface StoreIndex {
+  readonly name: string;
+  readonly fields: readonly string[];
+  readonly where?: readonly StoreCondition[];
+  /**
+   * No two records (that match `where`) have the same values of the fields; a record missing one
+   * of them is left out. A write that breaks it fails with `StoreExistsError`, the index in its
+   * params. Only stores with `hasUniqueIndexes` take it.
+   */
+  readonly unique?: boolean;
+}
+
+const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+const MAX_KEY_BYTES = 250;
+
+/**
+ * A collection (a table) of an entity store. Adapters extend it and implement the protected
+ * methods, answering every query themselves; the public methods check keys, values and queries and
+ * turn unknown failures into `StoreFailedError`. Adapters throw `StoreExistsError`,
+ * `StoreChangedError`, `StoreMissingError` and `StoreUnavailableError` themselves.
+ */
+export abstract class StoreCollection<N = unknown> {
+  /** The name of the collection in its store; snake_case. */
+  readonly name: string;
+  /** The store it belongs to. */
+  readonly store: EntityStore;
+
+  /**
+   * Takes the store and the name.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-collection`.
+   */
+  protected constructor(store: EntityStore, name: string) {
+    if (!NAME.test(name)) {
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-collection',
+        'A collection name is letters, digits and underscores, starting with a letter',
+        { name },
+      );
+    }
+    this.store = store;
+    this.name = name;
+  }
+
+  /** The object of the adapter's library (a collection, a table name, ...). */
+  abstract get native(): N;
+
+  /** The record of the key, or `undefined`. */
+  async get(key: string): Promise<StoreRecord | undefined> {
+    this._key(key);
+    return this._guarded('get', () => this.readOne(key));
+  }
+
+  /** The records of the keys, in their order; `undefined` for each missing one. */
+  async getMany(keys: readonly string[]): Promise<(StoreRecord | undefined)[]> {
+    keys.forEach((k) => {
+      this._key(k);
+    });
+    if (keys.length === 0) {
+      return [];
+    }
+    return this._guarded('getMany', () => this.readMany(keys));
+  }
+
+  /** Whether a record of the key exists. */
+  async exists(key: string): Promise<boolean> {
+    this._key(key);
+    return this._guarded('exists', () => this.checkExists(key));
+  }
+
+  /**
+   * Writes a new record; returns its CAS.
+   * @throws {StoreExistsError} When the key is taken.
+   */
+  async insert(key: string, value: StoreValue): Promise<string | undefined> {
+    this._key(key);
+    this._value(value);
+    return this._guarded('insert', () => this.writeNew(key, value));
+  }
+
+  /**
+   * Replaces a record; returns its new CAS.
+   * @throws {StoreMissingError} When there is none.
+   * @throws {StoreChangedError} When `cas` is given and differs.
+   */
+  async replace(
+    key: string,
+    value: StoreValue,
+    options: StoreWriteOptions = {},
+  ): Promise<string | undefined> {
+    this._key(key);
+    this._value(value);
+    return this._guarded('replace', () => this.writeReplace(key, value, options));
+  }
+
+  /** Writes a record whether or not it exists; returns its CAS. */
+  async upsert(key: string, value: StoreValue): Promise<string | undefined> {
+    this._key(key);
+    this._value(value);
+    return this._guarded('upsert', () => this.writeUpsert(key, value));
+  }
+
+  /**
+   * Writes and removes fields of a record; a field to remove that is missing is fine. Returns the
+   * new CAS.
+   * @throws {StoreMissingError} When there is no record.
+   * @throws {StoreChangedError} When `cas` is given and differs.
+   */
+  async patch(
+    key: string,
+    patch: StorePatch,
+    options: StoreWriteOptions = {},
+  ): Promise<string | undefined> {
+    this._key(key);
+    Object.keys(patch.set ?? {}).forEach((p) => storeCheck.path(p));
+    (patch.unset ?? []).forEach((p) => storeCheck.path(p));
+    return this._guarded('patch', () => this.writePatch(key, patch, options));
+  }
+
+  /**
+   * Removes a record.
+   * @throws {StoreMissingError} When there is none.
+   * @throws {StoreChangedError} When `cas` is given and differs.
+   */
+  async remove(key: string, options: StoreWriteOptions = {}): Promise<void> {
+    this._key(key);
+    await this._guarded('remove', () => this.writeRemove(key, options));
+  }
+
+  /**
+   * Adds to a counter atomically and returns the new value; for numeric ids.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-increment`.
+   */
+  async increment(key: string, step: StoreIncrement = {}): Promise<number> {
+    this._key(key);
+    const delta = step.delta ?? 1;
+    const initial = step.initial ?? 1;
+    if (![delta, initial].every((n) => Number.isSafeInteger(n) && n >= 0) || delta === 0) {
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-increment',
+        'A counter step is a positive integer and its start a non-negative one',
+        { delta, initial },
+      );
+    }
+    return this._guarded('increment', () => this.writeIncrement(key, delta, initial));
+  }
+
+  /** The records that match the query. */
+  async find(query: StoreQuery = {}): Promise<StoreRecord[]> {
+    storeCheck.query(query);
+    return this._guarded('find', () => this.readQuery(query));
+  }
+
+  /** How many records match the conditions. */
+  async count(
+    where: readonly StoreWhere[] = [],
+    options: Pick<StoreQuery, 'isConsistent'> = {},
+  ): Promise<number> {
+    storeCheck.query({ where });
+    return this._guarded('count', () => this.readCount(where, options.isConsistent === true));
+  }
+
+  /**
+   * The groups of the records that match: their keys, their values and how many there are.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-group` and the errors of `find`'s checks.
+   */
+  async aggregate(query: StoreGroupQuery): Promise<StoreGroupResult> {
+    storeCheck.group(query);
+    return this._guarded('aggregate', () => this.readGroups(query));
+  }
+
+  /**
+   * Creates the index unless it exists; run by a command, never on connect.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-index`,
+   * `leyyo.entity.store.no-unique-indexes`.
+   * @throws {StoreExistsError} When a unique index finds records that break it.
+   */
+  async ensureIndex(index: StoreIndex): Promise<void> {
+    if (!NAME.test(index.name) || index.fields.length === 0) {
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-index',
+        'An index has a valid name and at least one field',
+        { name: index.name },
+      );
+    }
+    index.fields.forEach((f) => storeCheck.path(f));
+    storeCheck.query({ where: index.where ?? [] });
+    if (index.unique === true && !this.store.capabilities.hasUniqueIndexes) {
+      throw new DeveloperError(
+        'leyyo.entity.store.no-unique-indexes',
+        'This entity store enforces no unique indexes',
+        { store: this.store.name, tech: this.store.tech, name: index.name },
+      );
+    }
+    await this._guarded('ensureIndex', () => this.writeIndex(index));
+  }
+
+  /** Reads a record. */
+  protected abstract readOne(key: string): Promise<StoreRecord | undefined>;
+  /** Reads records in the order of the keys. */
+  protected abstract readMany(keys: readonly string[]): Promise<(StoreRecord | undefined)[]>;
+  /** Checks a key. */
+  protected abstract checkExists(key: string): Promise<boolean>;
+  /** Inserts; throws `StoreExistsError`. */
+  protected abstract writeNew(key: string, value: StoreValue): Promise<string | undefined>;
+  /** Replaces; throws `StoreMissingError` and `StoreChangedError`. */
+  protected abstract writeReplace(
+    key: string,
+    value: StoreValue,
+    options: StoreWriteOptions,
+  ): Promise<string | undefined>;
+  /** Upserts. */
+  protected abstract writeUpsert(key: string, value: StoreValue): Promise<string | undefined>;
+  /** Patches; throws `StoreMissingError` and `StoreChangedError`. */
+  protected abstract writePatch(
+    key: string,
+    patch: StorePatch,
+    options: StoreWriteOptions,
+  ): Promise<string | undefined>;
+  /** Removes; throws `StoreMissingError` and `StoreChangedError`. */
+  protected abstract writeRemove(key: string, options: StoreWriteOptions): Promise<void>;
+  /** Increments a counter. */
+  protected abstract writeIncrement(key: string, delta: number, initial: number): Promise<number>;
+  /** Runs a checked query. */
+  protected abstract readQuery(query: StoreQuery): Promise<StoreRecord[]>;
+  /** Counts with checked conditions. */
+  protected abstract readCount(
+    where: readonly StoreWhere[],
+    isConsistent: boolean,
+  ): Promise<number>;
+  /** Groups with a checked query. */
+  protected abstract readGroups(query: StoreGroupQuery): Promise<StoreGroupResult>;
+  /** Creates a checked index unless it exists. */
+  protected abstract writeIndex(index: StoreIndex): Promise<void>;
+
+  private _key(key: string): void {
+    if (key === '' || Buffer.byteLength(key) > MAX_KEY_BYTES) {
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-key',
+        `A record key is not empty and at most ${String(MAX_KEY_BYTES)} bytes`,
+        { key },
+      );
+    }
+  }
+
+  private _value(value: StoreValue): void {
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      throw new DeveloperError('leyyo.entity.store.invalid-value', 'A record is a JSON object', {
+        collection: this.name,
+      });
+    }
+  }
+
+  private async _guarded<T>(op: string, call: () => Promise<T>): Promise<T> {
+    if (!this.store.isConnected) {
+      throw new StoreUnavailableError({ store: this.store.name, collection: this.name, op });
+    }
+    try {
+      return await call();
+    } catch (e) {
+      if (e instanceof BaseError) {
+        throw e;
+      }
+      throw StoreFailedError.from(e, { store: this.store.name, collection: this.name, op });
+    }
+  }
+}

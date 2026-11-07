@@ -6,8 +6,7 @@ import { defineLiteral, Field, Injectable, packageAssets, stereotypes } from '@l
 import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
 import { texts } from '@leyyo/common-i18n';
-import { documents } from '@leyyo/document';
-import { MemoryDocumentStore } from '@leyyo/document/testing';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
   entityContext,
@@ -17,6 +16,7 @@ import {
   Repo,
   repositories,
   type EntityDocument,
+  entityStores,
 } from '@leyyo/entity';
 
 // samet-define:literal
@@ -73,7 +73,7 @@ beforeAll(async () => {
   );
   packageAssets.useAppDir(root);
   texts.load();
-  await MemoryDocumentStore.create().attach().connect();
+  await MemoryEntityStore.create().attach().connect();
   await MemoryCache.create().cache({ prefix: 'labels' }).attach().connect();
   entityContext.use({ language: () => language });
   const countries = new CountryRepo();
@@ -87,7 +87,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  documents.$testReset();
+  entityStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

@@ -2,8 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defineLiteral, Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
-import { documents } from '@leyyo/document';
-import { MemoryDocumentStore } from '@leyyo/document/testing';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
   entityContext,
@@ -16,6 +15,7 @@ import {
   ReportSyntaxError,
   reportYaml,
   repositories,
+  entityStores,
 } from '@leyyo/entity';
 
 // samet-define:literal
@@ -56,7 +56,7 @@ const repo = (cls: new () => object, collection: string): Repo => {
 let lines: Repo;
 
 beforeAll(async () => {
-  await MemoryDocumentStore.create().attach().connect();
+  await MemoryEntityStore.create().attach().connect();
   await MemoryCache.create().cache({ prefix: 'report' }).attach().connect();
   entityContext.use({ isolation: { tenant: () => 't1' } });
   const suppliers = repo(Supplier, 'suppliers');
@@ -93,7 +93,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  documents.$testReset();
+  entityStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

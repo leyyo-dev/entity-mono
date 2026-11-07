@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DeveloperError, Field, provider } from '@leyyo/core';
 import { HttpApi, routesOf } from '@leyyo/common-http';
-import { documents } from '@leyyo/document';
-import { MemoryDocumentStore } from '@leyyo/document/testing';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Clonable,
   Entity,
@@ -13,6 +12,7 @@ import {
   repositories,
   Sortable,
   Unique,
+  entityStores,
 } from '@leyyo/entity';
 import { EntityApi, EntityController } from '@leyyo/entity-http';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
@@ -66,7 +66,7 @@ async function call(method: string, path: string, body?: unknown): Promise<Reply
 }
 
 beforeAll(async () => {
-  await MemoryDocumentStore.create().attach().connect();
+  await MemoryEntityStore.create().attach().connect();
   entityContext.use({ user: () => 'u1' });
   const countries = new CountryRepo();
   new ProductRepo();
@@ -78,7 +78,7 @@ beforeAll(async () => {
 afterAll(() => {
   httpServer.$testReset();
   provider.$testClear('http-server');
-  documents.$testReset();
+  entityStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });
