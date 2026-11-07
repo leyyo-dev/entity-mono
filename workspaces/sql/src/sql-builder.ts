@@ -79,6 +79,14 @@ export abstract class SqlBuilder {
     return op === undefined ? this.dialect.isFalse : `${x} ${op} ${this.number(first)}`;
   }
 
+  /**
+   * What the paths need in the FROM clause after the table `d` (joins of the database's JSON
+   * functions), with a leading space; none by default. Read after the conditions are built.
+   */
+  from(): string {
+    return '';
+  }
+
   /** The segments of a checked path. */
   protected segments(path: string): string[] {
     return storeCheck.path(path);

@@ -68,6 +68,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `MONGODB_URL` (a replica set), `MONGODB_DATABASE`           | MongoDB                | a database `leyyo_test_…`                    |
   | `POSTGRES_URL`                                              | PostgreSQL             | a schema                                     |
   | `MYSQL_URL`                                                 | MySQL                  | a database                                   |
+  | `MSSQL_URL`                                                 | SQL Server 2025        | a schema                                     |
   | `FIRESTORE_EMULATOR_HOST`                                   | the Firestore emulator | a project id                                 |
   | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
 
@@ -75,7 +76,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   leyyo/document-mono serve: `mongodb://127.0.0.1:57027/?directConnection=true`,
   `127.0.0.1:58180`, `http://127.0.0.1:58000`; leyyo/sql-mono's PostgreSQL container `sqlmono-pg`
   serves `postgres://postgres:<password>@127.0.0.1:55432/postgres`; `entitymono-mysql` (`mysql:8.4`)
-  serves `mysql://root:leyyo@127.0.0.1:53306/leyyo_test`.
+  serves `mysql://root:leyyo@127.0.0.1:53306/leyyo_test`; `entitymono-mssql`
+  (`mcr.microsoft.com/mssql/server:2025-latest`, limited to 2 GB of memory, or Docker kills it)
+  serves `mssql://sa:<password>@127.0.0.1:51433/leyyo_test`; it runs emulated on Apple silicon, so
+  the repository tests of `workspaces/base` need `--no-file-parallelism` on it.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
   `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests

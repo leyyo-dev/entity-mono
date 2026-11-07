@@ -8,8 +8,8 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 - ~~**Entity stores on every database**~~ (2026-11-07): `@leyyo/entity` depends on no database;
   adapters per database (`design.md` section 2). Done: `@leyyo/entity-document` with Couchbase,
-  MongoDB, Firestore and DynamoDB; `@leyyo/entity-sql` with PostgreSQL and MySQL; all tested on
-  the local servers. Next: MSSQL (native `json`, SQL Server 2025 only) and Oracle (21c and later); then
+  MongoDB, Firestore and DynamoDB; `@leyyo/entity-sql` with PostgreSQL, MySQL and MSSQL (native
+  `json`, SQL Server 2025 only); all tested on the local servers. Next: Oracle (21c and later); then
   `@leyyo/entity-cosmos` once leyyo/document-mono has its Cosmos DB driver (it needs transactions
   across collections, see section 12).
 - **ClickHouse driver**: `Tuple` / `JSON` columns, data fed by CDC from Couchbase instead of dual writes.

@@ -572,7 +572,7 @@ export class SqlStoreCollection extends StoreCollection<string> {
     const where = sql.where(query.where ?? []);
     const order = (query.orderBy ?? []).map((o) => d.order(sql.orderKey(o.path), o.direction));
     const statement = [
-      `SELECT ${this._columns()} FROM ${this.table} d WHERE ${where}`,
+      `SELECT ${this._columns()} FROM ${this.table} d${sql.from()} WHERE ${where}`,
       order.length > 0 ? `ORDER BY ${order.join(', ')}` : '',
       d.window(query.limit, query.offset, order.length > 0),
     ]
@@ -585,9 +585,10 @@ export class SqlStoreCollection extends StoreCollection<string> {
   protected async readCount(where: readonly StoreWhere[]): Promise<number> {
     const d = this._dialect;
     const sql = d.builder('d.' + d.quote('value'));
+    const condition = sql.where(where);
     const rows = await this._run(
       undefined,
-      `SELECT COUNT(*) AS n FROM ${this.table} d WHERE ${sql.where(where)}`,
+      `SELECT COUNT(*) AS n FROM ${this.table} d${sql.from()} WHERE ${condition}`,
       sql.parameters,
     );
     return Number(rows[0]?.['n'] ?? 0);
@@ -601,16 +602,17 @@ export class SqlStoreCollection extends StoreCollection<string> {
       select: (sql: ReturnType<SqlDialect['builder']>) => string,
       sql: ReturnType<SqlDialect['builder']>,
     ): string => {
-      const head = `SELECT ${select(sql)} FROM ${this.table} d WHERE ${sql.where(query.where ?? [])}`;
+      // Built in the order of the text (for `?` placeholders); the joins of the paths come last.
+      const columns = select(sql);
+      const where = sql.where(query.where ?? []);
+      const groupBy = query.groupBy.map((p) => sql.groupKey(p));
       const having = (query.having ?? []).map((h) => {
         const value = query.values.find((v) => v.as === h.as);
         return value === undefined ? d.isTrue : `(${sql.having(sql.aggregate(value), h)})`;
       });
       return [
-        head,
-        query.groupBy.length > 0
-          ? `GROUP BY ${query.groupBy.map((p) => sql.groupKey(p)).join(', ')}`
-          : '',
+        `SELECT ${columns} FROM ${this.table} d${sql.from()} WHERE ${where}`,
+        groupBy.length > 0 ? `GROUP BY ${groupBy.join(', ')}` : '',
         having.length > 0 ? `HAVING ${having.join(' AND ')}` : '',
       ]
         .filter((p) => p !== '')

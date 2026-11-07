@@ -33,7 +33,8 @@
     "workspaces/dynamodb",
     "workspaces/sql",
     "workspaces/postgres",
-    "workspaces/mysql"
+    "workspaces/mysql",
+    "workspaces/mssql"
   ],
   "engines": {
     "node": ">=26"
