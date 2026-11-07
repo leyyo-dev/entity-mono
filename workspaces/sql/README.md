@@ -30,12 +30,12 @@ The shared part of the entity stores on SQL databases: `SqlEntityStore` keeps th
 `(key, value <json>, cas)`, with no typed columns per field. Applications use the adapter of their
 database, not this package:
 
-| Database   | Adapter                  | Database package      | JSON column          |
-| ---------- | ------------------------ | --------------------- | -------------------- |
-| PostgreSQL | `@leyyo/entity-postgres` | `@leyyo/sql-postgres` | `jsonb`              |
-| MySQL      | `@leyyo/entity-mysql`    | `@leyyo/sql-mysql`    | `JSON`               |
-| MSSQL      | `@leyyo/entity-mssql`    | `@leyyo/sql-mssql`    | `json`, 2025         |
-| Oracle     | `@leyyo/entity-oracle`   | `@leyyo/sql-oracle`   | `JSON`, 21c+ (later) |
+| Database   | Adapter                  | Database package      | JSON column  |
+| ---------- | ------------------------ | --------------------- | ------------ |
+| PostgreSQL | `@leyyo/entity-postgres` | `@leyyo/sql-postgres` | `jsonb`      |
+| MySQL      | `@leyyo/entity-mysql`    | `@leyyo/sql-mysql`    | `JSON`       |
+| MSSQL      | `@leyyo/entity-mssql`    | `@leyyo/sql-mssql`    | `json`, 2025 |
+| Oracle     | `@leyyo/entity-oracle`   | `@leyyo/sql-oracle`   | `JSON`, 21c+ |
 
 - Every condition, order and group runs in SQL on the database's JSON functions; nothing is parsed or
   filtered in the process. A dialect (`SqlDialect`, `SqlBuilder`) writes what differs.

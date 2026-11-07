@@ -1,0 +1,61 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                      ░██   ░██   ░██
+                      ░██         ░██
+ ░███████ ░████████░████████░██░████████░██    ░██
+░██    ░██░██    ░██  ░██   ░██   ░██   ░██    ░██
+░█████████░██    ░██  ░██   ░██   ░██   ░██    ░██
+░██       ░██    ░██  ░██   ░██   ░██   ░██   ░███
+ ░███████ ░██    ░██   ░████░██    ░████ ░█████░██
+                                               ░██
+                                         ░███████
+
+                                    ░██
+                                    ░██
+ ░███████ ░██░████░██████  ░███████ ░██ ░███████
+░██    ░██░███         ░██░██    ░██░██░██    ░██
+░██    ░██░██     ░███████░██       ░██░█████████
+░██    ░██░██    ░██   ░██░██    ░██░██░██
+ ░███████ ░██     ░█████░██░███████ ░██ ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 entity
+🟩 oracle
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/entity-oracle
+
+The entity store of `@leyyo/entity` on Oracle Database 21c and later, over a database of
+`@leyyo/sql-oracle`: one table per collection, `("key" VARCHAR2(250 CHAR) PRIMARY KEY, "value"
+JSON, "cas")`, on the native `JSON` type. Older versions have no such type and are not supported.
+
+```bash
+npm install @leyyo/core @leyyo/sql @leyyo/sql-oracle @leyyo/entity @leyyo/entity-sql @leyyo/entity-oracle
+```
+
+```ts
+OracleDatabase.create('main').sql({ host, database: 'FREEPDB1', user, password }).attach();
+OracleEntityStore.create().database('main').schema('SALES').attach(); // the entity store `default`
+```
+
+- Conditions use `JSON_VALUE` with the `type()` item method; a path counts only when each of its
+  parents is an object, since lax paths would step into arrays. `any` runs over `JSON_TABLE`,
+  arrays over `JSON_EXISTS` filters, `matches` over `REGEXP_LIKE`.
+- Oracle stores an empty string as NULL: strings are compared with a mark in front, so `""` is
+  still a string.
+- A unique index is a function-based index whose key is NULL outside its conditions and when one
+  of its fields is missing; Oracle leaves such keys out. A key holds the type and the JSON text of
+  each field (so `1` and `"1"` differ), up to 1000 bytes.
+- Tables and indexes are made in PL/SQL blocks that skip the ones that exist, since 21c has no
+  `IF NOT EXISTS`.
+- `.schema(...)` names the schema (a user) of the tables; names are quoted, so they keep their case.
+- Its tests run the shared tests of `@leyyo/entity/testing` when `ORACLE_URL` is set
+  (`oracle://user:password@host:1521/service`).

@@ -474,7 +474,7 @@ export class SqlStoreCollection extends StoreCollection<string> {
       `SELECT ${this._columns()} FROM ${this.table} d WHERE d.${d.quote('key')} IN (${list})`,
       keys,
     );
-    const byKey = new Map(rows.map((r) => [String(r['key']), this._record(r)]));
+    const byKey = new Map(rows.map((r) => [String(this._field(r, 'key')), this._record(r)]));
     return keys.map((k) => byKey.get(k));
   }
 
@@ -591,7 +591,7 @@ export class SqlStoreCollection extends StoreCollection<string> {
       `SELECT COUNT(*) AS n FROM ${this.table} d${sql.from()} WHERE ${condition}`,
       sql.parameters,
     );
-    return Number(rows[0]?.['n'] ?? 0);
+    return Number(rows[0] === undefined ? 0 : (this._field(rows[0], 'n') ?? 0));
   }
 
   protected async readGroups(query: StoreGroupQuery): Promise<StoreGroupResult> {
@@ -659,7 +659,7 @@ export class SqlStoreCollection extends StoreCollection<string> {
           query.values.map((v, i) => [v.as, d.groupValue(this._field(r, `a${String(i)}`))]),
         ),
       })),
-      total: Number(total?.['n'] ?? 0),
+      total: Number(total === undefined ? 0 : (this._field(total, 'n') ?? 0)),
     };
   }
 

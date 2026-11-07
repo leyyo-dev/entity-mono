@@ -69,6 +69,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `POSTGRES_URL`                                              | PostgreSQL             | a schema                                     |
   | `MYSQL_URL`                                                 | MySQL                  | a database                                   |
   | `MSSQL_URL`                                                 | SQL Server 2025        | a schema                                     |
+  | `ORACLE_URL`                                                | Oracle 21c and later   | a schema (a user without a password)         |
   | `FIRESTORE_EMULATOR_HOST`                                   | the Firestore emulator | a project id                                 |
   | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
 
@@ -79,7 +80,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   serves `mysql://root:leyyo@127.0.0.1:53306/leyyo_test`; `entitymono-mssql`
   (`mcr.microsoft.com/mssql/server:2025-latest`, limited to 2 GB of memory, or Docker kills it)
   serves `mssql://sa:<password>@127.0.0.1:51433/leyyo_test`; it runs emulated on Apple silicon, so
-  the repository tests of `workspaces/base` need `--no-file-parallelism` on it.
+  the repository tests of `workspaces/base` need `--no-file-parallelism` on it;
+  `entitymono-oracle` (`gvenzl/oracle-free:23-slim`, `ORACLE_PASSWORD=leyyo`, 3 GB of memory)
+  serves `oracle://system:leyyo@127.0.0.1:51521/FREEPDB1`.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
   `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests

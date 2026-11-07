@@ -2,9 +2,10 @@
  * The entity store and the cache of a test. The store is a real server when its variable is set, the
  * first of these: COUCHBASE_URL (with COUCHBASE_USERNAME, COUCHBASE_PASSWORD and COUCHBASE_BUCKET,
  * `leyyo_test`), MONGODB_URL (a replica set, with MONGODB_DATABASE, `leyyo_test`), POSTGRES_URL,
- * MYSQL_URL, MSSQL_URL, FIRESTORE_EMULATOR_HOST or DYNAMODB_ENDPOINT, through its adapter; otherwise the memory store.
+ * MYSQL_URL, MSSQL_URL, ORACLE_URL, FIRESTORE_EMULATOR_HOST or DYNAMODB_ENDPOINT, through its adapter; otherwise the memory store.
  * Each run gets a place of its own (a Couchbase scope, a MongoDB database, a PostgreSQL schema, a
- * MySQL database, a SQL Server schema, a Firestore project, a DynamoDB table prefix), removed when closed. The cache is Redis when REDIS_URL is set, with a key
+ * MySQL database, a SQL Server schema, an Oracle
+ * schema, a Firestore project, a DynamoDB table prefix), removed when closed. The cache is Redis when REDIS_URL is set, with a key
  * prefix of its own; otherwise it lives in memory. Only the driver of the chosen store is loaded.
  */ import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
@@ -200,6 +201,39 @@ const openMssql: StoreOpener = async (collections, run) => {
   return close;
 };
 
+const openOracle: StoreOpener = async (collections, run) => {
+  const { OracleDatabase } = await import('@leyyo/sql-oracle');
+  const { OracleEntityStore } = await import('@leyyo/entity-oracle');
+  const { hostname, port, pathname, username, password } = new URL(env['ORACLE_URL'] ?? '');
+  const database = OracleDatabase.create('entity-test')
+    .sql({
+      host: hostname,
+      port: Number(port || '1521'),
+      database: pathname.slice(1),
+      user: decodeURIComponent(username),
+      password: decodeURIComponent(password),
+    })
+    .attach();
+  await database.connect();
+  await database.execute(`CREATE USER "${run}" NO AUTHENTICATION`);
+  await database.execute(`ALTER USER "${run}" QUOTA UNLIMITED ON USERS`);
+  const close = async (): Promise<void> => {
+    await database.execute(`DROP USER "${run}" CASCADE`);
+    await database.close();
+  };
+  try {
+    const store = OracleEntityStore.create().database(database).schema(run).attach();
+    await store.connect();
+    for (const name of collections) {
+      await store.collection(name).ensureTable();
+    }
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
+
 const openFirestore: StoreOpener = async (collections, run) => {
   const { FirestoreStore } = await import('@leyyo/document-firestore');
   const { FirestoreEntityStore } = await import('@leyyo/entity-firestore');
@@ -270,11 +304,13 @@ const opener: StoreOpener =
           ? openMysql
           : env['MSSQL_URL'] !== undefined
             ? openMssql
-            : env['FIRESTORE_EMULATOR_HOST'] !== undefined
-              ? openFirestore
-              : env['DYNAMODB_ENDPOINT'] !== undefined
-                ? openDynamo
-                : openMemory;
+            : env['ORACLE_URL'] !== undefined
+              ? openOracle
+              : env['FIRESTORE_EMULATOR_HOST'] !== undefined
+                ? openFirestore
+                : env['DYNAMODB_ENDPOINT'] !== undefined
+                  ? openDynamo
+                  : openMemory;
 
 /**
  * Opens the store `default` with the collections and the cache `main`; returns what closes them.
