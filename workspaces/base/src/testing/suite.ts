@@ -424,13 +424,17 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       await expect(col.store.ping()).resolves.toBeUndefined();
     });
 
-    it(`[${n}.4.3] fails with StoreUnavailableError once closed`, async () => {
-      await target?.dispose?.();
-      target = { collection: col };
-      await col.store.close();
-      await expect(col.get('k1')).rejects.toThrow(StoreUnavailableError);
-      await expect(col.store.ping()).rejects.toThrow(StoreUnavailableError);
-    });
+    it(
+      `[${n}.4.3] fails with StoreUnavailableError once closed`,
+      async () => {
+        await target?.dispose?.();
+        target = { collection: col };
+        await col.store.close();
+        await expect(col.get('k1')).rejects.toThrow(StoreUnavailableError);
+        await expect(col.store.ping()).rejects.toThrow(StoreUnavailableError);
+      },
+      SETUP_MS,
+    );
   });
 }
 

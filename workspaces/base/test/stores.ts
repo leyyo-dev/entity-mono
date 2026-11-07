@@ -1,12 +1,11 @@
 /**
  * The entity store and the cache of a test. The store is a real server when its variable is set, the
  * first of these: COUCHBASE_URL (with COUCHBASE_USERNAME, COUCHBASE_PASSWORD and COUCHBASE_BUCKET,
- * `leyyo_test`), MONGODB_URL (a replica set, with MONGODB_DATABASE, `leyyo_test`),
+ * `leyyo_test`), MONGODB_URL (a replica set, with MONGODB_DATABASE, `leyyo_test`), POSTGRES_URL,
  * FIRESTORE_EMULATOR_HOST or DYNAMODB_ENDPOINT, through its adapter; otherwise the memory store.
- * Each run gets a place of its own (a Couchbase scope, a MongoDB database, a Firestore project, a
- * DynamoDB table prefix), removed when closed. The cache is Redis when REDIS_URL is set, with a key
+ * Each run gets a place of its own (a Couchbase scope, a MongoDB database, a PostgreSQL schema, a
+ * Firestore project, a DynamoDB table prefix), removed when closed. The cache is Redis when REDIS_URL is set, with a key
  * prefix of its own; otherwise it lives in memory. Only the driver of the chosen store is loaded.
- * The SQL adapters run the same tests in their own workspaces.
  */ import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
 import { RedisCache } from '@leyyo/cache-redis';
@@ -98,6 +97,38 @@ const openMongo: StoreOpener = async (collections, run) => {
   return close;
 };
 
+const openPostgres: StoreOpener = async (collections, run) => {
+  const { PostgresDatabase } = await import('@leyyo/sql-postgres');
+  const { PostgresEntityStore } = await import('@leyyo/entity-postgres');
+  const { hostname, port, pathname, username, password } = new URL(env['POSTGRES_URL'] ?? '');
+  const database = PostgresDatabase.create('entity-test')
+    .sql({
+      host: hostname,
+      port: Number(port || '5432'),
+      database: pathname.slice(1),
+      user: decodeURIComponent(username),
+      password: decodeURIComponent(password),
+    })
+    .attach();
+  await database.connect();
+  await database.execute(`CREATE SCHEMA ${run}`);
+  const close = async (): Promise<void> => {
+    await database.execute(`DROP SCHEMA IF EXISTS ${run} CASCADE`);
+    await database.close();
+  };
+  try {
+    const store = PostgresEntityStore.create().database(database).schema(run).attach();
+    await store.connect();
+    for (const name of collections) {
+      await store.collection(name).ensureTable();
+    }
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
+
 const openFirestore: StoreOpener = async (collections, run) => {
   const { FirestoreStore } = await import('@leyyo/document-firestore');
   const { FirestoreEntityStore } = await import('@leyyo/entity-firestore');
@@ -162,11 +193,13 @@ const opener: StoreOpener =
     ? openCouchbase
     : env['MONGODB_URL'] !== undefined
       ? openMongo
-      : env['FIRESTORE_EMULATOR_HOST'] !== undefined
-        ? openFirestore
-        : env['DYNAMODB_ENDPOINT'] !== undefined
-          ? openDynamo
-          : openMemory;
+      : env['POSTGRES_URL'] !== undefined
+        ? openPostgres
+        : env['FIRESTORE_EMULATOR_HOST'] !== undefined
+          ? openFirestore
+          : env['DYNAMODB_ENDPOINT'] !== undefined
+            ? openDynamo
+            : openMemory;
 
 /**
  * Opens the store `default` with the collections and the cache `main`; returns what closes them.

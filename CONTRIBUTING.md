@@ -60,18 +60,20 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - The entity stores pass the shared tests of `@leyyo/entity/testing` (`entityStoreSuite`): the
   memory store always, each adapter on a real server when its variable is set, in a place of its
   own that is removed at the end. The repository tests of `workspaces/base` run on the memory store,
-  or on the first of the document servers whose variable is set (see `workspaces/base/test/stores.ts`):
+  or on the first server whose variable is set (see `workspaces/base/test/stores.ts`):
 
   | Variable                                                    | Store                  | Place of a run                               |
   | ----------------------------------------------------------- | ---------------------- | -------------------------------------------- |
   | `COUCHBASE_URL`, `COUCHBASE_USERNAME`, `COUCHBASE_PASSWORD` | Couchbase              | a scope in `COUCHBASE_BUCKET` (`leyyo_test`) |
   | `MONGODB_URL` (a replica set), `MONGODB_DATABASE`           | MongoDB                | a database `leyyo_test_…`                    |
+  | `POSTGRES_URL`                                              | PostgreSQL             | a schema                                     |
   | `FIRESTORE_EMULATOR_HOST`                                   | the Firestore emulator | a project id                                 |
   | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
 
   With `REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers of
   leyyo/document-mono serve: `mongodb://127.0.0.1:57027/?directConnection=true`,
-  `127.0.0.1:58180`, `http://127.0.0.1:58000`.
+  `127.0.0.1:58180`, `http://127.0.0.1:58000`; leyyo/sql-mono's PostgreSQL container `sqlmono-pg`
+  serves `postgres://postgres:<password>@127.0.0.1:55432/postgres`.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
   `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "4.1.36",
+  "version": "4.1.37",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -84,7 +84,11 @@
     "@leyyo/entity-dynamodb": "*",
     "@leyyo/entity-firestore": "*",
     "@leyyo/entity-mongodb": "*",
-    "@leyyo/entity-types": "*"
+    "@leyyo/entity-postgres": "*",
+    "@leyyo/entity-sql": "*",
+    "@leyyo/entity-types": "*",
+    "@leyyo/sql": "^4.1.10",
+    "@leyyo/sql-postgres": "^4.1.10"
   },
   "peerDependenciesMeta": {
     "@leyyo/broker": {

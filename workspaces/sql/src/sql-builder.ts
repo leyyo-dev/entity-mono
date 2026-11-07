@@ -1,0 +1,140 @@
+import {
+  storeCheck,
+  type StoreAny,
+  type StoreCondition,
+  type StoreGroupValue,
+  type StoreHaving,
+  type StoreScalar,
+  type StoreWhere,
+} from '@leyyo/entity';
+import type { SqlDialect } from './sql-dialect.ts';
+
+// The comparison of each operator a HAVING takes, over a number of a group.
+const HAVING: Readonly<Record<string, string>> = {
+  eq: '=',
+  'not-eq': '<>',
+  gt: '>',
+  gte: '>=',
+  lt: '<',
+  lte: '<=',
+};
+
+/**
+ * Builds the SQL of checked conditions, orders and groups over the JSON column of a table, with the
+ * semantics of `StoreCondition`: paths never step into arrays, a value of another type never
+ * matches, strings compare by code point. Values become parameters of the dialect, or literals for
+ * index definitions, which take none. Each database writes the JSON expressions; the joining is
+ * shared.
+ */
+export abstract class SqlBuilder {
+  /** The parameters collected so far, in order. */
+  readonly parameters: unknown[] = [];
+  /** The dialect whose placeholders it writes. */
+  protected readonly dialect: SqlDialect;
+  /** The JSON the paths start at (`d.value`, or the element of an `any`). */
+  protected root: string;
+  /** Values as literals instead of parameters (index definitions). */
+  protected readonly isInline: boolean;
+  /** The element aliases of `any` made so far, so nested ones get their own names. */
+  protected variables = 0;
+
+  /**
+   * @param dialect - the dialect of the placeholders.
+   * @param root - the JSON column the paths start at.
+   * @param isInline - values as literals instead of parameters.
+   */
+  constructor(dialect: SqlDialect, root: string, isInline = false) {
+    this.dialect = dialect;
+    this.root = root;
+    this.isInline = isInline;
+  }
+
+  /** The conditions joined with AND, or the dialect's true for none. */
+  where(conditions: readonly StoreWhere[]): string {
+    return conditions.length === 0
+      ? this.dialect.isTrue
+      : conditions.map((c) => `(${'any' in c ? this.any(c) : this.condition(c)})`).join(' AND ');
+  }
+
+  /** One condition, with the semantics of `StoreCondition`. */
+  condition(condition: StoreCondition): string {
+    return this.compare(this.path(condition.path), condition);
+  }
+
+  /** A HAVING condition on the number of a group value. */
+  having(x: string, having: StoreHaving): string {
+    const [first = 0, second = 0] = (having.values ?? []) as number[];
+    if (having.op === 'null') {
+      return `${x} IS NULL`;
+    }
+    if (having.op === 'not-null') {
+      return `${x} IS NOT NULL`;
+    }
+    if (having.op === 'between' || having.op === 'not-between') {
+      const not = having.op === 'between' ? '' : 'NOT ';
+      return `${x} ${not}BETWEEN ${this.number(first)} AND ${this.number(second)}`;
+    }
+    const op = HAVING[having.op];
+    // The checks of the base let no other operator into a HAVING.
+    return op === undefined ? this.dialect.isFalse : `${x} ${op} ${this.number(first)}`;
+  }
+
+  /** The segments of a checked path. */
+  protected segments(path: string): string[] {
+    return storeCheck.path(path);
+  }
+
+  /** The regular expression of a `matches` value, as its source. */
+  protected pattern(value: StoreScalar | undefined): string {
+    return storeCheck.pattern(String(value)).source;
+  }
+
+  /**
+   * A value as a parameter, or as a literal for index definitions; `cast` wraps either (`$1::text`,
+   * `'a'::text`).
+   */
+  protected param(value: unknown, cast?: (placeholder: string) => string): string {
+    if (this.isInline) {
+      const literal = this.literal(value);
+      return cast === undefined ? literal : cast(literal);
+    }
+    this.parameters.push(value);
+    const placeholder = this.dialect.placeholder(this.parameters.length);
+    return cast === undefined ? placeholder : cast(placeholder);
+  }
+
+  /** A number as a parameter. */
+  protected number(value: number): string {
+    return this.param(value, (p) => this.dialect.numberParam(p));
+  }
+
+  /** A value as a SQL literal, for index definitions. */
+  protected literal(value: unknown): string {
+    return typeof value === 'number'
+      ? `(${String(value)})`
+      : `'${String(value).replaceAll("'", "''")}'`;
+  }
+
+  /** A `CASE WHEN test THEN then ELSE false END` in the dialect. */
+  protected when(test: string, then: string): string {
+    return `CASE WHEN ${test} THEN ${then} ELSE ${this.dialect.isFalse} END`;
+  }
+
+  /** The JSON at a path: SQL NULL when it is missing. */
+  abstract path(path: string): string;
+
+  /** A condition on the JSON expression `x`, the semantics of `StoreCondition`. */
+  abstract compare(x: string, condition: Pick<StoreCondition, 'op' | 'values'>): string;
+
+  /** One element of the list matches every condition; elements that are not objects never do. */
+  abstract any(part: StoreAny): string;
+
+  /** A value of a group, as a number: `fn` over numbers only (`count` over values, or rows). */
+  abstract aggregate(value: StoreGroupValue): string;
+
+  /** The expression a group key is selected and grouped by; read back with `SqlDialect.groupKey`. */
+  abstract groupKey(path: string): string;
+
+  /** The expression a path is sorted by. */
+  abstract orderKey(path: string): string;
+}

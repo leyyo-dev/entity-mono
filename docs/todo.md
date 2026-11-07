@@ -8,8 +8,8 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 - ~~**Entity stores on every database**~~ (2026-11-07): `@leyyo/entity` depends on no database;
   adapters per database (`design.md` section 2). Done: `@leyyo/entity-document` with Couchbase,
-  MongoDB, Firestore and DynamoDB, tested on the local servers. Next: `@leyyo/entity-sql` with
-  PostgreSQL, MySQL, MSSQL (native `json`, SQL Server 2025 only) and Oracle (21c and later); then
+  MongoDB, Firestore and DynamoDB; `@leyyo/entity-sql` with PostgreSQL; all tested on the local
+  servers. Next: MySQL, MSSQL (native `json`, SQL Server 2025 only) and Oracle (21c and later); then
   `@leyyo/entity-cosmos` once leyyo/document-mono has its Cosmos DB driver (it needs transactions
   across collections, see section 12).
 - **ClickHouse driver**: `Tuple` / `JSON` columns, data fed by CDC from Couchbase instead of dual writes.
@@ -28,7 +28,22 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   since indexes are applied by a command, never on connect; `entityStoreUniqueSuite` of
   `@leyyo/entity/testing` covers the adapters.
 - **Search** (postponed on 2026-11-06 for three days; design proposed): `@leyyo/search` in leyyo/search-mono (named indexes: `ensureIndex`, `upsert`, `remove`, `search` with the `pag` filter shape; a memory index and `searchSuite`), the first driver Meilisearch or OpenSearch. `@InSearch`, `@Filterable` and `@Sortable` fields, the id, the isolation and the revision make the search document; an `entity.record-written` event through the outbox feeds it, a consumer reads the current record (revision-guarded), trash and remove delete it. `FilterRequest.query` and `GET .../pairs?query=` go through the index, then the store by id in its order; `repo.reindex()` fills it.
-- **Index command**: apply the indexes generated from entities.
+- **Collection and index command** (from leyyo/document-mono 4.1.26, 2026-11-07): entity-mono
+  decides which collections and indexes an entity needs (its own, `trashes`, `outbox`, the unique
+  and filterable indexes) and runs `collection.ensureCollection()` and `ensureIndex` for them, with
+  leyyo/cli-mono; document-mono only offers the calls. `ensureCollection()` exists on every
+  document store (Couchbase waits until the collection is ready; MongoDB, DynamoDB tables, Cosmos DB
+  containers; a no-op on Firestore and memory).
+- **`ensureCollection()` in the adapter tests**: DynamoDB's `ensureTable()` is deprecated since
+  document-mono 4.1.26; `workspaces/dynamodb/test/dynamodb.test.ts` and `workspaces/base/test/stores.ts`
+  switch to `ensureCollection()` (Couchbase's create-and-probe loop and MongoDB's `createCollection`
+  can go the same way).
+- **List filters on array elements**: a `tags[].id` filter of a list endpoint becomes the document
+  query's `{ any: 'tags', where: [{ path: 'id', op: 'eq', values: [...] }] }`, which document-mono
+  already runs (portions held in arrays).
+- **Projected reads**: `find({ select: ['a', 'b.c'] })` of `@leyyo/document` 4.1.26 returns only
+  those paths (never through lists), pushed down by every driver; for pairs and lists that need a
+  few fields.
 - **Storage per tenant**: a collection or scope per isolation value.
 - **Per-call memo**: `asl.memo` for records read more than once in one call.
 - **Search text**: the `query` of a filter request; refused with `FilterFieldError` until search exists.

@@ -1,0 +1,53 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                      ░██   ░██   ░██
+                      ░██         ░██
+ ░███████ ░████████░████████░██░████████░██    ░██
+░██    ░██░██    ░██  ░██   ░██   ░██   ░██    ░██
+░█████████░██    ░██  ░██   ░██   ░██   ░██    ░██
+░██       ░██    ░██  ░██   ░██   ░██   ░██   ░███
+ ░███████ ░██    ░██   ░████░██    ░████ ░█████░██
+                                               ░██
+                                         ░███████
+
+                                ░██
+                                ░██
+░████████  ░███████  ░███████░████████░████████░██░████░███████  ░███████
+░██    ░██░██    ░██░██         ░██  ░██    ░██░███   ░██    ░██░██
+░██    ░██░██    ░██ ░███████   ░██  ░██    ░██░██    ░█████████ ░███████
+░███   ░██░██    ░██       ░██  ░██  ░██   ░███░██    ░██              ░██
+░██░█████  ░███████  ░███████    ░████░█████░██░██     ░███████  ░███████
+░██                                         ░██
+░██                                   ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 entity
+🟩 postgres
+🟩 postgresql
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/entity-postgres
+
+The entity store of `@leyyo/entity` on PostgreSQL, over a database of `@leyyo/sql-postgres`: one
+table per collection, `(key text PRIMARY KEY, value jsonb, cas text)`.
+
+```bash
+npm install @leyyo/core @leyyo/sql @leyyo/sql-postgres @leyyo/entity @leyyo/entity-sql @leyyo/entity-postgres
+```
+
+```ts
+PostgresDatabase.create('main').sql({ host, database, user, password }).attach();
+PostgresEntityStore.create().database('main').schema('sales').attach(); // the entity store `default`
+```
+
+- Conditions use `#>` paths, `jsonb_typeof` guards and `COLLATE "C"` for strings; unique indexes are
+  partial expression indexes.
+- Its tests run the shared tests of `@leyyo/entity/testing` when `POSTGRES_URL` is set.

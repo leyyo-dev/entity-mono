@@ -30,7 +30,9 @@
     "workspaces/couchbase",
     "workspaces/mongodb",
     "workspaces/firestore",
-    "workspaces/dynamodb"
+    "workspaces/dynamodb",
+    "workspaces/sql",
+    "workspaces/postgres"
   ],
   "engines": {
     "node": ">=26"

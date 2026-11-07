@@ -1,0 +1,738 @@
+import { randomUUID } from 'node:crypto';
+import { BaseError, container, DeveloperError, Token, type ErrorParams } from '@leyyo/core';
+import {
+  EntityStore,
+  EntityStoreSetup,
+  StoreChangedError,
+  StoreCollection,
+  StoreExistsError,
+  StoreMissingError,
+  StoreUnavailableError,
+  type StoreCapabilities,
+  type StoreGroupQuery,
+  type StoreGroupResult,
+  type StoreIndex,
+  type StorePatch,
+  type StoreQuery,
+  type StoreRecord,
+  type StoreTransaction,
+  type StoreValue,
+  type StoreWhere,
+  type StoreWriteOptions,
+} from '@leyyo/entity';
+import {
+  SqlAuthenticationError,
+  SqlConstraintError,
+  SqlDatabase,
+  SqlUnavailableError,
+  sqls,
+} from '@leyyo/sql';
+import type { SqlDialect } from './sql-dialect.ts';
+
+/** Runs statements: on a connection of the pool, or on the connection of a transaction. */
+export interface SqlSession {
+  /**
+   * Runs one statement with positional parameters; the rows it returns and how many it changed.
+   * Errors come out as the errors of `@leyyo/sql` (`SqlDatabase.mapError`).
+   */
+  run(sql: string, params?: readonly unknown[]): Promise<SqlRun>;
+}
+
+/** What a statement gave. */
+export interface SqlRun {
+  readonly rows: readonly Record<string, unknown>[];
+  readonly affected: number;
+}
+
+/** A class of SQL databases, to check what a name or a token resolves to. */
+export interface SqlDatabaseClass<Db extends SqlDatabase> {
+  readonly prototype: Db;
+}
+
+/** How the database of an adapter is given: its name, a DI token or itself (`prv.6.3`). */
+export type SqlDatabaseRef<Db extends SqlDatabase> = string | Token<Db> | Db;
+
+/** Options a SQL adapter's setup collects, by setup method. */
+export interface SqlEntityStoreOptions<Db extends SqlDatabase> {
+  readonly database?: SqlDatabaseRef<Db>;
+  readonly schema?: string;
+}
+
+/** The setup of a SQL adapter: `.database(...)`, `.schema(...)`, `.attach()`. */
+export class SqlEntityStoreSetup<
+  S extends SqlEntityStore<Db>,
+  Db extends SqlDatabase,
+> extends EntityStoreSetup<S, SqlEntityStoreOptions<Db>> {
+  /**
+   * The database of `@leyyo/sql-*` the tables live in, by its name, a DI token or itself;
+   * `default` when left out.
+   */
+  database(database: SqlDatabaseRef<Db>): this {
+    return this.set('database', database);
+  }
+
+  /** The schema (or the owner) of the tables; the connection's default when left out. */
+  schema(schema: string): this {
+    return this.set('schema', schema);
+  }
+}
+
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** A new CAS. */
+function newCas(): string {
+  return randomUUID();
+}
+
+/** Whether a value is a plain object (not an array, not null). */
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The body after a patch: set paths are created, a parent that is not an object is replaced. */
+function patched(value: StoreValue, patch: StorePatch): StoreValue {
+  const next = structuredClone(value);
+  for (const [path, v] of Object.entries(patch.set ?? {})) {
+    const segments = path.split('.');
+    const last = segments.pop() ?? path;
+    let target: Record<string, unknown> = next;
+    for (const segment of segments) {
+      const child = target[segment];
+      target = isObject(child) ? child : (target[segment] = {});
+    }
+    target[last] = structuredClone(v);
+  }
+  for (const path of patch.unset ?? []) {
+    const segments = path.split('.');
+    const last = segments.pop() ?? path;
+    let parent: unknown = next;
+    for (const segment of segments) {
+      parent = isObject(parent) ? parent[segment] : undefined;
+    }
+    if (isObject(parent)) {
+      Reflect.deleteProperty(parent, last);
+    }
+  }
+  return next;
+}
+
+/**
+ * An entity store on a SQL database of `@leyyo/sql`: one table per collection,
+ * `(key, value <json>, cas)`, with no typed columns per field. Every condition, order and group
+ * runs in SQL on the database's JSON functions. Each adapter (`@leyyo/entity-postgres`, `-mysql`,
+ * `-mssql`, `-oracle`) gives its dialect and runs transactions on a connection of its driver. The
+ * store opens the database when it is not open and never closes it: the database belongs to its own
+ * host. Tables and indexes are created by a command (`ensureTable`, `ensureIndex`), never on connect.
+ */
+export abstract class SqlEntityStore<Db extends SqlDatabase = SqlDatabase> extends EntityStore<Db> {
+  /** The schema of the tables, or `undefined` for the connection's default. */
+  readonly schema: string | undefined;
+  /** What differs on this database. */
+  abstract readonly dialect: SqlDialect;
+  private readonly _given: SqlDatabaseRef<Db> | undefined;
+  private readonly _kind: SqlDatabaseClass<Db>;
+  private _resolved: Db | undefined;
+
+  /**
+   * Takes the database, the name, the options of the setup and the class of the database.
+   * @throws {DeveloperError} `leyyo.entity.sql.invalid-schema`.
+   */
+  protected constructor(
+    tech: string,
+    name: string | undefined,
+    options: Readonly<Partial<SqlEntityStoreOptions<Db>>>,
+    kind: SqlDatabaseClass<Db>,
+  ) {
+    super(tech, name);
+    this._given = options.database;
+    this._kind = kind;
+    this.schema = options.schema;
+    if (this.schema !== undefined && !IDENTIFIER.test(this.schema)) {
+      throw new DeveloperError(
+        'leyyo.entity.sql.invalid-schema',
+        'A schema name is letters, digits and underscores, not starting with a digit',
+        { store: this.name, schema: this.schema },
+      );
+    }
+  }
+
+  /**
+   * The database.
+   * @throws {DeveloperError} `leyyo.entity.sql.not-connected` before `connect`.
+   */
+  get native(): Db {
+    if (this._resolved === undefined) {
+      throw new DeveloperError(
+        'leyyo.entity.sql.not-connected',
+        'The SQL database is there once the entity store is connected',
+        { store: this.name },
+      );
+    }
+    return this._resolved;
+  }
+
+  /** Whether the store is connected and its database open. */
+  get isConnected(): boolean {
+    return this._resolved?.isConnected === true;
+  }
+
+  /** Unique indexes as the dialect has them; transactions always. */
+  get capabilities(): StoreCapabilities {
+    return { hasUniqueIndexes: this.dialect.hasUniqueIndexes, hasTransactions: true };
+  }
+
+  /**
+   * Opens the database when it is not open.
+   * @throws {DeveloperError} `leyyo.sql.not-found` and `leyyo.entity.sql.wrong-database`.
+   * @throws {StoreUnavailableError} When it cannot be reached.
+   */
+  async connect(): Promise<void> {
+    if (this.isConnected) {
+      return;
+    }
+    const database = this._resolve();
+    if (!database.isConnected) {
+      await this.mapped({ op: 'connect' }, () => database.connect());
+    }
+    this._resolved = database;
+  }
+
+  /** Lets the database go; it stays open for its other users and closes with its own host. */
+  close(): Promise<void> {
+    this._resolved = undefined;
+    return Promise.resolve();
+  }
+
+  /**
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-collection`.
+   */
+  collection(name: string): SqlStoreCollection {
+    return new SqlStoreCollection(this, name);
+  }
+
+  /** The qualified, quoted name of a collection's table. */
+  table(name: string): string {
+    const table = this.dialect.quote(name);
+    return this.schema === undefined ? table : `${this.dialect.quote(this.schema)}.${table}`;
+  }
+
+  /** Runs statements on connections of the pool, outside a transaction. */
+  session(): SqlSession {
+    return {
+      run: async (sql, params) => {
+        const result = await this.native.execute(sql, params === undefined ? [] : [...params]);
+        return { rows: result.rows, affected: result.affected };
+      },
+    };
+  }
+
+  /**
+   * Runs the work on one connection in a transaction: committed when it returns, rolled back when
+   * it throws, the error coming out as it was thrown.
+   */
+  abstract inTransaction<T>(work: (session: SqlSession) => Promise<T>): Promise<T>;
+
+  /** Runs a call on the database; its errors come out as errors of `@leyyo/entity`. */
+  async mapped<T>(params: ErrorParams, call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (e) {
+      throw this.mapError(e, params);
+    }
+  }
+
+  /** The entity error of a database error: a broken key or index, or an unreachable database. */
+  mapError(e: unknown, params: ErrorParams): unknown {
+    const error =
+      e instanceof BaseError || this._resolved === undefined ? e : this._resolved.mapError(e);
+    if (!(error instanceof BaseError)) {
+      return error;
+    }
+    const own = { store: this.name, ...params };
+    if (error instanceof SqlConstraintError) {
+      const constraint = error.params['constraint'];
+      const index =
+        typeof constraint === 'string' && !this.dialect.isPrimaryKey(constraint)
+          ? constraint
+          : undefined;
+      return StoreExistsError.from(error, index === undefined ? own : { ...own, index });
+    }
+    if (error instanceof SqlUnavailableError || error instanceof SqlAuthenticationError) {
+      return StoreUnavailableError.from(error, own);
+    }
+    return error;
+  }
+
+  protected async sendPing(): Promise<void> {
+    await this.mapped({ op: 'ping' }, () => this.native.ping());
+  }
+
+  protected async runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
+    return this.mapped({ op: 'transaction' }, () =>
+      this.inTransaction((session) => work(new SqlStoreTransaction(session))),
+    );
+  }
+
+  /**
+   * The database given by its name, a DI token or itself.
+   * @throws {DeveloperError} `leyyo.entity.sql.wrong-database` for a database of another kind.
+   */
+  private _resolve(): Db {
+    const given = this._given;
+    const database: unknown =
+      given === undefined || typeof given === 'string'
+        ? sqls.get(given)
+        : given instanceof Token
+          ? container.get(given)
+          : given;
+    if (
+      !(database instanceof SqlDatabase) ||
+      !Object.prototype.isPrototypeOf.call(this._kind.prototype, database)
+    ) {
+      throw new DeveloperError(
+        'leyyo.entity.sql.wrong-database',
+        'The database of this adapter is of another kind',
+        { store: this.name, tech: this.tech },
+      );
+    }
+    return database as Db;
+  }
+}
+
+/** A transaction on one connection; every statement runs on its session. */
+class SqlStoreTransaction implements StoreTransaction {
+  private readonly _session: SqlSession;
+  private readonly _reads = new WeakSet<StoreRecord>();
+
+  constructor(session: SqlSession) {
+    this._session = session;
+  }
+
+  async get(collection: StoreCollection, key: string): Promise<StoreRecord | undefined> {
+    // Locked until the transaction ends, so its replace or remove does not race.
+    const record = await this._of(collection).lockedRead(this._session, key);
+    if (record !== undefined) {
+      this._reads.add(record);
+    }
+    return record;
+  }
+
+  async insert(collection: StoreCollection, key: string, value: StoreValue): Promise<void> {
+    await this._of(collection).insertIn(this._session, key, value);
+  }
+
+  async replace(
+    collection: StoreCollection,
+    record: StoreRecord,
+    value: StoreValue,
+  ): Promise<void> {
+    this._read(collection, record);
+    const affected = await this._of(collection).updateIn(
+      this._session,
+      record.key,
+      value,
+      record.cas,
+    );
+    if (affected === 0) {
+      throw new StoreChangedError({ key: record.key, collection: collection.name });
+    }
+  }
+
+  async remove(collection: StoreCollection, record: StoreRecord): Promise<void> {
+    this._read(collection, record);
+    const affected = await this._of(collection).deleteIn(this._session, record.key, record.cas);
+    if (affected === 0) {
+      throw new StoreChangedError({ key: record.key, collection: collection.name });
+    }
+  }
+
+  private _of(collection: StoreCollection): SqlStoreCollection {
+    return collection as SqlStoreCollection;
+  }
+
+  private _read(collection: StoreCollection, record: StoreRecord): void {
+    if (!this._reads.has(record)) {
+      throw new DeveloperError(
+        'leyyo.entity.sql.not-read',
+        'A transaction replaces or removes only records it read itself',
+        { key: record.key, collection: collection.name },
+      );
+    }
+  }
+}
+
+/** A collection of a SQL entity store: a table of its schema. */
+export class SqlStoreCollection extends StoreCollection<string> {
+  private readonly _store: SqlEntityStore;
+
+  /**
+   * Takes the store and the name.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-collection`.
+   */
+  constructor(store: SqlEntityStore, name: string) {
+    super(store, name);
+    this._store = store;
+  }
+
+  /** The qualified, quoted name of the table. */
+  get native(): string {
+    return this._store.table(this.name);
+  }
+
+  /** The qualified, quoted name of the table. */
+  get table(): string {
+    return this.native;
+  }
+
+  /** Creates the table unless it exists; run by a command, never on connect. */
+  async ensureTable(): Promise<void> {
+    for (const statement of this._dialect.createTable(this.table, this.name)) {
+      await this._run(undefined, statement);
+    }
+  }
+
+  /** Reads a record and locks its row until the transaction of the session ends. */
+  async lockedRead(session: SqlSession, key: string): Promise<StoreRecord | undefined> {
+    const d = this._dialect;
+    const rows = await this._run(
+      key,
+      d.locked(this._columns(), this.table, `d.${d.quote('key')} = ${d.placeholder(1)}`),
+      [key],
+      session,
+    );
+    return rows[0] === undefined ? undefined : this._record(rows[0]);
+  }
+
+  /**
+   * Inserts a row in the session.
+   * @throws {StoreExistsError} When the key, or the value of a unique index, is taken.
+   */
+  async insertIn(session: SqlSession, key: string, value: StoreValue): Promise<string> {
+    const d = this._dialect;
+    const cas = newCas();
+    await this._run(
+      key,
+      `INSERT INTO ${this.table} (${this._keyColumns()}) VALUES (${d.placeholder(1)}, ` +
+        `${d.jsonParam(d.placeholder(2))}, ${d.placeholder(3)})`,
+      [key, JSON.stringify(value), cas],
+      session,
+    );
+    return cas;
+  }
+
+  /** Updates a row in the session, guarded by a CAS when given; how many rows changed. */
+  async updateIn(
+    session: SqlSession,
+    key: string,
+    value: StoreValue,
+    cas: string | undefined,
+    next = newCas(),
+  ): Promise<number> {
+    const d = this._dialect;
+    const guard = cas === undefined ? '' : ` AND ${d.quote('cas')} = ${d.placeholder(4)}`;
+    const result = await this._runAll(
+      key,
+      `UPDATE ${this.table} SET ${d.quote('value')} = ${d.jsonParam(d.placeholder(2))}, ` +
+        `${d.quote('cas')} = ${d.placeholder(3)} WHERE ${d.quote('key')} = ${d.placeholder(1)}${guard}`,
+      [key, JSON.stringify(value), next, ...(cas === undefined ? [] : [cas])],
+      session,
+    );
+    return result.affected;
+  }
+
+  /** Deletes a row in the session, guarded by a CAS when given; how many rows went. */
+  async deleteIn(session: SqlSession, key: string, cas: string | undefined): Promise<number> {
+    const d = this._dialect;
+    const guard = cas === undefined ? '' : ` AND ${d.quote('cas')} = ${d.placeholder(2)}`;
+    const result = await this._runAll(
+      key,
+      `DELETE FROM ${this.table} WHERE ${d.quote('key')} = ${d.placeholder(1)}${guard}`,
+      [key, ...(cas === undefined ? [] : [cas])],
+      session,
+    );
+    return result.affected;
+  }
+
+  protected async readOne(key: string): Promise<StoreRecord | undefined> {
+    const d = this._dialect;
+    const rows = await this._run(
+      key,
+      `SELECT ${this._columns()} FROM ${this.table} d WHERE d.${d.quote('key')} = ${d.placeholder(1)}`,
+      [key],
+    );
+    return rows[0] === undefined ? undefined : this._record(rows[0]);
+  }
+
+  protected async readMany(keys: readonly string[]): Promise<(StoreRecord | undefined)[]> {
+    const d = this._dialect;
+    const list = keys.map((_k, i) => d.placeholder(i + 1)).join(', ');
+    const rows = await this._run(
+      undefined,
+      `SELECT ${this._columns()} FROM ${this.table} d WHERE d.${d.quote('key')} IN (${list})`,
+      keys,
+    );
+    const byKey = new Map(rows.map((r) => [String(r['key']), this._record(r)]));
+    return keys.map((k) => byKey.get(k));
+  }
+
+  protected async checkExists(key: string): Promise<boolean> {
+    const d = this._dialect;
+    const rows = await this._run(
+      key,
+      `SELECT ${d.quote('key')} FROM ${this.table} WHERE ${d.quote('key')} = ${d.placeholder(1)}`,
+      [key],
+    );
+    return rows.length > 0;
+  }
+
+  protected async writeNew(key: string, value: StoreValue): Promise<string | undefined> {
+    return this.insertIn(this._store.session(), key, value);
+  }
+
+  protected async writeReplace(
+    key: string,
+    value: StoreValue,
+    options: StoreWriteOptions,
+  ): Promise<string | undefined> {
+    const cas = newCas();
+    const affected = await this.updateIn(this._store.session(), key, value, options.cas, cas);
+    await this._matched(key, affected);
+    return cas;
+  }
+
+  /** In a transaction: the row is updated when it exists, else inserted. */
+  protected async writeUpsert(key: string, value: StoreValue): Promise<string | undefined> {
+    return this._inTransaction(key, async (session) => {
+      const found = await this.lockedRead(session, key);
+      if (found === undefined) {
+        return this.insertIn(session, key, value);
+      }
+      const cas = newCas();
+      await this.updateIn(session, key, value, undefined, cas);
+      return cas;
+    });
+  }
+
+  /** Reads the row locked, applies the patch and writes it back, in one transaction. */
+  protected async writePatch(
+    key: string,
+    patch: StorePatch,
+    options: StoreWriteOptions,
+  ): Promise<string | undefined> {
+    return this._inTransaction(key, async (session) => {
+      const found = await this.lockedRead(session, key);
+      if (found === undefined) {
+        throw new StoreMissingError({ key, collection: this.name });
+      }
+      if (options.cas !== undefined && options.cas !== found.cas) {
+        throw new StoreChangedError({ key, collection: this.name });
+      }
+      const cas = newCas();
+      await this.updateIn(session, key, patched(found.value, patch), undefined, cas);
+      return cas;
+    });
+  }
+
+  protected async writeRemove(key: string, options: StoreWriteOptions): Promise<void> {
+    const affected = await this.deleteIn(this._store.session(), key, options.cas);
+    await this._matched(key, affected);
+  }
+
+  /**
+   * A counter is a record `{ value }`, read locked and written in one transaction; two first
+   * increments at once insert once, the other one tries again.
+   */
+  protected async writeIncrement(key: string, delta: number, initial: number): Promise<number> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this._inTransaction(key, async (session) => {
+          const found = await this.lockedRead(session, key);
+          if (found === undefined) {
+            await this.insertIn(session, key, { value: initial });
+            return initial;
+          }
+          const next = Number(found.value['value'] ?? 0) + delta;
+          await this.updateIn(session, key, { ...found.value, value: next }, undefined);
+          return next;
+        });
+      } catch (e) {
+        if (!(e instanceof StoreExistsError) || attempt > 0) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  protected async readQuery(query: StoreQuery): Promise<StoreRecord[]> {
+    const d = this._dialect;
+    const sql = d.builder('d.' + d.quote('value'));
+    const where = sql.where(query.where ?? []);
+    const order = (query.orderBy ?? []).map((o) => d.order(sql.orderKey(o.path), o.direction));
+    const statement = [
+      `SELECT ${this._columns()} FROM ${this.table} d WHERE ${where}`,
+      order.length > 0 ? `ORDER BY ${order.join(', ')}` : '',
+      d.window(query.limit, query.offset, order.length > 0),
+    ]
+      .filter((p) => p !== '')
+      .join(' ');
+    const rows = await this._run(undefined, statement, sql.parameters);
+    return rows.map((r) => this._record(r));
+  }
+
+  protected async readCount(where: readonly StoreWhere[]): Promise<number> {
+    const d = this._dialect;
+    const sql = d.builder('d.' + d.quote('value'));
+    const rows = await this._run(
+      undefined,
+      `SELECT COUNT(*) AS n FROM ${this.table} d WHERE ${sql.where(where)}`,
+      sql.parameters,
+    );
+    return Number(rows[0]?.['n'] ?? 0);
+  }
+
+  protected async readGroups(query: StoreGroupQuery): Promise<StoreGroupResult> {
+    const d = this._dialect;
+    const root = 'd.' + d.quote('value');
+    // The groups that match, without the window; shared by the page and the total.
+    const grouped = (
+      select: (sql: ReturnType<SqlDialect['builder']>) => string,
+      sql: ReturnType<SqlDialect['builder']>,
+    ): string => {
+      const head = `SELECT ${select(sql)} FROM ${this.table} d WHERE ${sql.where(query.where ?? [])}`;
+      const having = (query.having ?? []).map((h) => {
+        const value = query.values.find((v) => v.as === h.as);
+        return value === undefined ? d.isTrue : `(${sql.having(sql.aggregate(value), h)})`;
+      });
+      return [
+        head,
+        query.groupBy.length > 0
+          ? `GROUP BY ${query.groupBy.map((p) => sql.groupKey(p)).join(', ')}`
+          : '',
+        having.length > 0 ? `HAVING ${having.join(' AND ')}` : '',
+      ]
+        .filter((p) => p !== '')
+        .join(' ');
+    };
+    const sql = d.builder(root);
+    const statement = grouped(
+      (b) =>
+        [
+          ...query.groupBy.map((p, i) => `${b.groupKey(p)} AS g${String(i)}`),
+          ...query.values.map((v, i) => `${b.aggregate(v)} AS a${String(i)}`),
+        ].join(', '),
+      sql,
+    );
+    const order = (query.orderBy ?? []).map((o) => {
+      const at = query.groupBy.indexOf(o.by);
+      const alias =
+        at === -1 ? `a${String(query.values.findIndex((v) => v.as === o.by))}` : `g${String(at)}`;
+      return d.order(alias, o.direction);
+    });
+    const page = [
+      `SELECT * FROM (${statement}) t`,
+      order.length > 0 ? `ORDER BY ${order.join(', ')}` : '',
+      d.window(query.limit, query.offset, order.length > 0),
+    ]
+      .filter((p) => p !== '')
+      .join(' ');
+    const rows = await this._run(undefined, page, sql.parameters);
+    const countSql = d.builder(root);
+    // Without GROUP BY, an aggregate gives one group, also of no rows.
+    const counted = grouped(
+      () => (query.groupBy.length > 0 ? '1 AS one' : 'COUNT(*) AS n'),
+      countSql,
+    );
+    const [total] = await this._run(
+      undefined,
+      `SELECT COUNT(*) AS n FROM (${counted}) t`,
+      countSql.parameters,
+    );
+    return {
+      groups: rows.map((r) => ({
+        keys: query.groupBy.map((_p, i) => d.groupKey(this._field(r, `g${String(i)}`))),
+        values: Object.fromEntries(
+          query.values.map((v, i) => [v.as, d.groupValue(this._field(r, `a${String(i)}`))]),
+        ),
+      })),
+      total: Number(total?.['n'] ?? 0),
+    };
+  }
+
+  protected async writeIndex(index: StoreIndex): Promise<void> {
+    for (const statement of this._dialect.createIndex(this.table, index)) {
+      await this._run(undefined, statement);
+    }
+  }
+
+  private get _dialect(): SqlDialect {
+    return this._store.dialect;
+  }
+
+  private _columns(): string {
+    const d = this._dialect;
+    return `d.${d.quote('key')} AS ${d.quote('key')}, d.${d.quote('value')} AS ${d.quote('value')}, d.${d.quote('cas')} AS ${d.quote('cas')}`;
+  }
+
+  private _keyColumns(): string {
+    const d = this._dialect;
+    return `${d.quote('key')}, ${d.quote('value')}, ${d.quote('cas')}`;
+  }
+
+  /** A column of a row, also when the driver changed the case of its name (Oracle). */
+  private _field(row: Record<string, unknown>, name: string): unknown {
+    return name in row ? row[name] : row[name.toUpperCase()];
+  }
+
+  private _record(row: Record<string, unknown>): StoreRecord {
+    return {
+      key: String(this._field(row, 'key')),
+      value: this._dialect.value(this._field(row, 'value')),
+      cas: String(this._field(row, 'cas')),
+    };
+  }
+
+  /**
+   * Turns a write that matched nothing into the reason.
+   * @throws {StoreMissingError} When there is no record of the key.
+   * @throws {StoreChangedError} When there is one, with another CAS.
+   */
+  private async _matched(key: string, matched: number): Promise<void> {
+    if (matched > 0) {
+      return;
+    }
+    if (await this.checkExists(key)) {
+      throw new StoreChangedError({ key, collection: this.name });
+    }
+    throw new StoreMissingError({ key, collection: this.name });
+  }
+
+  private async _inTransaction<T>(
+    key: string,
+    work: (session: SqlSession) => Promise<T>,
+  ): Promise<T> {
+    return this._store.mapped({ key, collection: this.name }, () =>
+      this._store.inTransaction(work),
+    );
+  }
+
+  private async _run(
+    key: string | undefined,
+    statement: string,
+    parameters: readonly unknown[] = [],
+    session: SqlSession = this._store.session(),
+  ): Promise<readonly Record<string, unknown>[]> {
+    return (await this._runAll(key, statement, parameters, session)).rows;
+  }
+
+  private async _runAll(
+    key: string | undefined,
+    statement: string,
+    parameters: readonly unknown[] = [],
+    session: SqlSession = this._store.session(),
+  ): Promise<SqlRun> {
+    return this._store.mapped(
+      { collection: this.name, ...(key === undefined ? {} : { key }) },
+      () => session.run(statement, parameters),
+    );
+  }
+}
