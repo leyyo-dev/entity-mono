@@ -8,15 +8,21 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 - ~~**Entity stores on every database**~~ (2026-11-07): `@leyyo/entity` depends on no database;
   adapters per database (`design.md` section 2). Done: `@leyyo/entity-document` with Couchbase,
-  MongoDB, Firestore and DynamoDB; `@leyyo/entity-sql` with PostgreSQL, MySQL, MSSQL (native
+  MongoDB, Firestore, DynamoDB and Cosmos DB (one logical partition, decided 2026-11-07);
+  `@leyyo/entity-sql` with PostgreSQL, MySQL, MSSQL (native
   `json`, SQL Server 2025 only) and Oracle (native `JSON`, 21c and later; tested on 23ai Free);
-  all tested on the local servers. Next:
-  `@leyyo/entity-cosmos` once leyyo/document-mono has its Cosmos DB driver (it needs transactions
-  across collections, see section 12).
+  all tested on the local servers (Cosmos DB on the Linux emulator only, not on an account).
 - **ClickHouse driver**: `Tuple` / `JSON` columns, data fed by CDC from Couchbase instead of dual writes.
 - **ClickHouse columns**: the date parts (`@DateParts`) and exchange values (`@Exchange`), built on 2026-11-06, as plain columns of the ClickHouse tables.
 
 ## Later
+
+- **Cosmos DB partitions per isolation**: `@leyyo/entity-cosmos` keeps every document of a store
+  in one logical partition (20 GB, about 10 000 RU/s), decided on 2026-11-07. One partition per
+  isolation needs every key a repository writes to start with the isolation (the record, its
+  unique keys, the counter, the trash record, the outbox event, which is a bare UUID today), so a
+  partitioner of `@leyyo/document-cosmos` can read it; a change of the key layout on every store,
+  with a data move.
 
 - **Native unique indexes** (built in leyyo/document-mono 4.1.21 on 2026-11-07, at entity-mono's
   request): `DocumentIndex.unique`, enforced by MongoDB and the memory store

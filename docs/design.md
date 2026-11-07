@@ -31,6 +31,7 @@ Hand-written `toView` / `toPair` / `toPortion` methods and per-repository flags 
 | `workspaces/mongodb`   | `@leyyo/entity-mongodb`   | `x-be-component` | the adapter on `@leyyo/document-mongodb`                                                                                                                         |
 | `workspaces/firestore` | `@leyyo/entity-firestore` | `x-be-component` | the adapter on `@leyyo/document-firestore`                                                                                                                       |
 | `workspaces/dynamodb`  | `@leyyo/entity-dynamodb`  | `x-be-component` | the adapter on `@leyyo/document-dynamodb`                                                                                                                        |
+| `workspaces/cosmos`    | `@leyyo/entity-cosmos`    | `x-be-component` | the adapter on `@leyyo/document-cosmos`                                                                                                                          |
 
 No `entity-contracts`; an exception to `mon.2.2.5` like the other leyyo monorepos, to be added to `mon.11`.
 
@@ -42,7 +43,8 @@ No `entity-contracts`; an exception to `mon.2.2.5` like the other leyyo monorepo
   │    ├─ entity-couchbase       → @leyyo/document-couchbase
   │    ├─ entity-mongodb         → @leyyo/document-mongodb
   │    ├─ entity-firestore       → @leyyo/document-firestore
-  │    └─ entity-dynamodb        → @leyyo/document-dynamodb
+  │    ├─ entity-dynamodb        → @leyyo/document-dynamodb
+  │    └─ entity-cosmos          → @leyyo/document-cosmos, one logical partition
   ├─ @leyyo/entity-sql           shared: a (key, value, cas) table per collection on @leyyo/sql
   │    ├─ entity-postgres        → @leyyo/sql-postgres, jsonb
   │    ├─ entity-mysql           → @leyyo/sql-mysql, JSON

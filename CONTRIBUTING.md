@@ -17,6 +17,7 @@ nothing a CI runs needs it.
 | `workspaces/mongodb`   | `@leyyo/entity-mongodb`   | the entity store on MongoDB                                  |
 | `workspaces/firestore` | `@leyyo/entity-firestore` | the entity store on Firestore                                |
 | `workspaces/dynamodb`  | `@leyyo/entity-dynamodb`  | the entity store on DynamoDB                                 |
+| `workspaces/cosmos`    | `@leyyo/entity-cosmos`    | the entity store on Azure Cosmos DB                          |
 
 ## Dependencies
 
@@ -72,6 +73,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `ORACLE_URL`                                                | Oracle 21c and later   | a schema (a user without a password)         |
   | `FIRESTORE_EMULATOR_HOST`                                   | the Firestore emulator | a project id                                 |
   | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
+  | `COSMOS_ENDPOINT`, `COSMOS_KEY`, `COSMOS_DATABASE`          | Cosmos DB              | a container in `leyyo_test`                  |
 
   With `REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers of
   leyyo/document-mono serve: `mongodb://127.0.0.1:57027/?directConnection=true`,
@@ -82,7 +84,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   serves `mssql://sa:<password>@127.0.0.1:51433/leyyo_test`; it runs emulated on Apple silicon, so
   the repository tests of `workspaces/base` need `--no-file-parallelism` on it;
   `entitymono-oracle` (`gvenzl/oracle-free:23-slim`, `ORACLE_PASSWORD=leyyo`, 3 GB of memory)
-  serves `oracle://system:leyyo@127.0.0.1:51521/FREEPDB1`.
+  serves `oracle://system:leyyo@127.0.0.1:51521/FREEPDB1`; leyyo/document-mono's Cosmos DB
+  emulator `my-cosmos` (`azure-cosmos-emulator:vnext-preview`) serves `http://127.0.0.1:8081` with
+  the emulator's well-known key (it does not check the key).
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
   `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests

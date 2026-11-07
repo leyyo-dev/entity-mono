@@ -1,0 +1,57 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                      ░██   ░██   ░██
+                      ░██         ░██
+ ░███████ ░████████░████████░██░████████░██    ░██
+░██    ░██░██    ░██  ░██   ░██   ░██   ░██    ░██
+░█████████░██    ░██  ░██   ░██   ░██   ░██    ░██
+░██       ░██    ░██  ░██   ░██   ░██   ░██   ░███
+ ░███████ ░██    ░██   ░████░██    ░████ ░█████░██
+                                               ░██
+                                         ░███████
+
+ ░███████  ░███████  ░███████ ░█████████████  ░███████  ░███████
+░██    ░██░██    ░██░██       ░██   ░██   ░██░██    ░██░██
+░██       ░██    ░██ ░███████ ░██   ░██   ░██░██    ░██ ░███████
+░██    ░██░██    ░██       ░██░██   ░██   ░██░██    ░██       ░██
+ ░███████  ░███████  ░███████ ░██   ░██   ░██ ░███████  ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 entity
+🟩 cosmos
+🟩 azure
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/entity-cosmos
+
+The entity store of `@leyyo/entity` on Azure Cosmos DB (NoSQL API), over a document store of
+`@leyyo/document-cosmos`.
+
+```bash
+npm install @leyyo/core @leyyo/document @leyyo/document-cosmos @leyyo/entity @leyyo/entity-document @leyyo/entity-cosmos
+```
+
+```ts
+CosmosStore.create('main').cosmos({ endpoint, key, database: 'sales' }).attach();
+CosmosEntityStore.create().store('main').attach(); // the entity store `default`
+```
+
+- Every collection of the store lives in the one container of the document store, partitioned by
+  `/pk`. A repository writes a record with its unique keys, its trash record and its outbox event
+  in one transaction, and a transaction of Cosmos DB stays inside one partition key value; not all
+  of those keys name the record's isolation, so every document goes to one logical partition (the
+  document store's default `_`, at most 20 GB and about 10 000 RU/s). Give the document store no
+  partitioner. One partition per isolation is a later step (`docs/todo.md`).
+- A transaction holds at most 100 documents and 2 MB; one write of a repository stays far below.
+- Cosmos DB has no unique indexes after a container is made: `@leyyo/entity` keeps unique fields
+  with its own key records.
+- Its tests run the shared tests of `@leyyo/entity/testing` when `COSMOS_ENDPOINT` (with
+  `COSMOS_KEY`, `COSMOS_DATABASE`) names an account or the emulator.

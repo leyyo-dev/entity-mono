@@ -2,10 +2,10 @@
  * The entity store and the cache of a test. The store is a real server when its variable is set, the
  * first of these: COUCHBASE_URL (with COUCHBASE_USERNAME, COUCHBASE_PASSWORD and COUCHBASE_BUCKET,
  * `leyyo_test`), MONGODB_URL (a replica set, with MONGODB_DATABASE, `leyyo_test`), POSTGRES_URL,
- * MYSQL_URL, MSSQL_URL, ORACLE_URL, FIRESTORE_EMULATOR_HOST or DYNAMODB_ENDPOINT, through its adapter; otherwise the memory store.
+ * MYSQL_URL, MSSQL_URL, ORACLE_URL, FIRESTORE_EMULATOR_HOST, DYNAMODB_ENDPOINT or COSMOS_ENDPOINT (with COSMOS_KEY), through its adapter; otherwise the memory store.
  * Each run gets a place of its own (a Couchbase scope, a MongoDB database, a PostgreSQL schema, a
  * MySQL database, a SQL Server schema, an Oracle
- * schema, a Firestore project, a DynamoDB table prefix), removed when closed. The cache is Redis when REDIS_URL is set, with a key
+ * schema, a Firestore project, a DynamoDB table prefix, a Cosmos DB container), removed when closed. The cache is Redis when REDIS_URL is set, with a key
  * prefix of its own; otherwise it lives in memory. Only the driver of the chosen store is loaded.
  */ import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
@@ -292,6 +292,34 @@ const openMemory: StoreOpener = async () => {
   return () => store.close();
 };
 
+const openCosmos: StoreOpener = async (collections, run) => {
+  const { CosmosStore } = await import('@leyyo/document-cosmos');
+  const { CosmosEntityStore } = await import('@leyyo/entity-cosmos');
+  const store = CosmosStore.create('test')
+    .cosmos({
+      endpoint: env['COSMOS_ENDPOINT'] ?? '',
+      key: env['COSMOS_KEY'] ?? '',
+      database: env['COSMOS_DATABASE'] ?? 'leyyo_test',
+      container: run,
+    })
+    .attach();
+  await store.connect();
+  // Every collection lives in the one container of the store.
+  const container = store.collection(collections[0] ?? 'records');
+  const close = async (): Promise<void> => {
+    await container.native.delete().catch(() => undefined);
+    await store.close();
+  };
+  try {
+    await container.ensureCollection();
+    await CosmosEntityStore.create().store(store).attach().connect();
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
+
 // The store of the tests: the first whose variable is set.
 const opener: StoreOpener =
   env['COUCHBASE_URL'] !== undefined
@@ -310,7 +338,9 @@ const opener: StoreOpener =
                 ? openFirestore
                 : env['DYNAMODB_ENDPOINT'] !== undefined
                   ? openDynamo
-                  : openMemory;
+                  : env['COSMOS_ENDPOINT'] !== undefined
+                    ? openCosmos
+                    : openMemory;
 
 /**
  * Opens the store `default` with the collections and the cache `main`; returns what closes them.
