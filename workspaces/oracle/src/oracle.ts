@@ -1,11 +1,9 @@
-import { BaseError, type ErrorParams } from '@leyyo/core';
-import {
-  StoreExistsError,
-  type StoreAny,
-  type StoreCondition,
-  type StoreGroupValue,
-  type StoreIndex,
-  type StoreScalar,
+import type {
+  StoreAny,
+  StoreCondition,
+  StoreGroupValue,
+  StoreIndex,
+  StoreScalar,
 } from '@leyyo/entity';
 import {
   SqlBuilder,
@@ -27,8 +25,6 @@ const MARK = `'"'`;
 const INDEX_TEXT = 'VARCHAR2(1000)';
 // ORA-00955 (the name is taken), ORA-01408 (the columns are indexed already).
 const EXISTING = [-955, -1408];
-// ORA-01452: a unique index cannot be made over duplicate keys.
-const DUPLICATE_KEYS = 1452;
 
 /** A JSON path of checked segments: `$."a"."b"`. */
 function jsonPath(segments: readonly string[]): string {
@@ -53,34 +49,6 @@ function unlessExists(statement: string, codes: readonly number[]): string {
     `BEGIN EXECUTE IMMEDIATE q'${delimiter}${statement}${delimiter}'; ` +
     `EXCEPTION WHEN OTHERS THEN IF ${ignored} THEN RAISE; END IF; END;`
   );
-}
-
-/** The Oracle error number of an error or of one of its causes. */
-function errorNumberOf(e: unknown): number | undefined {
-  const seen = new Set<unknown>();
-  const queue: unknown[] = [e];
-  while (queue.length > 0) {
-    const error = queue.shift();
-    if (typeof error !== 'object' || error === null || seen.has(error)) {
-      continue;
-    }
-    seen.add(error);
-    const { errorNum, message, cause, $causes } = error as {
-      errorNum?: unknown;
-      message?: unknown;
-      cause?: unknown;
-      $causes?: unknown;
-    };
-    if (typeof errorNum === 'number') {
-      return errorNum;
-    }
-    const found = typeof message === 'string' ? /^ORA-(\d{5})/.exec(message) : null;
-    if (found !== null) {
-      return Number(found[1]);
-    }
-    queue.push(cause, ...(Array.isArray($causes) ? ($causes as unknown[]) : []));
-  }
-  return undefined;
 }
 
 /** A path at a root: the JSON it starts at and the path from there. */
@@ -453,15 +421,6 @@ export class OracleEntityStore extends SqlEntityStore<OracleDatabase> {
     options: Readonly<Partial<SqlEntityStoreOptions<OracleDatabase>>>,
   ) {
     super('oracle', name, options, OracleDatabase);
-  }
-
-  /** A unique index over records that break it already is a broken index too. */
-  override mapError(e: unknown, params: ErrorParams): unknown {
-    const error = super.mapError(e, params);
-    if (error instanceof BaseError && errorNumberOf(error) === DUPLICATE_KEYS) {
-      return StoreExistsError.from(error, { store: this.name, ...params });
-    }
-    return error;
   }
 
   /** Runs the work on one connection of the pool in a transaction, rolled back when it throws. */

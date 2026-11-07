@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-oracle",
-  "version": "4.1.40",
+  "version": "4.1.41",
   "description": "Entity stores of @leyyo/entity on Oracle Database 21c and later, over @leyyo/sql-oracle: a (key, value json, cas) table per collection on the native JSON type",
   "keywords": [
     "leyyo",
@@ -58,14 +58,14 @@
     "@leyyo/entity": "^4.1.0",
     "@leyyo/entity-sql": "^4.1.0",
     "@leyyo/sql": "^4.1.10",
-    "@leyyo/sql-oracle": "^4.1.10"
+    "@leyyo/sql-oracle": "^4.1.11"
   },
   "devDependencies": {
     "@leyyo/core": "^4.1.51",
     "@leyyo/entity": "*",
     "@leyyo/entity-sql": "*",
     "@leyyo/sql": "^4.1.10",
-    "@leyyo/sql-oracle": "^4.1.10",
+    "@leyyo/sql-oracle": "^4.1.11",
     "vitest": "^5.0.5"
   }
 }
