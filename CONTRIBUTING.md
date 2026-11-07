@@ -6,20 +6,26 @@ decisions are in `docs/design.md`, the later phases in `docs/todo.md`. The devel
 (version, commit, publish, banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`);
 nothing a CI runs needs it.
 
-| Folder               | Package                 | Role                                              |
-| -------------------- | ----------------------- | ------------------------------------------------- |
-| `workspaces/types`   | `@leyyo/entity-types`   | types shared with front ends; no runtime code     |
-| `workspaces/base`    | `@leyyo/entity`         | entity definitions, repositories, cache-aside     |
-| `workspaces/http`    | `@leyyo/entity-http`    | the standard endpoints of an entity as a contract |
-| `workspaces/graphql` | `@leyyo/entity-graphql` | the standard GraphQL fields of an entity          |
+| Folder                 | Package                   | Role                                                         |
+| ---------------------- | ------------------------- | ------------------------------------------------------------ |
+| `workspaces/types`     | `@leyyo/entity-types`     | types shared with front ends; no runtime code                |
+| `workspaces/base`      | `@leyyo/entity`           | entity definitions, repositories, cache-aside, entity stores |
+| `workspaces/http`      | `@leyyo/entity-http`      | the standard endpoints of an entity as a contract            |
+| `workspaces/graphql`   | `@leyyo/entity-graphql`   | the standard GraphQL fields of an entity                     |
+| `workspaces/document`  | `@leyyo/entity-document`  | entity stores on the document stores of `@leyyo/document`    |
+| `workspaces/couchbase` | `@leyyo/entity-couchbase` | the entity store on Couchbase                                |
+| `workspaces/mongodb`   | `@leyyo/entity-mongodb`   | the entity store on MongoDB                                  |
+| `workspaces/firestore` | `@leyyo/entity-firestore` | the entity store on Firestore                                |
+| `workspaces/dynamodb`  | `@leyyo/entity-dynamodb`  | the entity store on DynamoDB                                 |
 
 ## Dependencies
 
 - `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It is a peer dependency
   of every package except `@leyyo/entity-types`, and a dev dependency for its own tests.
-- Store and cache drivers live in leyyo/document-mono and leyyo/cache-mono; `@leyyo/entity`
-  depends only on their base packages (`@leyyo/document`, `@leyyo/cache`) and never imports a
-  driver.
+- `@leyyo/entity` depends on no database: it has its own entity store interface. Each database has
+  an adapter workspace, `@leyyo/entity-<database>`, that depends on its driver (`@leyyo/document-*`
+  of leyyo/document-mono, `@leyyo/sql-*` of leyyo/sql-mono) and on the shared adapter of its kind
+  (`@leyyo/entity-document`, `@leyyo/entity-sql`). The cache is `@leyyo/cache` of leyyo/cache-mono.
 - `@leyyo/entity-http` builds on `@leyyo/common-http` (from the registry) and `@leyyo/entity`
   (linked with `"*"`), both peer dependencies.
 - `@leyyo/entity-graphql` builds on `@leyyo/graphql` and `@leyyo/common-http` (from the registry)
@@ -48,27 +54,28 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
   (`[1.1.2] ...`).
 - Test runs are quiet: console output shows only for failing tests.
-- The repository tests run on the memory store and cache by default. The store is a real server
-  when its variable is set (the first of these, see `workspaces/base/test/stores.ts`), each run in a
-  place of its own that is removed at the end:
+- Every workspace is a Vitest project of its own (the root config runs them all), so each has its
+  own resolve conditions: the DynamoDB workspace runs without `module`, which the AWS SDK cannot
+  load under Node.
+- The entity stores pass the shared tests of `@leyyo/entity/testing` (`entityStoreSuite`): the
+  memory store always, each adapter on a real server when its variable is set, in a place of its
+  own that is removed at the end. The repository tests of `workspaces/base` run on the memory store,
+  or on the first of the document servers whose variable is set (see `workspaces/base/test/stores.ts`):
 
   | Variable                                                    | Store                  | Place of a run                               |
   | ----------------------------------------------------------- | ---------------------- | -------------------------------------------- |
   | `COUCHBASE_URL`, `COUCHBASE_USERNAME`, `COUCHBASE_PASSWORD` | Couchbase              | a scope in `COUCHBASE_BUCKET` (`leyyo_test`) |
-  | `MONGODB_URL` (a replica set), `MONGODB_DATABASE`           | MongoDB                | a database `leyyo_test_run_…`                |
-  | `POSTGRES_URL`                                              | PostgreSQL (`jsonb`)   | a schema                                     |
+  | `MONGODB_URL` (a replica set), `MONGODB_DATABASE`           | MongoDB                | a database `leyyo_test_…`                    |
   | `FIRESTORE_EMULATOR_HOST`                                   | the Firestore emulator | a project id                                 |
   | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
 
-  Run the DynamoDB tests in `workspaces/base`: with `DYNAMODB_ENDPOINT` set the Vitest config drops
-  the `module` condition for the AWS SDK, which breaks the graphql tests. With `REDIS_URL` the cache
-  is Redis, with a key prefix of its own. The local servers of
+  With `REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers of
   leyyo/document-mono serve: `mongodb://127.0.0.1:57027/?directConnection=true`,
-  `postgres://postgres:leyyo@127.0.0.1:55442/leyyo_test`, `127.0.0.1:58180`,
-  `http://127.0.0.1:58000`.
+  `127.0.0.1:58180`, `http://127.0.0.1:58000`.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
-  `infra_test`. The drivers are dev dependencies of the tests only; `src` never imports them.
+  `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests
+  only; its `src` never imports them.
 
 ## Before committing
 

@@ -9,6 +9,9 @@ import {
   type StoreWhere,
 } from '../index.ts';
 
+// Creating and removing the place of a run on a real server takes long (a scope, a database).
+const SETUP_MS = 120_000;
+
 /** An empty, queryable collection for the suite, with how to remove it afterwards. */
 export interface EntityStoreSuiteTarget {
   readonly collection: StoreCollection;
@@ -35,7 +38,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
   beforeAll(async () => {
     target = await create(`suite_${String(process.pid)}_${String(Date.now())}`);
     col = target.collection;
-  });
+  }, SETUP_MS);
 
   afterAll(async () => {
     if (target === undefined) {
@@ -43,7 +46,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
     }
     await target.dispose?.();
     await col.store.close();
-  });
+  }, SETUP_MS);
 
   describe(`[${n}.1] keys and values`, () => {
     it(`[${n}.1.1] inserts, reads and checks a record`, async () => {
@@ -458,7 +461,7 @@ export function entityStoreUniqueSuite(
     beforeAll(async () => {
       target = await create(`unique_${String(process.pid)}_${String(Date.now())}`);
       col = target.collection;
-    });
+    }, SETUP_MS);
 
     afterAll(async () => {
       if (target === undefined) {
@@ -466,7 +469,7 @@ export function entityStoreUniqueSuite(
       }
       await target.dispose?.();
       await col.store.close();
-    });
+    }, SETUP_MS);
 
     const code = (): string => `ux_${col.name}_code`;
     const scopeSku = (): string => `ux_${col.name}_scope_sku`;

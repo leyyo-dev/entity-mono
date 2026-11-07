@@ -123,7 +123,7 @@ beforeAll(async () => {
   relay = new OutboxRelay({ broker });
   worker = new EntityWorker({ broker, batchSize: 2 });
   await worker.start();
-}, 60_000);
+}, 180_000);
 
 afterAll(async () => {
   await worker.stop();

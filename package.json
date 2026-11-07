@@ -25,7 +25,12 @@
     "workspaces/types",
     "workspaces/base",
     "workspaces/http",
-    "workspaces/graphql"
+    "workspaces/graphql",
+    "workspaces/document",
+    "workspaces/couchbase",
+    "workspaces/mongodb",
+    "workspaces/firestore",
+    "workspaces/dynamodb"
   ],
   "engines": {
     "node": ">=26"

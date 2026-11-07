@@ -1,6 +1,12 @@
 /**
- * The entity store and the cache of a test: the memory store, and the cache in memory or Redis when
- * REDIS_URL is set, with a key prefix of its own. The adapters run the same tests on real servers.
+ * The entity store and the cache of a test. The store is a real server when its variable is set, the
+ * first of these: COUCHBASE_URL (with COUCHBASE_USERNAME, COUCHBASE_PASSWORD and COUCHBASE_BUCKET,
+ * `leyyo_test`), MONGODB_URL (a replica set, with MONGODB_DATABASE, `leyyo_test`),
+ * FIRESTORE_EMULATOR_HOST or DYNAMODB_ENDPOINT, through its adapter; otherwise the memory store.
+ * Each run gets a place of its own (a Couchbase scope, a MongoDB database, a Firestore project, a
+ * DynamoDB table prefix), removed when closed. The cache is Redis when REDIS_URL is set, with a key
+ * prefix of its own; otherwise it lives in memory. Only the driver of the chosen store is loaded.
+ * The SQL adapters run the same tests in their own workspaces.
  */ import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
 import { RedisCache } from '@leyyo/cache-redis';
@@ -8,8 +14,141 @@ import { MemoryEntityStore } from '@leyyo/entity/testing';
 
 const env = process.env;
 
+const wait = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
 /** Opens the store `default` with the collections of a run; returns what removes and closes it. */
 type StoreOpener = (collections: readonly string[], run: string) => Promise<() => Promise<void>>;
+
+const openCouchbase: StoreOpener = async (collections, run) => {
+  const { CouchbaseStore } = await import('@leyyo/document-couchbase');
+  const { CouchbaseEntityStore } = await import('@leyyo/entity-couchbase');
+  const store = CouchbaseStore.create('test')
+    .couchbase({
+      url: env['COUCHBASE_URL'] ?? '',
+      username: env['COUCHBASE_USERNAME'] ?? '',
+      password: env['COUCHBASE_PASSWORD'] ?? '',
+      bucket: env['COUCHBASE_BUCKET'] ?? 'leyyo_test',
+      scope: run,
+    })
+    .attach();
+  await store.connect();
+  const manager = store.connected.bucket.collections();
+  await manager.createScope(run);
+  const close = async (): Promise<void> => {
+    await manager.dropScope(run);
+    await store.close();
+  };
+  try {
+    for (const name of collections) {
+      await manager.createCollection(name, run);
+    }
+    for (const name of collections) {
+      const collection = store.collection(name);
+      // A new collection takes a moment before it accepts writes.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await collection.native.upsert('probe', {});
+          await collection.native.remove('probe');
+          break;
+        } catch (e) {
+          if (attempt > 40) {
+            throw e;
+          }
+          await wait(250);
+        }
+      }
+      await store.native.query(`CREATE PRIMARY INDEX ON ${collection.keyspace}`);
+    }
+    await CouchbaseEntityStore.create().store(store).attach().connect();
+  } catch (e) {
+    // A failed setup leaves no scope behind.
+    await close();
+    throw e;
+  }
+  return close;
+};
+
+const openMongo: StoreOpener = async (collections, run) => {
+  const { MongoStore } = await import('@leyyo/document-mongodb');
+  const { MongoEntityStore } = await import('@leyyo/entity-mongodb');
+  const store = MongoStore.create('test')
+    .mongo({
+      url: env['MONGODB_URL'] ?? '',
+      database: `${env['MONGODB_DATABASE'] ?? 'leyyo_test'}_${run}`,
+    })
+    .attach();
+  await store.connect();
+  const close = async (): Promise<void> => {
+    await store.connected.db.dropDatabase();
+    await store.close();
+  };
+  try {
+    // Transactions do not create collections on every version; create them first.
+    for (const name of collections) {
+      await store.connected.db.createCollection(name);
+    }
+    await MongoEntityStore.create().store(store).attach().connect();
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
+
+const openFirestore: StoreOpener = async (collections, run) => {
+  const { FirestoreStore } = await import('@leyyo/document-firestore');
+  const { FirestoreEntityStore } = await import('@leyyo/entity-firestore');
+  const store = FirestoreStore.create('test')
+    .firestore({
+      projectId: `leyyo-test-${run.replaceAll('_', '-')}`,
+      emulatorHost: env['FIRESTORE_EMULATOR_HOST'] ?? '',
+    })
+    .attach();
+  await store.connect();
+  await FirestoreEntityStore.create().store(store).attach().connect();
+  return async () => {
+    for (const name of collections) {
+      await store.native.recursiveDelete(store.collection(name).native);
+    }
+    await store.close();
+  };
+};
+
+const openDynamo: StoreOpener = async (collections, run) => {
+  const { DynamoStore, dynamodb } = await import('@leyyo/document-dynamodb');
+  const { DynamoEntityStore } = await import('@leyyo/entity-dynamodb');
+  const store = DynamoStore.create('test')
+    .dynamo({
+      endpoint: env['DYNAMODB_ENDPOINT'] ?? '',
+      region: 'local',
+      tablePrefix: `leyyo_test_${run}_`,
+      credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
+    })
+    .attach();
+  await store.connect();
+  const created: string[] = [];
+  const close = async (): Promise<void> => {
+    for (const table of created) {
+      await store.connected.raw.send(new dynamodb.DeleteTableCommand({ TableName: table }));
+    }
+    await store.close();
+  };
+  try {
+    for (const name of collections) {
+      const collection = store.collection(name);
+      await collection.ensureTable();
+      created.push(collection.table);
+    }
+    await DynamoEntityStore.create().store(store).attach().connect();
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
 
 const openMemory: StoreOpener = async () => {
   const store = MemoryEntityStore.create().attach();
@@ -17,8 +156,17 @@ const openMemory: StoreOpener = async () => {
   return () => store.close();
 };
 
-// The store of the tests.
-const opener: StoreOpener = openMemory;
+// The store of the tests: the first whose variable is set.
+const opener: StoreOpener =
+  env['COUCHBASE_URL'] !== undefined
+    ? openCouchbase
+    : env['MONGODB_URL'] !== undefined
+      ? openMongo
+      : env['FIRESTORE_EMULATOR_HOST'] !== undefined
+        ? openFirestore
+        : env['DYNAMODB_ENDPOINT'] !== undefined
+          ? openDynamo
+          : openMemory;
 
 /**
  * Opens the store `default` with the collections and the cache `main`; returns what closes them.

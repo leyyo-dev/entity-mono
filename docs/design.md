@@ -20,31 +20,42 @@ Hand-written `toView` / `toPair` / `toPortion` methods and per-repository flags 
 
 ## 2. Packages
 
-| Folder             | Package               | Type             | Holds                                                                                                                    |
-| ------------------ | --------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `workspaces/types` | `@leyyo/entity-types` | `x-js-component` | `Portion`, `Pair`, `SysUser`, I18n and filter types; shared with front ends, no runtime code                             |
-| `workspaces/base`  | `@leyyo/entity`       | `x-be-component` | decorators, metadata, projections, hydrator, abstract repository, cache-aside, isolation, trash, unique, schema versions |
-| `workspaces/http`  | `@leyyo/entity-http`  | `x-be-component` | the standard endpoints of an entity as an `@HttpApi` contract (section 15)                                               |
+| Folder                 | Package                   | Type             | Holds                                                                                                                                                            |
+| ---------------------- | ------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaces/types`     | `@leyyo/entity-types`     | `x-js-component` | `Portion`, `Pair`, `SysUser`, I18n and filter types; shared with front ends, no runtime code                                                                     |
+| `workspaces/base`      | `@leyyo/entity`           | `x-be-component` | decorators, metadata, projections, hydrator, repository, cache-aside, isolation, trash, unique, schema versions; the entity store interface and its memory store |
+| `workspaces/http`      | `@leyyo/entity-http`      | `x-be-component` | the standard endpoints of an entity as an `@HttpApi` contract (section 15)                                                                                       |
+| `workspaces/graphql`   | `@leyyo/entity-graphql`   | `x-be-component` | the standard GraphQL fields of an entity                                                                                                                         |
+| `workspaces/document`  | `@leyyo/entity-document`  | `x-be-component` | entity stores on a document store of `@leyyo/document`: the shared part of the document adapters                                                                 |
+| `workspaces/couchbase` | `@leyyo/entity-couchbase` | `x-be-component` | the adapter on `@leyyo/document-couchbase`                                                                                                                       |
+| `workspaces/mongodb`   | `@leyyo/entity-mongodb`   | `x-be-component` | the adapter on `@leyyo/document-mongodb`                                                                                                                         |
+| `workspaces/firestore` | `@leyyo/entity-firestore` | `x-be-component` | the adapter on `@leyyo/document-firestore`                                                                                                                       |
+| `workspaces/dynamodb`  | `@leyyo/entity-dynamodb`  | `x-be-component` | the adapter on `@leyyo/document-dynamodb`                                                                                                                        |
 
 No `entity-contracts`; an exception to `mon.2.2.5` like the other leyyo monorepos, to be added to `mon.11`.
 
-The drivers live in their own monorepos and know nothing about entities:
+**Entity is a layer over every kind of database** (decided on 2026-11-07). `@leyyo/entity` depends on no database package, `@leyyo/document` included: it has an entity store interface of its own (`EntityStore`, `StoreCollection`, `StoreTransaction`, the query AST of section 14, the pool `entityStores`), a memory store and the shared adapter tests in `@leyyo/entity/testing`. Each database gets an adapter package, `@leyyo/entity-<database>`, that depends on its own driver:
 
 ```
-@leyyo/core
-  ├─ @leyyo/document          leyyo/document-mono: connections, get / insert / replace / patch / remove,
-  │    ├─ document-couchbase  transactions, the query AST and its compilers, index definitions,
-  │    └─ document-mongodb …  shared driver tests (@leyyo/document/testing)
-  ├─ @leyyo/cache             leyyo/cache-mono: get / mget / set with TTL / del, sets, guarded writes,
-  │    └─ cache-redis …       shared driver tests (@leyyo/cache/testing)
-  └─ @leyyo/entity            peers: @leyyo/core, @leyyo/document, @leyyo/cache
-       └─ @leyyo/entity-http  peers: @leyyo/entity, @leyyo/common-http
+@leyyo/entity                    EntityStore interface, memory store, entityStoreSuite; no database
+  ├─ @leyyo/entity-document      shared: a document store of @leyyo/document as an entity store
+  │    ├─ entity-couchbase       → @leyyo/document-couchbase
+  │    ├─ entity-mongodb         → @leyyo/document-mongodb
+  │    ├─ entity-firestore       → @leyyo/document-firestore
+  │    └─ entity-dynamodb        → @leyyo/document-dynamodb
+  ├─ @leyyo/entity-sql           shared: a (key, value, cas) table per collection on @leyyo/sql
+  │    ├─ entity-postgres        → @leyyo/sql-postgres, jsonb
+  │    ├─ entity-mysql           → @leyyo/sql-mysql, JSON
+  │    ├─ entity-mssql           → @leyyo/sql-mssql, the native json type (SQL Server 2025, Azure SQL)
+  │    └─ entity-oracle          → @leyyo/sql-oracle, JSON (21c and later)
+  ├─ @leyyo/entity-http          peers: @leyyo/entity, @leyyo/common-http
+  └─ @leyyo/entity-graphql       peers: @leyyo/entity, @leyyo/graphql
 ```
 
-- Everything entity-specific (portions, isolation, trash, unique, cache-aside, system fields) stays in `@leyyo/entity`; it expresses its conditions in the document query AST (`_trashId` missing, the isolation values), which the driver compiles (`IS MISSING` in Couchbase, `$exists: false` in MongoDB).
-- The application picks and sets up the drivers; `@leyyo/entity` never imports one.
+- Everything entity-specific (portions, isolation, trash, unique, cache-aside, system fields) stays in `@leyyo/entity`; it expresses its conditions in the store's query AST (`_trashId` missing, the isolation values), which the adapter runs natively: every condition, order and group in the database, never filtered in the process.
+- The application sets up the driver and the adapter: `CouchbaseStore.create('main')...attach()`, then `CouchbaseEntityStore.create().store('main').attach()` (the entity store `default`).
+- Relational databases are not document stores (leyyo/document-mono has no SQL drivers); their adapters keep one table per collection, `(key, value <json>, cas)`, with no typed columns per field: there is no BI use. The column names follow `StoreRecord`, never `id` / `doc`.
 - `@leyyo/entity` knows nothing about HTTP: cron jobs, event consumers and the propagation worker use repositories without it.
-- Phase 1 needs the first versions of `@leyyo/document`, `@leyyo/document-couchbase`, `@leyyo/cache` and `@leyyo/cache-redis` in their monorepos.
 
 ## 3. Concepts
 
@@ -517,15 +528,15 @@ class ProductRepo extends Repo<Product> {
 10. after hooks (`afterInsert`, `afterUpdate`)
 11. outbox event, in the transaction of step 8 (4.3.5)
 
-## 12. Drivers
+## 12. Entity stores
 
-What `@leyyo/entity` needs from the bases of section 2:
+What `@leyyo/entity` needs from an adapter (`EntityStore` and `StoreCollection` of the base):
 
-- **`@leyyo/document`**: `get`, `getMany`, `insert`, `replace`, `patch`, `remove`, transactions, the query AST with its compiler, connection handling, wrapping errors. Capabilities a driver reports: native unique, transactions, native date type.
-- **Transactions are required** (decided on 2026-11-07): records are written with their unique keys, trash records and outbox events in one transaction, so a repository checks `capabilities.hasTransactions` when it first resolves its store and fails there with the developer error `leyyo.entity.no-transactions`, never on a later write. Stores without them (the planned Cosmos DB and CouchDB drivers) cannot hold entities.
+- `get`, `getMany`, `exists`, `insert`, `replace` and `remove` with a CAS, `upsert`, `patch`, `increment`, `find`, `count` and `aggregate` with the query AST, `ensureIndex`, transactions, connection handling; the errors `StoreExistsError`, `StoreChangedError`, `StoreMissingError`, `StoreUnavailableError` and `StoreFailedError`. Capabilities an adapter reports: unique indexes, transactions.
+- **Transactions are required** (decided on 2026-11-07): records are written with their unique keys, trash records and outbox events in one transaction, so a repository checks `capabilities.hasTransactions` when it first resolves its store and fails there with the developer error `leyyo.entity.no-transactions`, never on a later write.
 - **`@leyyo/cache`**: `get`, `mget`, `set` with TTL in one call, `mset`, `del`, sets for links, a write guarded by a revision (section 13), connection handling.
-- **Indexes** are generated from the entity (isolation first, partial on "not trashed", unique keys, filterable fields) as document index definitions and applied by a command, never on connect.
-- Every driver passes the shared tests of its base (`@leyyo/document/testing`, `@leyyo/cache/testing`).
+- **Indexes** are generated from the entity (isolation first, partial on "not trashed", unique keys, filterable fields) as index definitions and applied by a command, never on connect.
+- Every adapter passes the shared tests of the base (`entityStoreSuite`, `entityStoreUniqueSuite` of `@leyyo/entity/testing`), which also run on the memory store.
 
 ## 13. Cache-aside
 

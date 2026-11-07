@@ -32,6 +32,10 @@ interface LeyyoTestFiles {
   readonly include: readonly string[];
   readonly coverage: readonly string[];
   readonly coverageExclude?: readonly string[];
+  /** The configs it runs as projects, each with its own conditions (the root's workspaces). */
+  readonly projects?: readonly string[];
+  /** Runs without the `module` condition (the AWS SDK of DynamoDB). */
+  readonly isWithoutModule?: boolean;
 }
 
 /**
@@ -40,13 +44,15 @@ interface LeyyoTestFiles {
  */
 export function defineLeyyoConfig(files: LeyyoTestFiles): ReturnType<typeof defineConfig> {
   return defineConfig(({ mode }): ViteUserConfig => {
-    // The tests on DynamoDB Local (DYNAMODB_ENDPOINT) run without `module`: the AWS SDK points it
-    // at ESM files that import each other without extensions, which Node cannot load. graphql
-    // needs it (one realm), so only those runs drop it; they run in workspaces/base.
-    const server =
-      process.env['DYNAMODB_ENDPOINT'] === undefined
-        ? [...defaultServerConditions]
-        : defaultServerConditions.filter((c) => c !== 'module');
+    // The AWS SDK points `module` at ESM files that import each other without extensions, which
+    // Node cannot load, so code that loads it runs without it: the DynamoDB workspace always, the
+    // repository tests on DynamoDB Local (DYNAMODB_ENDPOINT) in workspaces/base. graphql needs it
+    // (one realm); every workspace is a project of its own, so each has its own conditions.
+    const isWithoutModule =
+      files.isWithoutModule === true || process.env['DYNAMODB_ENDPOINT'] !== undefined;
+    const server = isWithoutModule
+      ? defaultServerConditions.filter((c) => c !== 'module')
+      : [...defaultServerConditions];
     const conditions = mode === 'dist' ? server : ['@leyyo/entity-mono', ...server];
     return {
       oxc: false,
@@ -55,6 +61,7 @@ export function defineLeyyoConfig(files: LeyyoTestFiles): ReturnType<typeof defi
       ssr: { resolve: { conditions, externalConditions: conditions } },
       test: {
         include: [...files.include],
+        ...(files.projects === undefined ? {} : { projects: [...files.projects] }),
         exclude: ['**/node_modules/**', '**/dist/**', '**/src/assets/**'],
         // Console output only for failing tests; stdout is silenced in vitest.setup.ts.
         silent: 'passed-only',
