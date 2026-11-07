@@ -390,8 +390,8 @@ Not stored; derived from the entity's prefix, its isolation values and the id (a
 - `@Unique()` on a field, or `@Unique(['tenant', 'code'])` for a composite one. Unique is always within the isolation.
 - Read with `repo.getBy('code', 'foo')` (throws when missing) and `repo.findBy('code', 'foo')` (`undefined`); the field name is typed. No generated `getByCode` methods.
 - Values are case-sensitive: `Foo` and `foo` differ. Normalizing (slugs, lower case) happens before the repository.
-- A store with unique indexes (MongoDB, PostgreSQL) enforces it natively. Couchbase has none: every unique value gets a key document (`product::t1::code::foo` → `101`), written with `insert` in the same transaction as the document. The driver reports which way it supports.
-- A conflict throws an error class of its own, extending `ConflictError` of `@leyyo/core`, with the field in its params.
+- A store with unique indexes (MongoDB, PostgreSQL) enforces it natively. Couchbase has none: every unique value gets a key document (`product::t1::code::foo` → `101`), written with `insert` in the same transaction as the document. The driver reports which way it supports (`hasUniqueIndexes`). Until `DocumentIndex` of `@leyyo/document` has a `unique` flag (requested on 2026-11-07, see `todo.md`), every driver reports `false` and key documents are used on every store.
+- A conflict throws an error class of its own, extending `ConflictError` of `@leyyo/core`, with the field in its params. A store that buffers the writes of a transaction (DynamoDB) reports a taken key only when it commits; the repository remembers which field each key of the transaction claims and maps the conflict there too (2026-11-07).
 - A trashed document does not block a new one with the same value.
 
 ## 7. System fields
@@ -522,6 +522,7 @@ class ProductRepo extends Repo<Product> {
 What `@leyyo/entity` needs from the bases of section 2:
 
 - **`@leyyo/document`**: `get`, `getMany`, `insert`, `replace`, `patch`, `remove`, transactions, the query AST with its compiler, connection handling, wrapping errors. Capabilities a driver reports: native unique, transactions, native date type.
+- **Transactions are required** (decided on 2026-11-07): records are written with their unique keys, trash records and outbox events in one transaction, so a repository checks `capabilities.hasTransactions` when it first resolves its store and fails there with the developer error `leyyo.entity.no-transactions`, never on a later write. Stores without them (the planned Cosmos DB and CouchDB drivers) cannot hold entities.
 - **`@leyyo/cache`**: `get`, `mget`, `set` with TTL in one call, `mset`, `del`, sets for links, a write guarded by a revision (section 13), connection handling.
 - **Indexes** are generated from the entity (isolation first, partial on "not trashed", unique keys, filterable fields) as document index definitions and applied by a command, never on connect.
 - Every driver passes the shared tests of its base (`@leyyo/document/testing`, `@leyyo/cache/testing`).
@@ -549,6 +550,7 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 - The body of a list is the `FilterRequest` of `pag` (`query`, `where`, `orderBy`); paging in the query string.
 - Only `filterable` and `sortable` fields are accepted; operators are checked against the field type.
 - Isolation and "not trashed" are always added.
+- A condition or a sort the store cannot run natively (Firestore: `ends`, `contains`, `matches`, `any`, object keys, most sorts; DynamoDB: every sort and every `aggregate`) is answered by the scan path of `@leyyo/document`, which fails past `store.scanLimit` (10 000 by default) with `DocumentScanLimitError` (422). Lists, pairs and reports let it through as it is (decided on 2026-11-07): it is its own class, which front ends recognize by its name; an entity error around it would only rename it.
 - **Reports** (built on 2026-11-06): `repo.report(yamlOrRequest, window)` and `POST .../report`. A `ReportRequest` (`@leyyo/entity-types`) has `groupBy` (filterable fields), `values` (`count`, `sum`, `avg`, `min`, `max` of a filterable field, over numbers), `where`, `having` and `orderBy` (a group field or a value). A condition of `where` that names a value goes to HAVING: told apart by what the name is, never by the text. The rows are `{ items, pagination }`; a relation or an enum is grouped by its id and named like in views (one `getMany` per target).
 - YAML is the text form of the same request (`reportYaml`), also in the `yaml` field of the HTTP body:
 

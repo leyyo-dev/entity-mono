@@ -40,10 +40,14 @@ interface LeyyoTestFiles {
  */
 export function defineLeyyoConfig(files: LeyyoTestFiles): ReturnType<typeof defineConfig> {
   return defineConfig(({ mode }): ViteUserConfig => {
-    const conditions =
-      mode === 'dist'
+    // The tests on DynamoDB Local (DYNAMODB_ENDPOINT) run without `module`: the AWS SDK points it
+    // at ESM files that import each other without extensions, which Node cannot load. graphql
+    // needs it (one realm), so only those runs drop it; they run in workspaces/base.
+    const server =
+      process.env['DYNAMODB_ENDPOINT'] === undefined
         ? [...defaultServerConditions]
-        : ['@leyyo/entity-mono', ...defaultServerConditions];
+        : defaultServerConditions.filter((c) => c !== 'module');
+    const conditions = mode === 'dist' ? server : ['@leyyo/entity-mono', ...server];
     return {
       oxc: false,
       plugins: [tc39Decorators],

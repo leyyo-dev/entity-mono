@@ -22,6 +22,7 @@ import {
   type DocumentRecord,
   type DocumentStore,
   type DocumentTransaction,
+  type DocumentValue,
   type DocumentWhere,
 } from '@leyyo/document';
 import {
@@ -202,6 +203,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private readonly _options: RepoOptions;
   private readonly _flights = new Map<string, Promise<T | undefined>>();
   private _isVerified = false;
+  private _checkedStore: DocumentStore | undefined;
+  // The keys a running transaction inserts, with the field each one claims.
+  private readonly _claims = new WeakMap<DocumentTransaction, Map<string, string>>();
   private _graphCache: EntityGraph | undefined;
 
   /**
@@ -528,9 +532,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       await col.insert(key, doc).catch((e: unknown) => this._conflict(e, 'id'));
     } else {
       await this._transaction(async (tx) => {
-        await tx.insert(col, key, doc).catch((e: unknown) => this._conflict(e, 'id'));
+        await this._claim(tx, col, key, doc, 'id');
         for (const u of uniques) {
-          await tx.insert(col, u.key, { id }).catch((e: unknown) => this._conflict(e, u.field));
+          await this._claim(tx, col, u.key, { id }, u.field);
         }
       });
     }
@@ -604,9 +608,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await tx.replace(col, read, next);
         await this._removeKeys(tx, removed);
         for (const u of added) {
-          await tx
-            .insert(col, u.key, { id: String(id) })
-            .catch((e: unknown) => this._conflict(e, u.field));
+          await this._claim(tx, col, u.key, { id: String(id) }, u.field);
         }
         await this._emit(tx, event);
       });
@@ -1375,7 +1377,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     await tx.replace(col, read, next);
     const uniques = this._uniques(next, iso);
     for (const u of uniques) {
-      await tx.insert(col, u.key, { id }).catch((e: unknown) => this._conflict(e, u.field));
+      await this._claim(tx, col, u.key, { id }, u.field);
     }
     if (this._deleteMatters()) {
       await this._emit(tx, this._event(ENTITY_TOPICS.recordRecovered, iso, next, { trashId }));
@@ -1514,7 +1516,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await tx.replace(col, read, next);
         await this._removeKeys(tx, removed);
         for (const u of added) {
-          await tx.insert(col, u.key, { id }).catch((e: unknown) => this._conflict(e, u.field));
+          await this._claim(tx, col, u.key, { id }, u.field);
         }
         found = { revision, uniques: [...removed, ...added] };
       });
@@ -1792,8 +1794,24 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return doc;
   }
 
+  /**
+   * The document store; checked once per store that it has transactions, since records are
+   * written with their unique keys, trash records and outbox events in one.
+   * @throws {DeveloperError} `leyyo.entity.no-transactions` when the store has none.
+   */
   private _store(): DocumentStore {
-    return documents.get(this._options.store ?? 'default');
+    const store = documents.get(this._options.store ?? 'default');
+    if (store !== this._checkedStore) {
+      if (!store.capabilities.hasTransactions) {
+        throw new DeveloperError(
+          'leyyo.entity.no-transactions',
+          'The document store of a repository has no transactions',
+          { entity: this.definition.fqn, store: store.name, driver: store.tech },
+        );
+      }
+      this._checkedStore = store;
+    }
+    return store;
   }
 
   private _collection(): DocumentCollection {
@@ -2138,8 +2156,38 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
   }
 
+  /**
+   * Runs the work in a transaction. A store that buffers its writes (DynamoDB) reports a taken key
+   * only when it commits, after `_claim` returned; that conflict is mapped to its field here.
+   */
   private async _transaction(work: (tx: DocumentTransaction) => Promise<void>): Promise<void> {
-    await this._store().transaction(work);
+    let claims = new Map<string, string>();
+    try {
+      await this._store().transaction(async (tx) => {
+        claims = new Map();
+        this._claims.set(tx, claims);
+        await work(tx);
+      });
+    } catch (e) {
+      const field =
+        e instanceof DocumentExistsError ? claims.get(String(e.params['key'])) : undefined;
+      if (field !== undefined) {
+        this._conflict(e, field);
+      }
+      throw e;
+    }
+  }
+
+  /** Inserts a key that a field claims (the record's own key claims `id`) inside a transaction. */
+  private async _claim(
+    tx: DocumentTransaction,
+    col: DocumentCollection,
+    key: string,
+    value: DocumentValue,
+    field: string,
+  ): Promise<void> {
+    this._claims.get(tx)?.set(key, field);
+    await tx.insert(col, key, value).catch((e: unknown) => this._conflict(e, field));
   }
 
   private _conflict(e: unknown, field: string): never {

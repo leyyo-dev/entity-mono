@@ -48,10 +48,26 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
   (`[1.1.2] ...`).
 - Test runs are quiet: console output shows only for failing tests.
-- The repository tests run on the memory store and cache by default. With `COUCHBASE_URL`,
-  `COUCHBASE_USERNAME`, `COUCHBASE_PASSWORD` and `REDIS_URL` set they run on real servers: a scope
-  of their own in `COUCHBASE_BUCKET` (`leyyo_test`), dropped at the end, and a Redis key prefix of
-  their own. The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
+- The repository tests run on the memory store and cache by default. The store is a real server
+  when its variable is set (the first of these, see `workspaces/base/test/stores.ts`), each run in a
+  place of its own that is removed at the end:
+
+  | Variable                                                    | Store                  | Place of a run                               |
+  | ----------------------------------------------------------- | ---------------------- | -------------------------------------------- |
+  | `COUCHBASE_URL`, `COUCHBASE_USERNAME`, `COUCHBASE_PASSWORD` | Couchbase              | a scope in `COUCHBASE_BUCKET` (`leyyo_test`) |
+  | `MONGODB_URL` (a replica set), `MONGODB_DATABASE`           | MongoDB                | a database `leyyo_test_run_…`                |
+  | `POSTGRES_URL`                                              | PostgreSQL (`jsonb`)   | a schema                                     |
+  | `FIRESTORE_EMULATOR_HOST`                                   | the Firestore emulator | a project id                                 |
+  | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
+
+  Run the DynamoDB tests in `workspaces/base`: with `DYNAMODB_ENDPOINT` set the Vitest config drops
+  the `module` condition for the AWS SDK, which breaks the graphql tests. With `REDIS_URL` the cache
+  is Redis, with a key prefix of its own. The local servers of
+  leyyo/document-mono serve: `mongodb://127.0.0.1:57027/?directConnection=true`,
+  `postgres://postgres:leyyo@127.0.0.1:55442/leyyo_test`, `127.0.0.1:58180`,
+  `http://127.0.0.1:58000`.
+
+- The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
   `infra_test`. The drivers are dev dependencies of the tests only; `src` never imports them.
 
 ## Before committing

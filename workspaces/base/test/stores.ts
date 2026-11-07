@@ -1,37 +1,30 @@
 /**
- * The document store and the cache of a test. With COUCHBASE_URL and REDIS_URL set they are real
- * servers: a scope of their own in COUCHBASE_BUCKET (`leyyo_test`), dropped when closed, and a Redis
- * key prefix of their own. Otherwise they live in memory.
+ * The document store and the cache of a test. The store is a real server when its variable is set,
+ * the first of these: COUCHBASE_URL (with COUCHBASE_USERNAME, COUCHBASE_PASSWORD and
+ * COUCHBASE_BUCKET, `leyyo_test`), MONGODB_URL (a replica set, with MONGODB_DATABASE, `leyyo_test`),
+ * POSTGRES_URL, FIRESTORE_EMULATOR_HOST or DYNAMODB_ENDPOINT; otherwise it lives in memory. Each run
+ * gets a place of its own (a Couchbase scope, a MongoDB database, a PostgreSQL schema, a Firestore
+ * project, a DynamoDB table prefix), removed when closed. The cache is Redis when REDIS_URL is set,
+ * with a key prefix of its own; otherwise it lives in memory. Only the driver of the chosen store is
+ * loaded.
  */
 import { cache } from '@leyyo/cache';
 import { MemoryCache } from '@leyyo/cache/testing';
 import { RedisCache } from '@leyyo/cache-redis';
 import { MemoryDocumentStore } from '@leyyo/document/testing';
-import { CouchbaseStore } from '@leyyo/document-couchbase';
 
 const env = process.env;
-
-// Whether the tests run on real servers.
-const isReal = env['COUCHBASE_URL'] !== undefined && env['REDIS_URL'] !== undefined;
 
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
 
-/**
- * Opens the store `default` with the collections and the cache `main`; returns what closes them.
- */
-export async function openStores(
-  collections: readonly string[],
-  prefix: string,
-): Promise<() => Promise<void>> {
-  if (!isReal) {
-    await MemoryDocumentStore.create().attach().connect();
-    await MemoryCache.create('main').cache({ prefix }).attach().connect();
-    return () => cache.get('main').close();
-  }
-  const run = `run_${String(process.pid)}_${String(Date.now())}`;
+/** Opens the store `default` with the collections of a run; returns what removes and closes it. */
+type StoreOpener = (collections: readonly string[], run: string) => Promise<() => Promise<void>>;
+
+const openCouchbase: StoreOpener = async (collections, run) => {
+  const { CouchbaseStore } = await import('@leyyo/document-couchbase');
   const store = CouchbaseStore.create()
     .couchbase({
       url: env['COUCHBASE_URL'] ?? '',
@@ -47,7 +40,6 @@ export async function openStores(
   const close = async (): Promise<void> => {
     await manager.dropScope(run);
     await store.close();
-    await cache.find('main')?.close();
   };
   try {
     for (const name of collections) {
@@ -70,13 +62,163 @@ export async function openStores(
       }
       await store.native.query(`CREATE PRIMARY INDEX ON ${collection.keyspace}`);
     }
-    await RedisCache.create('main')
-      .redis({ url: env['REDIS_URL'] ?? '' })
-      .cache({ prefix: `${prefix}-${run}` })
-      .attach()
-      .connect();
   } catch (e) {
     // A failed setup leaves no scope behind.
+    await close();
+    throw e;
+  }
+  return close;
+};
+
+const openMongo: StoreOpener = async (collections, run) => {
+  const { MongoStore } = await import('@leyyo/document-mongodb');
+  const store = MongoStore.create()
+    .mongo({
+      url: env['MONGODB_URL'] ?? '',
+      database: `${env['MONGODB_DATABASE'] ?? 'leyyo_test'}_${run}`,
+    })
+    .attach();
+  await store.connect();
+  const close = async (): Promise<void> => {
+    await store.connected.db.dropDatabase();
+    await store.close();
+  };
+  try {
+    // Transactions do not create collections on every version; create them first.
+    for (const name of collections) {
+      await store.connected.db.createCollection(name);
+    }
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
+
+const openPostgres: StoreOpener = async (collections, run) => {
+  const { PostgresStore } = await import('@leyyo/document-postgres');
+  const { PostgresDatabase } = await import('@leyyo/sql-postgres');
+  const { hostname, port, pathname, username, password } = new URL(env['POSTGRES_URL'] ?? '');
+  const database = PostgresDatabase.create('entity-test')
+    .sql({
+      host: hostname,
+      port: Number(port || '5432'),
+      database: pathname.slice(1),
+      user: decodeURIComponent(username),
+      password: decodeURIComponent(password),
+    })
+    .attach();
+  await database.connect();
+  await database.execute(`CREATE SCHEMA ${run}`);
+  const store = PostgresStore.create().database(database).schema(run).attach();
+  const close = async (): Promise<void> => {
+    await database.execute(`DROP SCHEMA IF EXISTS ${run} CASCADE`);
+    await store.close();
+    await database.close();
+  };
+  try {
+    await store.connect();
+    for (const name of collections) {
+      await store.collection(name).ensureTable();
+    }
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
+
+const openFirestore: StoreOpener = async (collections, run) => {
+  const { FirestoreStore } = await import('@leyyo/document-firestore');
+  const store = FirestoreStore.create()
+    .firestore({
+      projectId: `leyyo-test-${run.replaceAll('_', '-')}`,
+      emulatorHost: env['FIRESTORE_EMULATOR_HOST'] ?? '',
+    })
+    .attach();
+  await store.connect();
+  return async () => {
+    for (const name of collections) {
+      await store.native.recursiveDelete(store.collection(name).native);
+    }
+    await store.close();
+  };
+};
+
+const openDynamo: StoreOpener = async (collections, run) => {
+  const { DeleteTableCommand } = await import('@aws-sdk/client-dynamodb');
+  const { DynamoStore } = await import('@leyyo/document-dynamodb');
+  const store = DynamoStore.create()
+    .dynamo({
+      endpoint: env['DYNAMODB_ENDPOINT'] ?? '',
+      region: 'local',
+      tablePrefix: `leyyo_test_${run}_`,
+      credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
+    })
+    .attach();
+  await store.connect();
+  const created: string[] = [];
+  const close = async (): Promise<void> => {
+    for (const table of created) {
+      await store.connected.raw.send(new DeleteTableCommand({ TableName: table }));
+    }
+    await store.close();
+  };
+  try {
+    for (const name of collections) {
+      const collection = store.collection(name);
+      await collection.ensureTable();
+      created.push(collection.table);
+    }
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
+
+const openMemory: StoreOpener = async () => {
+  const store = MemoryDocumentStore.create().attach();
+  await store.connect();
+  return () => store.close();
+};
+
+// The store of the tests: the first whose variable is set.
+const opener: StoreOpener =
+  env['COUCHBASE_URL'] !== undefined
+    ? openCouchbase
+    : env['MONGODB_URL'] !== undefined
+      ? openMongo
+      : env['POSTGRES_URL'] !== undefined
+        ? openPostgres
+        : env['FIRESTORE_EMULATOR_HOST'] !== undefined
+          ? openFirestore
+          : env['DYNAMODB_ENDPOINT'] !== undefined
+            ? openDynamo
+            : openMemory;
+
+/**
+ * Opens the store `default` with the collections and the cache `main`; returns what closes them.
+ */
+export async function openStores(
+  collections: readonly string[],
+  prefix: string,
+): Promise<() => Promise<void>> {
+  const run = `run_${String(process.pid)}_${String(Date.now())}`;
+  const closeStore = await opener(collections, run);
+  const close = async (): Promise<void> => {
+    await closeStore();
+    await cache.find('main')?.close();
+  };
+  try {
+    const setup =
+      env['REDIS_URL'] === undefined
+        ? MemoryCache.create('main').cache({ prefix })
+        : RedisCache.create('main')
+            .redis({ url: env['REDIS_URL'] })
+            .cache({ prefix: `${prefix}-${run}` });
+    await setup.attach().connect();
+  } catch (e) {
     await close();
     throw e;
   }
