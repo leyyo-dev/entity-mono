@@ -420,7 +420,10 @@ export class SqlStoreCollection extends StoreCollection<string> {
     return cas;
   }
 
-  /** Updates a row in the session, guarded by a CAS when given; how many rows changed. */
+  /**
+   * Updates a row in the session, guarded by a CAS when given; how many rows changed. Placeholders
+   * run in the order of the text, for drivers whose `?` have no numbers.
+   */
   async updateIn(
     session: SqlSession,
     key: string,
@@ -432,9 +435,9 @@ export class SqlStoreCollection extends StoreCollection<string> {
     const guard = cas === undefined ? '' : ` AND ${d.quote('cas')} = ${d.placeholder(4)}`;
     const result = await this._runAll(
       key,
-      `UPDATE ${this.table} SET ${d.quote('value')} = ${d.jsonParam(d.placeholder(2))}, ` +
-        `${d.quote('cas')} = ${d.placeholder(3)} WHERE ${d.quote('key')} = ${d.placeholder(1)}${guard}`,
-      [key, JSON.stringify(value), next, ...(cas === undefined ? [] : [cas])],
+      `UPDATE ${this.table} SET ${d.quote('value')} = ${d.jsonParam(d.placeholder(1))}, ` +
+        `${d.quote('cas')} = ${d.placeholder(2)} WHERE ${d.quote('key')} = ${d.placeholder(3)}${guard}`,
+      [JSON.stringify(value), next, key, ...(cas === undefined ? [] : [cas])],
       session,
     );
     return result.affected;
@@ -660,7 +663,13 @@ export class SqlStoreCollection extends StoreCollection<string> {
 
   protected async writeIndex(index: StoreIndex): Promise<void> {
     for (const statement of this._dialect.createIndex(this.table, index)) {
-      await this._run(undefined, statement);
+      try {
+        await this._run(undefined, statement);
+      } catch (e) {
+        if (!this._dialect.isExistingIndex(e)) {
+          throw e;
+        }
+      }
     }
   }
 

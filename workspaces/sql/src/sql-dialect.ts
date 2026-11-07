@@ -65,6 +65,14 @@ export abstract class SqlDialect {
   /** The statements that create an index of a collection unless it exists. */
   abstract createIndex(table: string, index: StoreIndex): readonly string[];
 
+  /**
+   * Whether the error of an index statement says the index exists already, for databases without
+   * `CREATE INDEX IF NOT EXISTS`; false by default (for every error).
+   */
+  isExistingIndex(e: unknown): boolean {
+    return e === undefined;
+  }
+
   /** Whether a broken constraint is the primary key (the record's key), not a unique index. */
   abstract isPrimaryKey(constraint: string): boolean;
 }

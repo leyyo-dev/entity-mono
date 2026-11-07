@@ -67,13 +67,15 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `COUCHBASE_URL`, `COUCHBASE_USERNAME`, `COUCHBASE_PASSWORD` | Couchbase              | a scope in `COUCHBASE_BUCKET` (`leyyo_test`) |
   | `MONGODB_URL` (a replica set), `MONGODB_DATABASE`           | MongoDB                | a database `leyyo_test_…`                    |
   | `POSTGRES_URL`                                              | PostgreSQL             | a schema                                     |
+  | `MYSQL_URL`                                                 | MySQL                  | a database                                   |
   | `FIRESTORE_EMULATOR_HOST`                                   | the Firestore emulator | a project id                                 |
   | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
 
   With `REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers of
   leyyo/document-mono serve: `mongodb://127.0.0.1:57027/?directConnection=true`,
   `127.0.0.1:58180`, `http://127.0.0.1:58000`; leyyo/sql-mono's PostgreSQL container `sqlmono-pg`
-  serves `postgres://postgres:<password>@127.0.0.1:55432/postgres`.
+  serves `postgres://postgres:<password>@127.0.0.1:55432/postgres`; `entitymono-mysql` (`mysql:8.4`)
+  serves `mysql://root:leyyo@127.0.0.1:53306/leyyo_test`.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
   `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests

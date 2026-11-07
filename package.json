@@ -32,7 +32,8 @@
     "workspaces/firestore",
     "workspaces/dynamodb",
     "workspaces/sql",
-    "workspaces/postgres"
+    "workspaces/postgres",
+    "workspaces/mysql"
   ],
   "engines": {
     "node": ">=26"
