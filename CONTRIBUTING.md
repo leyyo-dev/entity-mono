@@ -75,18 +75,13 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
   | `COSMOS_ENDPOINT`, `COSMOS_KEY`, `COSMOS_DATABASE`          | Cosmos DB              | a container in `leyyo_test`                  |
 
-  With `REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers of
-  leyyo/document-mono serve: `mongodb://127.0.0.1:57027/?directConnection=true`,
-  `127.0.0.1:58180`, `http://127.0.0.1:58000`; leyyo/sql-mono's PostgreSQL container `sqlmono-pg`
-  serves `postgres://postgres:<password>@127.0.0.1:55432/postgres`; `entitymono-mysql` (`mysql:8.4`)
-  serves `mysql://root:leyyo@127.0.0.1:53306/leyyo_test`; `entitymono-mssql`
-  (`mcr.microsoft.com/mssql/server:2025-latest`, limited to 2 GB of memory, or Docker kills it)
-  serves `mssql://sa:<password>@127.0.0.1:51433/leyyo_test`; it runs emulated on Apple silicon, so
-  the repository tests of `workspaces/base` need `--no-file-parallelism` on it;
-  `entitymono-oracle` (`gvenzl/oracle-free:23-slim`, `ORACLE_PASSWORD=leyyo`, 3 GB of memory)
-  serves `oracle://system:leyyo@127.0.0.1:51521/FREEPDB1`; leyyo/document-mono's Cosmos DB
-  emulator `my-cosmos` (`azure-cosmos-emulator:vnext-preview`) serves `http://127.0.0.1:8081` with
-  the emulator's well-known key (it does not check the key).
+  With `REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers are the
+  containers of `~/projects/manage/docker/README.md`, whose Env blocks give the variables:
+  `my-couchbase`, `my-mongo`, `my-postgres`, `my-mysql` (as root: it creates databases),
+  `my-mssql-2025` (SQL Server 2025, limited to 2 GB of memory, or Docker kills it),
+  `my-oracle` (as SYSTEM: it creates a user per run), `my-firestore-emulator`, `my-dynamodb`,
+  `my-cosmos` (it does not check the key) and `my-redis`. SQL Server runs emulated on Apple
+  silicon, so the repository tests of `workspaces/base` need `--no-file-parallelism` on it.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
   `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests
