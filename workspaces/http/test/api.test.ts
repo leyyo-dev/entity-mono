@@ -27,7 +27,7 @@ class Country {
 class Product {
   @Field('text') id!: string;
   @Field('text') @Filterable() @Sortable() @Clonable() name!: string;
-  @Field('text') @Unique() code!: string;
+  @Field('text') @Unique({ isCode: true }) code!: string;
   @Field('object | undefined') @Relation(() => Country, { inPortion: true }) country?: unknown;
 }
 
@@ -90,6 +90,7 @@ describe('[1.1] contract', () => {
       'POST /products/pairs',
       'GET /products/pairs/:id',
       'POST /products/portions',
+      'POST /products/portions/find',
       'GET /products/portions/:id',
       'POST /products/filter',
       'POST /products/report',
@@ -244,5 +245,14 @@ describe('[1.4] portions', () => {
       status: 404,
       body: { name: 'RecordNotFoundError' },
     });
+  });
+
+  it('[1.4.3] answers the portions of the codes, each with its code, without paging', async () => {
+    const reply = await call('POST', '/portions/find', { codes: ['nope', 'D1', 'D1'] });
+    expect(reply).toEqual({
+      status: 200,
+      body: { items: [{ id, code: 'D1', country: { id: 'TR' } }], pagination: {} },
+    });
+    expect((await call('POST', '/portions/find', { ids: [id] })).status).toBe(422);
   });
 });

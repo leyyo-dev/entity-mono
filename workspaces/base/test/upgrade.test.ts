@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Field } from '@leyyo/core';
+import { DeveloperError, Field } from '@leyyo/core';
 import { brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
@@ -10,6 +10,7 @@ import {
   OutboxRelay,
   Repo,
   repositories,
+  sysUserUpgrade,
   Unique,
   type EntityDocument,
   entityStores,
@@ -36,6 +37,22 @@ class Item {
   @Field('text') id!: string;
   @Field('text') label!: string;
   @Field('text') @Unique() code!: string;
+}
+
+// Version 1 was written before 4.1.54, with `createdBy` / `updatedBy` as `[user, client?, actor?]`.
+@Entity('test.upgrade.Note', { mode: 'current', schema: 2, upgrades: { 2: sysUserUpgrade() } })
+class Note {
+  @Field('text') id!: string;
+}
+
+// Version 1 records written from 2026-11-08T10:00 on already hold the new order.
+@Entity('test.upgrade.Memo', {
+  mode: 'current',
+  schema: 2,
+  upgrades: { 2: sysUserUpgrade({ before: '2026-11-08T10:00:00Z' }) },
+})
+class Memo {
+  @Field('text') id!: string;
 }
 
 class ItemRepo extends Repo {
@@ -71,7 +88,7 @@ async function settle(): Promise<void> {
 }
 
 beforeAll(async () => {
-  closeStores = await openStores(['items', 'outbox', 'trashes'], 'upgrade');
+  closeStores = await openStores(['items', 'notes', 'memos', 'outbox', 'trashes'], 'upgrade');
   col = entityStores.get().collection('items');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
@@ -126,5 +143,91 @@ describe('[11.1] upgrade of stored records', () => {
     await worker.start();
     await worker.stop();
     expect(await relay.runOnce()).toBe(0);
+  });
+});
+
+describe('[11.2] the old order of createdBy and updatedBy', () => {
+  const at = '2026-01-01T00:00:00.000Z';
+  let notes: Repo;
+  let memos: Repo;
+
+  beforeAll(async () => {
+    notes = new (class extends Repo {
+      constructor() {
+        super(Note, { collection: 'notes', ids: 'given' });
+      }
+    })();
+    memos = new (class extends Repo {
+      constructor() {
+        super(Memo, { collection: 'memos', ids: 'given' });
+      }
+    })();
+    const notesCol = entityStores.get().collection('notes');
+    const put = (key: string, doc: EntityDocument) =>
+      (key.startsWith('m') ? entityStores.get().collection('memos') : notesCol).insert(key, {
+        _revision: 1,
+        ...doc,
+      });
+    await put('n1', {
+      id: 'n1',
+      createdAt: at,
+      createdBy: ['u1'],
+      updatedAt: at,
+      updatedBy: [null],
+    });
+    await put('n2', {
+      id: 'n2',
+      createdAt: at,
+      createdBy: ['u1', 'web', 'admin'],
+      updatedAt: at,
+      updatedBy: ['u1', null, 'u1'],
+    });
+    // Written by this version: the new order, at the new schema.
+    await put('n3', {
+      id: 'n3',
+      createdAt: at,
+      createdBy: ['billing-service'],
+      updatedAt: at,
+      updatedBy: ['billing-service'],
+      _schema: 2,
+    });
+    await put('m1', {
+      id: 'm1',
+      createdAt: '2026-11-08T09:00:00.000Z',
+      createdBy: ['u1'],
+      updatedAt: '2026-11-08T11:00:00.000Z',
+      updatedBy: ['billing-service'],
+    });
+  });
+
+  it('[11.2.1] reads turn the tuples of an older schema; the new schema is left as it is', async () => {
+    expect(await notes.get('n1')).toMatchObject({ createdBy: [null, 'u1'], updatedBy: [null] });
+    expect(await notes.get('n2')).toMatchObject({
+      createdBy: ['web', 'u1', 'admin'],
+      updatedBy: [null, 'u1'],
+    });
+    expect(await notes.get('n3')).toMatchObject({
+      createdBy: ['billing-service'],
+      updatedBy: ['billing-service'],
+    });
+  });
+
+  it('[11.2.2] before keeps the tuples written from that moment on', async () => {
+    expect(await memos.get('m1')).toMatchObject({
+      createdBy: [null, 'u1'],
+      updatedBy: ['billing-service'],
+    });
+    expect(() => sysUserUpgrade({ before: 'yesterday' })).toThrow(DeveloperError);
+  });
+
+  it('[11.2.3] the stored records are turned once by the upgrade of stored records', async () => {
+    expect(await notes.upgradeStored()).toBe(2);
+    const notesCol = entityStores.get().collection('notes');
+    expect((await notesCol.get('n1'))?.value).toMatchObject({
+      createdBy: [null, 'u1'],
+      _schema: 2,
+    });
+    expect(await notes.upgradeStored()).toBe(0);
+    expect((await notesCol.get('n1'))?.value['createdBy']).toEqual([null, 'u1']);
   });
 });

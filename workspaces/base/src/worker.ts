@@ -70,7 +70,8 @@ export class EntityWorker {
       return;
     }
     this._subscription = await this._options.broker.subscribe<WorkerEventData>({
-      topics: Object.values(ENTITY_TOPICS),
+      // Pair events are for the broadcast consumers (EntityPairListener), not for a worker group.
+      topics: Object.values(ENTITY_TOPICS).filter((t) => t !== ENTITY_TOPICS.pairChanged),
       purpose: this._options.purpose ?? 'entity-worker',
       handler: (m: BrokerMessage<WorkerEventData>) => this.handle(m.topic, m.data),
     });

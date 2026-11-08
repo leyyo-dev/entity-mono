@@ -202,12 +202,13 @@ A relation may ask for more (decided on 2026-11-01; built on 2026-11-02 with the
 
 Built on 2026-11-02. An event is written to the `outbox` collection in the same transaction as its record, so a write without its event (or an event without its write) never happens; `OutboxRelay` moves the events to the broker.
 
-| Topic                     | Written when                                                                      | Extra data |
-| ------------------------- | --------------------------------------------------------------------------------- | ---------- |
-| `entity.portion-changed`  | an update changes a field of the record's portion and a `current` path follows it | `fields`   |
-| `entity.record-trashed`   | `trash`, when a relation to the entity has `onDelete` `mark` or `cascade`         | `trashId`  |
-| `entity.record-recovered` | `recover`, under the same condition                                               | `trashId`  |
-| `entity.record-removed`   | `remove`, under the same condition                                                |            |
+| Topic                     | Written when                                                                                                            | Extra data |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `entity.portion-changed`  | an update changes a field of the record's portion and a `current` path follows it                                       | `fields`   |
+| `entity.record-trashed`   | `trash`, when a relation to the entity has `onDelete` `mark` or `cascade`                                               | `trashId`  |
+| `entity.record-recovered` | `recover`, under the same condition                                                                                     | `trashId`  |
+| `entity.record-removed`   | `remove`, under the same condition                                                                                      |            |
+| `entity.pair-changed`     | an update changes the record's pair, a `trash` or a `remove` of a live record, with `RelationSettings.pairEvents` (4.5) |            |
 
 - Every event carries the record's identity and revision, `{ entity, id, revision, isolation? }` (`isolation` by name, only for an isolated entity; since 2026-11-08 no `urn` in the data), `dataVersion: 1`, and the URN as its key, so the events of one record stay in one partition, in order.
 - Whether an entity needs events is read from the dependency graph of every entity defined at the repository's first write. An update that writes an event takes the transaction path even when no unique key changed.
@@ -241,7 +242,7 @@ Built on 2026-11-08 (decided the same day, section 17).
 
 - **Going in** (insert, update, replace), a single related value is one object and a list an array; anything else is `InvalidPortionError`. An empty single value (`null`) is removed (`undefined`), an empty list is `[]`. A list keeps its order and drops repeated ids (also an id sent once as a code and once as an id). Enum fields follow the same rules.
 - Only the first level's `id` is read; a name or any other key sent with it is dropped, the portion is built from the target's record.
-- The `id` sent is an id when it has the form of the target's ids (a UUID for `uuid` ids, an integer or its text for `counter` ids), else a **code**, read through the target's code field (`@Unique({ isCode: true })`, 6.3); what is stored is always the id. A target without a code field, with given ids, or of another service (a remote) takes ids only.
+- The `id` sent is an id when it has the form of the target's ids (a UUID for `uuid` ids, an integer or its text for `counter` ids), else a **code**, read through the target's code field (`@Unique({ isCode: true })`, 6.3); what is stored is always the id. A target without a code field or with given ids takes ids only. For a target of another service (a remote, 4.7) only the owner knows the form of its ids, so the owner tells them apart (built on 2026-11-08): every value goes to its `portionsOf` as an id (a value with `::` never is one), and what it did not find goes to `portionsByCode` (`POST .../portions/find` with `{ codes }`, 15), which answers each portion with its code under the code field's name, so the caller knows which code named which record. Only when the target class declares a code field and the remote has the route; a remote of an older contract takes ids only.
 - A missing record fails the write with `RelationNotFoundError`. A relation to an entity with neither a repository nor a remote is the developer error `leyyo.entity.no-pair-source` (it was `leyyo.entity.no-repository` from the registry).
 - **Going out** never fails because of a relation (5.2): a source that is missing is named `?{id}` and gets `isDeleted: true`; one that cannot be read (its service is down) is named `?{id}` only, and the failure is logged.
 
@@ -251,9 +252,20 @@ Built on 2026-11-08. The relation fields of an entity (its `@Relation` and `@Pol
 
 - **Write path** (`Repo._portions`): the related values of a record are collected per target entity over every field, and each target is read once: its ids with one `getMany`, its codes through the code field; all targets at the same time.
 - **Read path** (`views`, reports): the portions of all the records are collected per target, and each target's pairs are read once, all targets at the same time (`_fill`). Report columns (14) run at the same time, so the reads of one target at the same step are joined.
+- **Search documents** (`repo.searchDocument`, `docs/search.md`): the ids of every relation field of the record are collected per target and each target is read once (one `getMany`-like read in the record's isolation), all targets at the same time; the search pairs (`{ id, name, code? }`) are made from those records (built on 2026-11-08; it read one search pair per related value).
 - `getMany` reads the cache once (`MGET`) and the store once for the rest, in parts of `RelationSettings.partSize` (500); one key still uses a plain `get`. Reads of one repository and isolation in the same tick (`find`, `getMany`, `findBy`, `readIn`, ...) are joined into one batch, flushed after the promise jobs of the tick like a data loader, and a key read by another batch is waited for (single flight).
 - **Request memo** (`asl.memo`, section 13): what a call read stays in its context for the rest of the call; a write of the record in the call forgets it. Outside a context, and in the long-lived `app` context of the startup, there is no memo.
-- **Local pair cache**: the pairs read for views and reports stay in the process for `RelationSettings.pairCacheTtlMs` (5 minutes), by entity, isolation, id and language, at most `pairCacheMax` (10 000) of them, the oldest going first. A write of this process clears its record; writes of other pods and services reach it only through the time to live until the invalidation events come (`todo.md`). Missing records are never kept. The write path never reads it: going in, a source must exist now.
+- **Local pair cache**: the pairs read for views and reports stay in the process for `RelationSettings.pairCacheTtlMs` (5 minutes), by entity, isolation, id and language, at most `pairCacheMax` (10 000) of them, the oldest going first. A write of this process clears its record; writes of other pods and services clear it through the pair events below, else through the time to live. Missing records are never kept. The write path never reads it: going in, a source must exist now.
+- **Shared pair cache** (built on 2026-11-08, opt-in): `RelationSettings.sharedPairCache` names a cache connection of `@leyyo/cache` (leyyo/cache-mono); pairs are read from the local pair cache, then from it (one `getMany`), then from the pair source, local repository or remote alike, and what the source gave is written back (TTL `sharedPairCacheTtlMs`, 10 minutes, as `cas.1.5`). One key per record holds its pairs by language, `{ "en": { id, name }, "tr": { ... } }`:
+
+  ```
+  <prefix>:<entity>:<isolation>:pair:<id>    e.g. pairs:com.acme.shop.brand:t1:pair:42
+  ```
+
+  `<entity>` is the FQN with each part in kebab-case (the FQN is the identity; a short repository name is not unique across services and a remote has none), `<isolation>` the values joined with `.` (`-` for a global entity), as in the record keys of section 13. `<prefix>` is the connection's prefix, by default the service name: services that share the pairs of an entity give the connection the same server and prefix (`prefix: 'pairs'`, a connection of its own), since the writer deletes the key; with each service's own prefix, a write of another service reaches its keys only through the TTL.
+
+- **Invalidation**: after every write of a record (`_invalidate`: update, trash, recover, remove, the bulk jobs) the writer retires its shared key (`retire` of `@leyyo/cache`: the value goes and the key refuses the readers' writes, made with `setIfNewer` at revision 0, for 60 seconds), so a read that started before the write cannot put the old pair back. With `RelationSettings.pairEvents` (off by default: the events need an outbox relay), an update that changes the pair (a pair field's stored value, or a computed pair key's value), a `trash` and a `remove` of a live record also write `entity.pair-changed` to the outbox, in the write's transaction. `EntityPairListener` consumes it as a broadcast consumer (`isBroadcast`, `nam.9.7`: the group `<service>.entity-pairs.<instance>`, so every pod hears every event, of its own service and of others) and clears the record from the local pair cache; without a broker it is a handler of the relay. `EntityWorker` leaves the topic out. Schema upgrades and portion refreshes write no pair event; they reach other pods through the time to live.
+- **Cache-aside** (`cas`) holds here except negative caching: a missing record is never kept in either level, since going out it is named `?{id}` and a source that answers again must be seen at once (decided on 2026-11-08). An unavailable shared cache only costs a read of the source.
 
 ### 4.6 Polymorphic relations
 
@@ -268,11 +280,9 @@ Built on 2026-11-08. `@Polymorphic()` (or `@Polymorphic({ isMany: true })`) is a
 
 Built on 2026-11-08. Every entity FQN has a **pair source** (`pairSources` of `@leyyo/entity`): the local repository, or, for an entity of another service, its `@Remote` (section 15), registered once: `pairSources.remote(Product, inject(ProductRemote))` (by class, or by FQN). A remote's `pairsOf` and `portionsOf` routes answer the same shapes as a local repository (`repo.pairs(ids)`, `repo.portions(ids)`), so a relation map works the same for a local and a remote target:
 
-- going in, the remote's `portionsOf` gives the portions (cut to the shape the target class declares); every value is an id;
-- going out, its `pairsOf` gives the pairs, through the local pair cache (only for a remote given by class, whose isolation is known);
+- going in, the remote's `portionsOf` gives the portions (cut to the shape the target class declares), then its `portionsByCode` those of the values it did not find as ids (4.4);
+- going out, its `pairsOf` gives the pairs, through the local and the shared pair cache (4.5; only for a remote given by class, whose isolation is known), which the service that owns the entity clears when it writes;
 - ids are sent in parts of `RelationSettings.partSize`. The address comes from the `@Remote`'s config.
-
-The remote's cache through leyyo/cache-mono (memory, then Redis) and the invalidation events come with the applications (`todo.md`).
 
 ## 5. Fields
 
@@ -483,6 +493,15 @@ Since 2026-11-08 (it was `[user, client?, actor?]`):
 - A service writing with its own token has no user: `["billing-service"]`. An actor equal to the user is left out.
 - `@leyyo/caller` 4.1.12 carries `caller.actorId` (the `sub` of `jwt.act`, RFC 8693); an application that does not wire the `actor` reader writes no actor.
 - Trailing empty slots are always removed: `["web", "u1"]`, never `["web", "u1", null]`. `null` stands only in the middle or alone. `[null]` means nothing was known (a job without a caller).
+- **Records of the old order** (built on 2026-11-08): before 4.1.54 the repositories wrote `[user, client?, actor?]` (in fact only `[user]` or `[null]`). `sysUserUpgrade()` of `@leyyo/entity` is a ready step of the schema upgrades (section 10) that turns them: `["u1"]` becomes `[null, "u1"]`, `[user, client, actor]` becomes `[client, user, actor]`, `[null]` stays. An application enables it per entity by raising the entity's schema with the step, lazily on read and in the stored records through `entity.schema-outdated`:
+
+  ```ts
+  @Entity(FQN.of('Product'), { schema: 2, upgrades: { 2: sysUserUpgrade() } })
+  // an entity at schema 3 already: { schema: 4, upgrades: { 2: ..., 3: ..., 4: sysUserUpgrade() } }
+  ```
+
+  An old tuple is recognised by the record's schema version, never by its values: `["billing-service"]` is a client in the new order and a user in the old one, and every slot is an IAM id, so no value tells the orders apart. Raised in the deploy that moves the application to 4.1.54 or later, every record of an older schema holds the old order (a rolling deploy's old pods also write the old schema). An application that already wrote with 4.1.54 or later at the old schema gives the moment it started: `sysUserUpgrade({ before: '2026-11-08T10:00:00Z' })` turns only a `createdBy` whose `createdAt` is earlier, and an `updatedBy` whose `updatedAt` is; the writes of new pods during that deploy's rollout cannot be told apart from those of old pods.
+
 - Values come from the call's context, never from parameters. `@leyyo/entity` does not depend on `@leyyo/caller`, which needs the HTTP server; cron jobs and consumers use repositories without it. The application wires the readers once:
 
   ```ts
@@ -557,6 +576,7 @@ There is one date format; the legacy `useIsoDate` switch is gone.
   - A record whose upgraded unique value is taken is logged and keeps its old schema; reads still upgrade it lazily.
 - The schema version is part of the cache key, so a deploy with a new version never reads old shapes from the cache.
 - Code never writes a document whose version is higher than its own; during a rolling deploy an old pod would turn it back into the old shape. Such a write fails.
+- Ready steps: `sysUserUpgrade()` turns `createdBy` / `updatedBy` of the old order (section 7).
 
 ## 11. Repository
 
@@ -571,7 +591,7 @@ class ProductRepo extends Repo<Product> {
 
 - The entity knows nothing about stores; the repository joins entity, db and cache. One entity can later have a Couchbase and a ClickHouse repository.
 - Connections are named and set up once; repositories pick them by name. Databases and caches are not providers (`prv.6.1`); this package sets the shape for them.
-- Public methods (about this set): `get`, `find`, `getMany`, `exists`, `getBy`, `findBy`, `filter`, `count`, `insert`, `replace`, `update`, `set`, `unset`, `upsert`, `trash`, `recover`, `remove`, `pair`, `pairs`, `view`, `views`, `portion`, `portions` (2026-11-08), `ref` (2026-11-08).
+- Public methods (about this set): `get`, `find`, `getMany`, `exists`, `getBy`, `findBy`, `filter`, `count`, `insert`, `replace`, `update`, `set`, `unset`, `upsert`, `trash`, `recover`, `remove`, `pair`, `pairs`, `view`, `views`, `portion`, `portions` (2026-11-08), `portionsByCode` (2026-11-08), `ref` (2026-11-08).
 - One key type and one options object (`{ cache: false }`, ...) replace the primary/secondary, cached/uncached (`$`) and `ignoreCheck` variants of the legacy code.
 - Store details (`field`, `value`, `rows`, raw SQL) stay inside the driver.
 - Errors are the error classes of `@leyyo/core`; a driver wraps its library's errors with `from`.
@@ -662,21 +682,22 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
   export class ProductRemote extends ProductApi {}
   ```
 
-| Route                                | Method       | Does                                                           |
-| ------------------------------------ | ------------ | -------------------------------------------------------------- |
-| `GET /products/pairs?limit&offset`   | `pairs`      | a page of pairs                                                |
-| `POST /products/pairs`               | `pairsOf`    | the pairs of the ids in the body; `pagination: {}` (`pag.3.3`) |
-| `GET /products/pairs/:id`            | `pair`       | one pair                                                       |
-| `GET /products/portions/:id`         | `portion`    | one portion; services only (a service token, never public)     |
-| `POST /products/portions`            | `portionsOf` | the portions of the ids in the body; services only             |
-| `POST /products/filter?limit&offset` | `filter`     | body `FilterRequest`; only `filterable` / `sortable` fields    |
-| `GET /products?limit&offset`         | `list`       | `{ items, pagination }` of views                               |
-| `POST /products`                     | `create`     | insert; 201                                                    |
-| `GET /products/:id`                  | `one`        | one view                                                       |
-| `PUT /products/:id?revision`         | `replace`    | replaces the declared fields                                   |
-| `PATCH /products/:id?revision`       | `patch`      | changes the given fields                                       |
-| `DELETE /products/:id`               | `remove`     | to the trash, or for good without one; 204                     |
-| `POST /products/:id/clone`           | `clone`      | the clonable fields plus the body; 201                         |
+| Route                                | Method           | Does                                                                                         |
+| ------------------------------------ | ---------------- | -------------------------------------------------------------------------------------------- |
+| `GET /products/pairs?limit&offset`   | `pairs`          | a page of pairs                                                                              |
+| `POST /products/pairs`               | `pairsOf`        | the pairs of the ids in the body; `pagination: {}` (`pag.3.3`)                               |
+| `GET /products/pairs/:id`            | `pair`           | one pair                                                                                     |
+| `GET /products/portions/:id`         | `portion`        | one portion; services only (a service token, never public)                                   |
+| `POST /products/portions`            | `portionsOf`     | the portions of the ids in the body; services only                                           |
+| `POST /products/portions/find`       | `portionsByCode` | the portions of the codes in the body (`{ codes }`), each with its code; services only (4.4) |
+| `POST /products/filter?limit&offset` | `filter`         | body `FilterRequest`; only `filterable` / `sortable` fields                                  |
+| `GET /products?limit&offset`         | `list`           | `{ items, pagination }` of views                                                             |
+| `POST /products`                     | `create`         | insert; 201                                                                                  |
+| `GET /products/:id`                  | `one`            | one view                                                                                     |
+| `PUT /products/:id?revision`         | `replace`        | replaces the declared fields                                                                 |
+| `PATCH /products/:id?revision`       | `patch`          | changes the given fields                                                                     |
+| `DELETE /products/:id`               | `remove`         | to the trash, or for good without one; 204                                                   |
+| `POST /products/:id/clone`           | `clone`          | the clonable fields plus the body; 201                                                       |
 
 - Static paths come before `/:id`, so the router matches them first.
 - The input DTOs are made from the entity class (`OmitType`, `PartialType`): its `@Field`s are the body, so plain values are checked against their types before the repository sees them. Relations and enums of a served entity therefore carry `@Field` too (`'object'`, `'object[]'`); `EntityApi` refuses one without it (`leyyo.entity.http.missing-field-type`).
@@ -709,7 +730,7 @@ None at the moment.
 
 **Built on 2026-11-08** (sections 4.4 to 4.7, 6.2, 6.3, 7, 13): a record's identity, related values in and out, one read per target with the request memo and the local pair cache, `SysUser` as `[client, user?, actor?]`, and models of another service as pair sources. Breaking changes (pre-1.0 behaviour of the 4.1.x line):
 
-- `SysUser` is `[client, user?, actor?]`; it was `[user, client?, actor?]`. Stored `createdBy` / `updatedBy` keep their old order; no migration is written (no data in production yet).
+- `SysUser` is `[client, user?, actor?]`; it was `[user, client?, actor?]`. Stored `createdBy` / `updatedBy` keep their old order until an entity's schema upgrade turns them (`sysUserUpgrade()`, section 7).
 - A view (`repo.view`, `views`, `viewOf`, the HTTP answers) has no `urn` any more.
 - Entity events (`EntityEventData`) have no `urn` in their data; their key is still the URN. `isolation` is there only for an isolated entity (it was `{}` for a global one); the same for `EntityDocumentKey` / `EntitySearchDocument` of the search hooks.
 - Going out, a missing source is named `?{id}` (with `isDeleted: true`), and a portion of an entity without a repository or remote is named `?{id}` (it was left as it was).
@@ -718,6 +739,13 @@ None at the moment.
 - A field may carry only one of `@Relation`, `@Enum`, `@Polymorphic` (the message of `leyyo.entity.invalid-relation` changed).
 - `EntityField.unique` is `{ with, isCode }`, `EntityDefinition` has `code`, `EntityField` may have `polymorphic`.
 - `Repo.getMany` reads the cache with one `getMany` and the store with `getMany` in parts; reads of one tick are joined, so a `find` resolves after the tick's batch.
+
+**Built later on 2026-11-08** (4.4, 4.5, 4.7, 7, 15): the shared pair cache and the pair events, codes of a remote target, search documents read once per target, `sysUserUpgrade()`. Behaviour changes, all opt-in or additive:
+
+- With `RelationSettings.sharedPairCache` set, every write of a record retires its shared pair key (one cache command per write).
+- With `RelationSettings.pairEvents` on, an update that changes the pair, a trash and a remove write `entity.pair-changed` to the outbox, so such an update takes the transaction path. `ENTITY_TOPICS` has `pairChanged`; the outbox relay creates its topic, `EntityWorker` does not consume it.
+- Going in, a value a remote did not find as an id is asked for as a code (`POST .../portions/find`), when the target class has a code field; a value with `::` is never sent as an id. `EntityApi` has the route `portionsByCode` (`POST /portions/find`), `RemotePairSource` the optional `portionsByCode`, `PairSource` `code` and the optional `portionsByCode`, `Repo` `portionsByCode`.
+- `repo.searchDocument` reads the related records through the reads of the target (cache, store) instead of `searchPair` per value; the document is the same.
 
 Answered on 2026-11-01: events carry the URN; dates and their breakdowns are always UTC; views carry the URN, pairs do not; the user comes from `jwt.sub` in the context and every actor is an IAM principal; IAM owns `readonly`, `writable` and `hidden`; the drivers use Couchbase SDK 4.7 and node-redis 6.
 
@@ -749,4 +777,4 @@ Answered on 2026-11-08:
   entity's `@Remote` (section 15), whose `pairsOf` and `portionsOf` routes answer the same shapes,
   so a relation map works alike for a local and a remote target. The address comes from the
   `@Remote`'s config. Their cache (memory, then Redis through leyyo/cache-mono) and the
-  invalidation events come with the applications.
+  invalidation events were built the same day (4.5).

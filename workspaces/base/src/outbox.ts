@@ -12,6 +12,11 @@ import { OutboxSettings } from './outbox.settings.ts';
 export const ENTITY_TOPICS = Object.freeze({
   /** A field of a record's portion changed; owners that follow it must be updated. */
   portionChanged: 'entity.portion-changed',
+  /**
+   * A record's pair changed (a pair field, a trash, a remove), with `RelationSettings.pairEvents`;
+   * every pod clears its local pair cache for it (`EntityPairListener`).
+   */
+  pairChanged: 'entity.pair-changed',
   /** A record of a searched entity was written; its search document is sent again. */
   recordWritten: 'entity.record-written',
   /** A record went to the trash; owners that mark or cascade must act. */

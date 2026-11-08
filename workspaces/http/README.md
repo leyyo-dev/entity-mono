@@ -54,21 +54,22 @@ export class ProductController extends EntityController(ProductApi, Product) {}
 export class ProductRemote extends ProductApi {}
 ```
 
-| Route                       | Method       | Does                                              |
-| --------------------------- | ------------ | ------------------------------------------------- |
-| `GET /pairs?limit&offset`   | `pairs`      | a page of pairs                                   |
-| `POST /pairs`               | `pairsOf`    | the pairs of the ids in the body                  |
-| `GET /pairs/:id`            | `pair`       | one pair                                          |
-| `POST /portions`            | `portionsOf` | the portions of the ids in the body; for services |
-| `GET /portions/:id`         | `portion`    | one portion; for services                         |
-| `POST /filter?limit&offset` | `filter`     | a page of views that match the filter in the body |
-| `GET ?limit&offset`         | `list`       | a page of views                                   |
-| `POST`                      | `create`     | inserts; 201                                      |
-| `GET /:id`                  | `one`        | one view                                          |
-| `PUT /:id?revision`         | `replace`    | replaces the declared fields                      |
-| `PATCH /:id?revision`       | `patch`      | changes the given fields                          |
-| `DELETE /:id`               | `remove`     | to the trash, or for good without one; 204        |
-| `POST /:id/clone`           | `clone`      | the clonable fields plus the body; 201            |
+| Route                       | Method           | Does                                                |
+| --------------------------- | ---------------- | --------------------------------------------------- |
+| `GET /pairs?limit&offset`   | `pairs`          | a page of pairs                                     |
+| `POST /pairs`               | `pairsOf`        | the pairs of the ids in the body                    |
+| `GET /pairs/:id`            | `pair`           | one pair                                            |
+| `POST /portions`            | `portionsOf`     | the portions of the ids in the body; for services   |
+| `POST /portions/find`       | `portionsByCode` | the portions of the codes in the body; for services |
+| `GET /portions/:id`         | `portion`        | one portion; for services                           |
+| `POST /filter?limit&offset` | `filter`         | a page of views that match the filter in the body   |
+| `GET ?limit&offset`         | `list`           | a page of views                                     |
+| `POST`                      | `create`         | inserts; 201                                        |
+| `GET /:id`                  | `one`            | one view                                            |
+| `PUT /:id?revision`         | `replace`        | replaces the declared fields                        |
+| `PATCH /:id?revision`       | `patch`          | changes the given fields                            |
+| `DELETE /:id`               | `remove`         | to the trash, or for good without one; 204          |
+| `POST /:id/clone`           | `clone`          | the clonable fields plus the body; 201              |
 
 - The input DTOs come from the entity class, so its `@Field`s are checked before the repository
   sees them; relations and enums need `@Field('object')` (or `'object[]'`) too.
@@ -76,7 +77,13 @@ export class ProductRemote extends ProductApi {}
 - `POST /pairs` and `POST /portions` answer `{ items, pagination: {} }`, in the order of the ids,
   without the missing ones. A portion is the record as other entities embed it: `{ id }` and the
   fields of its portion (`inPortion`).
+- `POST /portions/find` takes `{ codes }` (the values of the entity's `@Unique({ isCode: true })`
+  field) and answers the portions found, each with its code under the code field's name
+  (`{ id, code: 'ACME', ... }`), `pagination: {}`; an entity without a code field answers no
+  items. A service that embeds the entity sends here what `POST /portions` did not find as an id,
+  since only the owner knows the form of its ids.
 - The portion routes are meant for services, not for front ends. Like the pair routes they carry
   no security yet; the check of a service token comes with the IAM phase.
-- A remote (`ProductRemote extends ProductApi`) has `pairsOf`, `pair`, `portionsOf` and `portion`
-  too, so another service reads the entity's pairs and portions through it.
+- A remote (`ProductRemote extends ProductApi`) has `pairsOf`, `pair`, `portionsOf`,
+  `portionsByCode` and `portion` too, so another service reads the entity's pairs and portions
+  through it, and resolves its codes.

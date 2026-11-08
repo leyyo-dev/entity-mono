@@ -94,7 +94,9 @@ sent; `entity.search-ids` is a request (`request('entity.search-ids', search)`),
 - `data` is the view with relations turned into **search pairs**: `{ id, name, code? }` with `name`
   in every language the source has (`I18nText` or a string), so names of other models are
   searchable without the server knowing them. A remote model's search pairs come through
-  `@Remote`. Search pairs exist only in search documents; answers keep the flattened pair.
+  `@Remote`. Search pairs exist only in search documents; answers keep the flattened pair. The
+  related records are read once per target entity over every relation field, all targets at the
+  same time (design 4.5).
 - The server indexes strings, i18n texts (each language its own analyzer) and the `name` and
   `code` of pairs; numbers, dates, booleans and ids are skipped.
 - Fields are marked on the model: `@Search('high')`, `@Search('middle')`; a model without them

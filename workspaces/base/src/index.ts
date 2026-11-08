@@ -99,6 +99,7 @@ export {
   type RemotePairSource,
 } from './relations.ts';
 export { RelationSettings } from './relation.settings.ts';
+export { EntityPairListener, type EntityPairListenerOptions } from './pair-listener.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
 export { EntitySearchFeeder, type EntitySearchFeederOptions } from './feeder.ts';
 export { EntityHookHost } from './hook-host.ts';
@@ -118,4 +119,5 @@ export {
 export { searchIndexHook, type SearchIndexHookOptions } from './search-index-hook.ts';
 export { TrashSettings } from './trash.settings.ts';
 export { WorkerSettings } from './worker.settings.ts';
+export { sysUserUpgrade, type SysUserUpgradeOptions } from './sys-user-upgrade.ts';
 export { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';

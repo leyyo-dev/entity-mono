@@ -13,7 +13,7 @@
  * driver of the chosen store is loaded.
  */
 import type { SqlServerOptions } from '@leyyo/sql';
-import { cache } from '@leyyo/cache';
+import { cache, type CacheBase } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { CacheRedis } from '@leyyo/cache-redis';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
@@ -324,6 +324,23 @@ const opener: StoreOpener =
                     : openMemory;
 
 /**
+ * Opens a cache connection: Redis when CACHE_REDIS_URL is set, with the prefix and the run (so a
+ * shared server keeps runs apart), otherwise in memory with the prefix.
+ */
+export async function openCache(name: string, prefix: string, run: string): Promise<CacheBase> {
+  const setup =
+    env['CACHE_REDIS_URL'] === undefined
+      ? CacheMemory.create(name).configure({ prefix })
+      : CacheRedis.create(name).configure({
+          url: env['CACHE_REDIS_URL'],
+          prefix: `${prefix}-${run}`,
+        });
+  const conn = setup.attach();
+  await conn.connect();
+  return conn;
+}
+
+/**
  * Opens the store `main` with the collections and the cache `main`; returns what closes them.
  */
 export async function openStores(
@@ -337,14 +354,7 @@ export async function openStores(
     await cache.find('main')?.close();
   };
   try {
-    const setup =
-      env['CACHE_REDIS_URL'] === undefined
-        ? CacheMemory.create('main').configure({ prefix })
-        : CacheRedis.create('main').configure({
-            url: env['CACHE_REDIS_URL'],
-            prefix: `${prefix}-${run}`,
-          });
-    await setup.attach().connect();
+    await openCache('main', prefix, run);
   } catch (e) {
     await close();
     throw e;

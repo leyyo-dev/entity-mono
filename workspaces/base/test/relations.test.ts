@@ -1,16 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { asl, DeveloperError, Field, settings } from '@leyyo/core';
-import { cache } from '@leyyo/cache';
+import { brokers } from '@leyyo/broker';
+import { BrokerMemory } from '@leyyo/broker/testing';
+import { cache, type CacheBase } from '@leyyo/cache';
 import type { Pair } from '@leyyo/entity-types';
 import {
   Entity,
+  ENTITY_TOPICS,
   entityContext,
+  EntityPairListener,
   entityMeta,
   entityStores,
   Enum,
   Filterable,
   InvalidCodeError,
   InvalidPortionError,
+  OutboxRelay,
   pairSources,
   Polymorphic,
   Relation,
@@ -21,9 +26,11 @@ import {
   StoreCollection,
   Unique,
   type EntityDocument,
+  type EntityEventData,
+  type OutboxEvent,
   type RemotePairSource,
 } from '@leyyo/entity';
-import { openStores } from './stores.ts';
+import { openCache, openStores } from './stores.ts';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 function codeOf(call: () => unknown): string | undefined {
@@ -60,6 +67,7 @@ class Tag {
 @Entity('test.relations.Supplier', { isolation: ['tenant'], mode: 'historical' })
 class Supplier {
   @Field('text') id!: string;
+  @Field('text | undefined') @Unique({ isCode: true }) code?: string;
   @Field('object | undefined') @Relation(() => Country, { inPortion: true }) country?: unknown;
 }
 
@@ -106,6 +114,8 @@ const repo = (
 
 /** The suppliers the remote service has, by id. */
 const SUPPLIERS: Record<string, string> = { s1: 'Supplies Inc', s2: 'Parts Ltd' };
+/** The codes of the suppliers, by code. */
+const SUPPLIER_CODES: Record<string, string> = { SUP: 's1', 'PA::RTS': 's2' };
 const remoteCalls: { route: string; ids: string[] }[] = [];
 let isRemoteDown = false;
 const supplierRemote: RemotePairSource = {
@@ -125,6 +135,14 @@ const supplierRemote: RemotePairSource = {
     const items: EntityDocument[] = ids.flatMap((id) =>
       SUPPLIERS[id] === undefined ? [] : [{ id, country: { id: 'TR' }, name: 'not stored' }],
     );
+    return Promise.resolve({ items });
+  },
+  portionsByCode: ({ codes }) => {
+    remoteCalls.push({ route: 'portionsByCode', ids: codes });
+    const items: EntityDocument[] = codes.flatMap((code) => {
+      const id = SUPPLIER_CODES[code];
+      return id === undefined ? [] : [{ id, code, country: { id: 'TR' } }];
+    });
     return Promise.resolve({ items });
   },
 };
@@ -515,5 +533,196 @@ describe('[15.6] another tenant', () => {
     } finally {
       tenant = 't1';
     }
+  });
+});
+
+describe('[15.7] the shared pair cache and pair events', () => {
+  const listener = new EntityPairListener();
+  /** What another pod has: an empty local pair cache for the record. */
+  const forgetLocal = (entity: string, id: string, isolation?: Record<string, string>) =>
+    listener.handle(ENTITY_TOPICS.pairChanged, {
+      entity,
+      id,
+      revision: 0,
+      ...(isolation === undefined ? {} : { isolation }),
+    });
+  let pairs: CacheBase;
+  let brand: EntityDocument;
+  let product: EntityDocument;
+  let key: string;
+
+  beforeAll(async () => {
+    pairs = await openCache('pairs', 'pairs', `run_${String(process.pid)}_${String(Date.now())}`);
+    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
+    brand = await brands.insert({ name: 'Shared' });
+    product = await products.insert({
+      name: 'S',
+      brand: { id: brand['id'] },
+      supplier: { id: 's1' },
+    });
+    key = `test.relations.brand:t1:pair:${String(brand['id'])}`;
+  });
+
+  afterAll(async () => {
+    settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: false });
+    await pairs.close();
+  });
+
+  it('[15.7.1] views read the local pair cache, then the shared one, then the source; remotes too', async () => {
+    // Earlier tests left the supplier and its country in the local pair cache.
+    await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
+    await forgetLocal('test.relations.Country', 'TR');
+    await products.views([product]);
+    expect(JSON.parse((await pairs.get(key)) ?? '{}')).toEqual({
+      en: { id: brand['id'], name: 'Shared' },
+    });
+    expect(await pairs.get('test.relations.supplier:t1:pair:s1')).toBeDefined();
+    await forgetLocal('test.relations.Brand', brand['id'] as string, { tenant: 't1' });
+    await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
+    await forgetLocal('test.relations.Country', 'TR');
+    const reads = vi.spyOn(Repo.prototype, 'getMany');
+    remoteCalls.length = 0;
+    const [view] = await products.views([product]);
+    expect((view?.['brand'] as EntityDocument)['name']).toBe('Shared');
+    expect((view?.['supplier'] as EntityDocument)['name']).toBe('Supplies Inc');
+    expect(reads).not.toHaveBeenCalled();
+    expect(remoteCalls).toEqual([]);
+    reads.mockRestore();
+  });
+
+  it('[15.7.2] a write retires the shared key; a read right after it does not put it back', async () => {
+    await brands.update(brand['id'] as string, { name: 'Shared 2' });
+    expect(await pairs.get(key)).toBeUndefined();
+    const [view] = await products.views([product]);
+    expect((view?.['brand'] as EntityDocument)['name']).toBe('Shared 2');
+    expect(await pairs.get(key)).toBeUndefined();
+  });
+
+  it('[15.7.3] with pairEvents, a change of a pair field, a trash and a remove leave entity.pair-changed', async () => {
+    const handled: [string, OutboxEvent['data']][] = [];
+    const relay = new OutboxRelay({
+      handlers: [
+        {
+          handle: (topic, data) => {
+            handled.push([topic, data]);
+            return Promise.resolve();
+          },
+        },
+        listener,
+      ],
+    });
+    while ((await relay.runOnce()) > 0) {
+      // Whatever earlier tests left in the outbox.
+    }
+    handled.length = 0;
+    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs', pairEvents: true });
+    const id = brand['id'] as string;
+    await brands.update(id, { code: 'SHR' });
+    await brands.update(id, { name: 'Shared 3' });
+    const gone = await brands.insert({ name: 'Gone' });
+    await brands.trash(gone['id'] as string);
+    await brands.remove(gone['id'] as string);
+    const other = await brands.insert({ name: 'Other' });
+    await brands.remove(other['id'] as string);
+    while ((await relay.runOnce()) > 0) {
+      // Every event of the writes above.
+    }
+    const events = handled
+      .filter(([topic]) => topic === ENTITY_TOPICS.pairChanged)
+      .map(([, data]) => data as EntityEventData);
+    // Events of different records written in the same millisecond go by revision.
+    expect(events.map((e) => e.id).sort()).toEqual([id, gone['id'], other['id']].sort());
+    expect(events.find((e) => e.id === id)).toMatchObject({
+      entity: 'test.relations.Brand',
+      isolation: { tenant: 't1' },
+    });
+  });
+
+  it('[15.7.4] the listener is a broadcast consumer; an event clears the local pair cache of the pod', async () => {
+    settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: false });
+    const broker = BrokerMemory.create('pairs').configure({}).attach();
+    await broker.connect();
+    const subscribe = vi.spyOn(broker, 'subscribe');
+    const onBroker = new EntityPairListener({ broker });
+    try {
+      await onBroker.start();
+      expect(subscribe.mock.calls[0]?.[0]).toMatchObject({
+        topics: [ENTITY_TOPICS.pairChanged],
+        purpose: 'entity-pairs',
+        isBroadcast: true,
+      });
+      await products.views([product]);
+      const reads = vi.spyOn(Repo.prototype, 'getMany');
+      await products.views([product]);
+      expect(reads).not.toHaveBeenCalled();
+      await broker.publish(ENTITY_TOPICS.pairChanged, {
+        key: 'brand',
+        data: {
+          entity: 'test.relations.Brand',
+          id: brand['id'],
+          revision: 9,
+          isolation: { tenant: 't1' },
+        },
+        dataVersion: 1,
+      });
+      await broker.drain();
+      await products.views([product]);
+      expect(reads.mock.calls.map((c) => c[0])).toEqual([[brand['id']]]);
+      reads.mockRestore();
+    } finally {
+      await onBroker.stop();
+      await broker.close();
+      brokers.$testReset();
+    }
+  });
+});
+
+describe('[15.8] codes of a remote target', () => {
+  it('[15.8.1] a value the remote does not find as an id is sent as a code; what is stored is the id', async () => {
+    remoteCalls.length = 0;
+    const product = await products.insert({ name: 'Coded', supplier: { id: 'SUP' } });
+    expect(product['supplier']).toEqual({ id: 's1', country: { id: 'TR' } });
+    expect(remoteCalls).toEqual([
+      { route: 'portionsOf', ids: ['SUP'] },
+      { route: 'portionsByCode', ids: ['SUP'] },
+    ]);
+  });
+
+  it('[15.8.2] an id found as an id asks for no codes; a value with :: is only a code', async () => {
+    remoteCalls.length = 0;
+    await products.insert({ name: 'By id', supplier: { id: 's2' } });
+    expect(remoteCalls).toEqual([{ route: 'portionsOf', ids: ['s2'] }]);
+    remoteCalls.length = 0;
+    const product = await products.insert({ name: 'Colons', supplier: { id: 'PA::RTS' } });
+    expect(product['supplier']).toEqual({ id: 's2', country: { id: 'TR' } });
+    expect(remoteCalls).toEqual([{ route: 'portionsByCode', ids: ['PA::RTS'] }]);
+  });
+
+  it('[15.8.3] a value found neither way fails the write; a remote without the route takes ids only', async () => {
+    await expect(products.insert({ name: 'X', supplier: { id: 'NOPE' } })).rejects.toThrow(
+      RelationNotFoundError,
+    );
+    @Entity('test.relations.Vendor', { isolation: ['tenant'] })
+    class Vendor {
+      @Field('text') id!: string;
+      @Field('text | undefined') @Unique({ isCode: true }) code?: string;
+    }
+    @Entity('test.relations.Order', { isolation: ['tenant'], mode: 'historical' })
+    class Order {
+      @Field('text') id!: string;
+      @Field('object | undefined') @Relation(() => Vendor) vendor?: unknown;
+    }
+    const calls: string[] = [];
+    pairSources.remote(Vendor, {
+      pairsOf: () => Promise.resolve({ items: [] }),
+      portionsOf: ({ ids }) => {
+        calls.push(...ids);
+        return Promise.resolve({ items: ids.filter((i) => i === 'v1').map((id) => ({ id })) });
+      },
+    });
+    const orders = repo(Order, 'notes');
+    expect((await orders.insert({ vendor: { id: 'v1' } }))['vendor']).toEqual({ id: 'v1' });
+    await expect(orders.insert({ vendor: { id: 'VEN' } })).rejects.toThrow(RelationNotFoundError);
+    expect(calls).toEqual(['v1', 'VEN']);
   });
 });

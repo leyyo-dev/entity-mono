@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Field, type DeveloperError } from '@leyyo/core';
 import { brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -44,6 +44,16 @@ class Product {
 class Tag {
   @Field('text') id!: string;
   @Field('text') name!: string;
+}
+
+/** Relations of every kind to two targets, for one read per target. */
+@Entity('test.search.Kit', { isolation: ['tenant'], mode: 'historical' })
+class Kit {
+  @Field('text') id!: string;
+  @Field('text') @Search('high') name!: string;
+  @Field('object | undefined') @Relation(() => Brand) maker?: { id: string };
+  @Field('object[] | undefined') @Relation(() => Brand, { isMany: true }) partners?: unknown;
+  @Field('object[] | undefined') @Relation(() => Tag, { isMany: true }) tags?: unknown;
 }
 
 const repo = (cls: new () => object, collection: string): Repo => {
@@ -392,5 +402,43 @@ describe('[14.6] without a broker', () => {
       // Until the outbox is empty.
     }
     expect(await found('lamp')).toEqual([]);
+  });
+});
+
+describe('[14.7] relations of a search document', () => {
+  it('[14.7.1] are read once per target over every field, all targets at the same time', async () => {
+    const kits = repo(Kit, 'products');
+    const [a, b, c] = await Promise.all(
+      ['A', 'B', 'C'].map((name) => brands.insert({ name: `Brand ${name}` })),
+    );
+    const [red, blue] = await Promise.all(['Red', 'Blue'].map((name) => tags.insert({ name })));
+    const kit = await kits.insert({
+      name: 'Kit',
+      maker: { id: a?.['id'] },
+      partners: [{ id: b?.['id'] }, { id: c?.['id'] }, { id: a?.['id'] }],
+      tags: [{ id: red?.['id'] }, { id: blue?.['id'] }],
+    });
+    const conn = cache.get('main');
+    const many = vi.spyOn(conn, 'getMany');
+    const one = vi.spyOn(conn, 'get');
+    const doc = await kits.searchDocument(kit);
+    expect(many.mock.calls.map((call) => call[0].length).sort()).toEqual([2, 3]);
+    expect(one).not.toHaveBeenCalled();
+    many.mockRestore();
+    one.mockRestore();
+    expect(doc.data).toMatchObject({
+      maker: { id: a?.['id'], name: 'Brand A' },
+      partners: [
+        { id: b?.['id'], name: 'Brand B' },
+        { id: c?.['id'], name: 'Brand C' },
+        { id: a?.['id'], name: 'Brand A' },
+      ],
+      tags: [
+        { id: red?.['id'], name: 'Red' },
+        { id: blue?.['id'], name: 'Blue' },
+      ],
+    });
+    const gone = await kits.searchDocument({ ...kit, maker: { id: 'gone' } });
+    expect(gone.data['maker']).toEqual({ id: 'gone' });
   });
 });

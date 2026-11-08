@@ -51,8 +51,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `_schema`); an exception to the naming rules for document fields only.
 - Relations read their targets through `pairSources` of `@leyyo/entity`: the local repository or
   a `@Remote`. `@leyyo/entity` never imports `@leyyo/entity-http`; it takes a remote by its shape
-  (`RemotePairSource`: `pairsOf` and `portionsOf` answering `{ items }`), so the routes of
-  `EntityApi` and `RemotePairSource` change together.
+  (`RemotePairSource`: `pairsOf`, `portionsOf` and the optional `portionsByCode`, answering
+  `{ items }`), so the routes of `EntityApi` and `RemotePairSource` change together.
 - Repositories join the reads of a tick and keep the call's memo (`asl.memo`): a test that counts
   store or cache reads awaits each call, or runs them in one tick on purpose.
 

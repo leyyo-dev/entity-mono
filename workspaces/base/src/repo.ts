@@ -69,7 +69,15 @@ import {
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
 import { ENTITY_TOPICS, type EntityEventData, type OutboxEvent } from './outbox.ts';
-import { pairCache, pairSources, partsOf, type PairSource } from './relations.ts';
+import {
+  pairCache,
+  pairSources,
+  partsOf,
+  sharedPairCache,
+  type PairSource,
+  type SharedPairs,
+} from './relations.ts';
+import { RelationSettings } from './relation.settings.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
 
@@ -679,11 +687,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const written = this._isSearched()
       ? this._event(ENTITY_TOPICS.recordWritten, iso, next, {})
       : undefined;
+    const pairChanged = this._pairChanged(current, next) ? this._pairEvent(iso, next) : undefined;
     if (
       removed.length === 0 &&
       added.length === 0 &&
       event === undefined &&
-      written === undefined
+      written === undefined &&
+      pairChanged === undefined
     ) {
       await col
         .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
@@ -701,6 +711,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         }
         await this._emit(tx, event);
         await this._emit(tx, written);
+        await this._emit(tx, pairChanged);
       });
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
@@ -1281,8 +1292,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * The pairs of the ids of an entity, from the local pair cache, else from its pair source (the
-   * local repository or its `@Remote`), in parts; `undefined` when the source cannot be read (or
+   * The pairs of the ids of an entity, from the local pair cache, then the shared pair cache (when
+   * `RelationSettings.sharedPairCache` names one), else from its pair source (the local repository
+   * or its `@Remote`), in parts; `undefined` when the source cannot be read (or
    * there is none), which is logged, never thrown: going out never fails because of a relation.
    */
   private async _pairsOf(
@@ -1295,10 +1307,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       log.warn('a relation has no pair source; its records are named by their ids', { entity });
       return undefined;
     }
+    // A connection named wrong is a developer error, never a source that cannot be read.
+    const shared = sharedPairCache.connection();
     try {
       const iso = this._sourceIso(source);
       const out = new Map<string, Pair>();
-      const misses: string[] = [];
+      let misses: string[] = [];
       for (const id of ids) {
         const cached = iso === undefined ? undefined : pairCache.get(entity, iso, id, language);
         if (cached === undefined) {
@@ -1307,12 +1321,32 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           out.set(id, cached);
         }
       }
+      // The shared pair cache, when one is named: what other pods and services read.
+      const known =
+        shared === undefined || iso === undefined
+          ? new Map<string, SharedPairs>()
+          : await sharedPairCache.read(shared, entity, iso, misses);
+      if (known.size > 0 && iso !== undefined) {
+        misses = misses.filter((id) => {
+          const pair = known.get(id)?.[language];
+          if (pair === undefined) {
+            return true;
+          }
+          out.set(id, pair);
+          pairCache.set(entity, iso, language, pair);
+          return false;
+        });
+      }
       if (misses.length > 0) {
-        for (const pair of await source.pairsOf(misses)) {
+        const read = await source.pairsOf(misses);
+        for (const pair of read) {
           out.set(pair.id, pair);
           if (iso !== undefined) {
             pairCache.set(entity, iso, language, pair);
           }
+        }
+        if (shared !== undefined && iso !== undefined) {
+          await sharedPairCache.write(shared, entity, iso, language, read, known);
         }
       }
       return out;
@@ -1394,9 +1428,26 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
+   * The portions of the records whose code field (`@Unique({ isCode: true })`) has the codes, in
+   * their order, each with its code under the code field's name, so a caller can tell which code
+   * named which record; missing ones are left out, and an entity without a code field answers
+   * `[]`. What `POST .../portions/find` answers to the services that embed the entity and were
+   * sent codes.
+   */
+  async portionsByCode(codes: readonly string[]): Promise<EntityDocument[]> {
+    const code = this.definition.code;
+    if (code === undefined) {
+      return [];
+    }
+    const docs = await Promise.all([...new Set(codes)].map((c) => this.findBy(code, c)));
+    return docs.flatMap((d) => (d === undefined ? [] : [{ ...this.portion(d), [code]: d[code] }]));
+  }
+
+  /**
    * The search document of a record (`docs/search.md`): its key, revision and levels, and its
    * own fields (I18n texts in every language) with relations as search pairs, `{ id, name, code? }`
-   * read from their targets in the record's isolation.
+   * read from their targets in the record's isolation: the ids of every relation field are
+   * collected per target and each target is read once, all targets at the same time (4.5).
    */
   async searchDocument(doc: T): Promise<EntitySearchDocument> {
     const def = this.definition;
@@ -1407,6 +1458,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         data[key] = value;
       }
     }
+    const fields: [EntityField, Repo][] = [];
+    const byTarget = new Map<Repo, Set<string>>();
     for (const field of def.fields.values()) {
       const target =
         field.relation === undefined ? undefined : registry.find(field.relation.target);
@@ -1414,15 +1467,34 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       if (target === undefined || value === undefined || value === null) {
         continue;
       }
-      const toPair = async (ref: unknown): Promise<unknown> => {
+      fields.push([field, target]);
+      const ids = byTarget.get(target) ?? new Set<string>();
+      for (const ref of Array.isArray(value) ? (value as unknown[]) : [value]) {
+        if (isObject(ref)) {
+          ids.add(scalar(ref['id']));
+        }
+      }
+      byTarget.set(target, ids);
+    }
+    const found = new Map(
+      await Promise.all(
+        [...byTarget].map(async ([target, ids]) => {
+          const iso = target.definition.isolation.map((n) => isolation[n] ?? '');
+          return [target, await target._fetch(iso, [...ids])] as const;
+        }),
+      ),
+    );
+    for (const [field, target] of fields) {
+      const toPair = (ref: unknown): unknown => {
         if (!isObject(ref)) {
           return ref;
         }
-        return (await target.searchPair(isolation, scalar(ref['id']))) ?? { id: ref['id'] };
+        const id = scalar(ref['id']);
+        const record = found.get(target)?.get(id);
+        return record === undefined ? { id: ref['id'] } : target._searchPairOf(record, id);
       };
-      data[field.name] = Array.isArray(value)
-        ? await Promise.all(value.map(toPair))
-        : await toPair(value);
+      const value = data[field.name];
+      data[field.name] = Array.isArray(value) ? value.map(toPair) : toPair(value);
     }
     return {
       entity: def.fqn,
@@ -1444,10 +1516,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     id: string,
   ): Promise<{ id: string; name: unknown; code?: string } | undefined> {
     const doc = await this.readIn(isolation, id);
-    if (doc === undefined) {
-      return undefined;
-    }
-    const values = doc as EntityDocument;
+    return doc === undefined ? undefined : this._searchPairOf(doc, id);
+  }
+
+  /** The search pair of a record; see `searchPair`. */
+  private _searchPairOf(
+    values: EntityDocument,
+    id: string,
+  ): { id: string; name: unknown; code?: string } {
     const { fields, computed } = this.definition.pair;
     const compute = computed.name;
     const field = fields.name ?? (this.definition.fields.has('name') ? 'name' : undefined);
@@ -1625,6 +1701,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           ),
         );
       }
+      await this._emit(tx, this._pairEvent(iso, { ...current, _revision: revision }));
     });
     if (found === undefined) {
       return false;
@@ -1687,6 +1764,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           tx,
           this._event(ENTITY_TOPICS.recordRemoved, iso, { ...read.value, _revision: revision }, {}),
         );
+      }
+      // A record that was in the trash has no pair any more.
+      if (read.value['_trashId'] === undefined) {
+        await this._emit(tx, this._pairEvent(iso, { ...read.value, _revision: revision }));
       }
     });
     if (found === undefined) {
@@ -2059,6 +2140,32 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return (
       (high.length > 0 || middle.length > 0) && entities.$leyyo.hasDocuments(this.definition.fqn)
     );
+  }
+
+  /**
+   * Whether an update changes the record's pair: a pair field's stored value, or what a computed
+   * pair key gives (in the caller's language).
+   */
+  private _pairChanged(current: EntityDocument, next: EntityDocument): boolean {
+    const { fields, computed } = this.definition.pair;
+    return PairKeyItems.some((key) => {
+      const compute = computed[key];
+      const field = fields[key];
+      if (compute !== undefined) {
+        return compute(current) !== compute(next);
+      }
+      return field !== undefined && JSON.stringify(current[field]) !== JSON.stringify(next[field]);
+    });
+  }
+
+  /**
+   * `entity.pair-changed` about a record when `RelationSettings.pairEvents` is on, so every pod
+   * clears its local pair cache for it (`EntityPairListener`); else `undefined`.
+   */
+  private _pairEvent(iso: readonly string[], doc: EntityDocument): OutboxEvent | undefined {
+    return settings.get(RelationSettings).pairEvents
+      ? this._event(ENTITY_TOPICS.pairChanged, iso, doc, {})
+      : undefined;
   }
 
   /** Whether a relation to this entity marks or cascades when a record is deleted. */
@@ -2558,8 +2665,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /**
    * Reads the records the related values of one entity name, once: from the local repository the
    * ids with one `getMany` (in parts, joined with the other reads of the tick) and the codes
-   * through the code field; from a `@Remote` everything as ids, with one `portionsOf`. Returns the
-   * portion of each value found, by the value as sent.
+   * through the code field; from a `@Remote` every value as an id with one `portionsOf`, then
+   * what it did not find as a code with one `portionsByCode` (when the entity has a code field and
+   * the remote the route). Returns the portion of each value found, by the value as sent.
    * @throws {InvalidPortionError} for a polymorphic value of an unknown entity or of another
    * isolation; {DeveloperError} `leyyo.entity.no-pair-source` for a relation without a source.
    */
@@ -2609,8 +2717,22 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     const target = first?.field.relation?.target;
     const shape = target === undefined ? {} : entityMeta.portion(target);
-    for (const portion of await source.portionsOf(values)) {
+    // An id never holds `::`; such a value can only be a code.
+    const asIds = values.filter((v) => !v.includes('::'));
+    for (const portion of asIds.length === 0 ? [] : await source.portionsOf(asIds)) {
       out.set(scalar(portion['id']), this._pick(portion, shape));
+    }
+    // The owner tells ids and codes apart (only it knows the form of its ids): what was not found
+    // as an id is asked for as a code, when the entity has a code field and the remote the route.
+    const rest = values.filter((v) => !out.has(v));
+    const code = source.code;
+    if (rest.length > 0 && code !== undefined && source.portionsByCode !== undefined) {
+      for (const portion of await source.portionsByCode(rest)) {
+        const value = portion[code];
+        if (typeof value === 'string' && rest.includes(value)) {
+          out.set(value, this._pick(portion, shape));
+        }
+      }
     }
     return out;
   }
@@ -2966,6 +3088,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     uniques: readonly UniqueEntry[],
   ): Promise<void> {
     this._forget(iso, id);
+    await sharedPairCache.retire(this.definition.fqn, iso.join('::'), id);
     const conn = this._cache();
     if (conn === undefined) {
       return;

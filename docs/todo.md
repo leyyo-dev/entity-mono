@@ -18,15 +18,6 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 ## Later
 
 - Portion routes are for services only; the check (a service token) comes with the IAM phase (2026-11-08)
-- **Relations, left from 2026-11-08** (built that day: design 4.4 to 4.7, 6.3, 7, 13):
-  - the pairs of another service: its cache through leyyo/cache-mono (memory, then Redis) and the
-    invalidation events, also for the local pair cache across pods (today a write clears only its
-    own process, the others wait for the 5 minute time to live);
-  - codes for a remote target: a remote takes ids only (no route reads by code);
-  - the search document (`repo.searchDocument`) still reads one search pair per related value;
-  - stored `createdBy` / `updatedBy` written before 2026-11-08 keep the old order
-    `[user, client?, actor?]`; a schema upgrade per entity turns them if any data must stay.
-
 - **Cosmos DB partitions per isolation**: `@leyyo/entity-cosmos` keeps every document of a store
   in one logical partition (20 GB, about 10 000 RU/s), decided on 2026-11-07. One partition per
   isolation needs every key a repository writes to start with the isolation (the record, its

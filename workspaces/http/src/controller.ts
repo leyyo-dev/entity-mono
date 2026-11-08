@@ -3,6 +3,7 @@ import { HttpList } from '@leyyo/common-http';
 import { entityMeta, repositories, type EntityDocument, type Repo } from '@leyyo/entity';
 import type { Pair, ReportRequest, ReportRow } from '@leyyo/entity-types';
 import type {
+  CodesInput,
   EntityApiClass,
   FilterInput,
   ReportInput,
@@ -74,6 +75,13 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       const r = repo();
       const docs = await r.getMany(input.ids);
       return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.portion(d)])));
+    }
+
+    /**
+     *
+     */
+    override async portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
+      return HttpList.of(await repo().portionsByCode(input.codes));
     }
 
     /**

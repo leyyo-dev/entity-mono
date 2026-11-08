@@ -1,4 +1,5 @@
-import { DeveloperError, getFqn, settings, testResets, type AnyClass } from '@leyyo/core';
+import { DeveloperError, getFqn, logger, settings, testResets, type AnyClass } from '@leyyo/core';
+import { cache, CacheUnavailableError, type CacheBase } from '@leyyo/cache';
 import type { Pair } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
 import { entityMeta } from './meta.ts';
@@ -25,16 +26,33 @@ export interface PairSource {
   pairsOf(ids: readonly string[]): Promise<Pair[]>;
   /** The portions of the live records of the ids, in their order; missing ones are left out. */
   portionsOf(ids: readonly string[]): Promise<EntityDocument[]>;
+  /**
+   * The code field of the entity (`@Unique({ isCode: true })`); `undefined` when it has none or it
+   * is not known (a remote given by its FQN only).
+   */
+  readonly code: string | undefined;
+  /**
+   * The portions of the live records of the codes, each with its code under the code field's name;
+   * missing ones are left out. Missing on a remote without the route (`POST .../portions/find`).
+   */
+  readonly portionsByCode?: (codes: readonly string[]) => Promise<EntityDocument[]>;
 }
 
 /**
  * The routes of another service's entity that a relation reads, as its `@Remote` of
  * `@leyyo/entity-http` has them (`ProductRemote extends ProductApi`): `POST .../pairs` and
- * `POST .../portions`, each answering `{ items }`.
+ * `POST .../portions` (and `POST .../portions/find` for codes), each answering `{ items }`.
  */
 export interface RemotePairSource {
   pairsOf(input: { ids: string[] }): Promise<{ readonly items: readonly Pair[] }>;
   portionsOf(input: { ids: string[] }): Promise<{ readonly items: readonly EntityDocument[] }>;
+  /**
+   * `POST .../portions/find` with `{ codes }`: the portions of the codes, each with its code under
+   * the code field's name. Optional, so a remote of an older contract still takes ids.
+   */
+  portionsByCode?(input: {
+    codes: string[];
+  }): Promise<{ readonly items: readonly EntityDocument[] }>;
 }
 
 /** The pair sources of the entities, by FQN. */
@@ -64,12 +82,22 @@ export function partsOf<T>(items: readonly T[]): T[][] {
 
 class RemoteSource implements PairSource {
   readonly isLocal = false;
+  readonly portionsByCode?: (codes: readonly string[]) => Promise<EntityDocument[]>;
 
   constructor(
     readonly entity: string,
     readonly isolation: readonly string[] | undefined,
+    readonly code: string | undefined,
     private readonly _remote: RemotePairSource,
-  ) {}
+  ) {
+    const byCode = _remote.portionsByCode?.bind(_remote);
+    if (byCode !== undefined) {
+      this.portionsByCode = async (codes) => {
+        const parts = await Promise.all(partsOf(codes).map((part) => byCode({ codes: part })));
+        return parts.flatMap((p) => [...p.items]);
+      };
+    }
+  }
 
   async pairsOf(ids: readonly string[]): Promise<Pair[]> {
     const parts = await Promise.all(
@@ -98,11 +126,9 @@ class PairSourcesImpl implements PairSources {
         { entity: fqn },
       );
     }
-    const isolation =
-      typeof entity !== 'string' && entityMeta.isEntity(entity)
-        ? entityMeta.of(entity).isolation
-        : undefined;
-    this._remotes.set(fqn, new RemoteSource(fqn, isolation, remote));
+    const def =
+      typeof entity !== 'string' && entityMeta.isEntity(entity) ? entityMeta.of(entity) : undefined;
+    this._remotes.set(fqn, new RemoteSource(fqn, def?.isolation, def?.code, remote));
   }
 
   find(entity: string): PairSource | undefined {
@@ -112,8 +138,10 @@ class PairSourcesImpl implements PairSources {
         entity,
         isLocal: true,
         isolation: repo.definition.isolation,
+        code: repo.definition.code,
         pairsOf: (ids) => repo.pairs(ids),
         portionsOf: (ids) => repo.portions(ids),
+        portionsByCode: (codes) => repo.portionsByCode(codes),
       };
     }
     return this._remotes.get(entity);
@@ -130,8 +158,9 @@ export const pairSources: PairSources = new PairSourcesImpl();
 /**
  * The local pair cache of the process: the pairs read for views and reports, by entity, isolation,
  * id and language, for `RelationSettings.pairCacheTtlMs`. A write of this process clears its
- * record; writes of other pods and services reach it only through the time to live (invalidation
- * events come later). Missing records are never kept.
+ * record; writes of other pods and services clear it through `entity.pair-changed`
+ * (`RelationSettings.pairEvents`, `EntityPairListener`), else through the time to live. Missing
+ * records are never kept.
  */
 class PairCache {
   // key -> language -> entry; a Map keeps the insertion order, so the oldest go first.
@@ -195,6 +224,122 @@ class PairCache {
 
 /** The local pair cache of the process. */
 export const pairCache: PairCache = new PairCache();
+
+/** The pairs of one record in the shared pair cache, by language (`''` for none). */
+export type SharedPairs = Record<string, Pair>;
+
+/** A key the writer retired stays closed to readers this long, in seconds. */
+const PAIR_GUARD_SECONDS = 60;
+
+const log = logger.named('leyyo.entity.relations');
+
+const kebab = (name: string): string =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .toLowerCase();
+
+/**
+ * The shared pair cache: the second level after the local pair cache, on the cache connection
+ * named in `RelationSettings.sharedPairCache` (none when it is empty), shared by the pods and the
+ * services that name the same server and prefix. One key per record holds its pairs by language:
+ * `<prefix>:<entity>:<isolation>:pair:<id>`, `<entity>` the FQN with every part in kebab-case
+ * (`com.acme.shop.order-line`), `<isolation>` the values joined with `.` (`-` for a global
+ * entity). Missing records are never kept (a missing source is named `?{id}`).
+ *
+ * The writer retires the key after every write of the record (`retire`): the value goes and the
+ * key refuses readers' writes for `PAIR_GUARD_SECONDS`, so a read that started before the write
+ * cannot put the old pair back. An unavailable cache only costs a read of the source.
+ */
+class SharedPairCache {
+  /** The connection of the shared pair cache, or `undefined` when none is named. */
+  connection(): CacheBase | undefined {
+    const name = settings.get(RelationSettings).sharedPairCache;
+    return name === '' ? undefined : cache.get(name);
+  }
+
+  /** The key of a record; `iso` as the local pair cache has it (values joined with `::`). */
+  key(entity: string, iso: string, id: string): string {
+    const isolation = iso === '' ? '-' : iso.split('::').join('.');
+    return [entity.split('.').map(kebab).join('.'), isolation, 'pair', id].join(':');
+  }
+
+  /** The pairs of the records found, by id; empty when the cache is unavailable. */
+  async read(
+    conn: CacheBase,
+    entity: string,
+    iso: string,
+    ids: readonly string[],
+  ): Promise<Map<string, SharedPairs>> {
+    const out = new Map<string, SharedPairs>();
+    if (ids.length === 0) {
+      return out;
+    }
+    const values = await this._call(entity, () =>
+      conn.getMany(ids.map((id) => this.key(entity, iso, id))),
+    );
+    ids.forEach((id, index) => {
+      const value = values?.[index];
+      if (value !== undefined) {
+        out.set(id, JSON.parse(value) as SharedPairs);
+      }
+    });
+    return out;
+  }
+
+  /**
+   * Keeps the pairs read from the source in one language, next to the languages the key held
+   * (`known`); a key the writer retired meanwhile refuses them.
+   */
+  async write(
+    conn: CacheBase,
+    entity: string,
+    iso: string,
+    language: string,
+    pairs: readonly Pair[],
+    known: ReadonlyMap<string, SharedPairs>,
+  ): Promise<void> {
+    const ttl = Math.ceil(settings.get(RelationSettings).sharedPairCacheTtlMs / 1000);
+    if (ttl <= 0 || pairs.length === 0) {
+      return;
+    }
+    await this._call(entity, () =>
+      Promise.all(
+        pairs.map((pair) =>
+          conn.setIfNewer(
+            this.key(entity, iso, pair.id),
+            JSON.stringify({ ...known.get(pair.id), [language]: pair }),
+            0,
+            ttl,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /** After a write of the record: its key goes, closed to readers for a moment. */
+  async retire(entity: string, iso: string, id: string): Promise<void> {
+    const conn = this.connection();
+    if (conn !== undefined) {
+      await this._call(entity, () => conn.retire(this.key(entity, iso, id), 1, PAIR_GUARD_SECONDS));
+    }
+  }
+
+  private async _call<R>(entity: string, call: () => Promise<R>): Promise<R | undefined> {
+    try {
+      return await call();
+    } catch (e) {
+      if (e instanceof CacheUnavailableError) {
+        log.warn('the shared pair cache is unavailable, reading the source', e, { entity });
+        return undefined;
+      }
+      throw e;
+    }
+  }
+}
+
+/** The shared pair cache of the services. */
+export const sharedPairCache: SharedPairCache = new SharedPairCache();
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.entity.relations', () => {

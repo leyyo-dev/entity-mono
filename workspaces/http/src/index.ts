@@ -7,6 +7,7 @@ export {
   type FilterInput,
   type ReportInput,
   type IdInput,
+  type CodesInput,
   type IdsInput,
   type PageInput,
   type PairSearchInput,

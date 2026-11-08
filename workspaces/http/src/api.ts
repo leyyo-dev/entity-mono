@@ -58,6 +58,11 @@ export interface IdsInput {
   ids: string[];
 }
 
+/** The codes whose portions are wanted (`@Unique({ isCode: true })`). */
+export interface CodesInput {
+  codes: string[];
+}
+
 /** The body of `POST .../filter` and the page in the query. */
 export interface FilterInput extends PageInput {
   query?: string;
@@ -80,6 +85,7 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `pairsOf` | `POST /pairs` | the pairs of the ids in the body |
  * | `pair` | `GET /pairs/:id` | one pair |
  * | `portionsOf` | `POST /portions` | the portions of the ids in the body; meant for services |
+ * | `portionsByCode` | `POST /portions/find` | the portions of the codes in the body; meant for services |
  * | `portion` | `GET /portions/:id` | one portion; meant for services |
  * | `filter` | `POST /filter?limit&offset` | a page of views that match the filter in the body |
  * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
@@ -96,6 +102,7 @@ export interface EntityApiShape {
   pairsOf(input: IdsInput): Promise<HttpList<Pair>>;
   pair(input: IdInput): Promise<Pair>;
   portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>>;
+  portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>>;
   portion(input: IdInput): Promise<EntityDocument>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
@@ -177,6 +184,10 @@ export function EntityApi(entity: AnyClass): EntityApiClass {
     @Field('List<text>') ids!: string[];
   }
 
+  class Codes {
+    @Field('List<text>') codes!: string[];
+  }
+
   class Filter extends PageQuery {
     @Field('text | undefined') query?: string;
     @Field('unknown') where?: FilterCondition[];
@@ -230,6 +241,20 @@ export function EntityApi(entity: AnyClass): EntityApiClass {
     @Input(Ids)
     @Status(200)
     portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
+      return contract(input);
+    }
+
+    /**
+     * The portions of the codes (`@Unique({ isCode: true })`), each with its code under the code
+     * field's name, so the caller can tell which code named which record; missing ones are left
+     * out, an entity without a code field answers no items, `pagination` is `{}`. A service that
+     * embeds the entity sends here what `portionsOf` did not find as an id: only this service
+     * knows the form of its ids. Meant for services, like `portionsOf`.
+     */
+    @Post('/portions/find')
+    @Input(Codes)
+    @Status(200)
+    portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 
