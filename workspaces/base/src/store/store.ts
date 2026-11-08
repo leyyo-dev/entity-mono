@@ -2,6 +2,9 @@ import { BaseError, DeveloperError } from '@leyyo/core';
 import type { StoreCollection, StoreRecord, StoreValue } from './collection.ts';
 import { StoreFailedError, StoreUnavailableError } from './errors.ts';
 
+/** The name of an entity store created without one, the same as every leyyo connection's. */
+export const ENTITY_DEFAULT_NAME = 'main';
+
 /** What an adapter can do natively; a caller checks it before it relies on one of them. */
 export interface StoreCapabilities {
   /** The store enforces unique indexes (`StoreIndex.unique`). */
@@ -44,7 +47,7 @@ export abstract class EntityStore<N = unknown> {
    * @throws {DeveloperError} `leyyo.entity.store.invalid-name`.
    */
   protected constructor(tech: string, name: string | undefined) {
-    const given = name ?? 'default';
+    const given = name ?? ENTITY_DEFAULT_NAME;
     if (!NAME.test(given)) {
       throw new DeveloperError(
         'leyyo.entity.store.invalid-name',

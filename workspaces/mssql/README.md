@@ -46,7 +46,7 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-mssql @leyyo/entity @leyyo/entity-
 
 ```ts
 SqlMssql.create('main').configure({ host, database, user, password }).attach();
-MssqlEntityStore.create().database('main').attach(); // the entity store `default`
+MssqlEntityStore.create().database('main').attach(); // the entity store `main`
 ```
 
 - SQL Server has no function that gives the type of a JSON value: each path of a query is joined

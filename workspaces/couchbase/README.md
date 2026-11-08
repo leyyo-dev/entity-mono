@@ -43,7 +43,7 @@ npm install @leyyo/core @leyyo/document @leyyo/document-couchbase @leyyo/entity 
 ```ts
 DocumentCouchbase.create('main') /* .configure(...) */
   .attach();
-CouchbaseEntityStore.create().store('main').attach(); // the entity store `default`
+CouchbaseEntityStore.create().store('main').attach(); // the entity store `main`
 ```
 
 - `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.

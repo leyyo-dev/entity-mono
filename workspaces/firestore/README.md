@@ -43,7 +43,7 @@ npm install @leyyo/core @leyyo/document @leyyo/document-firestore @leyyo/entity 
 ```ts
 DocumentFirestore.create('main') /* .configure(...) */
   .attach();
-FirestoreEntityStore.create().store('main').attach(); // the entity store `default`
+FirestoreEntityStore.create().store('main').attach(); // the entity store `main`
 ```
 
 - `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.

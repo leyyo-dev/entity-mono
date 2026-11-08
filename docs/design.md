@@ -55,7 +55,7 @@ No `entity-contracts`; an exception to `mon.2.2.5` like the other leyyo monorepo
 ```
 
 - Everything entity-specific (portions, isolation, trash, unique, cache-aside, system fields) stays in `@leyyo/entity`; it expresses its conditions in the store's query AST (`_trashId` missing, the isolation values), which the adapter runs natively: every condition, order and group in the database, never filtered in the process.
-- The application sets up the driver and the adapter: `DocumentCouchbase.create('main')...attach()`, then `CouchbaseEntityStore.create().store('main').attach()` (the entity store `default`).
+- The application sets up the driver and the adapter: `DocumentCouchbase.create('main')...attach()`, then `CouchbaseEntityStore.create().store('main').attach()` (the entity store `main`).
 - Relational databases are not document stores (leyyo/document-mono has no SQL drivers); their adapters keep one table per collection, `(key, value <json>, cas)`, with no typed columns per field: there is no BI use. The column names follow `StoreRecord`, never `id` / `doc`.
 - `@leyyo/entity` knows nothing about HTTP: cron jobs, event consumers and the propagation worker use repositories without it.
 

@@ -11,6 +11,7 @@ import {
 import { texts } from '@leyyo/common-i18n';
 import { cache, CacheUnavailableError, type CacheBase } from '@leyyo/cache';
 import {
+  ENTITY_DEFAULT_NAME,
   StoreChangedError,
   StoreExistsError,
   StoreMissingError,
@@ -79,7 +80,7 @@ export interface BulkOptions {
 
 /** Where a repository keeps its records. */
 export interface RepoOptions {
-  /** The entity store, by name; `default` when missing. */
+  /** The entity store, by name; `main` when missing. */
   readonly store?: string;
   /** The collection of the records. */
   readonly collection: string;
@@ -1800,7 +1801,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * @throws {DeveloperError} `leyyo.entity.no-transactions` when the store has none.
    */
   private _store(): EntityStore {
-    const store = entityStores.get(this._options.store ?? 'default');
+    const store = entityStores.get(this._options.store ?? ENTITY_DEFAULT_NAME);
     if (store !== this._checkedStore) {
       if (!store.capabilities.hasTransactions) {
         throw new DeveloperError(

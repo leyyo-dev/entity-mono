@@ -43,7 +43,7 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-oracle @leyyo/entity @leyyo/entity
 
 ```ts
 SqlOracle.create('main').configure({ host, database: 'FREEPDB1', user, password }).attach();
-OracleEntityStore.create().database('main').schema('SALES').attach(); // the entity store `default`
+OracleEntityStore.create().database('main').schema('SALES').attach(); // the entity store `main`
 ```
 
 - Conditions use `JSON_VALUE` with the `type()` item method; a path counts only when each of its

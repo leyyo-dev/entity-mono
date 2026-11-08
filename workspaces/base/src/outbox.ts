@@ -1,6 +1,11 @@
 import { logger, settings } from '@leyyo/core';
 import type { BrokerBase } from '@leyyo/broker';
-import { entityStores, StoreMissingError, type StoreCollection } from './store/index.ts';
+import {
+  ENTITY_DEFAULT_NAME,
+  entityStores,
+  StoreMissingError,
+  type StoreCollection,
+} from './store/index.ts';
 import { OutboxSettings } from './outbox.settings.ts';
 
 /** The topics of entity events, by what happened. */
@@ -59,7 +64,7 @@ export interface OutboxEvent {
 export interface OutboxRelayOptions {
   /** The broker to publish to. */
   readonly broker: BrokerBase;
-  /** The entity store of the outbox; `default` when missing. */
+  /** The entity store of the outbox; `main` when missing. */
   readonly store?: string;
   /** The outbox collection; `outbox` when missing. */
   readonly collection?: string;
@@ -175,7 +180,7 @@ export class OutboxRelay {
 
   private _collection(): StoreCollection {
     return entityStores
-      .get(this._options.store ?? 'default')
+      .get(this._options.store ?? ENTITY_DEFAULT_NAME)
       .collection(this._options.collection ?? 'outbox');
   }
 }

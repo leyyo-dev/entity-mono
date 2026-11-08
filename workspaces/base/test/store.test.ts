@@ -24,7 +24,7 @@ afterEach(() => {
 describe('[13.1] a store without transactions', () => {
   it('[13.1.1] fails with a developer error on the first use, before any write', async () => {
     await MemoryEntityStore.create().attach().connect();
-    const store = entityStores.get('default') as MemoryEntityStore;
+    const store = entityStores.get('main') as MemoryEntityStore;
     Object.defineProperty(store, 'capabilities', {
       get: () => ({ hasUniqueIndexes: false, hasTransactions: false }),
     });
@@ -35,7 +35,7 @@ describe('[13.1] a store without transactions', () => {
     expect((error as DeveloperError).code).toBe('leyyo.entity.no-transactions');
     expect((error as DeveloperError).params).toMatchObject({
       entity: 'test.store.Note',
-      store: 'default',
+      store: 'main',
       driver: 'memory',
     });
     expect(store.docs('notes').size).toBe(0);

@@ -45,7 +45,7 @@ npm install @leyyo/core @leyyo/document @leyyo/document-dynamodb @leyyo/entity @
 ```ts
 DocumentDynamodb.create('main') /* .configure(...) */
   .attach();
-DynamoEntityStore.create().store('main').attach(); // the entity store `default`
+DynamoEntityStore.create().store('main').attach(); // the entity store `main`
 ```
 
 - `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.

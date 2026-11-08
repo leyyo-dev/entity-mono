@@ -45,7 +45,7 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-postgres @leyyo/entity @leyyo/enti
 
 ```ts
 SqlPostgres.create('main').configure({ host, database, user, password }).attach();
-PostgresEntityStore.create().database('main').schema('sales').attach(); // the entity store `default`
+PostgresEntityStore.create().database('main').schema('sales').attach(); // the entity store `main`
 ```
 
 - Conditions use `#>` paths, `jsonb_typeof` guards and `COLLATE "C"` for strings; unique indexes are

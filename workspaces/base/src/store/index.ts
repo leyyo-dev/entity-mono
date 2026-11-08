@@ -33,4 +33,9 @@ export {
   type StoreWhere,
 } from './query.ts';
 export { EntityStoreSetup, type EntityStoreFactory } from './setup.ts';
-export { EntityStore, type StoreCapabilities, type StoreTransaction } from './store.ts';
+export {
+  ENTITY_DEFAULT_NAME,
+  EntityStore,
+  type StoreCapabilities,
+  type StoreTransaction,
+} from './store.ts';

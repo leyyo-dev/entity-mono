@@ -34,7 +34,7 @@ const wait = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-/** Opens the store `default` with the collections of a run; returns what removes and closes it. */
+/** Opens the store `main` with the collections of a run; returns what removes and closes it. */
 type StoreOpener = (collections: readonly string[], run: string) => Promise<() => Promise<void>>;
 
 const openCouchbase: StoreOpener = async (collections, run) => {
@@ -324,7 +324,7 @@ const opener: StoreOpener =
                     : openMemory;
 
 /**
- * Opens the store `default` with the collections and the cache `main`; returns what closes them.
+ * Opens the store `main` with the collections and the cache `main`; returns what closes them.
  */
 export async function openStores(
   collections: readonly string[],

@@ -45,7 +45,7 @@ npm install @leyyo/core @leyyo/document @leyyo/document-mongodb @leyyo/entity @l
 ```ts
 DocumentMongodb.create('main') /* .configure(...) */
   .attach();
-MongoEntityStore.create().store('main').attach(); // the entity store `default`
+MongoEntityStore.create().store('main').attach(); // the entity store `main`
 ```
 
 - `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.

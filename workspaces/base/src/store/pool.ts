@@ -1,10 +1,10 @@
 import { DeveloperError } from '@leyyo/core';
-import type { EntityStore } from './store.ts';
+import { ENTITY_DEFAULT_NAME, type EntityStore } from './store.ts';
 
 /** The entity stores of the process, by name. */
 export interface EntityStores {
   /**
-   * The store of the name (`default` when none is given).
+   * The store of the name (`main` when none is given).
    * @throws {DeveloperError} `leyyo.entity.store.not-found` when there is none.
    */
   get(name?: string): EntityStore;
@@ -21,7 +21,7 @@ export class EntityStoresImpl implements EntityStores {
   private readonly _connections = new Map<string, EntityStore>();
   private readonly _pending = new Set<object>();
 
-  get(name = 'default'): EntityStore {
+  get(name = ENTITY_DEFAULT_NAME): EntityStore {
     const found = this._connections.get(name);
     if (found === undefined) {
       throw new DeveloperError('leyyo.entity.store.not-found', 'No entity store of this name', {
@@ -31,7 +31,7 @@ export class EntityStoresImpl implements EntityStores {
     return found;
   }
 
-  find(name = 'default'): EntityStore | undefined {
+  find(name = ENTITY_DEFAULT_NAME): EntityStore | undefined {
     return this._connections.get(name);
   }
 

@@ -44,7 +44,7 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-mysql @leyyo/entity @leyyo/entity-
 
 ```ts
 SqlMysql.create('main').configure({ host, database, user, password }).attach();
-MysqlEntityStore.create().database('main').attach(); // the entity store `default`
+MysqlEntityStore.create().database('main').attach(); // the entity store `main`
 ```
 
 - Conditions use `JSON_EXTRACT` paths, `JSON_TYPE` guards, `JSON_TABLE` for `any`, `JSON_CONTAINS` /

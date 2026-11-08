@@ -1,5 +1,5 @@
 import { attachGuard, DeveloperError } from '@leyyo/core';
-import type { EntityStore } from './store.ts';
+import { ENTITY_DEFAULT_NAME, type EntityStore } from './store.ts';
 import { entityStores, type EntityStoresImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
@@ -38,7 +38,7 @@ export class EntityStoreSetup<S extends EntityStore, O extends object = object> 
     this._assertOpen();
     attachGuard.check({
       kind: 'entity store',
-      name: this._name ?? 'default',
+      name: this._name ?? ENTITY_DEFAULT_NAME,
       owner: '@leyyo/entity',
     });
     this._isUsed = true;

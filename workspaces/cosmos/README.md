@@ -41,7 +41,7 @@ npm install @leyyo/core @leyyo/document @leyyo/document-cosmos @leyyo/entity @le
 
 ```ts
 DocumentCosmos.create('main').configure({ endpoint, key, database: 'sales' }).attach();
-CosmosEntityStore.create().store('main').attach(); // the entity store `default`
+CosmosEntityStore.create().store('main').attach(); // the entity store `main`
 ```
 
 - Every collection of the store lives in the one container of the document store, partitioned by
