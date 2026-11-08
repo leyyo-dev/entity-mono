@@ -1,0 +1,160 @@
+# Search (decided, 2026-11-08)
+
+Decided by the user on 2026-11-08 (section 5); written on 2026-11-08 (section 6). The "Search" item of `todo.md` points here. The hooks of
+leyyo/common-mono (`docs/hooks.md`) are the base: an entity area gets its own hook interface,
+attached like every other one, and a search server that comes later (a Leyyo app, or one the
+developer writes) is one of its implementations.
+
+## 1. What search does here
+
+- A list with a `query` (`FilterRequest.query`) and the pair search (`GET .../pairs?query=`, autosuggest)
+  ask the search side for **ids only**, then read the records from the store by those ids with
+  the filters, the sort and the paging of the request. Search never answers a list and never sees
+  the user's filters.
+- The search side holds a **search document** per record, sent by the entity's service after each
+  write and removed after trash or remove. It is a projection; the store stays the source.
+- Fields have two levels, `high` and `middle`; every other text of the document is low. The pair
+  search looks at `high` and `middle` only (prefix), a list search at every level.
+- At most 1000 ids per search, the best ones, with `more` when more matched (`pag.2.7`). Without
+  `orderBy`, a list with a `query` keeps the order of the ids (relevance).
+- Literals and enums never go to search: their pair search runs in memory over their values and
+  texts.
+
+## 2. Where it can run
+
+The library doesn't pick an engine. The application attaches one of these:
+
+| Mode   | What                                                                                          | Engine                                                                                                            |
+| ------ | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Local  | `searchIndexHook(search, { index? })` of `@leyyo/entity` over a connection of `@leyyo/search` | any of its drivers (memory, Meilisearch, OpenSearch, Elastic, Typesense, Postgres, ...), the application's choice |
+| Remote | a `HookTransport` (`httpHookTransport`, `brokerHookTransport`, or the application's own)      | whatever the server behind it uses                                                                                |
+| Own    | an object implementing `EntityHook`                                                           | the developer's                                                                                                   |
+
+Tests run the shared suite on the memory index of `@leyyo/search` always, and on one real driver
+when its keys are set (Meilisearch through `my-meilisearch` is proposed).
+
+## 3. The hook
+
+```ts
+interface EntityHook {
+  /** The models of the process, at start: a server keeps a registry of them. */
+  announced?(event: EntityAnnounced): void | Promise<void>;
+  /** A record's search document, after it was written; awaited and retried (section 4). */
+  documentUpserted?(document: EntitySearchDocument): Promise<void>;
+  /** A record left search: trashed or removed; awaited and retried. */
+  documentDeleted?(key: EntityDocumentKey): Promise<void>;
+  /** Answers an id search. Exactly one attached hook may answer. */
+  searchIds?(request: EntityIdSearch): Promise<EntityIdSearchResult>;
+}
+
+entities.hook(searchIndexHook(searches.get('main')));
+entities.hook(transport, { digestKey }); // channels below
+```
+
+```ts
+interface EntityDocumentKey {
+  readonly entity: string; // the FQN; leyyo has no URN
+  readonly id: string;
+  readonly isolation: Readonly<Record<string, string>>; // {} for a global entity
+}
+
+interface EntitySearchDocument extends EntityDocumentKey {
+  readonly revision: number; // an older one never replaces a newer one
+  readonly high: readonly string[]; // paths: 'name', 'code', 'brand.name', 'tags.name'
+  readonly middle: readonly string[];
+  readonly data: object; // the record's view; relations as search pairs
+}
+
+interface EntityIdSearch {
+  readonly entity: string;
+  readonly isolation: Readonly<Record<string, string>>;
+  readonly query: string; // trimmed, 1..200 characters
+  readonly scope: 'all' | 'suggest'; // list search, or pair search (high and middle, prefix)
+  readonly limit: number; // 1..1000
+}
+
+interface EntityIdSearchResult {
+  readonly ids: readonly string[]; // best first
+  readonly more: boolean;
+}
+
+interface EntityAnnounced {
+  readonly service: string;
+  readonly version: string;
+  readonly models: readonly EntityModelInfo[]; // FQN, path, isolation, pair, portion, search levels, filterable and sortable fields
+  readonly at: string;
+}
+```
+
+Over a transport: `entity.announced`, `entity.document-upserted`, `entity.document-deleted` are
+sent; `entity.search-ids` is a request (`request('entity.search-ids', search)`), answered by
+`EntityIdSearchResult`. Over the broker the topics are `leyyo.entity.*`, keyed by
+`{entity}:{isolation}:{id}`, so the documents of one record stay in order.
+
+- `data` is the view with relations turned into **search pairs**: `{ id, name, code? }` with `name`
+  in every language the source has (`I18nText` or a string), so names of other models are
+  searchable without the server knowing them. A remote model's search pairs come through
+  `@Remote`. Search pairs exist only in search documents; answers keep the flattened pair.
+- The server indexes strings, i18n texts (each language its own analyzer) and the `name` and
+  `code` of pairs; numbers, dates, booleans and ids are skipped.
+- Fields are marked on the model: `@Search('high')`, `@Search('middle')`; a model without them
+  sends no documents and refuses a `query` (`FilterFieldError`), as today.
+
+## 4. Delivery
+
+Search documents must not be lost, so they don't take the best-effort path of the other hooks:
+
+1. The repo writes `entity.record-written` to the outbox in the record's transaction (trash and
+   remove already write `entity.record-trashed` and `entity.record-removed`).
+2. A feeder (`EntitySearchFeeder`, started by the host when a hook with documents is attached)
+   reads these events (from the broker, or from the outbox relay when there is none), reads the
+   current record, skips it when the event's revision is older than the stored one, builds the
+   document and calls `documentUpserted` / `documentDeleted` of every hook, **awaited**.
+3. A failure goes back to the broker's retry and dead letter topic (`<topic>.dlq`); the record's
+   events stay in order.
+
+This needs an awaited emit in core's `HookSet` (`$leyyo.deliver(event, data)`, rejecting when a
+hook fails), next to today's fire-and-forget `emit`.
+
+- **Relation renames:** when a related record's portion changes, `entity.portion-changed` already
+  updates the owners; their revision changes, so their documents are sent again. A renamed brand
+  is found under its new name in the products that point to it. (Accepted as stale in other
+  designs; here it comes for free.)
+- **Reindex:** `repo.reindex()` sends every document of a model again (a new index, changed
+  levels); `searchIndexHook` creates the index when it is missing.
+- **Isolation:** every search is filtered by the caller's isolation values; a document of another
+  tenant is never answered.
+
+## 5. Decisions (2026-11-08)
+
+1. Documents go through the outbox and are retried (section 4); the other hook events stay
+   best-effort.
+2. Levels are marked on the field: `@Search('high')`, `@Search('middle')`.
+3. `announced` sends the full model list from the first version.
+4. Exactly one attached hook answers `searchIds`; attaching a second one that answers is a
+   developer error (`leyyo.entity.search-answered-twice`).
+5. Development and tests use Meilisearch (`my-meilisearch`) besides the memory index; applications
+   choose their own engine.
+
+## 6. As written (2026-11-08)
+
+- `@Search('high' | 'middle')` replaces the old `@InSearch`, which had no effect; a relation is
+  searched by its target's name (`brand.name`). `entityMeta.of(cls).search` holds the paths.
+- `entities.hook(...)` takes an `EntityHook` or a transport; a hook with `searchIds`, or a
+  transport, answers searches, and a second one is refused (`leyyo.entity.search-answered-twice`).
+  Documents go to every hook with `documentUpserted` and to every transport.
+- A searched entity (it has `@Search` fields and a hook takes documents) writes
+  `entity.record-written` in the record's transaction on insert and update; trash, recover and
+  remove write their events for it too.
+- `EntitySearchFeeder({ broker })` consumes the four record topics (consumer group
+  `entity-search`) and delivers through the awaited `deliver` of core's `HookSet`. It is started by
+  the application, like `EntityWorker` (not by a host: the host does not know the broker). Without
+  a broker there is no feeder yet.
+- `EntityHookHost` sends `announced` when the application is ready.
+- `searchIndexHook(engine, { index })` keeps two indexes in an engine of `@leyyo/search`:
+  `entity_search` (high, middle and every other text) and `entity_search_suggest` (high and
+  middle); the document id is a digest of the entity, the isolation and the id; isolation values
+  are keywords (`tenant=t1`) every search is limited to.
+- `repo.list({ query })` asks for up to 1000 ids, then reads the records by id with the filters;
+  without `orderBy` the order of the ids is kept. The pair route passes `scope: 'suggest'`.
+  `repo.reindex()`, `repo.searchDocument(doc)` and `repo.searchPair(isolation, id)` are public.

@@ -14,6 +14,7 @@ import { entityContext } from './context.ts';
 import { defs, type DerivedDefinition, type EntityOptions } from './decorators.ts';
 import type { PairKey } from '@leyyo/entity-types';
 import type { DerivedWhen } from './derived-when.ts';
+import type { SearchLevel } from './search-level.ts';
 import { EntityGraph } from './graph.ts';
 import type { OnDelete } from './on-delete.ts';
 import type { PortionMode } from './portion-mode.ts';
@@ -25,7 +26,6 @@ export interface FieldFlags {
   readonly isSortable: boolean;
   readonly isInHistory: boolean;
   readonly isClonable: boolean;
-  readonly isInSearch: boolean;
   readonly isI18n: boolean;
 }
 
@@ -64,6 +64,8 @@ export interface EntityField {
   readonly derived?: DerivedField;
   /** The pair key the field fills (`@InPair`). */
   readonly pairKey?: PairKey;
+  /** Its level in the search document (`@Search`). */
+  readonly search?: SearchLevel;
   /** Its parts are stored next to it (`@DateParts`). */
   readonly hasDateParts: boolean;
   /** An exchange amount (`@Exchange`). */
@@ -100,6 +102,11 @@ export interface EntityDefinition {
   readonly dateParts: readonly string[];
   /** Days a trashed record waits before it is removed; `undefined` for the settings' value. */
   readonly trashRetentionDays: number | undefined;
+  /**
+   * The paths of the search document by level (`name`, `brand.name` for a relation); both empty for
+   * an entity that is not searched.
+   */
+  readonly search: { readonly high: readonly string[]; readonly middle: readonly string[] };
 }
 
 /**
@@ -124,7 +131,6 @@ const FLAG_DEFS = {
   isSortable: defs.sortable,
   isInHistory: defs.inHistory,
   isClonable: defs.clonable,
-  isInSearch: defs.inSearch,
   isI18n: defs.i18n,
 } as const;
 
@@ -205,6 +211,7 @@ export class EntityMeta {
         ...(options.dateParts ?? []),
       ],
       trashRetentionDays: options.trashRetentionDays,
+      search: this._search(fields),
     };
     this._cache.set(cls, definition);
     return definition;
@@ -395,6 +402,17 @@ export class EntityMeta {
     return shape;
   }
 
+  /** The search paths by level: a relation is searched by its target's name. */
+  private _search(fields: ReadonlyMap<string, EntityField>): EntityDefinition['search'] {
+    const paths = { high: [] as string[], middle: [] as string[] };
+    for (const field of fields.values()) {
+      if (field.search !== undefined) {
+        paths[field.search].push(field.relation === undefined ? field.name : `${field.name}.name`);
+      }
+    }
+    return paths;
+  }
+
   private _field(
     cls: AnyClass,
     name: string,
@@ -425,6 +443,7 @@ export class EntityMeta {
     const unique = options(defs.unique);
     const derived = options(defs.derived);
     const inPair = options(defs.inPair);
+    const search = options(defs.search);
     const exchange = options(defs.exchange);
     if (relation !== undefined && enumDef !== undefined) {
       throw new DeveloperError(
@@ -472,6 +491,7 @@ export class EntityMeta {
             },
           }),
       ...(inPair === undefined ? {} : { pairKey: inPair.key }),
+      ...(search === undefined ? {} : { search: search.level }),
       hasDateParts: has(defs.dateParts),
       ...(exchange === undefined
         ? {}

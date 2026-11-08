@@ -83,7 +83,6 @@ describe('[1.1] definitions', () => {
       isSortable: true,
       isInHistory: true,
       isClonable: false,
-      isInSearch: false,
       isI18n: false,
     });
     expect(fields.get('code')?.unique).toEqual({ with: [] });

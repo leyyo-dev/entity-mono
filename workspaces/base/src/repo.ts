@@ -63,6 +63,7 @@ import {
   type PortionNode,
   type PortionShape,
 } from './meta.ts';
+import { entities, type EntitySearchDocument } from './search.ts';
 import { ENTITY_TOPICS, type OutboxEvent } from './outbox.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
@@ -102,6 +103,11 @@ export interface ListWindow {
   readonly offset?: number;
   /** Reads writes made just before; slower. */
   readonly isConsistent?: boolean;
+  /**
+   * What a search text looks at: `all` texts (a list, the default) or the `high` and `middle`
+   * fields only (`suggest`, the pair search).
+   */
+  readonly scope?: 'all' | 'suggest';
 }
 
 /** Options of `update` and `replace`. */
@@ -162,6 +168,10 @@ const NEGATIVE = '!';
 const TTL = 600;
 const NEGATIVE_TTL = 300;
 const LIMIT = { min: 1, max: 100, default: 20 };
+/** The most ids a search answers (`g:pag.2.7`). */
+const SEARCH_IDS_MAX = 1000;
+/** The longest search text sent. */
+const SEARCH_QUERY_MAX = 200;
 
 const log = logger.named('leyyo.entity.repo');
 const registry = repositories as RepositoriesImpl;
@@ -308,11 +318,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * @throws {FilterFieldError} For a field that is not filterable or sortable, or a search text.
    */
   async list(request: FilterRequest = {}, window: ListWindow = {}): Promise<ListResponse<T>> {
-    const def = this.definition;
-    if (request.query !== undefined && request.query !== '') {
-      throw new FilterFieldError({ entity: def.fqn, field: 'query', use: 'search' });
-    }
-    const where = this._baseWhere(this._iso());
+    const iso = this._iso();
+    const where = this._baseWhere(iso);
+    const query = (request.query ?? '').trim();
     for (const c of request.where ?? []) {
       this._checkListField(c.name, 'filter');
       where.push({
@@ -332,6 +340,26 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const offset = Math.max(0, Math.trunc(window.offset ?? 0));
     const isConsistent = window.isConsistent === true;
     const col = this._collection();
+    if (query !== '') {
+      const ids = await this._searchIds(iso, query, window.scope ?? 'all');
+      if (ids.length === 0) {
+        return { items: [], pagination: { limit, offset, total: 0 } };
+      }
+      where.push({ path: 'id', op: 'in', values: ids });
+      if (orderBy.length === 0) {
+        // The order of the search (relevance): every match is read, at most the search's 1000.
+        const found = await col.find({ where, limit: ids.length, isConsistent });
+        const byId = new Map(found.map((r) => [scalar(r.value['id']), r.value]));
+        const ordered = ids.flatMap((id) => {
+          const value = byId.get(id);
+          return value === undefined ? [] : [value];
+        });
+        return {
+          items: ordered.slice(offset, offset + limit).map((v) => this._upgrade(v)),
+          pagination: { limit, offset, total: ordered.length },
+        };
+      }
+    }
     const [records, total] = await Promise.all([
       col.find({ where, orderBy, limit, offset, isConsistent }),
       col.count(where, { isConsistent }),
@@ -529,7 +557,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const key = this._docKey(iso, id);
     const uniques = this._uniques(doc, iso);
     const col = this._collection();
-    if (uniques.length === 0) {
+    const written = this._isSearched()
+      ? this._event(ENTITY_TOPICS.recordWritten, iso, doc, {})
+      : undefined;
+    if (uniques.length === 0 && written === undefined) {
       await col.insert(key, doc).catch((e: unknown) => this._conflict(e, 'id'));
     } else {
       await this._transaction(async (tx) => {
@@ -537,6 +568,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         for (const u of uniques) {
           await this._claim(tx, col, u.key, { id }, u.field);
         }
+        await this._emit(tx, written);
       });
     }
     await this._cacheDelete([
@@ -596,7 +628,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       changedPortion.length === 0
         ? undefined
         : this._event(ENTITY_TOPICS.portionChanged, iso, next, { fields: changedPortion });
-    if (removed.length === 0 && added.length === 0 && event === undefined) {
+    const written = this._isSearched()
+      ? this._event(ENTITY_TOPICS.recordWritten, iso, next, {})
+      : undefined;
+    if (
+      removed.length === 0 &&
+      added.length === 0 &&
+      event === undefined &&
+      written === undefined
+    ) {
       await col
         .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
         .catch((e: unknown) => this._changed(e, id));
@@ -612,6 +652,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           await this._claim(tx, col, u.key, { id: String(id) }, u.field);
         }
         await this._emit(tx, event);
+        await this._emit(tx, written);
       });
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
@@ -1215,6 +1256,91 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return (await this.getMany(ids)).flatMap((d) => (d === undefined ? [] : [this.pair(d)]));
   }
 
+  /**
+   * The search document of a record (`docs/search.md`): its key, revision and levels, and its
+   * own fields (I18n texts in every language) with relations as search pairs, `{ id, name, code? }`
+   * read from their targets in the record's isolation.
+   */
+  async searchDocument(doc: T): Promise<EntitySearchDocument> {
+    const def = this.definition;
+    const isolation = this._isolationOf(this._isoOf(doc));
+    const data: EntityDocument = {};
+    for (const [key, value] of Object.entries(doc)) {
+      if (!key.startsWith('_') && !def.isolation.includes(key)) {
+        data[key] = value;
+      }
+    }
+    for (const field of def.fields.values()) {
+      const target =
+        field.relation === undefined ? undefined : registry.find(field.relation.target);
+      const value = data[field.name];
+      if (target === undefined || value === undefined || value === null) {
+        continue;
+      }
+      const toPair = async (ref: unknown): Promise<unknown> => {
+        if (!isObject(ref)) {
+          return ref;
+        }
+        return (await target.searchPair(isolation, scalar(ref['id']))) ?? { id: ref['id'] };
+      };
+      data[field.name] = Array.isArray(value)
+        ? await Promise.all(value.map(toPair))
+        : await toPair(value);
+    }
+    return {
+      entity: def.fqn,
+      id: scalar(doc['id']),
+      isolation,
+      revision: doc['_revision'] as number,
+      high: def.search.high,
+      middle: def.search.middle,
+      data,
+    };
+  }
+
+  /**
+   * The search pair of a live record: `{ id, name, code? }`, `name` as stored (an I18n text keeps
+   * every language); `undefined` when there is none.
+   */
+  async searchPair(
+    isolation: EntityIsolation,
+    id: string,
+  ): Promise<{ id: string; name: unknown; code?: string } | undefined> {
+    const doc = await this.readIn(isolation, id);
+    if (doc === undefined) {
+      return undefined;
+    }
+    const values = doc as EntityDocument;
+    const { fields, computed } = this.definition.pair;
+    const compute = computed.name;
+    const field = fields.name ?? (this.definition.fields.has('name') ? 'name' : undefined);
+    const name = compute !== undefined ? compute(values) : field === undefined ? id : values[field];
+    const code = values['code'];
+    return { id, name: name ?? id, ...(typeof code === 'string' ? { code } : {}) };
+  }
+
+  /**
+   * Sends the search document of every live record of the entity again, in every isolation, to the
+   * hooks that take documents (a new index, changed levels); returns how many.
+   * @throws {DeveloperError} `leyyo.entity.not-searched` for an entity without `@Search` fields.
+   */
+  async reindex(options: BulkOptions = {}): Promise<number> {
+    const { high, middle } = this.definition.search;
+    if (high.length === 0 && middle.length === 0) {
+      throw new DeveloperError('leyyo.entity.not-searched', 'The entity has no @Search fields', {
+        entity: this.definition.fqn,
+      });
+    }
+    const live: StoreWhere[] = [
+      { path: '_revision', op: 'not-undefined' },
+      { path: '_trashId', op: 'undefined' },
+    ];
+    return this._page(live, options, async (r) => {
+      await entities.$leyyo.upserted(await this.searchDocument(this._upgrade(r.value)));
+      return 'done';
+    });
+  }
+
   /** `<name>:<isolation values>:<id>`, the record's name across services. */
   urn(doc: T): string {
     const iso = this.definition.isolation.map((n) => scalar(doc[n]));
@@ -1335,7 +1461,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         def.isolation.forEach((name, i) => (record[name] = { id: iso[i] }));
         await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
       }
-      if (this._deleteMatters()) {
+      if (this._deleteMatters() || this._isSearched()) {
         await this._emit(
           tx,
           this._event(
@@ -1380,7 +1506,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     for (const u of uniques) {
       await this._claim(tx, col, u.key, { id }, u.field);
     }
-    if (this._deleteMatters()) {
+    if (this._deleteMatters() || this._isSearched()) {
       await this._emit(tx, this._event(ENTITY_TOPICS.recordRecovered, iso, next, { trashId }));
     }
     return [id, revision, uniques];
@@ -1403,7 +1529,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       found = { revision, uniques };
       await this._removeKeys(tx, uniques);
       await tx.remove(col, read);
-      if (this._deleteMatters()) {
+      if (this._deleteMatters() || this._isSearched()) {
         await this._emit(
           tx,
           this._event(ENTITY_TOPICS.recordRemoved, iso, { ...read.value, _revision: revision }, {}),
@@ -1740,6 +1866,44 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /** Whether another entity follows this one's portion (a `current` path to it). */
   private _isSource(): boolean {
     return this._graph().currentPathsTo(this.cls).length > 0;
+  }
+
+  /**
+   * The ids a search text matches, best first, from the hook that answers searches.
+   * @throws {FilterFieldError} for an entity without `@Search` fields; {DeveloperError}
+   * `leyyo.entity.no-search` when no hook answers.
+   */
+  private async _searchIds(
+    iso: readonly string[],
+    query: string,
+    scope: 'all' | 'suggest',
+  ): Promise<string[]> {
+    const def = this.definition;
+    if (def.search.high.length === 0 && def.search.middle.length === 0) {
+      throw new FilterFieldError({ entity: def.fqn, field: 'query', use: 'search' });
+    }
+    const result = await entities.$leyyo.searchIds({
+      entity: def.fqn,
+      isolation: this._isolationOf(iso),
+      query: query.slice(0, SEARCH_QUERY_MAX),
+      scope,
+      limit: SEARCH_IDS_MAX,
+    });
+    return [...result.ids];
+  }
+
+  /** The isolation values by name. */
+  private _isolationOf(iso: readonly string[]): Record<string, string> {
+    return Object.fromEntries(this.definition.isolation.map((n, i) => [n, iso[i] ?? '']));
+  }
+
+  /**
+   * Whether the records' search documents are kept: the entity has `@Search` fields and a hook
+   * takes documents (`entities.hook(...)`); then every write leaves an event in the outbox.
+   */
+  private _isSearched(): boolean {
+    const { high, middle } = this.definition.search;
+    return (high.length > 0 || middle.length > 0) && entities.$leyyo.hasDocuments;
   }
 
   /** Whether a relation to this entity marks or cascades when a record is deleted. */

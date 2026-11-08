@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "4.1.48",
+  "version": "4.1.49",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -60,26 +60,27 @@
   },
   "peerDependencies": {
     "@leyyo/app-infra": "^0.1.9",
-    "@leyyo/broker": "^4.1.27",
-    "@leyyo/cache": "^4.1.18",
-    "@leyyo/common-i18n": "^4.1.78",
-    "@leyyo/core": "^4.1.78",
+    "@leyyo/broker": "^4.1.28",
+    "@leyyo/cache": "^4.1.19",
+    "@leyyo/common-i18n": "^4.1.89",
+    "@leyyo/core": "^4.1.89",
     "@leyyo/entity-types": "^4.1.0",
-    "vitest": "^5.0.0"
+    "vitest": "^5.0.0",
+    "@leyyo/search": "^4.1.4"
   },
   "devDependencies": {
     "@leyyo/app-infra": "^0.1.9",
-    "@leyyo/broker": "^4.1.27",
-    "@leyyo/cache": "^4.1.18",
-    "@leyyo/cache-redis": "^4.1.18",
-    "@leyyo/common-i18n": "^4.1.78",
-    "@leyyo/core": "^4.1.78",
-    "@leyyo/document": "^4.1.30",
-    "@leyyo/document-cosmos": "^4.1.30",
-    "@leyyo/document-couchbase": "^4.1.30",
-    "@leyyo/document-dynamodb": "^4.1.30",
-    "@leyyo/document-firestore": "^4.1.30",
-    "@leyyo/document-mongodb": "^4.1.30",
+    "@leyyo/broker": "^4.1.28",
+    "@leyyo/cache": "^4.1.19",
+    "@leyyo/cache-redis": "^4.1.19",
+    "@leyyo/common-i18n": "^4.1.89",
+    "@leyyo/core": "^4.1.89",
+    "@leyyo/document": "^4.1.31",
+    "@leyyo/document-cosmos": "^4.1.31",
+    "@leyyo/document-couchbase": "^4.1.31",
+    "@leyyo/document-dynamodb": "^4.1.31",
+    "@leyyo/document-firestore": "^4.1.31",
+    "@leyyo/document-mongodb": "^4.1.31",
     "@leyyo/entity-cosmos": "*",
     "@leyyo/entity-couchbase": "*",
     "@leyyo/entity-document": "*",
@@ -92,11 +93,13 @@
     "@leyyo/entity-postgres": "*",
     "@leyyo/entity-sql": "*",
     "@leyyo/entity-types": "*",
-    "@leyyo/sql": "^4.1.17",
-    "@leyyo/sql-mssql": "^4.1.17",
-    "@leyyo/sql-mysql": "^4.1.17",
-    "@leyyo/sql-oracle": "^4.1.17",
-    "@leyyo/sql-postgres": "^4.1.17"
+    "@leyyo/sql": "^4.1.19",
+    "@leyyo/sql-mssql": "^4.1.19",
+    "@leyyo/sql-mysql": "^4.1.19",
+    "@leyyo/sql-oracle": "^4.1.19",
+    "@leyyo/sql-postgres": "^4.1.19",
+    "@leyyo/search": "^4.1.4",
+    "@leyyo/search-meili": "^4.1.4"
   },
   "peerDependenciesMeta": {
     "@leyyo/broker": {
@@ -106,6 +109,9 @@
       "optional": true
     },
     "vitest": {
+      "optional": true
+    },
+    "@leyyo/search": {
       "optional": true
     }
   },

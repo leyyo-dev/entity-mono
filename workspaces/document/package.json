@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-document",
-  "version": "4.1.48",
+  "version": "4.1.49",
   "description": "Entity stores on the document stores of @leyyo/document: the shared part of the Couchbase, MongoDB, Firestore and DynamoDB adapters",
   "keywords": [
     "leyyo",
@@ -54,13 +54,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.78",
-    "@leyyo/document": "^4.1.30",
+    "@leyyo/core": "^4.1.89",
+    "@leyyo/document": "^4.1.31",
     "@leyyo/entity": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.78",
-    "@leyyo/document": "^4.1.30",
+    "@leyyo/core": "^4.1.89",
+    "@leyyo/document": "^4.1.31",
     "@leyyo/entity": "*",
     "vitest": "^5.0.5"
   }

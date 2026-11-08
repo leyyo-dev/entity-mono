@@ -40,9 +40,11 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
      */
     override async pairs(input: PairSearchInput): Promise<HttpList<Pair>> {
       const r = repo();
+      // A pair search looks at the high and middle fields only.
       const page = await r.list(input.query === undefined ? {} : { query: input.query }, {
         limit: input.limit,
         offset: input.offset,
+        scope: 'suggest',
       });
       return HttpList.of(
         page.items.map((d) => r.pair(d)),

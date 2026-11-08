@@ -13,8 +13,8 @@ export {
   I18n,
   InHistory,
   InPair,
-  InSearch,
   Relation,
+  Search,
   Sortable,
   Unique,
   type DerivedDefinition,
@@ -89,6 +89,22 @@ export * from './store/index.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
+export { EntitySearchFeeder, type EntitySearchFeederOptions } from './feeder.ts';
+export { EntityHookHost } from './hook-host.ts';
+export {
+  entities,
+  type EntityAnnounced,
+  type EntityDocumentKey,
+  type EntityHook,
+  type EntityHooks,
+  type EntityHooksLeyyo,
+  type EntityIdSearch,
+  type EntityIdSearchResult,
+  type EntityModelInfo,
+  type EntitySearchDocument,
+} from './search.ts';
+export { searchIndexHook, type SearchIndexHookOptions } from './search-index-hook.ts';
+export { SearchLevelItems, type SearchLevel } from './search-level.ts';
 export { TrashSettings } from './trash.settings.ts';
 export { WorkerSettings } from './worker.settings.ts';
 export { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';

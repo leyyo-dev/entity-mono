@@ -48,7 +48,7 @@ export interface PageInput {
   offset: number;
 }
 
-/** A page of pairs; `query` is the search text (refused until search exists). */
+/** A page of pairs; `query` searches the high and middle fields (needs `entities.hook(...)`). */
 export interface PairSearchInput extends PageInput {
   query?: string;
 }

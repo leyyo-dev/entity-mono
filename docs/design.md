@@ -16,7 +16,7 @@ Hand-written `toView` / `toPair` / `toPortion` methods and per-repository flags 
 
 **Stores.** Only stores that hold JSON documents: Couchbase, MongoDB, PostgreSQL `jsonb`, ClickHouse (`Tuple` / `JSON`). Flat relational tables are out of scope.
 
-**Phase 1.** Couchbase and Redis, behind store-agnostic interfaces. ClickHouse, the YAML query language and search come later (see `todo.md`).
+**Phase 1.** Couchbase and Redis, behind store-agnostic interfaces. ClickHouse and the YAML query language come later (see `todo.md`); search is in `docs/search.md`.
 
 ## 2. Packages
 
@@ -255,17 +255,17 @@ class Product {
 - A field enters the entity's own portion only through `inPortion: true` on `@Relation` or `@Enum`, so a portion holds nothing but ids by construction.
 - `entityMeta.of(cls)` reads a definition, `entityMeta.portion(cls)` its portion shape, `entityMeta.verify()` checks every entity (targets, isolation, `_` fields, the fields that `@Derived` and `@Unique` name) and warns about plain `...Id` text fields and portions deeper than three levels.
 
-| Flag                               | Meaning                                                                       |
-| ---------------------------------- | ----------------------------------------------------------------------------- |
-| `pii`                              | personal data (from `@leyyo/core`)                                            |
-| `readonly` / `writable` / `hidden` | field access; owned by IAM, never declared on the entity                      |
-| `inSearch`                         | feeds the search index (later phase; no effect yet)                           |
-| `inHistory`                        | changes are recorded in the history                                           |
-| `filterable` / `sortable`          | the whitelist of `FilterRequest` fields (`pag.2.8`)                           |
-| `clonable`                         | copied by clone                                                               |
-| `i18n`                             | value is an `I18n` map, flattened to the caller's language in views and pairs |
-| `@Relation` / `@Enum`              | relation or enum, with target, mode, `inPortion`, `isMany` and `cycleDepth`   |
-| `unique`                           | see 6.3                                                                       |
+| Flag                               | Meaning                                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------ |
+| `pii`                              | personal data (from `@leyyo/core`)                                                         |
+| `readonly` / `writable` / `hidden` | field access; owned by IAM, never declared on the entity                                   |
+| `search`                           | `@Search('high' \| 'middle')`: the field's level in the search document (`docs/search.md`) |
+| `inHistory`                        | changes are recorded in the history                                                        |
+| `filterable` / `sortable`          | the whitelist of `FilterRequest` fields (`pag.2.8`)                                        |
+| `clonable`                         | copied by clone                                                                            |
+| `i18n`                             | value is an `I18n` map, flattened to the caller's language in views and pairs              |
+| `@Relation` / `@Enum`              | relation or enum, with target, mode, `inPortion`, `isMany` and `cycleDepth`                |
+| `unique`                           | see 6.3                                                                                    |
 
 ### 5.1.1 Filled views
 

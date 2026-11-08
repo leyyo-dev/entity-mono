@@ -10,6 +10,7 @@ import {
 } from '@leyyo/core';
 import { PairKeyItems, type PairKey } from '@leyyo/entity-types';
 import './stereotypes.ts';
+import { SearchLevelItems, type SearchLevel } from './search-level.ts';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { PortionModeItems, type PortionMode } from './portion-mode.ts';
@@ -233,7 +234,11 @@ const filterableDef = fieldDef<undefined>('Filterable');
 const sortableDef = fieldDef<undefined>('Sortable');
 const inHistoryDef = fieldDef<undefined>('InHistory');
 const clonableDef = fieldDef<undefined>('Clonable');
-const inSearchDef = fieldDef<undefined>('InSearch');
+const searchDef = fieldDef<{ readonly level: SearchLevel }>('Search', (o) => {
+  if (!(SearchLevelItems as readonly string[]).includes(o.level)) {
+    fail('leyyo.entity.invalid-search', 'A search level is high or middle', { level: o.level });
+  }
+});
 const i18nDef = fieldDef<undefined>('I18n');
 const inPairDef = fieldDef<{ readonly key: PairKey }>('InPair', (o) => {
   if (!(PairKeyItems as readonly string[]).includes(o.key)) {
@@ -251,8 +256,13 @@ export const Sortable = sortableDef.factory(() => sortableDef.decorate());
 export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
 /** The field is copied when a record is cloned. */
 export const Clonable = clonableDef.factory(() => clonableDef.decorate());
-/** The field feeds the search index (a later phase; no effect yet). */
-export const InSearch = inSearchDef.factory(() => inSearchDef.decorate());
+/**
+ * The field goes into the record's search document at a level: `@Search('high')` (names, codes),
+ * `@Search('middle')`; the pair search looks at these two, a list search at every text. On a
+ * relation the target's name is searched (`brand.name`). An entity without such fields sends no
+ * search documents and refuses a search text.
+ */
+export const Search = searchDef.factory((level: SearchLevel) => searchDef.decorate({ level }));
 /** The value is an I18n map, flattened to the caller's language in views and pairs. */
 export const I18n = i18nDef.factory(() => i18nDef.decorate());
 /**
@@ -352,7 +362,7 @@ export const defs = {
   sortable: sortableDef,
   inHistory: inHistoryDef,
   clonable: clonableDef,
-  inSearch: inSearchDef,
+  search: searchDef,
   i18n: i18nDef,
   inPair: inPairDef,
   relation: relationDef,

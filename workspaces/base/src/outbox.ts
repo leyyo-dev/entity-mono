@@ -12,6 +12,8 @@ import { OutboxSettings } from './outbox.settings.ts';
 export const ENTITY_TOPICS = Object.freeze({
   /** A field of a record's portion changed; owners that follow it must be updated. */
   portionChanged: 'entity.portion-changed',
+  /** A record of a searched entity was written; its search document is sent again. */
+  recordWritten: 'entity.record-written',
   /** A record went to the trash; owners that mark or cascade must act. */
   recordTrashed: 'entity.record-trashed',
   /** A record came back from the trash. */

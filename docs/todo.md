@@ -61,15 +61,8 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   and map the error to `UniqueConflictError` by its `index`. Depends on the **Index command** below,
   since indexes are applied by a command, never on connect; `entityStoreUniqueSuite` of
   `@leyyo/entity/testing` covers the adapters.
-- **Search** (postponed on 2026-11-06 for three days; design proposed; details added 2026-11-08 below): `@leyyo/search` in leyyo/search-mono (named indexes: `ensureIndex`, `upsert`, `remove`, `search` with the `pag` filter shape; a memory index and `searchSuite`), the first driver Meilisearch or OpenSearch. `@InSearch`, `@Filterable` and `@Sortable` fields, the id, the isolation and the revision make the search document; an `entity.record-written` event through the outbox feeds it, a consumer reads the current record (revision-guarded), trash and remove delete it. `FilterRequest.query` and `GET .../pairs?query=` go through the index, then the store by id in its order; `repo.reindex()` fills it.
-  Added 2026-11-08: an entity's search fields come in two levels, `high` and `middle`; every other
-  text is low. The pair search (autosuggest) looks at `high` and `middle` only, a list search at
-  all. The index answers ids only (at most 1000, `more` beyond), the store reads the records by
-  those ids with the filters, sort and paging of the request; without `orderBy` a list with a
-  `query` keeps the index's order (relevance), otherwise `updatedAt` descending. A search document
-  carries the record's revision, and an older one is ignored. Its relations go in with their names
-  in every language (a search pair: `name` as an I18n text), only in search documents. Literals and
-  enums are searched in memory over their values and texts, never through the index.
+- **Search**: decided on 2026-11-08, written down in `docs/search.md` (the `EntityHook`, search
+  documents through the outbox, `@Search('high' | 'middle')`, `announced`, Meilisearch for tests).
 - **Collection and index command** (from leyyo/document-mono 4.1.26, 2026-11-07): entity-mono
   decides which collections and indexes an entity needs (its own, `trashes`, `outbox`, the unique
   and filterable indexes) and runs `collection.ensureCollection()` and `ensureIndex` for them, with
