@@ -4,7 +4,7 @@ import {
   DocumentChangedError,
   DocumentExistsError,
   DocumentMissingError,
-  DocumentStore,
+  DocumentBase,
   DocumentUnavailableError,
   documents,
   type DocumentTransaction,
@@ -34,26 +34,26 @@ import {
  * A class of document stores, to check what a name or a token resolves to; its constructor may be
  * protected, as the constructors of stores are.
  */
-export interface DocumentStoreClass<D extends DocumentStore> {
+export interface DocumentStoreClass<D extends DocumentBase> {
   readonly prototype: D;
 }
 
 /** How the document store of an adapter is given: its name, a DI token or itself (`prv.6.3`). */
-export type DocumentStoreRef<D extends DocumentStore> = string | Token<D> | D;
+export type DocumentStoreRef<D extends DocumentBase> = string | Token<D> | D;
 
 /** Options a document adapter's setup collects, by setup method. */
-export interface DocumentEntityStoreOptions<D extends DocumentStore> {
+export interface DocumentEntityStoreOptions<D extends DocumentBase> {
   readonly store?: DocumentStoreRef<D>;
 }
 
 /** The setup of a document adapter: `.store(...)`, `.attach()`. */
 export class DocumentEntityStoreSetup<
   S extends DocumentEntityStore<D>,
-  D extends DocumentStore,
+  D extends DocumentBase,
 > extends EntityStoreSetup<S, DocumentEntityStoreOptions<D>> {
   /**
    * The document store of `@leyyo/document-*` the records live in, by its name, a DI token or
-   * itself; `default` when left out.
+   * itself; `main` when left out.
    */
   store(store: DocumentStoreRef<D>): this {
     return this.set('store', store);
@@ -68,7 +68,7 @@ export class DocumentEntityStoreSetup<
  * connected and never closes it: the document store belongs to its own host.
  */
 export abstract class DocumentEntityStore<
-  D extends DocumentStore = DocumentStore,
+  D extends DocumentBase = DocumentBase,
 > extends EntityStore<D> {
   private readonly _given: DocumentStoreRef<D> | undefined;
   private readonly _kind: DocumentStoreClass<D>;
@@ -169,7 +169,7 @@ export abstract class DocumentEntityStore<
           ? container.get(given)
           : given;
     if (
-      !(store instanceof DocumentStore) ||
+      !(store instanceof DocumentBase) ||
       !Object.prototype.isPrototypeOf.call(this._kind.prototype, store)
     ) {
       throw new DeveloperError(

@@ -1,5 +1,5 @@
 import { describe } from 'vitest';
-import { CosmosStore } from '@leyyo/document-cosmos';
+import { DocumentCosmos } from '@leyyo/document-cosmos';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
@@ -7,20 +7,20 @@ import {
 } from '@leyyo/entity/testing';
 import { CosmosEntityStore } from '@leyyo/entity-cosmos';
 
-// Runs against an account or the emulator when COSMOS_ENDPOINT is set, with COSMOS_KEY and
-// COSMOS_DATABASE (`leyyo_test` by default); skipped otherwise. Each run uses a container of its
-// own and deletes it at the end. The Linux emulator (vnext-preview) runs it locally:
-// COSMOS_ENDPOINT=http://localhost:8081 and its well-known key.
+// Runs against an account or the emulator when DOCUMENT_COSMOS_ENDPOINT is set, with
+// DOCUMENT_COSMOS_KEY and DOCUMENT_COSMOS_DATABASE (`leyyo_test` by default); skipped otherwise.
+// Each run uses a container of its own and deletes it at the end. The Linux emulator (vnext-preview) runs it locally:
+// DOCUMENT_COSMOS_ENDPOINT=http://localhost:8081 and its well-known key.
 const env = process.env;
-const endpoint = env['COSMOS_ENDPOINT'];
+const endpoint = env['DOCUMENT_COSMOS_ENDPOINT'];
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
-  const store = CosmosStore.create(`${prefix}-doc`)
-    .cosmos({
+  const store = DocumentCosmos.create(`${prefix}-doc`)
+    .configure({
       endpoint: endpoint ?? '',
-      key: env['COSMOS_KEY'] ?? '',
-      database: env['COSMOS_DATABASE'] ?? 'leyyo_test',
+      key: env['DOCUMENT_COSMOS_KEY'] ?? '',
+      database: env['DOCUMENT_COSMOS_DATABASE'] ?? 'leyyo_test',
       container: name,
     })
     .attach();

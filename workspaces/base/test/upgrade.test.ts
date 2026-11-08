@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
 import { brokers } from '@leyyo/broker';
-import { MemoryBroker } from '@leyyo/broker/testing';
+import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import {
   Entity,
@@ -46,7 +46,7 @@ class ItemRepo extends Repo {
 
 let items: ItemRepo;
 let col: StoreCollection;
-let broker: MemoryBroker;
+let broker: BrokerMemory;
 let relay: OutboxRelay;
 let closeStores: () => Promise<void>;
 
@@ -73,7 +73,7 @@ async function settle(): Promise<void> {
 beforeAll(async () => {
   closeStores = await openStores(['items', 'outbox', 'trashes'], 'upgrade');
   col = entityStores.get().collection('items');
-  broker = MemoryBroker.create().attach();
+  broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   relay = new OutboxRelay({ broker });
   entityContext.use({ isolation: { tenant: () => 't1' } });

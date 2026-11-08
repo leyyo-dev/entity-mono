@@ -23,7 +23,7 @@ import {
 import {
   SqlAuthenticationError,
   SqlConstraintError,
-  SqlDatabase,
+  SqlBase,
   SqlUnavailableError,
   sqls,
 } from '@leyyo/sql';
@@ -33,7 +33,7 @@ import type { SqlDialect } from './sql-dialect.ts';
 export interface SqlSession {
   /**
    * Runs one statement with positional parameters; the rows it returns and how many it changed.
-   * Errors come out as the errors of `@leyyo/sql` (`SqlDatabase.mapError`).
+   * Errors come out as the errors of `@leyyo/sql` (`SqlBase.mapError`).
    */
   run(sql: string, params?: readonly unknown[]): Promise<SqlRun>;
 }
@@ -45,15 +45,15 @@ export interface SqlRun {
 }
 
 /** A class of SQL databases, to check what a name or a token resolves to. */
-export interface SqlDatabaseClass<Db extends SqlDatabase> {
+export interface SqlDatabaseClass<Db extends SqlBase> {
   readonly prototype: Db;
 }
 
 /** How the database of an adapter is given: its name, a DI token or itself (`prv.6.3`). */
-export type SqlDatabaseRef<Db extends SqlDatabase> = string | Token<Db> | Db;
+export type SqlDatabaseRef<Db extends SqlBase> = string | Token<Db> | Db;
 
 /** Options a SQL adapter's setup collects, by setup method. */
-export interface SqlEntityStoreOptions<Db extends SqlDatabase> {
+export interface SqlEntityStoreOptions<Db extends SqlBase> {
   readonly database?: SqlDatabaseRef<Db>;
   readonly schema?: string;
 }
@@ -61,11 +61,11 @@ export interface SqlEntityStoreOptions<Db extends SqlDatabase> {
 /** The setup of a SQL adapter: `.database(...)`, `.schema(...)`, `.attach()`. */
 export class SqlEntityStoreSetup<
   S extends SqlEntityStore<Db>,
-  Db extends SqlDatabase,
+  Db extends SqlBase,
 > extends EntityStoreSetup<S, SqlEntityStoreOptions<Db>> {
   /**
    * The database of `@leyyo/sql-*` the tables live in, by its name, a DI token or itself;
-   * `default` when left out.
+   * `main` when left out.
    */
   database(database: SqlDatabaseRef<Db>): this {
     return this.set('database', database);
@@ -124,7 +124,7 @@ function patched(value: StoreValue, patch: StorePatch): StoreValue {
  * store opens the database when it is not open and never closes it: the database belongs to its own
  * host. Tables and indexes are created by a command (`ensureTable`, `ensureIndex`), never on connect.
  */
-export abstract class SqlEntityStore<Db extends SqlDatabase = SqlDatabase> extends EntityStore<Db> {
+export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends EntityStore<Db> {
   /** The schema of the tables, or `undefined` for the connection's default. */
   readonly schema: string | undefined;
   /** What differs on this database. */
@@ -286,7 +286,7 @@ export abstract class SqlEntityStore<Db extends SqlDatabase = SqlDatabase> exten
           ? container.get(given)
           : given;
     if (
-      !(database instanceof SqlDatabase) ||
+      !(database instanceof SqlBase) ||
       !Object.prototype.isPrototypeOf.call(this._kind.prototype, database)
     ) {
       throw new DeveloperError(

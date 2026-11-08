@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { container, DeveloperError, token } from '@leyyo/core';
-import { documents, type DocumentStore } from '@leyyo/document';
-import { MemoryDocumentStore } from '@leyyo/document/testing';
+import { documents, type DocumentBase } from '@leyyo/document';
+import { DocumentMemory } from '@leyyo/document/testing';
 import { entityStores, StoreUnavailableError } from '@leyyo/entity';
 import { entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity/testing';
 import {
@@ -11,16 +11,16 @@ import {
 } from '@leyyo/entity-document';
 
 /** The adapter on the memory document store, as the database adapters are on theirs. */
-class MemoryAdapter extends DocumentEntityStore<MemoryDocumentStore> {
-  static create(name?: string): DocumentEntityStoreSetup<MemoryAdapter, MemoryDocumentStore> {
+class MemoryAdapter extends DocumentEntityStore<DocumentMemory> {
+  static create(name?: string): DocumentEntityStoreSetup<MemoryAdapter, DocumentMemory> {
     return new DocumentEntityStoreSetup(name, (o, n) => new MemoryAdapter(n, o));
   }
 
   protected constructor(
     name: string | undefined,
-    options: Readonly<Partial<DocumentEntityStoreOptions<MemoryDocumentStore>>>,
+    options: Readonly<Partial<DocumentEntityStoreOptions<DocumentMemory>>>,
   ) {
-    super('memory', name, options.store, MemoryDocumentStore);
+    super('memory', name, options.store, DocumentMemory);
   }
 }
 
@@ -35,7 +35,7 @@ describe('[2] on a memory document store', () => {
     entityStores.$testReset();
     documents.$testReset();
     const prefix = name.replaceAll('_', '-');
-    const store = MemoryDocumentStore.create(`${prefix}-doc`).attach();
+    const store = DocumentMemory.create(`${prefix}-doc`).configure({}).attach();
     const adapter = MemoryAdapter.create(prefix).store(store).attach();
     await adapter.connect();
     return { collection: adapter.collection(name) };
@@ -51,7 +51,7 @@ describe('[3.1] setup', () => {
   });
 
   it('[3.1.1] finds the document store by its name, connects it and maps its errors', async () => {
-    const store = MemoryDocumentStore.create('main').attach();
+    const store = DocumentMemory.create('main').configure({}).attach();
     const adapter = MemoryAdapter.create().store('main').attach();
     expect(adapter.isConnected).toBe(false);
     expect(() => adapter.native).toThrow(DeveloperError);
@@ -68,8 +68,8 @@ describe('[3.1] setup', () => {
     expect(
       await codeOf(() => MemoryAdapter.create('none').store('missing').attach().connect()),
     ).toBe('leyyo.document.not-found');
-    const key = token<MemoryDocumentStore>('test.entity.document.NotAStore');
-    container.provide(key, { useValue: {} as DocumentStore as MemoryDocumentStore });
+    const key = token<DocumentMemory>('test.entity.document.NotAStore');
+    container.provide(key, { useValue: {} as DocumentBase as DocumentMemory });
     expect(await codeOf(() => MemoryAdapter.create('wrong').store(key).attach().connect())).toBe(
       'leyyo.entity.document.wrong-store',
     );

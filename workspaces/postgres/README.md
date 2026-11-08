@@ -44,10 +44,11 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-postgres @leyyo/entity @leyyo/enti
 ```
 
 ```ts
-PostgresDatabase.create('main').sql({ host, database, user, password }).attach();
+SqlPostgres.create('main').configure({ host, database, user, password }).attach();
 PostgresEntityStore.create().database('main').schema('sales').attach(); // the entity store `default`
 ```
 
 - Conditions use `#>` paths, `jsonb_typeof` guards and `COLLATE "C"` for strings; unique indexes are
   partial expression indexes.
-- Its tests run the shared tests of `@leyyo/entity/testing` when `POSTGRES_URL` is set.
+- Its tests run the shared tests of `@leyyo/entity/testing` when `SQL_POSTGRES_HOST` is set,
+  with the other `SQL_POSTGRES_*` keys of `@leyyo/sql-postgres`'s config.

@@ -17,6 +17,13 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 ## Later
 
+- **Relations read once per entity** (2026-11-08, from the pair/portion rule of samet-it): the
+  write path builds portions with one `target.find(id)` per item and field (`Repo._portion`); it
+  should collect the ids of every field and record per target entity and read them with one
+  `getMany`. `_fill` of `views` runs the targets one after the other (in parallel instead), and
+  report `_columns` reads the same target again per column (once). Also the in-request memo
+  (`asl.memo`, section 13) and a local cache of 5 to 10 minutes for pairs.
+
 - **Cosmos DB partitions per isolation**: `@leyyo/entity-cosmos` keeps every document of a store
   in one logical partition (20 GB, about 10 000 RU/s), decided on 2026-11-07. One partition per
   isolation needs every key a repository writes to start with the isolation (the record, its

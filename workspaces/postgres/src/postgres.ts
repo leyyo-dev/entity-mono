@@ -13,10 +13,10 @@ import {
   type SqlEntityStoreOptions,
   type SqlSession,
 } from '@leyyo/entity-sql';
-import { PostgresDatabase } from '@leyyo/sql-postgres';
+import { SqlPostgres } from '@leyyo/sql-postgres';
 
 /** The pg pool of a PostgreSQL database. */
-type PgPool = PostgresDatabase['native'];
+type PgPool = SqlPostgres['native'];
 
 /** A pg client taken from the pool: the promise form of `Pool.connect`. */
 type PgClient = PgPool['connect'] extends { (): Promise<infer C>; (callback: never): void }
@@ -268,7 +268,7 @@ class PostgresDialect extends SqlDialect {
 /** The setup of `PostgresEntityStore`: `.database(...)`, `.schema(...)`, `.attach()`. */
 export class PostgresEntityStoreSetup extends SqlEntityStoreSetup<
   PostgresEntityStore,
-  PostgresDatabase
+  SqlPostgres
 > {}
 
 /**
@@ -276,7 +276,7 @@ export class PostgresEntityStoreSetup extends SqlEntityStoreSetup<
  * `PostgresEntityStore.create().database('main').schema('sales').attach()`. A collection is a
  * table `(key text PRIMARY KEY, value jsonb, cas text)` of the schema (`public` when left out).
  */
-export class PostgresEntityStore extends SqlEntityStore<PostgresDatabase> {
+export class PostgresEntityStore extends SqlEntityStore<SqlPostgres> {
   readonly dialect: SqlDialect = new PostgresDialect();
 
   /** The setup of a PostgreSQL entity store. */
@@ -286,9 +286,9 @@ export class PostgresEntityStore extends SqlEntityStore<PostgresDatabase> {
 
   protected constructor(
     name: string | undefined,
-    options: Readonly<Partial<SqlEntityStoreOptions<PostgresDatabase>>>,
+    options: Readonly<Partial<SqlEntityStoreOptions<SqlPostgres>>>,
   ) {
-    super('postgres', name, options, PostgresDatabase);
+    super('postgres', name, options, SqlPostgres);
   }
 
   /** Runs the work on one pg client between BEGIN and COMMIT, or ROLLBACK when it throws. */

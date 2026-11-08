@@ -7,25 +7,27 @@ import {
   type EntityStoreSuiteFactory,
 } from '@leyyo/entity/testing';
 import { MysqlEntityStore } from '@leyyo/entity-mysql';
-import { sqls } from '@leyyo/sql';
-import { MysqlDatabase } from '@leyyo/sql-mysql';
+import { sqls, type SqlServerOptions } from '@leyyo/sql';
+import { SqlMysql } from '@leyyo/sql-mysql';
 
-// Runs against a real server when MYSQL_URL is set (`mysql://user:password@host:3306/db`);
-// skipped otherwise. Each run creates a database of its own and drops it at the end.
-const url = process.env['MYSQL_URL'];
+// Runs against a real server when SQL_MYSQL_HOST is set, with the other SQL_MYSQL_* keys of the
+// driver's config (a user that may create databases, e.g. root); skipped otherwise. Each run creates
+// a database of its own and drops it at the end.
+const env = process.env;
+const isSet = env['SQL_MYSQL_HOST'] !== undefined;
+
+/** The options of the server, from the SQL_MYSQL_* keys of the driver's config. */
+const server = (): SqlServerOptions => ({
+  host: env['SQL_MYSQL_HOST'] ?? '',
+  port: env['SQL_MYSQL_PORT'] === undefined ? undefined : Number(env['SQL_MYSQL_PORT']),
+  database: env['SQL_MYSQL_DATABASE'] ?? '',
+  user: env['SQL_MYSQL_USER'] ?? '',
+  password: env['SQL_MYSQL_PASSWORD'],
+});
 
 const create: EntityStoreSuiteFactory = async (name) => {
-  const { hostname, port, pathname, username, password } = new URL(url ?? '');
   const prefix = name.replaceAll('_', '-');
-  const database = MysqlDatabase.create(`${prefix}-db`)
-    .sql({
-      host: hostname,
-      port: Number(port || '3306'),
-      database: pathname.slice(1),
-      user: decodeURIComponent(username),
-      password: decodeURIComponent(password),
-    })
-    .attach();
+  const database = SqlMysql.create(`${prefix}-db`).configure(server()).attach();
   await database.connect();
   await database.execute(`CREATE SCHEMA ${name}`);
   const store = MysqlEntityStore.create(prefix).database(database).schema(name).attach();
@@ -41,7 +43,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
   };
 };
 
-describe.skipIf(url === undefined)('[2] mysql', () => {
+describe.skipIf(!isSet)('[2] mysql', () => {
   entityStoreSuite(2, create);
   entityStoreUniqueSuite(2, 5, create);
 });
@@ -70,8 +72,8 @@ describe('[3.1] setup without a server', () => {
     expect(
       await codeOf(() => MysqlEntityStore.create('none').database('missing').attach().connect()),
     ).toBe('leyyo.sql.not-found');
-    const key = token<MysqlDatabase>('test.entity.mysql.NotADatabase');
-    container.provide(key, { useValue: {} as MysqlDatabase });
+    const key = token<SqlMysql>('test.entity.mysql.NotADatabase');
+    container.provide(key, { useValue: {} as SqlMysql });
     expect(
       await codeOf(() => MysqlEntityStore.create('wrong').database(key).attach().connect()),
     ).toBe('leyyo.entity.sql.wrong-database');

@@ -1,25 +1,21 @@
 import { describe } from 'vitest';
-import { DynamoStore, dynamodb } from '@leyyo/document-dynamodb';
+import { DocumentDynamodb, dynamodb } from '@leyyo/document-dynamodb';
 import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing';
 import { DynamoEntityStore } from '@leyyo/entity-dynamodb';
 
-// Runs against DynamoDB Local when DYNAMODB_ENDPOINT is set; skipped otherwise. Each run uses a
-// table prefix of its own and deletes its table at the end.
-const endpoint = process.env['DYNAMODB_ENDPOINT'];
+// Runs against DynamoDB Local when DOCUMENT_DYNAMODB_ENDPOINT is set; skipped otherwise. Each run
+// uses a table prefix of its own and deletes its table at the end.
+const endpoint = process.env['DOCUMENT_DYNAMODB_ENDPOINT'];
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
-  const store = DynamoStore.create(`${prefix}-doc`)
-    .dynamo({
-      endpoint: endpoint ?? '',
-      region: 'local',
-      tablePrefix: `leyyo_test_${name}_`,
-      credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
-    })
+  const store = DocumentDynamodb.create(`${prefix}-doc`)
+    .configure({ endpoint: endpoint ?? '', region: 'local', tablePrefix: `leyyo_test_${name}_` })
+    .native({ credentials: { accessKeyId: 'local', secretAccessKey: 'local' } })
     .attach();
   await store.connect();
   const collection = store.collection(name);
-  await collection.ensureTable();
+  await collection.ensureCollection();
   const adapter = DynamoEntityStore.create(prefix).store(store).attach();
   await adapter.connect();
   return {

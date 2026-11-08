@@ -7,25 +7,26 @@ import {
   type EntityStoreSuiteFactory,
 } from '@leyyo/entity/testing';
 import { PostgresEntityStore } from '@leyyo/entity-postgres';
-import { sqls } from '@leyyo/sql';
-import { PostgresDatabase } from '@leyyo/sql-postgres';
+import { sqls, type SqlServerOptions } from '@leyyo/sql';
+import { SqlPostgres } from '@leyyo/sql-postgres';
 
-// Runs against a real server when POSTGRES_URL is set (`postgres://user:password@host:5432/db`);
-// skipped otherwise. Each run creates a schema of its own and drops it at the end.
-const url = process.env['POSTGRES_URL'];
+// Runs against a real server when SQL_POSTGRES_HOST is set, with the other SQL_POSTGRES_* keys of the
+// driver's config; skipped otherwise. Each run creates a schema of its own and drops it at the end.
+const env = process.env;
+const isSet = env['SQL_POSTGRES_HOST'] !== undefined;
+
+/** The options of the server, from the SQL_POSTGRES_* keys of the driver's config. */
+const server = (): SqlServerOptions => ({
+  host: env['SQL_POSTGRES_HOST'] ?? '',
+  port: env['SQL_POSTGRES_PORT'] === undefined ? undefined : Number(env['SQL_POSTGRES_PORT']),
+  database: env['SQL_POSTGRES_DATABASE'] ?? '',
+  user: env['SQL_POSTGRES_USER'] ?? '',
+  password: env['SQL_POSTGRES_PASSWORD'],
+});
 
 const create: EntityStoreSuiteFactory = async (name) => {
-  const { hostname, port, pathname, username, password } = new URL(url ?? '');
   const prefix = name.replaceAll('_', '-');
-  const database = PostgresDatabase.create(`${prefix}-db`)
-    .sql({
-      host: hostname,
-      port: Number(port || '5432'),
-      database: pathname.slice(1),
-      user: decodeURIComponent(username),
-      password: decodeURIComponent(password),
-    })
-    .attach();
+  const database = SqlPostgres.create(`${prefix}-db`).configure(server()).attach();
   await database.connect();
   await database.execute(`CREATE SCHEMA ${name}`);
   const store = PostgresEntityStore.create(prefix).database(database).schema(name).attach();
@@ -41,7 +42,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
   };
 };
 
-describe.skipIf(url === undefined)('[2] postgres', () => {
+describe.skipIf(!isSet)('[2] postgres', () => {
   entityStoreSuite(2, create);
   entityStoreUniqueSuite(2, 5, create);
 });
@@ -70,8 +71,8 @@ describe('[3.1] setup without a server', () => {
     expect(
       await codeOf(() => PostgresEntityStore.create('none').database('missing').attach().connect()),
     ).toBe('leyyo.sql.not-found');
-    const key = token<PostgresDatabase>('test.entity.postgres.NotADatabase');
-    container.provide(key, { useValue: {} as PostgresDatabase });
+    const key = token<SqlPostgres>('test.entity.postgres.NotADatabase');
+    container.provide(key, { useValue: {} as SqlPostgres });
     expect(
       await codeOf(() => PostgresEntityStore.create('wrong').database(key).attach().connect()),
     ).toBe('leyyo.entity.sql.wrong-database');

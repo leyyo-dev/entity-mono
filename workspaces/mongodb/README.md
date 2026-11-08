@@ -43,12 +43,12 @@ npm install @leyyo/core @leyyo/document @leyyo/document-mongodb @leyyo/entity @l
 ```
 
 ```ts
-MongoStore.create('main') /* .mongo(...) */
+DocumentMongodb.create('main') /* .configure(...) */
   .attach();
 MongoEntityStore.create().store('main').attach(); // the entity store `default`
 ```
 
-- `.store(...)` takes the document store by its name, a DI token or itself; `default` when left out.
+- `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.
 - Collections (and their indexes) are created by a command, never on connect.
 - Its tests run the shared tests of `@leyyo/entity/testing` on a real server; see the workspace's
   `test/mongodb.test.ts` for the variables.

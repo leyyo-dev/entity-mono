@@ -9,7 +9,7 @@ import {
   type AnyClass,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
-import { cache, CacheUnavailableError, type CacheConnection } from '@leyyo/cache';
+import { cache, CacheUnavailableError, type CacheBase } from '@leyyo/cache';
 import {
   StoreChangedError,
   StoreExistsError,
@@ -1823,7 +1823,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return this._store().collection(this._options.trashCollection ?? 'trashes');
   }
 
-  private _cache(): CacheConnection | undefined {
+  private _cache(): CacheBase | undefined {
     return this._options.cache === undefined ? undefined : cache.get(this._options.cache);
   }
 

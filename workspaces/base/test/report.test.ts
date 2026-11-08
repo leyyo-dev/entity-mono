@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defineLiteral, Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
-import { MemoryCache } from '@leyyo/cache/testing';
+import { CacheMemory } from '@leyyo/cache/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
@@ -57,7 +57,7 @@ let lines: Repo;
 
 beforeAll(async () => {
   await MemoryEntityStore.create().attach().connect();
-  await MemoryCache.create().cache({ prefix: 'report' }).attach().connect();
+  await CacheMemory.create().configure({ prefix: 'report' }).attach().connect();
   entityContext.use({ isolation: { tenant: () => 't1' } });
   const suppliers = repo(Supplier, 'suppliers');
   const products = repo(Product, 'products');

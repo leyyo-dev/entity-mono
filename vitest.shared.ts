@@ -46,10 +46,10 @@ export function defineLeyyoConfig(files: LeyyoTestFiles): ReturnType<typeof defi
   return defineConfig(({ mode }): ViteUserConfig => {
     // The AWS SDK points `module` at ESM files that import each other without extensions, which
     // Node cannot load, so code that loads it runs without it: the DynamoDB workspace always, the
-    // repository tests on DynamoDB Local (DYNAMODB_ENDPOINT) in workspaces/base. graphql needs it
-    // (one realm); every workspace is a project of its own, so each has its own conditions.
+    // repository tests on DynamoDB Local (DOCUMENT_DYNAMODB_ENDPOINT) in workspaces/base. graphql
+    // needs it (one realm); every workspace is a project of its own, so each has its own conditions.
     const isWithoutModule =
-      files.isWithoutModule === true || process.env['DYNAMODB_ENDPOINT'] !== undefined;
+      files.isWithoutModule === true || process.env['DOCUMENT_DYNAMODB_ENDPOINT'] !== undefined;
     const server = isWithoutModule
       ? defaultServerConditions.filter((c) => c !== 'module')
       : [...defaultServerConditions];

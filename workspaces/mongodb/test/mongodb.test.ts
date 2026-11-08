@@ -1,5 +1,5 @@
 import { describe } from 'vitest';
-import { MongoStore } from '@leyyo/document-mongodb';
+import { DocumentMongodb } from '@leyyo/document-mongodb';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
@@ -7,15 +7,18 @@ import {
 } from '@leyyo/entity/testing';
 import { MongoEntityStore } from '@leyyo/entity-mongodb';
 
-// Runs against a real replica set when MONGODB_URL is set (with MONGODB_DATABASE, `leyyo_test`);
-// skipped otherwise. Each run creates a database of its own and drops it at the end.
+// Runs against a real replica set when DOCUMENT_MONGODB_URL is set (with DOCUMENT_MONGODB_DATABASE,
+// `leyyo_test`); skipped otherwise. Each run creates a database of its own and drops it at the end.
 const env = process.env;
-const url = env['MONGODB_URL'];
+const url = env['DOCUMENT_MONGODB_URL'];
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
-  const store = MongoStore.create(`${prefix}-doc`)
-    .mongo({ url: url ?? '', database: `${env['MONGODB_DATABASE'] ?? 'leyyo_test'}_${name}` })
+  const store = DocumentMongodb.create(`${prefix}-doc`)
+    .configure({
+      url: url ?? '',
+      database: `${env['DOCUMENT_MONGODB_DATABASE'] ?? 'leyyo_test'}_${name}`,
+    })
     .attach();
   await store.connect();
   await store.connected.db.createCollection(name);

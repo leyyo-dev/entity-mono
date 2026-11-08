@@ -1,5 +1,5 @@
 import { logger, settings } from '@leyyo/core';
-import type { Broker } from '@leyyo/broker';
+import type { BrokerBase } from '@leyyo/broker';
 import { entityStores, StoreMissingError, type StoreCollection } from './store/index.ts';
 import { OutboxSettings } from './outbox.settings.ts';
 
@@ -58,7 +58,7 @@ export interface OutboxEvent {
 /** Where the relay reads the outbox and where it publishes. */
 export interface OutboxRelayOptions {
   /** The broker to publish to. */
-  readonly broker: Broker;
+  readonly broker: BrokerBase;
   /** The entity store of the outbox; `default` when missing. */
   readonly store?: string;
   /** The outbox collection; `outbox` when missing. */

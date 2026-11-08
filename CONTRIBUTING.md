@@ -59,26 +59,29 @@ standard TC39 decorators, `@leyyo/core` imported first.
   own resolve conditions: the DynamoDB workspace runs without `module`, which the AWS SDK cannot
   load under Node.
 - The entity stores pass the shared tests of `@leyyo/entity/testing` (`entityStoreSuite`): the
-  memory store always, each adapter on a real server when its variable is set, in a place of its
-  own that is removed at the end. The repository tests of `workspaces/base` run on the memory store,
-  or on the first server whose variable is set (see `workspaces/base/test/stores.ts`):
+  memory store always, each adapter on a real server when its keys are set, in a place of its own
+  that is removed at the end. The keys are those of the root drivers' configs (the leyyo `dsr.7.1`
+  rule); a SQL server is `SQL_{DRIVER}_HOST` with `_PORT`, `_DATABASE`, `_USER` and `_PASSWORD`.
+  The repository tests of `workspaces/base` run on the memory store, or on the first server whose
+  keys are set (see `workspaces/base/test/stores.ts`):
 
-  | Variable                                                    | Store                  | Place of a run                               |
-  | ----------------------------------------------------------- | ---------------------- | -------------------------------------------- |
-  | `COUCHBASE_URL`, `COUCHBASE_USERNAME`, `COUCHBASE_PASSWORD` | Couchbase              | a scope in `COUCHBASE_BUCKET` (`leyyo_test`) |
-  | `MONGODB_URL` (a replica set), `MONGODB_DATABASE`           | MongoDB                | a database `leyyo_test_…`                    |
-  | `POSTGRES_URL`                                              | PostgreSQL             | a schema                                     |
-  | `MYSQL_URL`                                                 | MySQL                  | a database                                   |
-  | `MSSQL_URL`                                                 | SQL Server 2025        | a schema                                     |
-  | `ORACLE_URL`                                                | Oracle 21c and later   | a schema (a user without a password)         |
-  | `FIRESTORE_EMULATOR_HOST`                                   | the Firestore emulator | a project id                                 |
-  | `DYNAMODB_ENDPOINT`                                         | DynamoDB Local         | a table prefix                               |
-  | `COSMOS_ENDPOINT`, `COSMOS_KEY`, `COSMOS_DATABASE`          | Cosmos DB              | a container in `leyyo_test`                  |
+  | Keys                                                                | Store                  | Place of a run                                        |
+  | ------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------- |
+  | `DOCUMENT_COUCHBASE_URL`, `_USERNAME`, `_PASSWORD`                  | Couchbase              | a scope in `DOCUMENT_COUCHBASE_BUCKET` (`leyyo_test`) |
+  | `DOCUMENT_MONGODB_URL` (a replica set), `DOCUMENT_MONGODB_DATABASE` | MongoDB                | a database `leyyo_test_…`                             |
+  | `SQL_POSTGRES_HOST`, ...                                            | PostgreSQL             | a schema                                              |
+  | `SQL_MYSQL_HOST`, ... (a user that may create databases)            | MySQL                  | a database                                            |
+  | `SQL_MSSQL_HOST`, ...                                               | SQL Server 2025        | a schema                                              |
+  | `SQL_ORACLE_HOST`, ... (a user that may create users, e.g. SYSTEM)  | Oracle 21c and later   | a schema (a user without a password)                  |
+  | `FIRESTORE_EMULATOR_HOST`                                           | the Firestore emulator | a project id                                          |
+  | `DOCUMENT_DYNAMODB_ENDPOINT`                                        | DynamoDB Local         | a table prefix                                        |
+  | `DOCUMENT_COSMOS_ENDPOINT`, `_KEY`, `_DATABASE`                     | Cosmos DB              | a container in `leyyo_test`                           |
 
-  With `REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers are the
+  With `CACHE_REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers are the
+
   containers of `~/projects/manage/docker/README.md`, whose Env blocks give the variables:
   `my-couchbase`, `my-mongo`, `my-postgres`, `my-mysql` (as root: it creates databases),
-  `my-mssql-2025` (SQL Server 2025, limited to 2 GB of memory, or Docker kills it),
+  `my-mssql` (SQL Server 2025, limited to 2 GB of memory, or Docker kills it),
   `my-oracle` (as SYSTEM: it creates a user per run), `my-firestore-emulator`, `my-dynamodb`,
   `my-cosmos` (it does not check the key) and `my-redis`. SQL Server runs emulated on Apple
   silicon, so the repository tests of `workspaces/base` need `--no-file-parallelism` on it.

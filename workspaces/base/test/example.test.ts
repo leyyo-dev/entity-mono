@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
-import { MemoryCache } from '@leyyo/cache/testing';
+import { CacheMemory } from '@leyyo/cache/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
@@ -137,7 +137,7 @@ let line: EntityDocument;
 
 beforeAll(async () => {
   await MemoryEntityStore.create().attach().connect();
-  await MemoryCache.create('main').cache({ prefix: 'example' }).attach().connect();
+  await CacheMemory.create('main').configure({ prefix: 'example' }).attach().connect();
   entityContext.use({ user: () => 'u-1', language: () => 'tr', isolation: { tenant: () => 't1' } });
 
   const countries = new CountryRepo();

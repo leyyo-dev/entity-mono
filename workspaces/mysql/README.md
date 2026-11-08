@@ -43,7 +43,7 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-mysql @leyyo/entity @leyyo/entity-
 ```
 
 ```ts
-MysqlDatabase.create('main').sql({ host, database, user, password }).attach();
+SqlMysql.create('main').configure({ host, database, user, password }).attach();
 MysqlEntityStore.create().database('main').attach(); // the entity store `default`
 ```
 
@@ -52,4 +52,5 @@ MysqlEntityStore.create().database('main').attach(); // the entity store `defaul
 - MySQL has no partial indexes: a unique index is a functional index whose fields are NULL outside
   its conditions, and a field is indexed by its type and its first 255 characters.
 - `.schema(...)` names another database of the server for the tables.
-- Its tests run the shared tests of `@leyyo/entity/testing` when `MYSQL_URL` is set.
+- Its tests run the shared tests of `@leyyo/entity/testing` when `SQL_MYSQL_HOST` is set, with
+  the other `SQL_MYSQL_*` keys of `@leyyo/sql-mysql`'s config (a user that may create databases).

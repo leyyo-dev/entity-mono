@@ -13,7 +13,7 @@ import {
   type SqlEntityStoreOptions,
   type SqlSession,
 } from '@leyyo/entity-sql';
-import { OracleDatabase, oracledb } from '@leyyo/sql-oracle';
+import { SqlOracle, oracledb } from '@leyyo/sql-oracle';
 
 // The `type()` of numbers: parsed JSON numbers, and the binary ones of OSON.
 const NUMBER_TYPES = `('number', 'double', 'float')`;
@@ -397,10 +397,7 @@ class OracleDialect extends SqlDialect {
 }
 
 /** The setup of `OracleEntityStore`: `.database(...)`, `.schema(...)`, `.attach()`. */
-export class OracleEntityStoreSetup extends SqlEntityStoreSetup<
-  OracleEntityStore,
-  OracleDatabase
-> {}
+export class OracleEntityStoreSetup extends SqlEntityStoreSetup<OracleEntityStore, SqlOracle> {}
 
 /**
  * An entity store on Oracle Database 21c and later, over a database of `@leyyo/sql-oracle`:
@@ -408,7 +405,7 @@ export class OracleEntityStoreSetup extends SqlEntityStoreSetup<
  * `("key" VARCHAR2(250 CHAR) PRIMARY KEY, "value" JSON, "cas" CHAR(36))` on the native `JSON`
  * type; older versions, which have no such type, are not supported.
  */
-export class OracleEntityStore extends SqlEntityStore<OracleDatabase> {
+export class OracleEntityStore extends SqlEntityStore<SqlOracle> {
   readonly dialect: SqlDialect = new OracleDialect();
 
   /** The setup of an Oracle entity store. */
@@ -418,9 +415,9 @@ export class OracleEntityStore extends SqlEntityStore<OracleDatabase> {
 
   protected constructor(
     name: string | undefined,
-    options: Readonly<Partial<SqlEntityStoreOptions<OracleDatabase>>>,
+    options: Readonly<Partial<SqlEntityStoreOptions<SqlOracle>>>,
   ) {
-    super('oracle', name, options, OracleDatabase);
+    super('oracle', name, options, SqlOracle);
   }
 
   /** Runs the work on one connection of the pool in a transaction, rolled back when it throws. */

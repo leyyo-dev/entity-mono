@@ -1,5 +1,5 @@
 import { logger, settings, type AnyClass } from '@leyyo/core';
-import type { Broker, BrokerMessage, Subscription } from '@leyyo/broker';
+import type { BrokerBase, BrokerMessage, Subscription } from '@leyyo/broker';
 import type { CascadeAction } from './cascade-action.ts';
 import type { EntityGraph } from './graph.ts';
 import { entityMeta } from './meta.ts';
@@ -20,7 +20,7 @@ import { WorkerSettings } from './worker.settings.ts';
  */
 export interface EntityWorkerOptions extends BulkOptions {
   /** The broker the outbox relay publishes to. */
-  readonly broker: Broker;
+  readonly broker: BrokerBase;
   /** The purpose of the consumer group (`<service>.<purpose>`); `entity-worker` by default. */
   readonly purpose?: string;
   /** Whether it removes expired trash at the intervals of `TrashSettings`; `true` by default. */

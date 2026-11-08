@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DeveloperError, Field } from '@leyyo/core';
 import { brokers } from '@leyyo/broker';
-import { MemoryBroker } from '@leyyo/broker/testing';
+import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import type { ExchangePortion } from '@leyyo/entity-types';
 import {
@@ -62,7 +62,7 @@ let sales: Repo;
 let baskets: Repo;
 let basketItems: Repo;
 let col: StoreCollection;
-let broker: MemoryBroker;
+let broker: BrokerMemory;
 let relay: OutboxRelay;
 let closeStores: () => Promise<void>;
 
@@ -78,7 +78,7 @@ beforeAll(async () => {
     'portions',
   );
   col = entityStores.get().collection('sales');
-  broker = MemoryBroker.create().attach();
+  broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   relay = new OutboxRelay({ broker });
   entityContext.use({

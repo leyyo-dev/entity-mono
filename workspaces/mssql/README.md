@@ -45,7 +45,7 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-mssql @leyyo/entity @leyyo/entity-
 ```
 
 ```ts
-MssqlDatabase.create('main').sql({ host, database, user, password }).attach();
+SqlMssql.create('main').configure({ host, database, user, password }).attach();
 MssqlEntityStore.create().database('main').attach(); // the entity store `default`
 ```
 
@@ -58,5 +58,5 @@ MssqlEntityStore.create().database('main').attach(); // the entity store `defaul
   uniqueness with its key records instead. Other indexes are computed columns (`JSON_VALUE`) with
   an index on them.
 - `.schema(...)` names a schema of the database for the tables.
-- Its tests run the shared tests of `@leyyo/entity/testing` when `MSSQL_URL` is set
-  (`mssql://user:password@host:1433/database`).
+- Its tests run the shared tests of `@leyyo/entity/testing` when `SQL_MSSQL_HOST` is set,
+  with the other `SQL_MSSQL_*` keys of `@leyyo/sql-mssql`'s config.

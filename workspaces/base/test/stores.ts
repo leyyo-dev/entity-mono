@@ -1,18 +1,33 @@
 /**
- * The entity store and the cache of a test. The store is a real server when its variable is set, the
- * first of these: COUCHBASE_URL (with COUCHBASE_USERNAME, COUCHBASE_PASSWORD and COUCHBASE_BUCKET,
- * `leyyo_test`), MONGODB_URL (a replica set, with MONGODB_DATABASE, `leyyo_test`), POSTGRES_URL,
- * MYSQL_URL, MSSQL_URL, ORACLE_URL, FIRESTORE_EMULATOR_HOST, DYNAMODB_ENDPOINT or COSMOS_ENDPOINT (with COSMOS_KEY), through its adapter; otherwise the memory store.
- * Each run gets a place of its own (a Couchbase scope, a MongoDB database, a PostgreSQL schema, a
- * MySQL database, a SQL Server schema, an Oracle
- * schema, a Firestore project, a DynamoDB table prefix, a Cosmos DB container), removed when closed. The cache is Redis when REDIS_URL is set, with a key
- * prefix of its own; otherwise it lives in memory. Only the driver of the chosen store is loaded.
- */ import { cache } from '@leyyo/cache';
-import { MemoryCache } from '@leyyo/cache/testing';
-import { RedisCache } from '@leyyo/cache-redis';
+ * The entity store and the cache of a test. The store is a real server when its keys are set (the
+ * keys of the root drivers' configs), the first of these: DOCUMENT_COUCHBASE_URL (with
+ * DOCUMENT_COUCHBASE_USERNAME, DOCUMENT_COUCHBASE_PASSWORD and DOCUMENT_COUCHBASE_BUCKET,
+ * `leyyo_test`), DOCUMENT_MONGODB_URL (a replica set, with DOCUMENT_MONGODB_DATABASE, `leyyo_test`),
+ * SQL_POSTGRES_HOST, SQL_MYSQL_HOST, SQL_MSSQL_HOST, SQL_ORACLE_HOST (each with the other
+ * SQL_{DRIVER}_* keys: PORT, DATABASE, USER, PASSWORD), FIRESTORE_EMULATOR_HOST,
+ * DOCUMENT_DYNAMODB_ENDPOINT or DOCUMENT_COSMOS_ENDPOINT (with DOCUMENT_COSMOS_KEY), through its
+ * adapter; otherwise the memory store. Each run gets a place of its own (a Couchbase scope, a MongoDB
+ * database, a PostgreSQL schema, a MySQL database, a SQL Server schema, an Oracle schema, a Firestore
+ * project, a DynamoDB table prefix, a Cosmos DB container), removed when closed. The cache is Redis
+ * when CACHE_REDIS_URL is set, with a key prefix of its own; otherwise it lives in memory. Only the
+ * driver of the chosen store is loaded.
+ */
+import type { SqlServerOptions } from '@leyyo/sql';
+import { cache } from '@leyyo/cache';
+import { CacheMemory } from '@leyyo/cache/testing';
+import { CacheRedis } from '@leyyo/cache-redis';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 
 const env = process.env;
+
+/** The options of a SQL server, from the `{prefix}_*` keys of its driver's config. */
+const server = (prefix: string): SqlServerOptions => ({
+  host: env[`${prefix}_HOST`] ?? '',
+  port: env[`${prefix}_PORT`] === undefined ? undefined : Number(env[`${prefix}_PORT`]),
+  database: env[`${prefix}_DATABASE`] ?? '',
+  user: env[`${prefix}_USER`] ?? '',
+  password: env[`${prefix}_PASSWORD`],
+});
 
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -23,14 +38,14 @@ const wait = (ms: number): Promise<void> =>
 type StoreOpener = (collections: readonly string[], run: string) => Promise<() => Promise<void>>;
 
 const openCouchbase: StoreOpener = async (collections, run) => {
-  const { CouchbaseStore } = await import('@leyyo/document-couchbase');
+  const { DocumentCouchbase } = await import('@leyyo/document-couchbase');
   const { CouchbaseEntityStore } = await import('@leyyo/entity-couchbase');
-  const store = CouchbaseStore.create('test')
-    .couchbase({
-      url: env['COUCHBASE_URL'] ?? '',
-      username: env['COUCHBASE_USERNAME'] ?? '',
-      password: env['COUCHBASE_PASSWORD'] ?? '',
-      bucket: env['COUCHBASE_BUCKET'] ?? 'leyyo_test',
+  const store = DocumentCouchbase.create('test')
+    .configure({
+      url: env['DOCUMENT_COUCHBASE_URL'] ?? '',
+      username: env['DOCUMENT_COUCHBASE_USERNAME'] ?? '',
+      password: env['DOCUMENT_COUCHBASE_PASSWORD'] ?? '',
+      bucket: env['DOCUMENT_COUCHBASE_BUCKET'] ?? 'leyyo_test',
       scope: run,
     })
     .attach();
@@ -72,12 +87,12 @@ const openCouchbase: StoreOpener = async (collections, run) => {
 };
 
 const openMongo: StoreOpener = async (collections, run) => {
-  const { MongoStore } = await import('@leyyo/document-mongodb');
+  const { DocumentMongodb } = await import('@leyyo/document-mongodb');
   const { MongoEntityStore } = await import('@leyyo/entity-mongodb');
-  const store = MongoStore.create('test')
-    .mongo({
-      url: env['MONGODB_URL'] ?? '',
-      database: `${env['MONGODB_DATABASE'] ?? 'leyyo_test'}_${run}`,
+  const store = DocumentMongodb.create('test')
+    .configure({
+      url: env['DOCUMENT_MONGODB_URL'] ?? '',
+      database: `${env['DOCUMENT_MONGODB_DATABASE'] ?? 'leyyo_test'}_${run}`,
     })
     .attach();
   await store.connect();
@@ -99,18 +114,9 @@ const openMongo: StoreOpener = async (collections, run) => {
 };
 
 const openPostgres: StoreOpener = async (collections, run) => {
-  const { PostgresDatabase } = await import('@leyyo/sql-postgres');
+  const { SqlPostgres } = await import('@leyyo/sql-postgres');
   const { PostgresEntityStore } = await import('@leyyo/entity-postgres');
-  const { hostname, port, pathname, username, password } = new URL(env['POSTGRES_URL'] ?? '');
-  const database = PostgresDatabase.create('entity-test')
-    .sql({
-      host: hostname,
-      port: Number(port || '5432'),
-      database: pathname.slice(1),
-      user: decodeURIComponent(username),
-      password: decodeURIComponent(password),
-    })
-    .attach();
+  const database = SqlPostgres.create('entity-test').configure(server('SQL_POSTGRES')).attach();
   await database.connect();
   await database.execute(`CREATE SCHEMA ${run}`);
   const close = async (): Promise<void> => {
@@ -131,18 +137,9 @@ const openPostgres: StoreOpener = async (collections, run) => {
 };
 
 const openMysql: StoreOpener = async (collections, run) => {
-  const { MysqlDatabase } = await import('@leyyo/sql-mysql');
+  const { SqlMysql } = await import('@leyyo/sql-mysql');
   const { MysqlEntityStore } = await import('@leyyo/entity-mysql');
-  const { hostname, port, pathname, username, password } = new URL(env['MYSQL_URL'] ?? '');
-  const database = MysqlDatabase.create('entity-test')
-    .sql({
-      host: hostname,
-      port: Number(port || '3306'),
-      database: pathname.slice(1),
-      user: decodeURIComponent(username),
-      password: decodeURIComponent(password),
-    })
-    .attach();
+  const database = SqlMysql.create('entity-test').configure(server('SQL_MYSQL')).attach();
   await database.connect();
   await database.execute(`CREATE DATABASE ${run}`);
   const close = async (): Promise<void> => {
@@ -163,18 +160,11 @@ const openMysql: StoreOpener = async (collections, run) => {
 };
 
 const openMssql: StoreOpener = async (collections, run) => {
-  const { MssqlDatabase } = await import('@leyyo/sql-mssql');
+  const { SqlMssql } = await import('@leyyo/sql-mssql');
   const { MssqlEntityStore } = await import('@leyyo/entity-mssql');
-  const { hostname, port, pathname, username, password } = new URL(env['MSSQL_URL'] ?? '');
-  const database = MssqlDatabase.create('entity-test')
-    .sql({
-      host: hostname,
-      port: Number(port || '1433'),
-      database: pathname.slice(1),
-      user: decodeURIComponent(username),
-      password: decodeURIComponent(password),
-    })
-    .mssql({ options: { trustServerCertificate: true } })
+  const database = SqlMssql.create('entity-test')
+    .configure(server('SQL_MSSQL'))
+    .native({ options: { trustServerCertificate: true } })
     .attach();
   await database.connect();
   await database.execute(`CREATE SCHEMA ${run}`);
@@ -202,18 +192,9 @@ const openMssql: StoreOpener = async (collections, run) => {
 };
 
 const openOracle: StoreOpener = async (collections, run) => {
-  const { OracleDatabase } = await import('@leyyo/sql-oracle');
+  const { SqlOracle } = await import('@leyyo/sql-oracle');
   const { OracleEntityStore } = await import('@leyyo/entity-oracle');
-  const { hostname, port, pathname, username, password } = new URL(env['ORACLE_URL'] ?? '');
-  const database = OracleDatabase.create('entity-test')
-    .sql({
-      host: hostname,
-      port: Number(port || '1521'),
-      database: pathname.slice(1),
-      user: decodeURIComponent(username),
-      password: decodeURIComponent(password),
-    })
-    .attach();
+  const database = SqlOracle.create('entity-test').configure(server('SQL_ORACLE')).attach();
   await database.connect();
   await database.execute(`CREATE USER "${run}" NO AUTHENTICATION`);
   await database.execute(`ALTER USER "${run}" QUOTA UNLIMITED ON USERS`);
@@ -235,10 +216,10 @@ const openOracle: StoreOpener = async (collections, run) => {
 };
 
 const openFirestore: StoreOpener = async (collections, run) => {
-  const { FirestoreStore } = await import('@leyyo/document-firestore');
+  const { DocumentFirestore } = await import('@leyyo/document-firestore');
   const { FirestoreEntityStore } = await import('@leyyo/entity-firestore');
-  const store = FirestoreStore.create('test')
-    .firestore({
+  const store = DocumentFirestore.create('test')
+    .configure({
       projectId: `leyyo-test-${run.replaceAll('_', '-')}`,
       emulatorHost: env['FIRESTORE_EMULATOR_HOST'] ?? '',
     })
@@ -254,15 +235,15 @@ const openFirestore: StoreOpener = async (collections, run) => {
 };
 
 const openDynamo: StoreOpener = async (collections, run) => {
-  const { DynamoStore, dynamodb } = await import('@leyyo/document-dynamodb');
+  const { DocumentDynamodb, dynamodb } = await import('@leyyo/document-dynamodb');
   const { DynamoEntityStore } = await import('@leyyo/entity-dynamodb');
-  const store = DynamoStore.create('test')
-    .dynamo({
-      endpoint: env['DYNAMODB_ENDPOINT'] ?? '',
+  const store = DocumentDynamodb.create('test')
+    .configure({
+      endpoint: env['DOCUMENT_DYNAMODB_ENDPOINT'] ?? '',
       region: 'local',
       tablePrefix: `leyyo_test_${run}_`,
-      credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
     })
+    .native({ credentials: { accessKeyId: 'local', secretAccessKey: 'local' } })
     .attach();
   await store.connect();
   const created: string[] = [];
@@ -275,7 +256,7 @@ const openDynamo: StoreOpener = async (collections, run) => {
   try {
     for (const name of collections) {
       const collection = store.collection(name);
-      await collection.ensureTable();
+      await collection.ensureCollection();
       created.push(collection.table);
     }
     await DynamoEntityStore.create().store(store).attach().connect();
@@ -293,13 +274,13 @@ const openMemory: StoreOpener = async () => {
 };
 
 const openCosmos: StoreOpener = async (collections, run) => {
-  const { CosmosStore } = await import('@leyyo/document-cosmos');
+  const { DocumentCosmos } = await import('@leyyo/document-cosmos');
   const { CosmosEntityStore } = await import('@leyyo/entity-cosmos');
-  const store = CosmosStore.create('test')
-    .cosmos({
-      endpoint: env['COSMOS_ENDPOINT'] ?? '',
-      key: env['COSMOS_KEY'] ?? '',
-      database: env['COSMOS_DATABASE'] ?? 'leyyo_test',
+  const store = DocumentCosmos.create('test')
+    .configure({
+      endpoint: env['DOCUMENT_COSMOS_ENDPOINT'] ?? '',
+      key: env['DOCUMENT_COSMOS_KEY'] ?? '',
+      database: env['DOCUMENT_COSMOS_DATABASE'] ?? 'leyyo_test',
       container: run,
     })
     .attach();
@@ -322,23 +303,23 @@ const openCosmos: StoreOpener = async (collections, run) => {
 
 // The store of the tests: the first whose variable is set.
 const opener: StoreOpener =
-  env['COUCHBASE_URL'] !== undefined
+  env['DOCUMENT_COUCHBASE_URL'] !== undefined
     ? openCouchbase
-    : env['MONGODB_URL'] !== undefined
+    : env['DOCUMENT_MONGODB_URL'] !== undefined
       ? openMongo
-      : env['POSTGRES_URL'] !== undefined
+      : env['SQL_POSTGRES_HOST'] !== undefined
         ? openPostgres
-        : env['MYSQL_URL'] !== undefined
+        : env['SQL_MYSQL_HOST'] !== undefined
           ? openMysql
-          : env['MSSQL_URL'] !== undefined
+          : env['SQL_MSSQL_HOST'] !== undefined
             ? openMssql
-            : env['ORACLE_URL'] !== undefined
+            : env['SQL_ORACLE_HOST'] !== undefined
               ? openOracle
               : env['FIRESTORE_EMULATOR_HOST'] !== undefined
                 ? openFirestore
-                : env['DYNAMODB_ENDPOINT'] !== undefined
+                : env['DOCUMENT_DYNAMODB_ENDPOINT'] !== undefined
                   ? openDynamo
-                  : env['COSMOS_ENDPOINT'] !== undefined
+                  : env['DOCUMENT_COSMOS_ENDPOINT'] !== undefined
                     ? openCosmos
                     : openMemory;
 
@@ -357,11 +338,12 @@ export async function openStores(
   };
   try {
     const setup =
-      env['REDIS_URL'] === undefined
-        ? MemoryCache.create('main').cache({ prefix })
-        : RedisCache.create('main')
-            .redis({ url: env['REDIS_URL'] })
-            .cache({ prefix: `${prefix}-${run}` });
+      env['CACHE_REDIS_URL'] === undefined
+        ? CacheMemory.create('main').configure({ prefix })
+        : CacheRedis.create('main').configure({
+            url: env['CACHE_REDIS_URL'],
+            prefix: `${prefix}-${run}`,
+          });
     await setup.attach().connect();
   } catch (e) {
     await close();

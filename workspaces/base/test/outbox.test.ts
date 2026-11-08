@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Field, settings } from '@leyyo/core';
 import { brokers, type BrokerMessage } from '@leyyo/broker';
-import { MemoryBroker } from '@leyyo/broker/testing';
+import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
-import { MemoryCache } from '@leyyo/cache/testing';
+import { CacheMemory } from '@leyyo/cache/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
@@ -62,7 +62,7 @@ class ProductRepo extends Repo {
 
 let countries: CountryRepo;
 let brands: BrandRepo;
-let broker: MemoryBroker;
+let broker: BrokerMemory;
 
 /** The events waiting in the outbox, oldest first. */
 async function waiting(): Promise<OutboxEvent[]> {
@@ -82,8 +82,8 @@ async function clear(): Promise<void> {
 
 beforeAll(async () => {
   await MemoryEntityStore.create().attach().connect();
-  await MemoryCache.create().cache({ prefix: 'outbox' }).attach().connect();
-  broker = MemoryBroker.create().attach();
+  await CacheMemory.create().configure({ prefix: 'outbox' }).attach().connect();
+  broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   entityContext.use({ user: () => 'u-1', isolation: { tenant: () => 't1' } });
   countries = new CountryRepo();

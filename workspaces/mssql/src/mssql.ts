@@ -13,7 +13,7 @@ import {
   type SqlEntityStoreOptions,
   type SqlSession,
 } from '@leyyo/entity-sql';
-import { MssqlDatabase, mssql } from '@leyyo/sql-mssql';
+import { SqlMssql, mssql } from '@leyyo/sql-mssql';
 
 // The `type` of an OPENJSON row.
 const TYPE = { null: 0, string: 1, number: 2, boolean: 3, array: 4, object: 5 } as const;
@@ -351,7 +351,7 @@ class MssqlDialect extends SqlDialect {
 }
 
 /** The setup of `MssqlEntityStore`: `.database(...)`, `.schema(...)`, `.attach()`. */
-export class MssqlEntityStoreSetup extends SqlEntityStoreSetup<MssqlEntityStore, MssqlDatabase> {}
+export class MssqlEntityStoreSetup extends SqlEntityStoreSetup<MssqlEntityStore, SqlMssql> {}
 
 /**
  * An entity store on SQL Server 2025 and Azure SQL, over a database of `@leyyo/sql-mssql`:
@@ -359,7 +359,7 @@ export class MssqlEntityStoreSetup extends SqlEntityStoreSetup<MssqlEntityStore,
  * `(key nvarchar(250) PRIMARY KEY, value json, cas char(36))` on the native `json` type; older
  * versions, which have no such type, are not supported.
  */
-export class MssqlEntityStore extends SqlEntityStore<MssqlDatabase> {
+export class MssqlEntityStore extends SqlEntityStore<SqlMssql> {
   readonly dialect: SqlDialect = new MssqlDialect();
 
   /** The setup of a SQL Server entity store. */
@@ -369,9 +369,9 @@ export class MssqlEntityStore extends SqlEntityStore<MssqlDatabase> {
 
   protected constructor(
     name: string | undefined,
-    options: Readonly<Partial<SqlEntityStoreOptions<MssqlDatabase>>>,
+    options: Readonly<Partial<SqlEntityStoreOptions<SqlMssql>>>,
   ) {
-    super('mssql', name, options, MssqlDatabase);
+    super('mssql', name, options, SqlMssql);
   }
 
   /** Runs the work in an mssql transaction, rolled back when it throws. */

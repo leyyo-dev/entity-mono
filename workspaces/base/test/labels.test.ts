@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineLiteral, Field, Injectable, packageAssets, stereotypes } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
-import { MemoryCache } from '@leyyo/cache/testing';
+import { CacheMemory } from '@leyyo/cache/testing';
 import { texts } from '@leyyo/common-i18n';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
@@ -74,7 +74,7 @@ beforeAll(async () => {
   packageAssets.useAppDir(root);
   texts.load();
   await MemoryEntityStore.create().attach().connect();
-  await MemoryCache.create().cache({ prefix: 'labels' }).attach().connect();
+  await CacheMemory.create().configure({ prefix: 'labels' }).attach().connect();
   entityContext.use({ language: () => language });
   const countries = new CountryRepo();
   products = new ProductRepo();

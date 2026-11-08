@@ -1,13 +1,13 @@
 import { describe } from 'vitest';
-import { CouchbaseStore } from '@leyyo/document-couchbase';
+import { DocumentCouchbase } from '@leyyo/document-couchbase';
 import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing';
 import { CouchbaseEntityStore } from '@leyyo/entity-couchbase';
 
-// Runs against a real server when COUCHBASE_URL is set (with COUCHBASE_USERNAME,
-// COUCHBASE_PASSWORD and COUCHBASE_BUCKET, `leyyo_test`); skipped otherwise. Each run creates a scope
-// of its own and drops it at the end.
+// Runs against a real server when DOCUMENT_COUCHBASE_URL is set (with DOCUMENT_COUCHBASE_USERNAME,
+// DOCUMENT_COUCHBASE_PASSWORD and DOCUMENT_COUCHBASE_BUCKET, `leyyo_test`); skipped otherwise.
+// Each run creates a scope of its own and drops it at the end.
 const env = process.env;
-const url = env['COUCHBASE_URL'];
+const url = env['DOCUMENT_COUCHBASE_URL'];
 
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -16,12 +16,12 @@ const wait = (ms: number): Promise<void> =>
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
-  const store = CouchbaseStore.create(`${prefix}-doc`)
-    .couchbase({
+  const store = DocumentCouchbase.create(`${prefix}-doc`)
+    .configure({
       url: url ?? '',
-      username: env['COUCHBASE_USERNAME'] ?? '',
-      password: env['COUCHBASE_PASSWORD'] ?? '',
-      bucket: env['COUCHBASE_BUCKET'] ?? 'leyyo_test',
+      username: env['DOCUMENT_COUCHBASE_USERNAME'] ?? '',
+      password: env['DOCUMENT_COUCHBASE_PASSWORD'] ?? '',
+      bucket: env['DOCUMENT_COUCHBASE_BUCKET'] ?? 'leyyo_test',
       scope: name,
     })
     .attach();

@@ -7,26 +7,28 @@ import {
   type EntityStoreSuiteFactory,
 } from '@leyyo/entity/testing';
 import { OracleEntityStore } from '@leyyo/entity-oracle';
-import { sqls } from '@leyyo/sql';
-import { OracleDatabase } from '@leyyo/sql-oracle';
+import { sqls, type SqlServerOptions } from '@leyyo/sql';
+import { SqlOracle } from '@leyyo/sql-oracle';
 
-// Runs against a real server when ORACLE_URL is set (`oracle://user:password@host:1521/service`,
-// Oracle 21c or later, a user that may create users and tables in them, e.g. SYSTEM); skipped
-// otherwise. Each run creates a schema of its own (a user without a password) and drops it at the end.
-const url = process.env['ORACLE_URL'];
+// Runs against a real server when SQL_ORACLE_HOST is set, with the other SQL_ORACLE_* keys of the
+// driver's config (Oracle 21c or later, SQL_ORACLE_DATABASE the service name, a user that may create
+// users and tables in them, e.g. SYSTEM); skipped otherwise. Each run creates a schema of its own (a
+// user without a password) and drops it at the end.
+const env = process.env;
+const isSet = env['SQL_ORACLE_HOST'] !== undefined;
+
+/** The options of the server, from the SQL_ORACLE_* keys of the driver's config. */
+const server = (): SqlServerOptions => ({
+  host: env['SQL_ORACLE_HOST'] ?? '',
+  port: env['SQL_ORACLE_PORT'] === undefined ? undefined : Number(env['SQL_ORACLE_PORT']),
+  database: env['SQL_ORACLE_DATABASE'] ?? '',
+  user: env['SQL_ORACLE_USER'] ?? '',
+  password: env['SQL_ORACLE_PASSWORD'],
+});
 
 const create: EntityStoreSuiteFactory = async (name) => {
-  const { hostname, port, pathname, username, password } = new URL(url ?? '');
   const prefix = name.replaceAll('_', '-');
-  const database = OracleDatabase.create(`${prefix}-db`)
-    .sql({
-      host: hostname,
-      port: Number(port || '1521'),
-      database: pathname.slice(1),
-      user: decodeURIComponent(username),
-      password: decodeURIComponent(password),
-    })
-    .attach();
+  const database = SqlOracle.create(`${prefix}-db`).configure(server()).attach();
   await database.connect();
   await database.execute(`CREATE USER "${name}" NO AUTHENTICATION`);
   await database.execute(`ALTER USER "${name}" QUOTA UNLIMITED ON USERS`);
@@ -43,12 +45,12 @@ const create: EntityStoreSuiteFactory = async (name) => {
   };
 };
 
-describe.skipIf(url === undefined)('[2] oracle', () => {
+describe.skipIf(!isSet)('[2] oracle', () => {
   entityStoreSuite(2, create);
   entityStoreUniqueSuite(2, 5, create);
 });
 
-describe.skipIf(url === undefined)('[4.1] what is particular to Oracle', () => {
+describe.skipIf(!isSet)('[4.1] what is particular to Oracle', () => {
   it('[4.1.1] an empty string is a string, not NULL; a path never steps into an array', async () => {
     const target = await create(`oracle_${String(process.pid)}_${String(Date.now())}`);
     const col = target.collection;
@@ -97,8 +99,8 @@ describe('[3.1] setup without a server', () => {
     expect(
       await codeOf(() => OracleEntityStore.create('none').database('missing').attach().connect()),
     ).toBe('leyyo.sql.not-found');
-    const key = token<OracleDatabase>('test.entity.oracle.NotADatabase');
-    container.provide(key, { useValue: {} as OracleDatabase });
+    const key = token<SqlOracle>('test.entity.oracle.NotADatabase');
+    container.provide(key, { useValue: {} as SqlOracle });
     expect(
       await codeOf(() => OracleEntityStore.create('wrong').database(key).attach().connect()),
     ).toBe('leyyo.entity.sql.wrong-database');

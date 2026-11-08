@@ -13,10 +13,10 @@ import {
   type SqlEntityStoreOptions,
   type SqlSession,
 } from '@leyyo/entity-sql';
-import { MysqlDatabase } from '@leyyo/sql-mysql';
+import { SqlMysql } from '@leyyo/sql-mysql';
 
 /** The mysql2 pool of a MySQL database. */
-type MysqlPool = MysqlDatabase['native'];
+type MysqlPool = SqlMysql['native'];
 
 // The JSON types of numbers.
 const NUMBER_TYPES = "('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')";
@@ -292,7 +292,7 @@ class MysqlDialect extends SqlDialect {
 }
 
 /** The setup of `MysqlEntityStore`: `.database(...)`, `.schema(...)`, `.attach()`. */
-export class MysqlEntityStoreSetup extends SqlEntityStoreSetup<MysqlEntityStore, MysqlDatabase> {}
+export class MysqlEntityStoreSetup extends SqlEntityStoreSetup<MysqlEntityStore, SqlMysql> {}
 
 /**
  * An entity store on MySQL (8.0.17 and later), over a database of `@leyyo/sql-mysql`:
@@ -300,7 +300,7 @@ export class MysqlEntityStoreSetup extends SqlEntityStoreSetup<MysqlEntityStore,
  * `(key VARCHAR(250) PRIMARY KEY, value JSON, cas CHAR(36))` of the connection's database, or of
  * the database given as `.schema(...)`.
  */
-export class MysqlEntityStore extends SqlEntityStore<MysqlDatabase> {
+export class MysqlEntityStore extends SqlEntityStore<SqlMysql> {
   readonly dialect: SqlDialect = new MysqlDialect();
 
   /** The setup of a MySQL entity store. */
@@ -310,9 +310,9 @@ export class MysqlEntityStore extends SqlEntityStore<MysqlDatabase> {
 
   protected constructor(
     name: string | undefined,
-    options: Readonly<Partial<SqlEntityStoreOptions<MysqlDatabase>>>,
+    options: Readonly<Partial<SqlEntityStoreOptions<SqlMysql>>>,
   ) {
-    super('mysql', name, options, MysqlDatabase);
+    super('mysql', name, options, SqlMysql);
   }
 
   /** Runs the work on one connection of the pool in a transaction, rolled back when it throws. */

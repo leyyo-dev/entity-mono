@@ -42,7 +42,7 @@ npm install @leyyo/core @leyyo/sql @leyyo/sql-oracle @leyyo/entity @leyyo/entity
 ```
 
 ```ts
-OracleDatabase.create('main').sql({ host, database: 'FREEPDB1', user, password }).attach();
+SqlOracle.create('main').configure({ host, database: 'FREEPDB1', user, password }).attach();
 OracleEntityStore.create().database('main').schema('SALES').attach(); // the entity store `default`
 ```
 
@@ -57,5 +57,6 @@ OracleEntityStore.create().database('main').schema('SALES').attach(); // the ent
 - Tables and indexes are made in PL/SQL blocks that skip the ones that exist, since 21c has no
   `IF NOT EXISTS`.
 - `.schema(...)` names the schema (a user) of the tables; names are quoted, so they keep their case.
-- Its tests run the shared tests of `@leyyo/entity/testing` when `ORACLE_URL` is set
-  (`oracle://user:password@host:1521/service`).
+- Its tests run the shared tests of `@leyyo/entity/testing` when `SQL_ORACLE_HOST` is set,
+  with the other `SQL_ORACLE_*` keys of `@leyyo/sql-oracle`'s config (a user that may create users,
+  e.g. SYSTEM).

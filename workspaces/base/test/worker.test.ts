@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
 import { brokers } from '@leyyo/broker';
-import { MemoryBroker } from '@leyyo/broker/testing';
+import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import {
   Entity,
@@ -85,13 +85,13 @@ let shops: Repo;
 let malls: Repo;
 
 /** Publishes what waits in the outbox and lets the worker handle it, until nothing is left. */
-async function settle(broker: MemoryBroker): Promise<void> {
+async function settle(broker: BrokerMemory): Promise<void> {
   while ((await relay.runOnce()) > 0) {
     await broker.drain();
   }
 }
 
-let broker: MemoryBroker;
+let broker: BrokerMemory;
 let closeStores: () => Promise<void>;
 let worker: EntityWorker;
 
@@ -110,7 +110,7 @@ beforeAll(async () => {
     ],
     'worker',
   );
-  broker = MemoryBroker.create().attach();
+  broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   entityContext.use({ user: () => 'u-1', isolation: { tenant: () => tenant } });
   countries = repo(Country, 'countries', 'given');

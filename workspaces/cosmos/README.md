@@ -40,7 +40,7 @@ npm install @leyyo/core @leyyo/document @leyyo/document-cosmos @leyyo/entity @le
 ```
 
 ```ts
-CosmosStore.create('main').cosmos({ endpoint, key, database: 'sales' }).attach();
+DocumentCosmos.create('main').configure({ endpoint, key, database: 'sales' }).attach();
 CosmosEntityStore.create().store('main').attach(); // the entity store `default`
 ```
 
@@ -53,5 +53,6 @@ CosmosEntityStore.create().store('main').attach(); // the entity store `default`
 - A transaction holds at most 100 documents and 2 MB; one write of a repository stays far below.
 - Cosmos DB has no unique indexes after a container is made: `@leyyo/entity` keeps unique fields
   with its own key records.
-- Its tests run the shared tests of `@leyyo/entity/testing` when `COSMOS_ENDPOINT` (with
-  `COSMOS_KEY`, `COSMOS_DATABASE`) names an account or the emulator.
+- Its tests run the shared tests of `@leyyo/entity/testing` when
+  `DOCUMENT_COSMOS_ENDPOINT` (with `DOCUMENT_COSMOS_KEY`, `DOCUMENT_COSMOS_DATABASE`) names an account
+  or the emulator.
