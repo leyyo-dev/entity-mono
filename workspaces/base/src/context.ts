@@ -1,4 +1,4 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, testResets } from '@leyyo/core';
 
 /** Reads a value of the running call, e.g. `() => caller.userId`. */
 export type ContextReader = () => string | undefined;
@@ -112,3 +112,8 @@ class EntityContextImpl implements EntityContext {
 
 /** Where the repositories find the caller. */
 export const entityContext: EntityContext = new EntityContextImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.entity.context', () => {
+  entityContext.$testReset();
+});

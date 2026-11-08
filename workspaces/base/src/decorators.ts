@@ -10,7 +10,7 @@ import {
 } from '@leyyo/core';
 import { PairKeyItems, type PairKey } from '@leyyo/entity-types';
 import './stereotypes.ts';
-import { SearchLevelItems, type SearchLevel } from './search-level.ts';
+import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { PortionModeItems, type PortionMode } from './portion-mode.ts';

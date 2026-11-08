@@ -14,7 +14,7 @@ import { entityContext } from './context.ts';
 import { defs, type DerivedDefinition, type EntityOptions } from './decorators.ts';
 import type { PairKey } from '@leyyo/entity-types';
 import type { DerivedWhen } from './derived-when.ts';
-import type { SearchLevel } from './search-level.ts';
+import type { SearchLevel } from '@leyyo/entity-types';
 import { EntityGraph } from './graph.ts';
 import type { OnDelete } from './on-delete.ts';
 import type { PortionMode } from './portion-mode.ts';

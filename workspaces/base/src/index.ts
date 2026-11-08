@@ -104,7 +104,6 @@ export {
   type EntitySearchDocument,
 } from './search.ts';
 export { searchIndexHook, type SearchIndexHookOptions } from './search-index-hook.ts';
-export { SearchLevelItems, type SearchLevel } from './search-level.ts';
 export { TrashSettings } from './trash.settings.ts';
 export { WorkerSettings } from './worker.settings.ts';
 export { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';

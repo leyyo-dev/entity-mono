@@ -1,4 +1,4 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, testResets } from '@leyyo/core';
 import { ENTITY_DEFAULT_NAME, type EntityStore } from './store.ts';
 
 /** The entity stores of the process, by name. */
@@ -82,3 +82,8 @@ export class EntityStoresImpl implements EntityStores {
 
 /** The entity stores of the process: `entityStores.get('main')`. */
 export const entityStores: EntityStores = new EntityStoresImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.entity.stores', () => {
+  entityStores.$testReset();
+});

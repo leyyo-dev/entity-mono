@@ -4,6 +4,7 @@ import {
   isHookTransport,
   type HookTransport,
   type TransportHookOptions,
+  testResets,
 } from '@leyyo/core';
 
 /** Names a record in search: its entity, its id and its isolation values. */
@@ -215,3 +216,8 @@ class EntityHooksImpl implements EntityHooks {
 
 /** The hooks of the entity area of the process. */
 export const entities: EntityHooks = new EntityHooksImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.entity.entities', () => {
+  entities.$testReset();
+});

@@ -1,4 +1,4 @@
-import { DeveloperError, getFqn, type AnyClass } from '@leyyo/core';
+import { DeveloperError, getFqn, type AnyClass, testResets } from '@leyyo/core';
 import type { Repo } from './repo.ts';
 
 /** The repository of each entity class; relations find their targets here. */
@@ -62,3 +62,8 @@ export class RepositoriesImpl implements Repositories {
 
 /** The repository of each entity class. */
 export const repositories: Repositories = new RepositoriesImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.entity.repositories', () => {
+  repositories.$testReset();
+});

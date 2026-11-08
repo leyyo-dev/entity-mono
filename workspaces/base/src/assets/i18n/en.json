@@ -23,10 +23,6 @@
     "recover": "Bring back",
     "remove": "Delete for good"
   },
-  "leyyo.entity.SearchLevel": {
-    "high": "High",
-    "middle": "Middle"
-  },
   "leyyo.entity.error": {
     "RecordNotFoundError": "{{entity}} {{id}} was not found",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
