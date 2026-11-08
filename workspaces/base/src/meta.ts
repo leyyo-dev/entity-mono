@@ -58,8 +58,10 @@ export interface DerivedField {
 export interface EntityField {
   readonly name: string;
   readonly flags: FieldFlags;
-  readonly unique?: { readonly with: readonly string[] };
+  readonly unique?: { readonly with: readonly string[]; readonly isCode: boolean };
   readonly relation?: RelationField;
+  /** A relation to a record of any entity, `{ entity, id }` (`@Polymorphic`). */
+  readonly polymorphic?: { readonly isMany: boolean };
   readonly enum?: EnumField;
   readonly derived?: DerivedField;
   /** The pair key the field fills (`@InPair`). */
@@ -98,6 +100,8 @@ export interface EntityDefinition {
   readonly pair: PairSpec;
   /** The decorated fields, by name. */
   readonly fields: ReadonlyMap<string, EntityField>;
+  /** The unique field callers may send instead of the id (`@Unique({ isCode: true })`). */
+  readonly code: string | undefined;
   /** The date fields whose parts are stored, `@DateParts` fields and system dates. */
   readonly dateParts: readonly string[];
   /** Days a trashed record waits before it is removed; `undefined` for the settings' value. */
@@ -206,6 +210,7 @@ export class EntityMeta {
       upgrades: options.upgrades,
       pair: this._pair(cls, fields, options),
       fields,
+      code: this._code(fields),
       dateParts: [
         ...[...fields.values()].filter((f) => f.hasDateParts).map((f) => f.name),
         ...(options.dateParts ?? []),
@@ -265,7 +270,8 @@ export class EntityMeta {
    * fields name existing fields, no field starts with `_`. Warns about plain `...Id` text fields and
    * portions deeper than three levels. The repository calls it before the first use.
    * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
-   * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`.
+   * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`,
+   * `invalid-code`.
    */
   verify(classes: readonly AnyClass[] = registry.classesBy(defs.entity)): void {
     for (const cls of classes) {
@@ -292,7 +298,9 @@ export class EntityMeta {
     for (const field of def.fields.values()) {
       const params = { entity: def.fqn, field: field.name };
       const isSystem = SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name);
-      if (isSystem && (field.relation !== undefined || field.enum !== undefined)) {
+      const isPortion =
+        field.relation !== undefined || field.enum !== undefined || field.polymorphic !== undefined;
+      if (isSystem && isPortion) {
         throw new DeveloperError(
           'leyyo.entity.system-portion',
           'System and isolation fields are written by the repository and never follow a source',
@@ -346,6 +354,23 @@ export class EntityMeta {
             { ...params, refers: name },
           );
         }
+      }
+    }
+    const codes = [...def.fields.values()].filter((f) => f.unique?.isCode === true);
+    if (codes.length > 1) {
+      throw new DeveloperError('leyyo.entity.invalid-code', 'An entity has at most one code', {
+        entity: def.fqn,
+        fields: codes.map((f) => f.name),
+      });
+    }
+    if (def.code !== undefined) {
+      const node = fieldsOf(cls).find((f) => f.name === def.code)?.node;
+      if (node !== undefined && !this._isText(node)) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-code',
+          'A code is a text, so it never has the form of an integer id',
+          { entity: def.fqn, field: def.code },
+        );
       }
     }
     for (const [key, name] of Object.entries(def.pair.fields)) {
@@ -441,14 +466,15 @@ export class EntityMeta {
     const relation = options(defs.relation);
     const enumDef = options(defs.enum);
     const unique = options(defs.unique);
+    const polymorphic = options(defs.polymorphic);
     const derived = options(defs.derived);
     const inPair = options(defs.inPair);
     const search = options(defs.search);
     const exchange = options(defs.exchange);
-    if (relation !== undefined && enumDef !== undefined) {
+    if ([relation, enumDef, polymorphic].filter((o) => o !== undefined).length > 1) {
       throw new DeveloperError(
         'leyyo.entity.invalid-relation',
-        'A field is a relation or an enum, not both',
+        'A field is one of a relation, an enum or a polymorphic relation',
         {
           entity: getFqn(cls) ?? cls.name,
           field: name,
@@ -458,7 +484,12 @@ export class EntityMeta {
     return {
       name,
       flags,
-      ...(unique === undefined ? {} : { unique: { with: unique.with ?? [] } }),
+      ...(unique === undefined
+        ? {}
+        : { unique: { with: unique.with ?? [], isCode: unique.isCode === true } }),
+      ...(polymorphic === undefined
+        ? {}
+        : { polymorphic: { isMany: polymorphic.isMany === true } }),
       ...(relation === undefined
         ? {}
         : {
@@ -530,6 +561,11 @@ export class EntityMeta {
       byKey.name = 'name';
     }
     return { fields: byKey, computed };
+  }
+
+  /** The code field of an entity: the first one; `verify` refuses a second. */
+  private _code(fields: ReadonlyMap<string, EntityField>): string | undefined {
+    return [...fields.values()].find((f) => f.unique?.isCode === true)?.name;
   }
 
   /**

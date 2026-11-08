@@ -39,6 +39,16 @@ export class RelationNotFoundError extends UnprocessableContentError {}
 })
 export class InvalidPortionError extends UnprocessableContentError {}
 
+/**
+ * The value of a code field (`@Unique({ isCode: true })`) has the form of the entity's id (a UUID,
+ * an integer), so a related value could not tell the two apart.
+ */
+@ErrorDef({
+  message: '{{entity}}.{{field}} has the form of an id',
+  fqn: 'leyyo.entity.InvalidCodeError',
+})
+export class InvalidCodeError extends UnprocessableContentError {}
+
 /** The input has fields the entity does not declare, and the entity rejects them. */
 @ErrorDef({
   message: '{{entity}} has no fields {{fields}}',

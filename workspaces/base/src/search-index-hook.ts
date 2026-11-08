@@ -51,8 +51,8 @@ const SUGGEST_SPEC: SearchIndexSpec = {
 };
 
 /** The isolation values as keywords: `tenant=t1`. */
-const isoOf = (isolation: Readonly<Record<string, string>>): string[] =>
-  Object.entries(isolation).map(([k, v]) => `${k}=${v}`);
+const isoOf = (isolation: Readonly<Record<string, string>> | undefined): string[] =>
+  Object.entries(isolation ?? {}).map(([k, v]) => `${k}=${v}`);
 
 /** The id of a record's document: a digest of its entity, isolation and id, safe for every engine. */
 const docIdOf = (key: EntityDocumentKey): string =>

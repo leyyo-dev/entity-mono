@@ -91,12 +91,17 @@ export class EntitySearchFeeder {
       log.debug('event of an entity without a repository', { entity: data.entity, topic });
       return;
     }
-    const key = { entity: data.entity, id: data.id, isolation: data.isolation };
+    const isolation = data.isolation ?? {};
+    const key = {
+      entity: data.entity,
+      id: data.id,
+      ...(data.isolation === undefined ? {} : { isolation }),
+    };
     if (topic === ENTITY_TOPICS.recordTrashed || topic === ENTITY_TOPICS.recordRemoved) {
       await entities.$leyyo.deleted(key);
       return;
     }
-    const current = await repo.readIn(data.isolation, data.id);
+    const current = await repo.readIn(isolation, data.id);
     if (current === undefined) {
       // Trashed or removed meanwhile; that event takes it out of search.
       return;

@@ -1,4 +1,13 @@
-export type { DatePortion, EntityId, ExchangePortion, Pair, Portion, SysUser } from './entity.ts';
+export type {
+  DatePortion,
+  EntityId,
+  ExchangePortion,
+  Pair,
+  Portion,
+  RecordPortion,
+  RecordRef,
+  SysUser,
+} from './entity.ts';
 export { FilterOpItems, type FilterOp } from './filter-op.ts';
 export { PairKeyItems, type PairKey } from './pair-key.ts';
 export { ReportFnItems, type ReportFn } from './report-fn.ts';

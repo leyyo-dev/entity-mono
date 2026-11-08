@@ -10,6 +10,8 @@ export interface Repositories {
   of(cls: AnyClass): Repo;
   /** The repository of the entity, or `undefined`. */
   find(cls: AnyClass): Repo | undefined;
+  /** The repository of the entity with the FQN, or `undefined`. */
+  findByFqn(fqn: string): Repo | undefined;
   /** Every repository, in the order they were made. */
   list(): readonly Repo[];
   /** Only for tests: forgets every repository. */
@@ -32,6 +34,15 @@ export class RepositoriesImpl implements Repositories {
 
   find(cls: AnyClass): Repo | undefined {
     return this._repos.get(cls);
+  }
+
+  findByFqn(fqn: string): Repo | undefined {
+    for (const [cls, repo] of this._repos) {
+      if ((getFqn(cls) ?? cls.name) === fqn) {
+        return repo;
+      }
+    }
+    return undefined;
   }
 
   list(): readonly Repo[] {

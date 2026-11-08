@@ -85,7 +85,7 @@ describe('[1.1] definitions', () => {
       isClonable: false,
       isI18n: false,
     });
-    expect(fields.get('code')?.unique).toEqual({ with: [] });
+    expect(fields.get('code')?.unique).toEqual({ with: [], isCode: false });
     expect(fields.get('slug')?.derived).toMatchObject({ from: ['name'], when: 'insert' });
     expect(fields.get('slug')?.derived?.compute({ name: 'Red Bike' })).toBe('red bike');
     expect(entityMeta.of(Country).fields.get('name')?.flags.isI18n).toBe(true);

@@ -195,7 +195,8 @@ export class EntityWorker {
     if (sourceRepo === undefined) {
       return;
     }
-    const current = await sourceRepo.readIn(data.isolation, data.id);
+    const isolation = data.isolation ?? {};
+    const current = await sourceRepo.readIn(isolation, data.id);
     if (current === undefined) {
       // Deleted meanwhile; its delete event does what is left.
       return;
@@ -204,9 +205,15 @@ export class EntityWorker {
       const owner = repositories.find(path.owner);
       for (const field of data.fields ?? []) {
         const count =
-          (await owner?.refreshPortions(path, field, current, data.isolation, this._bulk())) ?? 0;
+          (await owner?.refreshPortions(path, field, current, isolation, this._bulk())) ?? 0;
         if (count > 0) {
-          log.info('portions refreshed', { urn: data.urn, path: path.path, field, count });
+          log.info('portions refreshed', {
+            entity: data.entity,
+            id: data.id,
+            path: path.path,
+            field,
+            count,
+          });
         }
       }
     }
@@ -227,7 +234,7 @@ export class EntityWorker {
         count = await owner.cascadeOwners(
           edge.field,
           data.id,
-          data.isolation,
+          data.isolation ?? {},
           action,
           data.trashId,
           this._bulk(),
@@ -237,7 +244,7 @@ export class EntityWorker {
         count = await owner.markOwners(
           edge.field,
           data.id,
-          data.isolation,
+          data.isolation ?? {},
           data.trashId,
           action === 'trash',
           this._bulk(),
@@ -245,7 +252,8 @@ export class EntityWorker {
       }
       if (count > 0) {
         log.info('owners changed', {
-          urn: data.urn,
+          entity: data.entity,
+          id: data.id,
           field: edge.field,
           onDelete: edge.onDelete,
           action,

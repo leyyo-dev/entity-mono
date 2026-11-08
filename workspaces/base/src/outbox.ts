@@ -26,14 +26,16 @@ export const ENTITY_TOPICS = Object.freeze({
   exchangeOutdated: 'entity.exchange-outdated',
 });
 
-/** What an entity event says: which record, at which revision, in which isolation. */
+/**
+ * What an entity event says: which record (its identity, `{ entity, id }` plus `isolation` for an
+ * isolated entity) at which revision. The event's key is the record's URN, a derived key.
+ */
 export interface EntityEventData {
-  readonly urn: string;
   readonly entity: string;
   readonly id: string;
   readonly revision: number;
-  /** The isolation values of the record, by name; empty for a global entity. */
-  readonly isolation: Readonly<Record<string, string>>;
+  /** The isolation values of the record, by name; missing for a global entity. */
+  readonly isolation?: Readonly<Record<string, string>>;
   /** The trash id, for trash and recover events. */
   readonly trashId?: string;
   /** The portion fields that changed, for portion events. */

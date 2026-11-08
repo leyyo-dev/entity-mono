@@ -17,32 +17,19 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 ## Later
 
-- **Relations read once per entity** (2026-11-08): the write path builds portions with one
-  `target.find(id)` per item and field (`Repo._portion`); `_fill` of `views` runs the targets one
-  after the other, and report `_columns` reads the same target again per column. Build the relation
-  map, collect the first-level ids per target, read each target once (`getMany`, parts of 500, all
-  targets at once), join single calls of the same tick, keep reads in the request memo
-  (`asl.memo`, section 13) and add a local pair cache of 5 to 10 minutes (design section 17,
-  2026-11-08).
-- **Related values in and out** (2026-11-08, design 5.2, 6.3 and 17): `?{id}` names for missing
-  sources going out; ids or codes going in (the code never in the id's form); single and list
-  values told apart strictly.
-- **Portion routes** of `@leyyo/entity-http` (`GET .../portions/:id`, `POST .../portions`), for
-  services only.
-- **`SysUser` as `[client, user?, actor?]`** (design 17): change the tuple, fill `client` from
-  `jwt.azp` through `entityContext`, `actor` once the caller context carries `jwt.act`.
+- Portion routes are for services only; the check (a service token) comes with the IAM phase (2026-11-08)
 - **Models in the build manifest** (design 17): `@leyyo/build` (leyyo/cli-mono) writes the entities,
   literals and enums with their kind, FQN, path, pair/portion/crud and search fields.
-- **A record's identity** (decided 2026-11-08, design 6.2 and 17). A record is named by `{ entity, id }`,
-  `entity` its FQN, plus `isolation` only for an isolated entity; the one-string URN of section 6.2
-  stays a derived key for event keys and logs, never stored. A polymorphic relation (a notification
-  about any record) is stored as `{ entity, id }`: the isolation is the owner's, since a record
-  relates only to records of its own isolation or to global ones.
-- **Models of another service** (decided 2026-11-08, design 17). A pair source per entity FQN:
-  the local repository, or the entity's `@Remote` (`ProductRemote extends ProductApi`, section 15)
-  whose `pairsOf` and `portionsOf` routes answer the same shapes, so a relation map works the same
-  for a local and a remote target. Its cache (memory, then Redis through leyyo/cache-mono) and the
-  invalidation events come with the applications.
+- **Relations, left from 2026-11-08** (built that day: design 4.4 to 4.7, 6.3, 7, 13):
+  - the actor of `SysUser`: `entityContext.use({ actor })` exists, but `@leyyo/caller` has no
+    `jwt.act` yet; wire it once the caller context carries it;
+  - the pairs of another service: its cache through leyyo/cache-mono (memory, then Redis) and the
+    invalidation events, also for the local pair cache across pods (today a write clears only its
+    own process, the others wait for the 5 minute time to live);
+  - codes for a remote target: a remote takes ids only (no route reads by code);
+  - the search document (`repo.searchDocument`) still reads one search pair per related value;
+  - stored `createdBy` / `updatedBy` written before 2026-11-08 keep the old order
+    `[user, client?, actor?]`; a schema upgrade per entity turns them if any data must stay.
 
 - **Cosmos DB partitions per isolation**: `@leyyo/entity-cosmos` keeps every document of a store
   in one logical partition (20 GB, about 10 000 RU/s), decided on 2026-11-07. One partition per
@@ -80,7 +67,6 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   those paths (never through lists), pushed down by every driver; for pairs and lists that need a
   few fields.
 - **Storage per tenant**: a collection or scope per isolation value.
-- **Per-call memo**: `asl.memo` for records read more than once in one call.
 - **Search text**: the `query` of a filter request; refused with `FilterFieldError` until search exists.
 - **Value validation in the repository**: the HTTP layer checks `@Field` types already; calls that
   write through the repository directly are not checked yet.

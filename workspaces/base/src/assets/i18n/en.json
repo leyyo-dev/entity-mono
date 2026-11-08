@@ -29,6 +29,7 @@
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",
     "RelationNotFoundError": "{{entity}}.{{field}} refers to a missing record {{id}}",
     "InvalidPortionError": "{{entity}}.{{field}} is not a valid portion",
+    "InvalidCodeError": "{{entity}}.{{field}} has the form of an id",
     "UnknownFieldError": "{{entity}} has no fields {{fields}}",
     "FilterFieldError": "{{entity}} cannot {{use}} by {{field}}",
     "IsolationMissingError": "{{entity}} needs the {{isolation}} of the caller",

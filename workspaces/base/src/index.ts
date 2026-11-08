@@ -13,6 +13,7 @@ export {
   I18n,
   InHistory,
   InPair,
+  Polymorphic,
   Relation,
   Search,
   Sortable,
@@ -24,6 +25,7 @@ export {
   type EnumDefinition,
   type EnumOptions,
   type ExchangeOptions,
+  type PolymorphicOptions,
   type RelationDefinition,
   type RelationOptions,
   type UniqueOptions,
@@ -40,6 +42,7 @@ export { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 export {
   ExchangeRateMissingError,
   FilterFieldError,
+  InvalidCodeError,
   InvalidExchangeError,
   ReportSyntaxError,
   InvalidPortionError,
@@ -89,6 +92,13 @@ export {
 export * from './store/index.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
+export {
+  pairSources,
+  type PairSource,
+  type PairSources,
+  type RemotePairSource,
+} from './relations.ts';
+export { RelationSettings } from './relation.settings.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
 export { EntitySearchFeeder, type EntitySearchFeederOptions } from './feeder.ts';
 export { EntityHookHost } from './hook-host.ts';

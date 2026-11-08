@@ -34,14 +34,44 @@ export interface Pair<I extends EntityId = string> {
 }
 
 /**
- * Who wrote a record: `[user, client, actor]`, taken from the token (`sub`, `azp`, `act`).
+ * Who wrote a record: `[client, user, actor]`, taken from the token (`azp`, `sub`, `act`).
  *
- * - `client` is written only when the entity asks for it; `actor` only for delegation and
- *   impersonation.
- * - Trailing empty slots are always removed: `['u1']`, never `['u1', null]`.
- * - `[null]` means there was no user.
+ * - `client` is the application the token was issued to; a service writing with its own token has
+ *   no user: `['billing-service']`.
+ * - `actor` is there only when someone acts for the user (delegation, impersonation); an actor
+ *   equal to the user is left out.
+ * - Trailing empty slots are always removed: `['web']`, never `['web', null]`; `null` stands only
+ *   in the middle or alone. `[null]` means nothing was known (a job without a caller).
  */
-export type SysUser = [user: string | null, client?: string | null, actor?: string];
+export type SysUser = [client: string | null, user?: string | null, actor?: string];
+
+/**
+ * The identity of a record: the FQN of its entity and its id, plus its isolation values only for
+ * an isolated entity (an id is unique within its isolation). The one-string URN is only a derived
+ * key for event keys and logs, never stored.
+ * @example `{ entity: 'com.acme.shop.Product', id: '42', isolation: { tenant: 't1' } }`
+ */
+export interface RecordRef<I extends EntityId = string> {
+  /** The FQN of the entity. */
+  entity: string;
+  /** The id of the record. */
+  id: I;
+  /** The isolation values by name; missing for a global entity. */
+  isolation?: Readonly<Record<string, string>>;
+}
+
+/**
+ * A polymorphic relation as stored: a record of any entity, e.g. what a notification is about.
+ * It carries no isolation: a record relates only to records of its own isolation or to global ones.
+ * Going out it is filled like a portion, with the pair of its record.
+ * @example `subject: { entity: 'com.acme.shop.Order', id: '42' }`
+ */
+export interface RecordPortion<I extends EntityId = string> {
+  /** The FQN of the entity of the record. */
+  entity: string;
+  /** The id of the record. */
+  id: I;
+}
 
 /**
  * The parts of a date, stored next to it (`saleDate` → `saleDateParts`) so lists and reports filter

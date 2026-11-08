@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import {
+  asl,
   DeveloperError,
   fieldsOf,
   getFqn,
   logger,
   settings,
   stereotypes,
+  token,
   type AnyClass,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
@@ -32,6 +34,7 @@ import {
   type FilterRequest,
   type ListResponse,
   type Pair,
+  type RecordRef,
   type ReportRequest,
   type ReportRow,
   type SysUser,
@@ -45,6 +48,7 @@ import type { EntityDocument } from './decorators.ts';
 import {
   ExchangeRateMissingError,
   FilterFieldError,
+  InvalidCodeError,
   InvalidExchangeError,
   InvalidPortionError,
   IsolationMissingError,
@@ -64,7 +68,8 @@ import {
   type PortionShape,
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
-import { ENTITY_TOPICS, type OutboxEvent } from './outbox.ts';
+import { ENTITY_TOPICS, type EntityEventData, type OutboxEvent } from './outbox.ts';
+import { pairCache, pairSources, partsOf, type PairSource } from './relations.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
 
@@ -124,17 +129,30 @@ interface UniqueEntry {
   readonly value: string;
 }
 
-/** A relation to follow while filling views. */
 /** An enum portion of a view, with the values its texts are found by. */
 interface EnumSlot {
   readonly keys: readonly string[];
   readonly portion: EntityDocument;
 }
 
-/** A portion found in a view, waiting for its source's pair. */
+/** A portion found in a view, waiting for the pair of its source, an entity by FQN. */
 interface Slot {
-  readonly target: AnyClass;
+  readonly entity: string;
   readonly portion: EntityDocument;
+}
+
+/** A related value going in: the field, its item, and the entity it names. */
+interface RelatedItem {
+  readonly field: EntityField;
+  readonly entity: string;
+  /** The id or the code as sent. */
+  readonly value: string | number;
+}
+
+/** The reads of one tick for one isolation, read together. */
+interface ReadBatch {
+  readonly ids: Set<string>;
+  readonly result: Promise<ReadonlyMap<string, EntityDocument | undefined>>;
 }
 
 /** A column of a report: a field read from the records of a grouped relation. */
@@ -172,6 +190,13 @@ const LIMIT = { min: 1, max: 100, default: 20 };
 const SEARCH_IDS_MAX = 1000;
 /** The longest search text sent. */
 const SEARCH_QUERY_MAX = 200;
+
+/** The form of a UUID id. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The form of an integer or bigint id sent as a text. */
+const INTEGER = /^-?\d+$/;
+/** The request memo of the records read in one call (`asl.memo`). */
+const MEMO = token<Map<string, EntityDocument | undefined>>('leyyo.entity.memo');
 
 const log = logger.named('leyyo.entity.repo');
 const registry = repositories as RepositoriesImpl;
@@ -213,6 +238,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   readonly name: string;
   private readonly _options: RepoOptions;
   private readonly _flights = new Map<string, Promise<T | undefined>>();
+  // The reads waiting for the end of the tick, by isolation.
+  private readonly _batches = new Map<string, ReadBatch>();
   private _isVerified = false;
   private _checkedStore: EntityStore | undefined;
   // The keys a running transaction inserts, with the field each one claims.
@@ -221,10 +248,19 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Registers the repository of the entity.
-   * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.duplicate-repository`.
+   * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.duplicate-repository`;
+   * `leyyo.entity.code-needs-id-form` for a code field (`@Unique({ isCode: true })`) when the ids
+   * are given: a given id has no form a code could be told apart from.
    */
   protected constructor(cls: AnyClass, options: RepoOptions) {
     const def = entityMeta.of(cls);
+    if (def.code !== undefined && options.ids === 'given') {
+      throw new DeveloperError(
+        'leyyo.entity.code-needs-id-form',
+        'A code needs ids of a form (uuid or counter) to be told apart from them',
+        { entity: def.fqn, field: def.code },
+      );
+    }
     this.cls = cls;
     this._options = options;
     this.name = options.name ?? kebab(def.fqn.split('.').pop() ?? cls.name);
@@ -239,7 +275,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   // region reads
 
-  /** The live record of the id, or `undefined`. */
+  /**
+   * The live record of the id, or `undefined`. Reads of the same tick are joined into one
+   * `getMany`, and the call's memo keeps what was read for the rest of the call.
+   */
   async find(id: string | number): Promise<T | undefined> {
     return this._load(this._iso(), String(id));
   }
@@ -252,10 +291,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return this._found(await this.find(id), id);
   }
 
-  /** The live records of the ids, in their order; `undefined` for each missing one. */
+  /**
+   * The live records of the ids, in their order; `undefined` for each missing one. One read of the
+   * cache and one of the store (in parts of `RelationSettings.partSize`) for every id that the
+   * call's memo does not hold; reads of the same tick are joined.
+   */
   async getMany(ids: readonly (string | number)[]): Promise<(T | undefined)[]> {
     const iso = this._iso();
-    return Promise.all(ids.map((id) => this._load(iso, String(id))));
+    const keys = ids.map(String);
+    const found = await this._fetch(iso, keys);
+    return keys.map((id) => found.get(id) as T | undefined);
   }
 
   /** Whether a live record of the id exists. */
@@ -508,7 +553,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
             enums.push({ keys: g.node.keys, portion });
           }
         } else if (g.node.target !== undefined) {
-          slots.push({ target: g.node.target, portion });
+          slots.push({ entity: entityMeta.of(g.node.target).fqn, portion });
         }
       });
       for (const v of values) {
@@ -539,6 +584,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     this._derive(doc, undefined, Object.keys(doc));
     await this._exchange(doc, undefined, Object.keys(doc));
     await this.beforeInsert?.(doc as T);
+    this._checkCode(doc, Object.keys(doc));
     await this._portions(doc, Object.keys(doc));
     const now = new Date().toISOString();
     const user = this._user();
@@ -571,6 +617,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await this._emit(tx, written);
       });
     }
+    this._forget(iso, id);
     await this._cacheDelete([
       this._cacheKey(iso, 'id', id),
       ...uniques.map((u) => this._cacheKey(iso, u.field, encodeURIComponent(u.value))),
@@ -604,6 +651,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     this._derive(next, current, changed);
     await this._exchange(next, current, changed);
     await this.beforeUpdate?.(next as T, current as T);
+    this._checkCode(next, changed);
     await this._portions(next, changed);
     Object.assign(next, {
       updatedAt: new Date().toISOString(),
@@ -1066,7 +1114,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   // endregion
   // region projections
 
-  /** The record as clients see it: without `_` fields, I18n fields in the caller's language, with its URN. */
+  /** The record as clients see it: without `_` fields, I18n fields in the caller's language. */
   view(doc: T): EntityDocument {
     const out: EntityDocument = {};
     for (const [k, v] of Object.entries(doc)) {
@@ -1074,22 +1122,36 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         out[k] = this.definition.fields.get(k)?.flags.isI18n === true ? this._text(v) : v;
       }
     }
-    out['urn'] = this.urn(doc);
     return out;
   }
 
   /**
-   * Views with their portions filled: every portion, nested ones included, gets the pair of its
-   * source (`brand: { id, name, country: { id, name } }`), read with one `getMany` per target
-   * entity. A source that no longer exists (or is marked deleted) gives `isDeleted: true`.
+   * Views with their portions filled: every portion, nested ones included, and every polymorphic
+   * relation gets the pair of its source (`brand: { id, name, country: { id, name } }`), read once
+   * per target entity for all the views, every target at the same time, through its pair source
+   * (the local repository or a `@Remote`) and the local pair cache. Going out never fails because
+   * of a relation: a source that is missing or cannot be read is named `?{id}`
+   * (`{ id: '55', name: '?55' }`); a missing one, or a portion marked deleted, also gets
+   * `isDeleted: true`. The stored portion stays as it is.
    */
   async views(docs: readonly T[]): Promise<EntityDocument[]> {
     const views = docs.map((d) => structuredClone(this.view(d)));
     const slots: Slot[] = [];
     const enums: EnumSlot[] = [];
     const shape = this._ownShape();
+    const polymorphic = [...this.definition.fields.values()].filter(
+      (f) => f.polymorphic !== undefined,
+    );
     for (const view of views) {
       this._collect(view, shape, slots, enums);
+      for (const field of polymorphic) {
+        const value = view[field.name];
+        for (const item of Array.isArray(value) ? (value as unknown[]) : [value]) {
+          if (isObject(item) && typeof item['entity'] === 'string' && item['id'] !== undefined) {
+            slots.push({ entity: item['entity'], portion: item });
+          }
+        }
+      }
     }
     await this._fill(slots, enums);
     return views;
@@ -1123,49 +1185,58 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * missing record `null`.
    */
   private async _columns(rows: ReportRow[], columns: readonly ReportColumn[]): Promise<void> {
-    for (const column of columns) {
-      let refs = rows.map((row) => {
-        const portion = row[column.group];
-        return isObject(portion) ? scalar(portion['id']) : undefined;
-      });
-      let target: AnyClass = column.target;
-      let values: unknown[] = rows.map(() => null);
-      for (const [i, segment] of [...column.rest, ''].entries()) {
-        const repo = registry.find(target);
-        const ids = [...new Set(refs.filter((r): r is string => r !== undefined))];
-        const found = repo === undefined || ids.length === 0 ? [] : await repo.getMany(ids);
-        const byId = new Map(found.flatMap((d) => (d === undefined ? [] : [[String(d['id']), d]])));
-        const docs = refs.map((r) => (r === undefined ? undefined : byId.get(r)));
-        if (segment === '') {
-          // The last field was a relation: its pair.
-          values = docs.map((d) => (d === undefined || repo === undefined ? null : repo.pair(d)));
-          break;
-        }
-        const field = entityMeta.of(target).fields.get(segment);
-        const next = field?.relation?.target;
-        if (i === column.rest.length - 1 && next === undefined) {
-          values = docs.map((d) => {
-            const value = d?.[segment];
-            if (value === undefined || repo === undefined) {
-              return null;
-            }
-            return field?.flags.isI18n === true ? (repo._text(value) ?? null) : value;
-          });
-          break;
-        }
-        refs = docs.map((d) => {
-          const portion = d?.[segment];
-          return isObject(portion) ? scalar(portion['id']) : undefined;
-        });
-        target = next ?? target;
-      }
-      rows.forEach((row, index) => {
-        row[column.name] = values[index] ?? null;
-      });
-    }
+    // Every column at the same time: the reads of a target at the same step are joined into one.
+    await Promise.all(columns.map((column) => this._column(rows, column)));
   }
 
-  /** Names the portions: an enum value by its text, a relation by its source's pair. */
+  /** Fills one column of the report rows; see `_columns`. */
+  private async _column(rows: ReportRow[], column: ReportColumn): Promise<void> {
+    let refs = rows.map((row) => {
+      const portion = row[column.group];
+      return isObject(portion) ? scalar(portion['id']) : undefined;
+    });
+    let target: AnyClass = column.target;
+    let values: unknown[] = rows.map(() => null);
+    for (const [i, segment] of [...column.rest, ''].entries()) {
+      const repo = registry.find(target);
+      const ids = [...new Set(refs.filter((r): r is string => r !== undefined))];
+      const found = repo === undefined || ids.length === 0 ? [] : await repo.getMany(ids);
+      const byId = new Map(found.flatMap((d) => (d === undefined ? [] : [[String(d['id']), d]])));
+      const docs = refs.map((r) => (r === undefined ? undefined : byId.get(r)));
+      if (segment === '') {
+        // The last field was a relation: its pair.
+        values = docs.map((d) => (d === undefined || repo === undefined ? null : repo.pair(d)));
+        break;
+      }
+      const field = entityMeta.of(target).fields.get(segment);
+      const next = field?.relation?.target;
+      if (i === column.rest.length - 1 && next === undefined) {
+        values = docs.map((d) => {
+          const value = d?.[segment];
+          if (value === undefined || repo === undefined) {
+            return null;
+          }
+          return field?.flags.isI18n === true ? (repo._text(value) ?? null) : value;
+        });
+        break;
+      }
+      refs = docs.map((d) => {
+        const portion = d?.[segment];
+        return isObject(portion) ? scalar(portion['id']) : undefined;
+      });
+      target = next ?? target;
+    }
+    rows.forEach((row, index) => {
+      row[column.name] = values[index] ?? null;
+    });
+  }
+
+  /**
+   * Names the portions: an enum value by its text, a relation by the pair of its source. Each
+   * target entity is read once, all of them at the same time (`_pairsOf`). A source that is missing
+   * or cannot be read is named `?{id}`; a missing one, or a portion marked deleted, also gets
+   * `isDeleted: true`.
+   */
   private async _fill(slots: readonly Slot[], enums: readonly EnumSlot[]): Promise<void> {
     const language = entityContext.language();
     for (const { keys, portion } of enums) {
@@ -1178,41 +1249,99 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           : texts.find(fqn, id, language === undefined ? {} : { language });
       portion['name'] = label ?? id;
     }
-    const byTarget = new Map<AnyClass, Slot[]>();
+    const byTarget = new Map<string, Slot[]>();
     for (const slot of slots) {
-      byTarget.set(slot.target, [...(byTarget.get(slot.target) ?? []), slot]);
+      byTarget.set(slot.entity, [...(byTarget.get(slot.entity) ?? []), slot]);
     }
-    for (const [target, group] of byTarget) {
-      const repo = registry.find(target);
-      if (repo === undefined) {
-        continue;
-      }
-      const ids = [...new Set(group.map((g) => scalar(g.portion['id'])))];
-      const found = await repo.getMany(ids);
-      const pairs = new Map(
-        found.flatMap((d) => {
-          if (d === undefined) {
-            return [];
-          }
-          const pair = repo.pair(d);
-          return [[pair.id, pair] as const];
-        }),
-      );
-      for (const { portion } of group) {
-        const pair = pairs.get(scalar(portion['id']));
-        const isMarked = portion['_trashId'] !== undefined;
-        Reflect.deleteProperty(portion, '_trashId');
-        if (pair === undefined || isMarked) {
-          portion['isDeleted'] = true;
-        } else {
-          for (const key of PairKeyItems) {
-            if (pair[key] !== undefined) {
-              portion[key] = pair[key];
+    await Promise.all(
+      [...byTarget].map(async ([entity, group]) => {
+        const ids = [...new Set(group.map((g) => scalar(g.portion['id'])))];
+        const pairs = await this._pairsOf(entity, ids, language ?? '');
+        for (const { portion } of group) {
+          const id = scalar(portion['id']);
+          const pair = pairs?.get(id);
+          const isMarked = portion['_trashId'] !== undefined;
+          Reflect.deleteProperty(portion, '_trashId');
+          if (pair !== undefined && !isMarked) {
+            for (const key of PairKeyItems) {
+              if (pair[key] !== undefined) {
+                portion[key] = pair[key];
+              }
             }
+            continue;
+          }
+          portion['name'] = `?${id}`;
+          // Unreadable is not deleted: only a source that answered without it is.
+          if (isMarked || pairs !== undefined) {
+            portion['isDeleted'] = true;
+          }
+        }
+      }),
+    );
+  }
+
+  /**
+   * The pairs of the ids of an entity, from the local pair cache, else from its pair source (the
+   * local repository or its `@Remote`), in parts; `undefined` when the source cannot be read (or
+   * there is none), which is logged, never thrown: going out never fails because of a relation.
+   */
+  private async _pairsOf(
+    entity: string,
+    ids: readonly string[],
+    language: string,
+  ): Promise<Map<string, Pair> | undefined> {
+    const source = pairSources.find(entity);
+    if (source === undefined) {
+      log.warn('a relation has no pair source; its records are named by their ids', { entity });
+      return undefined;
+    }
+    try {
+      const iso = this._sourceIso(source);
+      const out = new Map<string, Pair>();
+      const misses: string[] = [];
+      for (const id of ids) {
+        const cached = iso === undefined ? undefined : pairCache.get(entity, iso, id, language);
+        if (cached === undefined) {
+          misses.push(id);
+        } else {
+          out.set(id, cached);
+        }
+      }
+      if (misses.length > 0) {
+        for (const pair of await source.pairsOf(misses)) {
+          out.set(pair.id, pair);
+          if (iso !== undefined) {
+            pairCache.set(entity, iso, language, pair);
           }
         }
       }
+      return out;
+    } catch (e) {
+      log.warn('a relation source cannot be read; its records are named by their ids', e, {
+        entity,
+        ids: ids.length,
+      });
+      return undefined;
     }
+  }
+
+  /**
+   * The caller's isolation values of a pair source, as the key of the local pair cache;
+   * `undefined` when its isolation is unknown (a remote given by FQN only).
+   */
+  private _sourceIso(source: PairSource): string | undefined {
+    if (source.isolation === undefined) {
+      return undefined;
+    }
+    return source.isolation
+      .map((name) => {
+        const value = entityContext.isolation(name);
+        if (value === undefined || value === '') {
+          throw new IsolationMissingError({ entity: source.entity, isolation: name });
+        }
+        return value;
+      })
+      .join('::');
   }
 
   /** One view with its portions filled; see `views`. */
@@ -1257,6 +1386,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
+   * The portions of the ids, in their order (`{ id }` and the fields of the entity's portion);
+   * missing ones are left out. What `POST .../portions` answers to the services that embed them.
+   */
+  async portions(ids: readonly (string | number)[]): Promise<EntityDocument[]> {
+    return (await this.getMany(ids)).flatMap((d) => (d === undefined ? [] : [this.portion(d)]));
+  }
+
+  /**
    * The search document of a record (`docs/search.md`): its key, revision and levels, and its
    * own fields (I18n texts in every language) with relations as search pairs, `{ id, name, code? }`
    * read from their targets in the record's isolation.
@@ -1290,7 +1427,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return {
       entity: def.fqn,
       id: scalar(doc['id']),
-      isolation,
+      ...(def.isolation.length === 0 ? {} : { isolation }),
       revision: doc['_revision'] as number,
       high: def.search.high,
       middle: def.search.middle,
@@ -1315,7 +1452,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const compute = computed.name;
     const field = fields.name ?? (this.definition.fields.has('name') ? 'name' : undefined);
     const name = compute !== undefined ? compute(values) : field === undefined ? id : values[field];
-    const code = values['code'];
+    const code = values[this.definition.code ?? 'code'];
     return { id, name: name ?? id, ...(typeof code === 'string' ? { code } : {}) };
   }
 
@@ -1341,7 +1478,23 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     });
   }
 
-  /** `<name>:<isolation values>:<id>`, the record's name across services. */
+  /**
+   * The identity of a record: `{ entity, id }`, `entity` its FQN, plus `isolation` only for an
+   * isolated entity. This is how a record is named across services.
+   */
+  ref(doc: T): RecordRef {
+    const def = this.definition;
+    const ref: RecordRef = { entity: def.fqn, id: scalar(doc['id']) };
+    if (def.isolation.length > 0) {
+      ref.isolation = this._isolationOf(this._isoOf(doc));
+    }
+    return ref;
+  }
+
+  /**
+   * `<name>:<isolation values>:<id>`: a derived key of the record for event keys and logs, never
+   * stored and never its identity (`ref`).
+   */
   urn(doc: T): string {
     const iso = this.definition.isolation.map((n) => scalar(doc[n]));
     return [this.name, ...iso, String(doc['id'])].join(':');
@@ -1408,7 +1561,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           continue;
         }
         if (node.target !== undefined) {
-          slots.push({ target: node.target, portion: item });
+          slots.push({ entity: entityMeta.of(node.target).fqn, portion: item });
         }
         this._collect(item, node.shape, slots, enums);
       }
@@ -1922,22 +2075,20 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     doc: EntityDocument,
     extra: { readonly trashId?: string; readonly fields?: readonly string[] },
   ): OutboxEvent {
-    const isolation = Object.fromEntries(
-      this.definition.isolation.map((n, i) => [n, iso[i] ?? '']),
-    );
-    const urn = this.urn(doc as T);
+    const def = this.definition;
+    const data: EntityEventData = {
+      entity: def.fqn,
+      id: scalar(doc['id']),
+      revision: doc['_revision'] as number,
+      ...(def.isolation.length === 0 ? {} : { isolation: this._isolationOf(iso) }),
+      ...extra,
+    };
     return {
       id: randomUUID(),
       topic,
-      key: urn,
-      data: {
-        urn,
-        entity: this.definition.fqn,
-        id: scalar(doc['id']),
-        revision: doc['_revision'] as number,
-        isolation,
-        ...extra,
-      },
+      // The URN is the event key only, so the events of a record stay in order.
+      key: this.urn(doc as T),
+      data,
       dataVersion: 1,
       createdAt: new Date().toISOString(),
     };
@@ -2013,8 +2164,22 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     });
   }
 
+  /**
+   * Who writes: `[client, user, actor]` of the call (`jwt.azp`, `jwt.sub`, `jwt.act`); trailing
+   * empty slots left out, an actor equal to the user left out.
+   */
   private _user(): SysUser {
-    return [entityContext.user() ?? null];
+    // An empty value is no value.
+    const read = (value: string | undefined): string | undefined =>
+      value === '' ? undefined : value;
+    const client = read(entityContext.client()) ?? null;
+    const user = read(entityContext.user());
+    const given = read(entityContext.actor());
+    const actor = given === user ? undefined : given;
+    if (actor !== undefined) {
+      return [client, user ?? null, actor];
+    }
+    return user === undefined ? [client] : [client, user];
   }
 
   private _docKey(iso: readonly string[], id: string): string {
@@ -2226,57 +2391,237 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
   }
 
-  /** Turns the relation and enum fields among `names` into their portions. */
-  private async _portions(doc: EntityDocument, names: readonly string[]): Promise<void> {
-    for (const field of this.definition.fields.values()) {
-      const value = doc[field.name];
-      if (!names.includes(field.name) || value === undefined || value === null) {
-        continue;
-      }
-      if (field.enum !== undefined || field.relation !== undefined) {
-        doc[field.name] = await this._portion(field, value);
+  /**
+   * Refuses a code (`@Unique({ isCode: true })`) among `names` that has the form of the entity's id,
+   * so a related value is always told apart.
+   * @throws {InvalidCodeError}.
+   */
+  private _checkCode(doc: EntityDocument, names: readonly string[]): void {
+    const code = this.definition.code;
+    const value = code === undefined ? undefined : doc[code];
+    if (code !== undefined && names.includes(code) && value !== undefined && value !== null) {
+      if (this._isIdForm(value)) {
+        throw new InvalidCodeError({ entity: this.definition.fqn, field: code });
       }
     }
   }
 
-  private async _portion(field: EntityField, value: unknown): Promise<unknown> {
-    const isMany = field.relation?.isMany ?? field.enum?.isMany ?? false;
-    const items = isMany ? value : [value];
+  /**
+   * Whether a related value has the form of this entity's id: a UUID for `uuid` ids, an integer
+   * (or its text) for `counter` ids; every value for given ids, which have no form.
+   */
+  private _isIdForm(value: unknown): boolean {
+    const mode = this._options.ids ?? 'uuid';
+    if (mode === 'uuid') {
+      return typeof value === 'string' && UUID.test(value);
+    }
+    if (mode === 'counter') {
+      return (
+        (typeof value === 'number' && Number.isSafeInteger(value)) ||
+        (typeof value === 'string' && INTEGER.test(value))
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Turns the relation, enum and polymorphic fields among `names` into what is stored. Going in a
+   * single value is one object and a list an array (else `InvalidPortionError`); an empty single
+   * value (`null`) is removed and an empty list is `[]`; a list keeps its order and drops repeated
+   * ids. Only the first level's `id` is read (a name sent with it is dropped); it is an id in the
+   * form of the target's ids, else a code of the target (read through its code field). The
+   * targets are read once each, all at the same time (`_resolve`); a missing record fails the
+   * write.
+   * @throws {InvalidPortionError}, {RelationNotFoundError}.
+   */
+  private async _portions(doc: EntityDocument, names: readonly string[]): Promise<void> {
+    const def = this.definition;
+    const items = new Map<string, RelatedItem[]>();
+    const fields: EntityField[] = [];
+    for (const field of def.fields.values()) {
+      const isRelated =
+        field.relation !== undefined || field.enum !== undefined || field.polymorphic !== undefined;
+      if (!isRelated || !names.includes(field.name) || doc[field.name] === undefined) {
+        continue;
+      }
+      const isMany =
+        field.relation?.isMany ?? field.enum?.isMany ?? field.polymorphic?.isMany ?? false;
+      const value = doc[field.name];
+      if (value === null) {
+        if (isMany) {
+          doc[field.name] = [];
+        } else {
+          Reflect.deleteProperty(doc, field.name);
+        }
+        continue;
+      }
+      if (isMany ? !Array.isArray(value) : !isObject(value)) {
+        throw new InvalidPortionError({ entity: def.fqn, field: field.name });
+      }
+      const list = (isMany ? value : [value]) as unknown[];
+      if (field.enum !== undefined) {
+        doc[field.name] = this._enumPortion(field, list, isMany);
+        continue;
+      }
+      fields.push(field);
+      for (const item of list) {
+        const related = this._related(field, item);
+        items.set(related.entity, [...(items.get(related.entity) ?? []), related]);
+      }
+    }
+    if (fields.length === 0) {
+      return;
+    }
+    const resolved = new Map(
+      await Promise.all(
+        [...items].map(
+          async ([entity, list]) => [entity, await this._resolve(entity, list)] as const,
+        ),
+      ),
+    );
+    for (const field of fields) {
+      const isMany = field.relation?.isMany ?? field.polymorphic?.isMany ?? false;
+      const list = (isMany ? doc[field.name] : [doc[field.name]]) as EntityDocument[];
+      const seen = new Set<string>();
+      const out: EntityDocument[] = [];
+      for (const item of list) {
+        const related = this._related(field, item);
+        const portion = resolved.get(related.entity)?.get(String(related.value));
+        if (portion === undefined) {
+          throw new RelationNotFoundError({
+            entity: def.fqn,
+            field: field.name,
+            id: related.value,
+          });
+        }
+        const key = `${related.entity}\u0000${scalar(portion['id'])}`;
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        out.push(
+          field.polymorphic === undefined ? portion : { entity: related.entity, id: portion['id'] },
+        );
+      }
+      doc[field.name] = isMany ? out : out[0];
+    }
+  }
+
+  /**
+   * An enum value going in: `{ id }` of a known key; a list without repeated keys.
+   * @throws {InvalidPortionError}.
+   */
+  private _enumPortion(field: EntityField, list: readonly unknown[], isMany: boolean): unknown {
+    const keys = field.enum?.keys ?? [];
+    const out: EntityDocument[] = [];
+    for (const item of list) {
+      const id = isObject(item) ? item['id'] : undefined;
+      if (typeof id !== 'string' || !keys.includes(id)) {
+        throw new InvalidPortionError({ entity: this.definition.fqn, field: field.name });
+      }
+      if (!out.some((o) => o['id'] === id)) {
+        out.push({ id });
+      }
+    }
+    return isMany ? out : out[0];
+  }
+
+  /**
+   * A related value going in: its entity (the relation's target, or the `entity` of a polymorphic
+   * value) and its id or code.
+   * @throws {InvalidPortionError}.
+   */
+  private _related(field: EntityField, item: unknown): RelatedItem {
     const bad = (): never => {
       throw new InvalidPortionError({ entity: this.definition.fqn, field: field.name });
     };
-    if (!Array.isArray(items)) {
+    if (!isObject(item)) {
       return bad();
     }
-    const out: EntityDocument[] = [];
-    for (const item of items as unknown[]) {
-      if (
-        !isObject(item) ||
-        !['string', 'number'].includes(typeof item['id']) ||
-        item['id'] === ''
-      ) {
-        return bad();
-      }
-      const id = item['id'] as string | number;
-      if (field.enum !== undefined) {
-        if (!field.enum.keys.includes(String(id))) {
-          return bad();
-        }
-        out.push({ id });
-        continue;
-      }
-      const targetClass = field.relation?.target;
-      if (targetClass === undefined) {
-        return bad();
-      }
-      const target = registry.of(targetClass);
-      const found = await target.find(id);
-      if (found === undefined) {
-        throw new RelationNotFoundError({ entity: this.definition.fqn, field: field.name, id });
-      }
-      out.push(target.portion(found));
+    const value = item['id'];
+    const isValue =
+      (typeof value === 'string' && value !== '') ||
+      (typeof value === 'number' && Number.isFinite(value));
+    if (!isValue) {
+      return bad();
     }
-    return isMany ? out : out[0];
+    if (field.relation !== undefined) {
+      return { field, entity: entityMeta.of(field.relation.target).fqn, value };
+    }
+    const entity = item['entity'];
+    if (typeof entity !== 'string' || entity === '') {
+      return bad();
+    }
+    return { field, entity, value };
+  }
+
+  /**
+   * Reads the records the related values of one entity name, once: from the local repository the
+   * ids with one `getMany` (in parts, joined with the other reads of the tick) and the codes
+   * through the code field; from a `@Remote` everything as ids, with one `portionsOf`. Returns the
+   * portion of each value found, by the value as sent.
+   * @throws {InvalidPortionError} for a polymorphic value of an unknown entity or of another
+   * isolation; {DeveloperError} `leyyo.entity.no-pair-source` for a relation without a source.
+   */
+  private async _resolve(
+    entity: string,
+    items: readonly RelatedItem[],
+  ): Promise<Map<string, EntityDocument>> {
+    const first = items[0];
+    const values = [...new Set(items.map((i) => String(i.value)))];
+    const out = new Map<string, EntityDocument>();
+    const local = registry.findByFqn(entity);
+    if (local !== undefined) {
+      if (first?.field.polymorphic !== undefined && !this._fits(local.definition.isolation)) {
+        throw new InvalidPortionError({ entity: this.definition.fqn, field: first.field.name });
+      }
+      const code = local.definition.code;
+      const ids = values.filter((v) => code === undefined || local._isIdForm(v));
+      const codes = values.filter((v) => !ids.includes(v));
+      const [byId, byCode] = await Promise.all([
+        local.getMany(ids),
+        Promise.all(codes.map((c) => local.findBy(code ?? '', c))),
+      ]);
+      ids.forEach((v, i) => {
+        const doc = byId[i];
+        if (doc !== undefined) {
+          out.set(v, local.portion(doc));
+        }
+      });
+      codes.forEach((v, i) => {
+        const doc = byCode[i];
+        if (doc !== undefined) {
+          out.set(v, local.portion(doc));
+        }
+      });
+      return out;
+    }
+    const source = pairSources.find(entity);
+    if (source === undefined) {
+      if (first?.field.polymorphic !== undefined) {
+        throw new InvalidPortionError({ entity: this.definition.fqn, field: first.field.name });
+      }
+      throw new DeveloperError(
+        'leyyo.entity.no-pair-source',
+        'A relation targets an entity without a repository or a remote (pairSources.remote)',
+        { entity: this.definition.fqn, field: first?.field.name, target: entity },
+      );
+    }
+    const target = first?.field.relation?.target;
+    const shape = target === undefined ? {} : entityMeta.portion(target);
+    for (const portion of await source.portionsOf(values)) {
+      out.set(scalar(portion['id']), this._pick(portion, shape));
+    }
+    return out;
+  }
+
+  /** Whether a record of an entity with these isolation names may be related: global, or ours. */
+  private _fits(isolation: readonly string[]): boolean {
+    const own = this.definition.isolation;
+    return (
+      isolation.length === 0 ||
+      (isolation.length === own.length && isolation.every((n) => own.includes(n)))
+    );
   }
 
   private _pick(value: EntityDocument, shape: PortionShape): EntityDocument {
@@ -2438,36 +2783,179 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return typeof found === 'string' ? found : undefined;
   }
 
-  /** Reads a record of the isolation: cache, else the store once per key at a time. */
+  /** Reads a record of the isolation; see `_fetch`. */
   private async _load(iso: readonly string[], id: string): Promise<T | undefined> {
-    const key = this._cacheKey(iso, 'id', id);
-    const cached = await this._cacheGet(key);
-    if (cached === NEGATIVE) {
-      return undefined;
+    return (await this._fetch(iso, [id])).get(id) as T | undefined;
+  }
+
+  /**
+   * Reads records of the isolation: what the call's memo holds from there, the rest through the
+   * reads of the tick (`_enqueue`); the memo of the call keeps them for the rest of the call.
+   * @throws {DeveloperError} `leyyo.entity.invalid-id` for an empty id or one with `::`.
+   */
+  private async _fetch(
+    iso: readonly string[],
+    ids: readonly string[],
+  ): Promise<Map<string, EntityDocument | undefined>> {
+    for (const id of ids) {
+      this._docKey(iso, id);
     }
-    if (cached !== undefined) {
-      return JSON.parse(cached) as T;
+    const memo = this._memo();
+    const out = new Map<string, EntityDocument | undefined>();
+    const misses: string[] = [];
+    for (const id of ids) {
+      const key = this._memoKey(iso, id);
+      if (memo?.has(key) === true) {
+        const doc = memo.get(key);
+        out.set(id, doc === undefined ? undefined : structuredClone(doc));
+      } else if (!misses.includes(id)) {
+        misses.push(id);
+      }
     }
-    const running = this._flights.get(key);
-    if (running !== undefined) {
-      return running;
+    if (misses.length > 0) {
+      const read = await this._enqueue(iso, misses);
+      for (const id of misses) {
+        const doc = read.get(id);
+        out.set(id, doc);
+        memo?.set(this._memoKey(iso, id), doc === undefined ? undefined : structuredClone(doc));
+      }
     }
-    const flight = (async (): Promise<T | undefined> => {
-      const record = await this._collection().get(this._docKey(iso, id));
+    return out;
+  }
+
+  /**
+   * Joins the reads of one tick: every id asked for in the isolation before the tick ends is read
+   * in one batch (`_read`). The batch is flushed after the promise jobs of the tick, like a data
+   * loader.
+   */
+  private _enqueue(
+    iso: readonly string[],
+    ids: readonly string[],
+  ): Promise<ReadonlyMap<string, EntityDocument | undefined>> {
+    const isoKey = iso.join('::');
+    let batch = this._batches.get(isoKey);
+    if (batch === undefined) {
+      const wanted = new Set<string>();
+      const result = new Promise<void>((resolve) => {
+        void Promise.resolve().then(() => {
+          process.nextTick(resolve);
+        });
+      }).then(() => {
+        this._batches.delete(isoKey);
+        return this._read(iso, [...wanted]);
+      });
+      batch = { ids: wanted, result };
+      this._batches.set(isoKey, batch);
+    }
+    for (const id of ids) {
+      batch.ids.add(id);
+    }
+    return batch.result;
+  }
+
+  /**
+   * Reads records of the isolation: the cache (one read), then the store for the rest (one read per
+   * part), with negative entries for missing ones and one store read per key at a time in the
+   * process.
+   */
+  private async _read(
+    iso: readonly string[],
+    rest: readonly string[],
+  ): Promise<Map<string, EntityDocument | undefined>> {
+    const out = new Map<string, EntityDocument | undefined>();
+    const cacheKeys = rest.map((id) => this._cacheKey(iso, 'id', id));
+    const cached = await this._cacheGetMany(cacheKeys);
+    const unread: string[] = [];
+    const waits: Promise<void>[] = [];
+    rest.forEach((id, index) => {
+      const value = cached[index];
+      const key = cacheKeys[index] ?? '';
+      if (value === NEGATIVE) {
+        out.set(id, undefined);
+      } else if (value !== undefined) {
+        out.set(id, JSON.parse(value) as EntityDocument);
+      } else {
+        const running = this._flights.get(key);
+        if (running === undefined) {
+          unread.push(id);
+        } else {
+          waits.push(running.then((doc) => void out.set(id, doc)));
+        }
+      }
+    });
+    if (unread.length > 0) {
+      const flight = this._readStore(iso, unread);
+      for (const id of unread) {
+        const key = this._cacheKey(iso, 'id', id);
+        const one = flight.then((m) => m.get(id) as T | undefined);
+        // A failed read rejects its callers through `flight`; the copies only keep the key busy.
+        one.catch(() => undefined);
+        this._flights.set(key, one);
+      }
+      try {
+        const read = await flight;
+        for (const id of unread) {
+          out.set(id, read.get(id));
+        }
+      } finally {
+        for (const id of unread) {
+          this._flights.delete(this._cacheKey(iso, 'id', id));
+        }
+      }
+    }
+    await Promise.all(waits);
+    return out;
+  }
+
+  /** Reads records from the store, one key with `get`, more in parts with `getMany`; fills the cache. */
+  private async _readStore(
+    iso: readonly string[],
+    ids: readonly string[],
+  ): Promise<Map<string, EntityDocument | undefined>> {
+    const col = this._collection();
+    const keys = ids.map((id) => this._docKey(iso, id));
+    const records =
+      keys.length === 1
+        ? [await col.get(keys[0] ?? '')]
+        : (await Promise.all(partsOf(keys).map((part) => col.getMany(part)))).flat();
+    const out = new Map<string, EntityDocument | undefined>();
+    const negatives: string[] = [];
+    const writes: Promise<void>[] = [];
+    ids.forEach((id, index) => {
+      const record = records[index];
+      const key = this._cacheKey(iso, 'id', id);
       if (record === undefined || record.value['_trashId'] !== undefined) {
-        await this._cacheSet(key, NEGATIVE, NEGATIVE_TTL);
-        return undefined;
+        negatives.push(key);
+        out.set(id, undefined);
+        return;
       }
       const doc = this._upgrade(record.value);
-      await this._cacheGuarded(key, JSON.stringify(doc), doc['_revision'] as number);
-      return doc;
-    })();
-    this._flights.set(key, flight);
-    try {
-      return await flight;
-    } finally {
-      this._flights.delete(key);
+      out.set(id, doc);
+      writes.push(this._cacheGuarded(key, JSON.stringify(doc), doc['_revision'] as number));
+    });
+    if (negatives.length > 0) {
+      writes.push(this._cacheSetMany(negatives, NEGATIVE, NEGATIVE_TTL));
     }
+    await Promise.all(writes);
+    return out;
+  }
+
+  /**
+   * The request memo of the running call (`asl.memo`): what was read stays for the rest of the
+   * call. None outside a call and in the long-lived `app` context of the startup.
+   */
+  private _memo(): Map<string, EntityDocument | undefined> | undefined {
+    return asl.isActive && asl.kind !== 'app' ? asl.memo(MEMO, () => new Map()) : undefined;
+  }
+
+  private _memoKey(iso: readonly string[], id: string): string {
+    return `${this.definition.fqn}\u0000${iso.join('::')}\u0000${id}`;
+  }
+
+  /** After a write of this process: the call's memo and the local pair cache forget the record. */
+  private _forget(iso: readonly string[], id: string): void {
+    this._memo()?.delete(this._memoKey(iso, id));
+    pairCache.clear(this.definition.fqn, iso.join('::'), id);
   }
 
   /** After a write: the record's key remembers the new revision; its links and negatives go. */
@@ -2477,6 +2965,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     revision: number,
     uniques: readonly UniqueEntry[],
   ): Promise<void> {
+    this._forget(iso, id);
     const conn = this._cache();
     if (conn === undefined) {
       return;
@@ -2496,6 +2985,30 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private async _cacheGet(key: string): Promise<string | undefined> {
     const conn = this._cache();
     return conn === undefined ? undefined : this._cacheCall(() => conn.get(key));
+  }
+
+  private async _cacheGetMany(keys: readonly string[]): Promise<(string | undefined)[]> {
+    const conn = this._cache();
+    if (conn === undefined || keys.length === 0) {
+      return keys.map(() => undefined);
+    }
+    const found =
+      keys.length === 1
+        ? [await this._cacheCall(() => conn.get(keys[0] ?? ''))]
+        : await this._cacheCall(() => conn.getMany(keys));
+    return found ?? keys.map(() => undefined);
+  }
+
+  private async _cacheSetMany(keys: readonly string[], value: string, ttl: number): Promise<void> {
+    const conn = this._cache();
+    if (conn !== undefined) {
+      await this._cacheCall(() =>
+        conn.setMany(
+          keys.map((k) => [k, value] as const),
+          ttl,
+        ),
+      );
+    }
   }
 
   private async _cacheSet(key: string, value: string, ttl: number): Promise<void> {

@@ -234,7 +234,6 @@ describe('[14.3] documents', () => {
     const product = await products.insert({ name: 'Saw' });
     await expect(
       feeder.handle('entity.record-written', {
-        urn: '',
         entity: 'test.search.Product',
         id: product['id'] as string,
         revision: 1,

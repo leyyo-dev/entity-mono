@@ -142,8 +142,8 @@ describe('[2.1] insert and read', () => {
       slug: 'red-bike',
       brand: { id: acme['id'], country: { id: 'TR' } },
       status: { id: 'active' },
-      createdBy: ['u1'],
-      updatedBy: ['u1'],
+      createdBy: [null, 'u1'],
+      updatedBy: [null, 'u1'],
       _revision: 1,
       _schema: 2,
     });
@@ -214,7 +214,7 @@ describe('[2.4] updates', () => {
       name: 'Blue Bike',
       slug: 'red-bike',
       _revision: 2,
-      createdBy: ['u1'],
+      createdBy: [null, 'u1'],
     });
     await expect(
       products.update(bike['id'] as string, { name: 'X' }, { revision: 1 }),
@@ -232,7 +232,7 @@ describe('[2.4] updates', () => {
 
   it('[2.4.3] ignores repository fields and rejects unknown ones', async () => {
     const next = await products.update(bike['id'] as string, { createdBy: ['x'], _revision: 99 });
-    expect(next['createdBy']).toEqual(['u1']);
+    expect(next['createdBy']).toEqual([null, 'u1']);
     expect(next['_revision']).toBe(4);
     await expect(products.update(bike['id'] as string, { color: 'red' })).rejects.toThrow(
       UnknownFieldError,
@@ -315,18 +315,25 @@ describe('[2.8] projections', () => {
     expect(countries.view(country)).toEqual({
       id: 'TR',
       name: 'Türkiye',
-      urn: 'country:TR',
       createdAt: country['createdAt'],
-      createdBy: ['u1'],
+      createdBy: [null, 'u1'],
       updatedAt: country['updatedAt'],
-      updatedBy: ['u1'],
+      updatedBy: [null, 'u1'],
     });
     expect(countries.pair(country)).toEqual({ id: 'TR', name: 'Türkiye' });
     expect(await countries.pairs(['TR', 'XX'])).toEqual([{ id: 'TR', name: 'Türkiye' }]);
     expect(brands.portion(acme)).toEqual({ id: acme['id'], country: { id: 'TR' } });
     const view = products.view(bike);
     expect(Object.keys(view).some((k) => k.startsWith('_'))).toBe(false);
-    expect(view['urn']).toBe(`product:t1:${String(bike['id'])}`);
+    // The URN is a derived key for events and logs; a record is named by its ref.
+    expect(view['urn']).toBeUndefined();
+    expect(products.urn(bike)).toBe(`product:t1:${String(bike['id'])}`);
+    expect(products.ref(bike)).toEqual({
+      entity: 'test.repo.Product',
+      id: bike['id'],
+      isolation: { tenant: 't1' },
+    });
+    expect(countries.ref(country)).toEqual({ entity: 'test.repo.Country', id: 'TR' });
   });
 });
 

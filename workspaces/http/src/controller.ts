@@ -70,6 +70,23 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
+    override async portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
+      const r = repo();
+      const docs = await r.getMany(input.ids);
+      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.portion(d)])));
+    }
+
+    /**
+     *
+     */
+    override async portion(input: IdInput): Promise<EntityDocument> {
+      const r = repo();
+      return r.portion(await r.get(input.id));
+    }
+
+    /**
+     *
+     */
     override async report(input: ReportInput): Promise<HttpList<ReportRow>> {
       const request = input.yaml ?? (recordOf(input, ['yaml', 'limit', 'offset']) as ReportRequest);
       const page = await repo().report(request, { limit: input.limit, offset: input.offset });

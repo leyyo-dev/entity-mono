@@ -15,8 +15,8 @@ export interface EntityDocumentKey {
   /** The FQN of the entity. */
   readonly entity: string;
   readonly id: string;
-  /** The isolation values of the record, by name; `{}` for a global entity. */
-  readonly isolation: Readonly<Record<string, string>>;
+  /** The isolation values of the record, by name; missing for a global entity. */
+  readonly isolation?: Readonly<Record<string, string>>;
 }
 
 /** The search document of a record, sent after each write (`docs/search.md`, section 3). */

@@ -79,6 +79,8 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `pairs` | `GET /pairs?limit&offset` | a page of pairs |
  * | `pairsOf` | `POST /pairs` | the pairs of the ids in the body |
  * | `pair` | `GET /pairs/:id` | one pair |
+ * | `portionsOf` | `POST /portions` | the portions of the ids in the body; meant for services |
+ * | `portion` | `GET /portions/:id` | one portion; meant for services |
  * | `filter` | `POST /filter?limit&offset` | a page of views that match the filter in the body |
  * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
  * | `list` | `GET ?limit&offset` | a page of views |
@@ -93,6 +95,8 @@ export interface EntityApiShape {
   pairs(input: PairSearchInput): Promise<HttpList<Pair>>;
   pairsOf(input: IdsInput): Promise<HttpList<Pair>>;
   pair(input: IdInput): Promise<Pair>;
+  portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>>;
+  portion(input: IdInput): Promise<EntityDocument>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
   list(input: PageInput): Promise<HttpList<EntityDocument>>;
@@ -214,6 +218,25 @@ export function EntityApi(entity: AnyClass): EntityApiClass {
     @Get('/pairs/:id')
     @Input(IdOnly)
     pair(input: IdInput): Promise<Pair> {
+      return contract(input);
+    }
+
+    /**
+     * The portions of the ids, as other entities embed them (`{ id }` and the portion's fields),
+     * in their order; missing ones are left out and `pagination` is `{}`. Meant for services;
+     * the check of a service token comes with IAM.
+     */
+    @Post('/portions')
+    @Input(Ids)
+    @Status(200)
+    portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
+      return contract(input);
+    }
+
+    /** One portion; a missing record is 404. Meant for services, like `portionsOf`. */
+    @Get('/portions/:id')
+    @Input(IdOnly)
+    portion(input: IdInput): Promise<EntityDocument> {
       return contract(input);
     }
 

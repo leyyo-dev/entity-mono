@@ -5,8 +5,15 @@ export type ContextReader = () => string | undefined;
 
 /** Where the repositories find the caller: wired once at startup. */
 export interface EntityContextOptions {
-  /** The user (`jwt.sub`), written to `createdBy` / `updatedBy`. */
+  /** The client the token was issued to (`jwt.azp`), the first slot of `createdBy` / `updatedBy`. */
+  readonly client?: ContextReader;
+  /** The user (`jwt.sub`), the second slot of `createdBy` / `updatedBy`. */
   readonly user?: ContextReader;
+  /**
+   * Who acts for the user (`jwt.act`), the third slot of `createdBy` / `updatedBy`; wired once the
+   * caller context carries it.
+   */
+  readonly actor?: ContextReader;
   /** The language of views and pairs, for I18n fields. */
   readonly language?: ContextReader;
   /** One reader per isolation name, e.g. `{ tenant: () => ctx.tenantId }`. */
@@ -37,15 +44,19 @@ export interface ExchangeSource {
 /**
  * The bridge between repositories and the call's context. `@leyyo/entity` does not depend on the
  * HTTP stack, so the application tells it once where the values live:
- * `entityContext.use({ user: () => caller.userId, language: () => caller.language })`.
+ * `entityContext.use({ client: () => caller.clientId, user: () => caller.userId })`.
  */
 export interface EntityContext {
   /**
    * Sets the readers; later calls replace the readers they give.
    */
   use(options: EntityContextOptions): void;
+  /** The client of the call, or `undefined`. */
+  client(): string | undefined;
   /** The user of the call, or `undefined`. */
   user(): string | undefined;
+  /** Who acts for the user in the call, or `undefined`. */
+  actor(): string | undefined;
   /** The language of the call, or `undefined`. */
   language(): string | undefined;
   /**
@@ -73,8 +84,16 @@ class EntityContextImpl implements EntityContext {
     };
   }
 
+  client(): string | undefined {
+    return this._options.client?.();
+  }
+
   user(): string | undefined {
     return this._options.user?.();
+  }
+
+  actor(): string | undefined {
+    return this._options.actor?.();
   }
 
   language(): string | undefined {

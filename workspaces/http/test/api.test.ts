@@ -28,7 +28,7 @@ class Product {
   @Field('text') id!: string;
   @Field('text') @Filterable() @Sortable() @Clonable() name!: string;
   @Field('text') @Unique() code!: string;
-  @Field('object | undefined') @Relation(() => Country) country?: unknown;
+  @Field('object | undefined') @Relation(() => Country, { inPortion: true }) country?: unknown;
 }
 
 class CountryRepo extends Repo {
@@ -89,6 +89,8 @@ describe('[1.1] contract', () => {
       'GET /products/pairs',
       'POST /products/pairs',
       'GET /products/pairs/:id',
+      'POST /products/portions',
+      'GET /products/portions/:id',
       'POST /products/filter',
       'POST /products/report',
       'GET /products',
@@ -119,7 +121,8 @@ describe('[1.2] records', () => {
     expect(reply.body).toMatchObject({ name: 'Bike', code: 'B1', country: { id: 'TR' } });
     expect(Object.keys(reply.body).some((k) => k.startsWith('_'))).toBe(false);
     id = reply.body['id'] as string;
-    expect(reply.body['urn']).toBe(`product:${id}`);
+    // A record is named by { entity, id }; the URN is only a key of events and logs.
+    expect(reply.body['urn']).toBeUndefined();
   });
 
   it('[1.2.2] checks field types before the repository and maps its errors', async () => {
@@ -215,5 +218,31 @@ describe('[1.3] lists and pairs', () => {
     expect(byYaml).toMatchObject({ status: 200, body: { items: [], pagination: { limit: 5 } } });
     const refused = await call('POST', '/report', { yaml: 'select: [code]' });
     expect(refused).toMatchObject({ status: 422, body: { name: 'FilterFieldError' } });
+  });
+});
+
+describe('[1.4] portions', () => {
+  let id: string;
+
+  beforeAll(async () => {
+    const created = await call('POST', '', { name: 'Desk', code: 'D1', country: { id: 'TR' } });
+    id = created.body['id'] as string;
+  });
+
+  it('[1.4.1] answers the portions of the ids without paging', async () => {
+    const reply = await call('POST', '/portions', { ids: [id, 'nope'] });
+    expect(reply).toEqual({
+      status: 200,
+      body: { items: [{ id, country: { id: 'TR' } }], pagination: {} },
+    });
+  });
+
+  it('[1.4.2] answers one portion; a missing one is 404', async () => {
+    const reply = await call('GET', `/portions/${id}`);
+    expect(reply).toEqual({ status: 200, body: { id, country: { id: 'TR' } } });
+    expect(await call('GET', '/portions/nope')).toMatchObject({
+      status: 404,
+      body: { name: 'RecordNotFoundError' },
+    });
   });
 });

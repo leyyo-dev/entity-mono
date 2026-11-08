@@ -115,10 +115,11 @@ describe('[6.1] writes', () => {
         entity: 'test.outbox.Country',
         id: 'TR',
         revision: country['_revision'],
-        isolation: {},
         fields: ['region'],
       },
     });
+    // A global entity's record is named without an isolation.
+    expect(events[0]?.data).not.toHaveProperty('isolation');
   });
 
   it('[6.1.2] a change outside the portion writes nothing', async () => {

@@ -94,6 +94,18 @@ export interface EnumDefinition extends EnumOptions {
 export interface UniqueOptions {
   /** Other fields that make the value unique together with this one. */
   readonly with?: readonly string[];
+  /**
+   * Callers may send the value instead of the id (a `code`): a related value that does not have
+   * the form of the entity's id is read through this field. Unique on its own, a text, at most one
+   * per entity; its values never have the form of the entity's id.
+   */
+  readonly isCode?: boolean;
+}
+
+/** Options of `@Polymorphic`. */
+export interface PolymorphicOptions {
+  /** The field holds many records: `{ entity, id }[]`. */
+  readonly isMany?: boolean;
 }
 
 /** Options of `@Exchange`. */
@@ -309,11 +321,31 @@ export const Enum = enumDef.factory((keys: readonly string[], options: EnumOptio
   enumDef.decorate({ ...options, keys }),
 );
 
-const uniqueDef = fieldDef<UniqueOptions>('Unique');
+const uniqueDef = fieldDef<UniqueOptions>('Unique', (o) => {
+  if (o.isCode === true && (o.with ?? []).length > 0) {
+    fail('leyyo.entity.invalid-code', 'A code is unique on its own', { with: o.with });
+  }
+});
 
-/** The value is unique within the isolation, alone or together with the fields in `with`. */
+/**
+ * The value is unique within the isolation, alone or together with the fields in `with`;
+ * `@Unique({ isCode: true })` lets callers send it instead of the id.
+ * @throws {DeveloperError} `leyyo.entity.invalid-code`.
+ */
 export const Unique = uniqueDef.factory((options: UniqueOptions = {}) =>
   uniqueDef.decorate(options),
+);
+
+const polymorphicDef = fieldDef<PolymorphicOptions>('Polymorphic');
+
+/**
+ * A relation to a record of any entity, stored as `{ entity, id }` (`RecordPortion`), e.g. what a
+ * notification is about: `@Polymorphic()`. The record is in the owner's isolation or global; going
+ * in it must exist, going out it gets the pair of its record. It follows nothing (historical) and
+ * a deleted record leaves it as it is.
+ */
+export const Polymorphic = polymorphicDef.factory((options: PolymorphicOptions = {}) =>
+  polymorphicDef.decorate(options),
 );
 
 const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
@@ -368,6 +400,7 @@ export const defs = {
   relation: relationDef,
   enum: enumDef,
   unique: uniqueDef,
+  polymorphic: polymorphicDef,
   derived: derivedDef,
   dateParts: datePartsDef,
   exchange: exchangeDef,
