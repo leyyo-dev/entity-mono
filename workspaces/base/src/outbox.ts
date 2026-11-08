@@ -8,15 +8,13 @@ import {
 } from './store/index.ts';
 import { OutboxSettings } from './outbox.settings.ts';
 
-/** The topics of entity events, by what happened. */
+/**
+ * The shared topics of entity events, by what happened. A record's pair change has a topic per
+ * entity instead, `{entity}.pair-changed` (`entityNames.pairTopic(fqn)`).
+ */
 export const ENTITY_TOPICS = Object.freeze({
   /** A field of a record's portion changed; owners that follow it must be updated. */
   portionChanged: 'entity.portion-changed',
-  /**
-   * A record's pair changed (a pair field, a trash, a remove), with `RelationSettings.pairEvents`;
-   * every pod clears its local pair cache for it (`EntityPairListener`).
-   */
-  pairChanged: 'entity.pair-changed',
   /** A record of a searched entity was written; its search document is sent again. */
   recordWritten: 'entity.record-written',
   /** A record went to the trash; owners that mark or cascade must act. */
@@ -61,6 +59,7 @@ export interface ExchangeEventData {
 /** An event waiting in the outbox; written in the same transaction as its record. */
 export interface OutboxEvent {
   readonly id: string;
+  /** One of `ENTITY_TOPICS`, or the entity's `{entity}.pair-changed`. */
   readonly topic: string;
   /** The record's URN, so events of one record keep their order. */
   readonly key: string;
@@ -119,7 +118,8 @@ export class OutboxRelay {
   private readonly _options: OutboxRelayOptions;
   private _running: Promise<void> | undefined;
   private _isStopping = false;
-  private _hasTopics = false;
+  /** The topics created already. */
+  private readonly _topics = new Set<string>();
 
   /**
    * Takes the broker, or the handlers in the process, and where the outbox is.
@@ -151,11 +151,6 @@ export class OutboxRelay {
       isConsistent: true,
     });
     const { broker, handlers = [] } = this._options;
-    if (broker !== undefined && records.length > 0 && !this._hasTopics) {
-      // Events may go out before any consumer created the topics.
-      await broker.ensureTopics(Object.values(ENTITY_TOPICS));
-      this._hasTopics = true;
-    }
     let count = 0;
     for (const record of records) {
       const event = record.value as unknown as OutboxEvent;
@@ -164,6 +159,7 @@ export class OutboxRelay {
           await handler.handle(event.topic, event.data);
         }
       } else {
+        await this._ensure(broker, event.topic);
         await broker.publish(event.topic, {
           key: event.key,
           data: event.data,
@@ -215,6 +211,22 @@ export class OutboxRelay {
   /** The options' size, else the current settings, read every round so changes are seen. */
   private _batchSize(): number {
     return Math.max(1, this._options.batchSize ?? settings.get(OutboxSettings).batchSize);
+  }
+
+  /**
+   * Creates the topic before its first event, since events may go out before any consumer created
+   * it: the shared topics at once, a pair topic of an entity (`{entity}.pair-changed`) when its
+   * first event goes.
+   */
+  private async _ensure(broker: BrokerBase, topic: string): Promise<void> {
+    if (this._topics.has(topic)) {
+      return;
+    }
+    const topics = [
+      ...new Set([...(this._topics.size === 0 ? Object.values(ENTITY_TOPICS) : []), topic]),
+    ];
+    await broker.ensureTopics(topics);
+    topics.forEach((t) => this._topics.add(t));
   }
 
   /** Read through a method, so a `stop` during a round is seen after it. */

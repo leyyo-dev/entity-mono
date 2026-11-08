@@ -15,17 +15,19 @@ export class RelationSettings {
   @Field('integer') pairCacheMax = 10_000;
   /**
    * The cache connection of the shared pair cache (`cache.get(name)` of `@leyyo/cache`), read after
-   * the local pair cache and before the pair source; empty (the default) for none. Every service
-   * that reads or writes the pairs of an entity names a connection with the same server and
-   * prefix, since the writer deletes the key (design 4.5).
+   * the local pair cache and before the pair source; empty (the default) for none. Each service
+   * keeps its own prefix: the writer retires its own key, and every other service retires its own
+   * when its `EntityPairListener` hears the record's `{entity}.pair-changed` (design 4.5).
    */
   @Field('string') sharedPairCache = '';
   /** How long a pair stays in the shared pair cache, in milliseconds. */
   @Field('integer') sharedPairCacheTtlMs = 600_000;
   /**
-   * Whether a write that changes a record's pair (a pair field, a trash, a remove) leaves an
-   * `entity.pair-changed` event in the outbox, so every pod clears its local pair cache for the
-   * record (`EntityPairListener`). Off by default: the events need an outbox relay.
+   * Whether a write that changes a record's pair (an update of a pair field, a trash, a remove;
+   * never an insert) leaves a `{entity}.pair-changed` event in the outbox, so every pod of every
+   * service holding its pairs clears its local and shared pair cache for the record, and whether
+   * `EntityPairListener` consumes these topics (read at its `start` and whenever a pair source is
+   * added). Off by default: the events need an outbox relay; a project turns it on in its settings.
    */
   @Field('boolean') pairEvents = false;
 }

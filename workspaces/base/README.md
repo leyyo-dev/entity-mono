@@ -43,12 +43,15 @@ npm install @leyyo/core @leyyo/entity
   is `{ id: '55', name: '?55' }`.
 - Each target is read once per write, view list or report (`getMany` in parts of 500, reads of a
   tick joined, the call's `asl.memo`, a local pair cache of 5 minutes: `RelationSettings`).
-- Pairs can be shared by the pods and services through a cache connection of `@leyyo/cache`:
+- Pairs can be shared by the pods of a service through a cache connection of `@leyyo/cache`, each
+  service with its own prefix:
   `{ "leyyo.entity.RelationSettings": { "sharedPairCache": "pairs", "pairEvents": true } }`, with
-  `CacheRedis.create('pairs').configure({ url, prefix: 'pairs' })` (the same prefix in every
-  service). The writer retires the shared key; with `pairEvents` its writes leave
-  `entity.pair-changed`, and `new EntityPairListener({ broker }).start()` (a broadcast consumer)
-  clears the local pair cache of every pod.
+  `CacheRedis.create('pairs').configure({ url })`. The writer retires its shared key; with
+  `pairEvents` (off by default) an update of the pair, a trash and a remove leave
+  `{entity}.pair-changed` (`com.acme.catalog.brand.pair-changed`) in the outbox, and
+  `new EntityPairListener({ broker }).start()` (a broadcast consumer of the pair topics of every
+  local and remote pair source) clears the record from the local pair cache and from the
+  service's own shared cache in every pod.
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).

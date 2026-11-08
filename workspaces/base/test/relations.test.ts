@@ -8,6 +8,7 @@ import {
   Entity,
   ENTITY_TOPICS,
   entityContext,
+  entityNames,
   EntityPairListener,
   entityMeta,
   entityStores,
@@ -538,14 +539,18 @@ describe('[15.6] another tenant', () => {
 
 describe('[15.7] the shared pair cache and pair events', () => {
   const listener = new EntityPairListener();
-  /** What another pod has: an empty local pair cache for the record. */
-  const forgetLocal = (entity: string, id: string, isolation?: Record<string, string>) =>
-    listener.handle(ENTITY_TOPICS.pairChanged, {
+  /** What another pod has: an empty local pair cache for the record (the shared one is kept). */
+  const forgetLocal = async (entity: string, id: string, isolation?: Record<string, string>) => {
+    const { sharedPairCache } = settings.get(RelationSettings);
+    settings.$testSet(RelationSettings, { sharedPairCache: '' });
+    await listener.handle(entityNames.pairTopic(entity), {
       entity,
       id,
       revision: 0,
       ...(isolation === undefined ? {} : { isolation }),
     });
+    settings.$testSet(RelationSettings, { sharedPairCache });
+  };
   let pairs: CacheBase;
   let brand: EntityDocument;
   let product: EntityDocument;
@@ -598,7 +603,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     expect(await pairs.get(key)).toBeUndefined();
   });
 
-  it('[15.7.3] with pairEvents, a change of a pair field, a trash and a remove leave entity.pair-changed', async () => {
+  it('[15.7.3] with pairEvents, a change of a pair field, a trash and a remove leave {entity}.pair-changed', async () => {
     const handled: [string, OutboxEvent['data']][] = [];
     const relay = new OutboxRelay({
       handlers: [
@@ -628,7 +633,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
       // Every event of the writes above.
     }
     const events = handled
-      .filter(([topic]) => topic === ENTITY_TOPICS.pairChanged)
+      .filter(([topic]) => topic === 'test.relations.brand.pair-changed')
       .map(([, data]) => data as EntityEventData);
     // Events of different records written in the same millisecond go by revision.
     expect(events.map((e) => e.id).sort()).toEqual([id, gone['id'], other['id']].sort());
@@ -639,7 +644,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
   });
 
   it('[15.7.4] the listener is a broadcast consumer; an event clears the local pair cache of the pod', async () => {
-    settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: false });
+    settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
     const broker = BrokerMemory.create('pairs').configure({}).attach();
     await broker.connect();
     const subscribe = vi.spyOn(broker, 'subscribe');
@@ -647,15 +652,15 @@ describe('[15.7] the shared pair cache and pair events', () => {
     try {
       await onBroker.start();
       expect(subscribe.mock.calls[0]?.[0]).toMatchObject({
-        topics: [ENTITY_TOPICS.pairChanged],
         purpose: 'entity-pairs',
         isBroadcast: true,
       });
+      expect(subscribe.mock.calls[0]?.[0].topics).toContain('test.relations.brand.pair-changed');
       await products.views([product]);
       const reads = vi.spyOn(Repo.prototype, 'getMany');
       await products.views([product]);
       expect(reads).not.toHaveBeenCalled();
-      await broker.publish(ENTITY_TOPICS.pairChanged, {
+      await broker.publish('test.relations.brand.pair-changed', {
         key: 'brand',
         data: {
           entity: 'test.relations.Brand',
@@ -668,6 +673,149 @@ describe('[15.7] the shared pair cache and pair events', () => {
       await broker.drain();
       await products.views([product]);
       expect(reads.mock.calls.map((c) => c[0])).toEqual([[brand['id']]]);
+      reads.mockRestore();
+    } finally {
+      await onBroker.stop();
+      await broker.close();
+      brokers.$testReset();
+    }
+  });
+
+  it('[15.7.5] the pair topic is the FQN with each part in lowercase kebab-case, then pair-changed', () => {
+    expect(entityNames.pairTopic('com.acme.catalog.Brand')).toBe(
+      'com.acme.catalog.brand.pair-changed',
+    );
+    expect(entityNames.pairTopic('com.acme.shop.OrderLine')).toBe(
+      'com.acme.shop.order-line.pair-changed',
+    );
+    expect(entityNames.pairTopic('com.acme.web.HTMLPage')).toBe(
+      'com.acme.web.html-page.pair-changed',
+    );
+    // The shared pair cache keys use the same form.
+    expect(entityNames.key('com.acme.shop.OrderLine')).toBe('com.acme.shop.order-line');
+  });
+
+  it('[15.7.6] with pairEvents: no event on an insert or an update outside the pair; one on a pair update, a trash and a remove', async () => {
+    expect(new RelationSettings().pairEvents).toBe(false);
+    settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
+    const handled: OutboxEvent[] = [];
+    const relay = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
+    while ((await relay.runOnce()) > 0) {
+      // Whatever earlier tests left in the outbox.
+    }
+    const outbox = entityStores.get('main').collection('outbox');
+    const pairEvents = async (): Promise<OutboxEvent[]> => {
+      const records = await outbox.find({ isConsistent: true });
+      const events = records
+        .map((r) => r.value as unknown as OutboxEvent)
+        .filter((e) => e.topic === 'test.relations.brand.pair-changed');
+      handled.push(...events);
+      while ((await relay.runOnce()) > 0) {
+        // Empties the outbox for the next step.
+      }
+      return events;
+    };
+    const one = await brands.insert({ name: 'Evented', code: 'EVT' });
+    const id = one['id'] as string;
+    expect(await pairEvents()).toEqual([]);
+    await brands.update(id, { code: 'EVT2' });
+    expect(await pairEvents()).toEqual([]);
+    await brands.update(id, { name: 'Evented 2' });
+    const [updated] = await pairEvents();
+    expect(updated).toMatchObject({
+      topic: 'test.relations.brand.pair-changed',
+      key: brands.urn(one),
+      data: { entity: 'test.relations.Brand', id, isolation: { tenant: 't1' } },
+    });
+    await brands.trash(id);
+    expect((await pairEvents()).map((e) => e.data)).toMatchObject([{ id }]);
+    await brands.remove(id);
+    // A record in the trash has no pair any more: its remove writes none.
+    expect(await pairEvents()).toEqual([]);
+    const live = await brands.insert({ name: 'Removed' });
+    await pairEvents();
+    await brands.remove(live['id'] as string);
+    expect((await pairEvents()).map((e) => e.data)).toMatchObject([{ id: live['id'] }]);
+  });
+
+  it('[15.7.7] the listener subscribes to the pair topics of the local and remote sources, also of one added after start', async () => {
+    const broker = BrokerMemory.create('pair-topics').configure({}).attach();
+    await broker.connect();
+    const subscribe = vi.spyOn(broker, 'subscribe');
+    const onBroker = new EntityPairListener({ broker });
+    try {
+      // Off (the default): it subscribes to nothing.
+      settings.$testSet(RelationSettings, { pairEvents: false });
+      await onBroker.start();
+      expect(onBroker.topics).toEqual([]);
+      expect(subscribe).not.toHaveBeenCalled();
+      await onBroker.stop();
+      settings.$testSet(RelationSettings, { pairEvents: true });
+      await onBroker.start();
+      expect(onBroker.topics).toEqual(
+        expect.arrayContaining([
+          'test.relations.brand.pair-changed',
+          'test.relations.country.pair-changed',
+          'test.relations.supplier.pair-changed',
+        ]),
+      );
+      expect(onBroker.topics).not.toContain('test.relations.late.pair-changed');
+      pairSources.remote('test.relations.Late', {
+        pairsOf: () => Promise.resolve({ items: [] }),
+        portionsOf: () => Promise.resolve({ items: [] }),
+      });
+      await vi.waitFor(() => {
+        expect(onBroker.topics).toContain('test.relations.late.pair-changed');
+      });
+      expect(subscribe).toHaveBeenCalledTimes(2);
+      expect(subscribe.mock.calls[1]?.[0]).toMatchObject({
+        purpose: 'entity-pairs',
+        isBroadcast: true,
+      });
+      // Every other topic is skipped.
+      await onBroker.handle(ENTITY_TOPICS.recordTrashed, {
+        entity: 'test.relations.Brand',
+        id: 'x',
+        revision: 1,
+      });
+    } finally {
+      await onBroker.stop();
+      await broker.close();
+      brokers.$testReset();
+    }
+    expect(onBroker.topics).toEqual([]);
+  });
+
+  it('[15.7.8] an event clears the local entry and the key of this service in its shared pair cache', async () => {
+    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs', pairEvents: true });
+    const fresh = await brands.insert({ name: 'Fresh' });
+    const owner = await products.insert({ name: 'F', brand: { id: fresh['id'] } });
+    const freshKey = `test.relations.brand:t1:pair:${String(fresh['id'])}`;
+    const broker = BrokerMemory.create('pair-clear').configure({}).attach();
+    await broker.connect();
+    const onBroker = new EntityPairListener({ broker });
+    try {
+      await onBroker.start();
+      await products.views([owner]);
+      expect(JSON.parse((await pairs.get(freshKey)) ?? '{}')).toEqual({
+        en: { id: fresh['id'], name: 'Fresh' },
+      });
+      // Another service wrote it: this service's keys are cleared only by the event.
+      await broker.publish('test.relations.brand.pair-changed', {
+        key: brands.urn(fresh),
+        data: {
+          entity: 'test.relations.Brand',
+          id: fresh['id'],
+          revision: 2,
+          isolation: { tenant: 't1' },
+        },
+        dataVersion: 1,
+      });
+      await broker.drain();
+      expect(await pairs.get(freshKey)).toBeUndefined();
+      const reads = vi.spyOn(Repo.prototype, 'getMany');
+      await products.views([owner]);
+      expect(reads.mock.calls.map((c) => c[0])).toEqual([[fresh['id']]]);
       reads.mockRestore();
     } finally {
       await onBroker.stop();

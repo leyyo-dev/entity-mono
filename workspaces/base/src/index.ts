@@ -68,6 +68,7 @@ export {
   type RelationField,
 } from './meta.ts';
 export { OnDeleteItems, type OnDelete } from './on-delete.ts';
+export { entityNames, PAIR_CHANGED_SUFFIX } from './entity-names.ts';
 export {
   ENTITY_TOPICS,
   OutboxRelay,

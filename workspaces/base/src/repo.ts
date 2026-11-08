@@ -68,6 +68,7 @@ import {
   type PortionShape,
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
+import { entityNames } from './entity-names.ts';
 import { ENTITY_TOPICS, type EntityEventData, type OutboxEvent } from './outbox.ts';
 import {
   pairCache,
@@ -2159,12 +2160,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * `entity.pair-changed` about a record when `RelationSettings.pairEvents` is on, so every pod
-   * clears its local pair cache for it (`EntityPairListener`); else `undefined`.
+   * `{entity}.pair-changed` about a record (an update that changes its pair, a trash, a remove;
+   * never an insert) when `RelationSettings.pairEvents` is on (off by default), so every pod of every
+   * service holding its pairs clears its local and shared pair cache for it
+   * (`EntityPairListener`); else `undefined`. Keyed by the record's URN, like every event.
    */
   private _pairEvent(iso: readonly string[], doc: EntityDocument): OutboxEvent | undefined {
     return settings.get(RelationSettings).pairEvents
-      ? this._event(ENTITY_TOPICS.pairChanged, iso, doc, {})
+      ? this._event(entityNames.pairTopic(this.definition.fqn), iso, doc, {})
       : undefined;
   }
 

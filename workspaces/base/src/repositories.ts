@@ -14,6 +14,11 @@ export interface Repositories {
   findByFqn(fqn: string): Repo | undefined;
   /** Every repository, in the order they were made. */
   list(): readonly Repo[];
+  /**
+   * Calls back for every repository made from now on; returns what stops it. `pairSources` uses
+   * it, so the pair listener hears a repository made after its start.
+   */
+  onAdded(callback: (repo: Repo) => void): () => void;
   /** Only for tests: forgets every repository. */
   $testReset(): void;
 }
@@ -21,6 +26,7 @@ export interface Repositories {
 /** The registry with the method the repositories use themselves. */
 export class RepositoriesImpl implements Repositories {
   private readonly _repos = new Map<AnyClass, Repo>();
+  private readonly _callbacks = new Set<(repo: Repo) => void>();
 
   of(cls: AnyClass): Repo {
     const found = this._repos.get(cls);
@@ -49,6 +55,13 @@ export class RepositoriesImpl implements Repositories {
     return [...this._repos.values()];
   }
 
+  onAdded(callback: (repo: Repo) => void): () => void {
+    this._callbacks.add(callback);
+    return () => {
+      this._callbacks.delete(callback);
+    };
+  }
+
   $testReset(): void {
     this._repos.clear();
   }
@@ -68,6 +81,9 @@ export class RepositoriesImpl implements Repositories {
       );
     }
     this._repos.set(cls, repo);
+    for (const callback of this._callbacks) {
+      callback(repo);
+    }
   }
 }
 

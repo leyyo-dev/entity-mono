@@ -18,6 +18,10 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 ## Later
 
 - Portion routes are for services only; the check (a service token) comes with the IAM phase (2026-11-08)
+- **Pair topics of entities with odd FQNs** (2026-11-08): `{entity}.pair-changed` needs an FQN
+  whose parts give a valid broker topic (no `_`) and that does not start with `leyyo.` (the
+  broker's own topics); such an entity's pair event stops the relay's round. Refuse such an FQN
+  when its repository is made with `pairEvents` on, or skip its event with a log, once one exists.
 - **Cosmos DB partitions per isolation**: `@leyyo/entity-cosmos` keeps every document of a store
   in one logical partition (20 GB, about 10 000 RU/s), decided on 2026-11-07. One partition per
   isolation needs every key a repository writes to start with the isolation (the record, its

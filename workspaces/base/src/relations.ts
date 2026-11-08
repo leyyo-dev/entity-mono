@@ -2,6 +2,7 @@ import { DeveloperError, getFqn, logger, settings, testResets, type AnyClass } f
 import { cache, CacheUnavailableError, type CacheBase } from '@leyyo/cache';
 import type { Pair } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
+import { entityNames } from './entity-names.ts';
 import { entityMeta } from './meta.ts';
 import { RelationSettings } from './relation.settings.ts';
 import { repositories } from './repositories.ts';
@@ -66,6 +67,13 @@ export interface PairSources {
   remote(entity: AnyClass | string, remote: RemotePairSource): void;
   /** The source of the entity: its local repository, else its remote; `undefined` when none. */
   find(entity: string): PairSource | undefined;
+  /** The FQNs of every pair source: the local repositories and the remotes, each once. */
+  entities(): readonly string[];
+  /**
+   * Calls back with the FQN of every pair source added from now on (a repository made, a remote
+   * registered); returns what stops it. `EntityPairListener` subscribes to their topics with it.
+   */
+  onAdded(callback: (entity: string) => void): () => void;
   /** Only for tests: forgets every remote. */
   $testReset(): void;
 }
@@ -116,6 +124,7 @@ class RemoteSource implements PairSource {
 
 class PairSourcesImpl implements PairSources {
   private readonly _remotes = new Map<string, PairSource>();
+  private readonly _callbacks = new Set<(entity: string) => void>();
 
   remote(entity: AnyClass | string, remote: RemotePairSource): void {
     const fqn = typeof entity === 'string' ? entity : (getFqn(entity) ?? entity.name);
@@ -129,6 +138,9 @@ class PairSourcesImpl implements PairSources {
     const def =
       typeof entity !== 'string' && entityMeta.isEntity(entity) ? entityMeta.of(entity) : undefined;
     this._remotes.set(fqn, new RemoteSource(fqn, def?.isolation, def?.code, remote));
+    for (const callback of this._callbacks) {
+      callback(fqn);
+    }
   }
 
   find(entity: string): PairSource | undefined {
@@ -147,6 +159,23 @@ class PairSourcesImpl implements PairSources {
     return this._remotes.get(entity);
   }
 
+  entities(): readonly string[] {
+    return [
+      ...new Set([...repositories.list().map((r) => r.definition.fqn), ...this._remotes.keys()]),
+    ];
+  }
+
+  onAdded(callback: (entity: string) => void): () => void {
+    const offRepositories = repositories.onAdded((r) => {
+      callback(r.definition.fqn);
+    });
+    this._callbacks.add(callback);
+    return () => {
+      offRepositories();
+      this._callbacks.delete(callback);
+    };
+  }
+
   $testReset(): void {
     this._remotes.clear();
   }
@@ -158,7 +187,7 @@ export const pairSources: PairSources = new PairSourcesImpl();
 /**
  * The local pair cache of the process: the pairs read for views and reports, by entity, isolation,
  * id and language, for `RelationSettings.pairCacheTtlMs`. A write of this process clears its
- * record; writes of other pods and services clear it through `entity.pair-changed`
+ * record; writes of other pods and services clear it through `{entity}.pair-changed`
  * (`RelationSettings.pairEvents`, `EntityPairListener`), else through the time to live. Missing
  * records are never kept.
  */
@@ -233,23 +262,19 @@ const PAIR_GUARD_SECONDS = 60;
 
 const log = logger.named('leyyo.entity.relations');
 
-const kebab = (name: string): string =>
-  name
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
-    .toLowerCase();
-
 /**
  * The shared pair cache: the second level after the local pair cache, on the cache connection
- * named in `RelationSettings.sharedPairCache` (none when it is empty), shared by the pods and the
- * services that name the same server and prefix. One key per record holds its pairs by language:
+ * named in `RelationSettings.sharedPairCache` (none when it is empty), shared by the pods of the
+ * service under its own prefix. One key per record holds its pairs by language:
  * `<prefix>:<entity>:<isolation>:pair:<id>`, `<entity>` the FQN with every part in kebab-case
  * (`com.acme.shop.order-line`), `<isolation>` the values joined with `.` (`-` for a global
  * entity). Missing records are never kept (a missing source is named `?{id}`).
  *
  * The writer retires the key after every write of the record (`retire`): the value goes and the
  * key refuses readers' writes for `PAIR_GUARD_SECONDS`, so a read that started before the write
- * cannot put the old pair back. An unavailable cache only costs a read of the source.
+ * cannot put the old pair back. Every other service (and every pod) retires its own key when
+ * `EntityPairListener` hears the record's `{entity}.pair-changed`. An unavailable cache only costs
+ * a read of the source.
  */
 class SharedPairCache {
   /** The connection of the shared pair cache, or `undefined` when none is named. */
@@ -261,7 +286,7 @@ class SharedPairCache {
   /** The key of a record; `iso` as the local pair cache has it (values joined with `::`). */
   key(entity: string, iso: string, id: string): string {
     const isolation = iso === '' ? '-' : iso.split('::').join('.');
-    return [entity.split('.').map(kebab).join('.'), isolation, 'pair', id].join(':');
+    return [entityNames.key(entity), isolation, 'pair', id].join(':');
   }
 
   /** The pairs of the records found, by id; empty when the cache is unavailable. */
@@ -317,7 +342,10 @@ class SharedPairCache {
     );
   }
 
-  /** After a write of the record: its key goes, closed to readers for a moment. */
+  /**
+   * After a write of the record, or its pair event: the key of this service goes, closed to readers
+   * for a moment.
+   */
   async retire(entity: string, iso: string, id: string): Promise<void> {
     const conn = this.connection();
     if (conn !== undefined) {
