@@ -22,6 +22,17 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   whose parts give a valid broker topic (no `_`) and that does not start with `leyyo.` (the
   broker's own topics); such an entity's pair event stops the relay's round. Refuse such an FQN
   when its repository is made with `pairEvents` on, or skip its event with a log, once one exists.
+- **The i18n service's events** (user, 2026-11-08; leyyo rule `nam.3`, leyyo/common-mono
+  `docs/todo.md` phase 5, where the producer is): the consumers of this package, each behind a
+  setting of the project, `false` by default, a broadcast consumer like `EntityPairListener`:
+  - `{enum}.i18n-enum-changed` (`{ fqn, keys? }`, "enum" is an enum or a literal): clear the pairs
+    of those values, all of the enum's without `keys`, from the local and the own shared cache;
+  - `{entity}.i18n-meta-changed` (`{ fqn }`): clear every text that describes the entity (its
+    name, the labels and descriptions of its properties, the names of its actions);
+  - `{entity}.i18n-resource-changed` (`{ fqn, id, ...fields }`, rarely used): the owner of the
+    entity writes the texts into the record (a write with its revision, events and outbox);
+    holders of its pairs clear that record's pair.
+    Nothing produces them yet; build them with the i18n service.
 - **Cosmos DB partitions per isolation**: `@leyyo/entity-cosmos` keeps every document of a store
   in one logical partition (20 GB, about 10 000 RU/s), decided on 2026-11-07. One partition per
   isolation needs every key a repository writes to start with the isolation (the record, its
