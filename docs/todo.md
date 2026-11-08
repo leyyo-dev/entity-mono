@@ -18,11 +18,7 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 ## Later
 
 - Portion routes are for services only; the check (a service token) comes with the IAM phase (2026-11-08)
-- **Models in the build manifest** (design 17): `@leyyo/build` (leyyo/cli-mono) writes the entities,
-  literals and enums with their kind, FQN, path, pair/portion/crud and search fields.
 - **Relations, left from 2026-11-08** (built that day: design 4.4 to 4.7, 6.3, 7, 13):
-  - the actor of `SysUser`: `entityContext.use({ actor })` exists, but `@leyyo/caller` has no
-    `jwt.act` yet; wire it once the caller context carries it;
   - the pairs of another service: its cache through leyyo/cache-mono (memory, then Redis) and the
     invalidation events, also for the local pair cache across pods (today a write clears only its
     own process, the others wait for the 5 minute time to live);

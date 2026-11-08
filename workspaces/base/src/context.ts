@@ -10,8 +10,8 @@ export interface EntityContextOptions {
   /** The user (`jwt.sub`), the second slot of `createdBy` / `updatedBy`. */
   readonly user?: ContextReader;
   /**
-   * Who acts for the user (`jwt.act`), the third slot of `createdBy` / `updatedBy`; wired once the
-   * caller context carries it.
+   * Who acts for the user (`jwt.act.sub`, `caller.actorId` of `@leyyo/caller` 4.1.12), the third
+   * slot of `createdBy` / `updatedBy`.
    */
   readonly actor?: ContextReader;
   /** The language of views and pairs, for I18n fields. */
@@ -44,7 +44,7 @@ export interface ExchangeSource {
 /**
  * The bridge between repositories and the call's context. `@leyyo/entity` does not depend on the
  * HTTP stack, so the application tells it once where the values live:
- * `entityContext.use({ client: () => caller.clientId, user: () => caller.userId })`.
+ * `entityContext.use({ client: () => caller.clientId, user: () => caller.userId, actor: () => caller.actorId })`.
  */
 export interface EntityContext {
   /**

@@ -479,9 +479,9 @@ type SysUser = [client: string | null, user?: string | null, actor?: string];
 
 Since 2026-11-08 (it was `[user, client?, actor?]`):
 
-- `client` is `jwt.azp`, `user` is `jwt.sub`, `actor` the direct actor of `jwt.act`, read from the call's context through `entityContext` (below); applications wire them to `caller.clientId` and `caller.userId` of `@leyyo/caller` (leyyo/caller-mono), set by `@leyyo/caller-auth`. Service accounts and cron jobs are IAM principals too, so the slots always hold IAM ids.
+- `client` is `jwt.azp`, `user` is `jwt.sub`, `actor` the direct actor of `jwt.act`, read from the call's context through `entityContext` (below); applications wire them to `caller.clientId`, `caller.userId` and `caller.actorId` of `@leyyo/caller` (leyyo/caller-mono), set by `@leyyo/caller-auth`. Service accounts and cron jobs are IAM principals too, so the slots always hold IAM ids.
 - A service writing with its own token has no user: `["billing-service"]`. An actor equal to the user is left out.
-- `@leyyo/caller` has no `jwt.act` yet: the `actor` reader of `entityContext` exists, and applications wire it once the caller context carries it; until then no actor is written.
+- `@leyyo/caller` 4.1.12 carries `caller.actorId` (the `sub` of `jwt.act`, RFC 8693); an application that does not wire the `actor` reader writes no actor.
 - Trailing empty slots are always removed: `["web", "u1"]`, never `["web", "u1", null]`. `null` stands only in the middle or alone. `[null]` means nothing was known (a job without a caller).
 - Values come from the call's context, never from parameters. `@leyyo/entity` does not depend on `@leyyo/caller`, which needs the HTTP server; cron jobs and consumers use repositories without it. The application wires the readers once:
 

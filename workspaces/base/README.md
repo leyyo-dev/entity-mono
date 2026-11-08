@@ -46,7 +46,9 @@ npm install @leyyo/core @leyyo/entity
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes).
 - `entityContext.use({ client, user, actor, language, isolation })` tells the repositories where the
-  caller is; `createdBy` / `updatedBy` are `[client, user?, actor?]`.
+  caller is; `createdBy` / `updatedBy` are `[client, user?, actor?]`. With `@leyyo/caller`:
+  `entityContext.use({ client: () => caller.clientId, user: () => caller.userId, actor: () => caller.actorId })`
+  (`actorId` is the `sub` of the token's `act` claim).
 
 ## Search
 
