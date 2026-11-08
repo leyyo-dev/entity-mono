@@ -1903,7 +1903,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    */
   private _isSearched(): boolean {
     const { high, middle } = this.definition.search;
-    return (high.length > 0 || middle.length > 0) && entities.$leyyo.hasDocuments;
+    return (
+      (high.length > 0 || middle.length > 0) && entities.$leyyo.hasDocuments(this.definition.fqn)
+    );
   }
 
   /** Whether a relation to this entity marks or cascades when a record is deleted. */

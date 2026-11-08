@@ -158,3 +158,11 @@ hook fails), next to today's fire-and-forget `emit`.
 - `repo.list({ query })` asks for up to 1000 ids, then reads the records by id with the filters;
   without `orderBy` the order of the ids is kept. The pair route passes `scope: 'suggest'`.
   `repo.reindex()`, `repo.searchDocument(doc)` and `repo.searchPair(isolation, id)` are public.
+- Hook levels (2026-11-08, as `docs/hooks.md` section 1.1 of leyyo/common-mono):
+  `entities.hook(h, { override? })` is a default of every entity; `entities.hook(h, { models:
+[Product] })` gives those entities hooks of their own. An entity with hooks of its own sends its
+  documents only to them and is searched through them; a default with `override: true` takes every
+  entity and their own hooks are skipped then. `override` with `models` is refused
+  (`leyyo.entity.invalid-hook`); a second hook that answers searches for the same entities too
+  (`leyyo.entity.search-answered-twice`). Hooks are attached on `entities`, never in a repo, since
+  repos are made while the container builds instances, where attaching is refused.

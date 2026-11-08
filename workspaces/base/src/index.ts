@@ -96,6 +96,7 @@ export {
   type EntityAnnounced,
   type EntityDocumentKey,
   type EntityHook,
+  type EntityHookOptions,
   type EntityHooks,
   type EntityHooksLeyyo,
   type EntityIdSearch,

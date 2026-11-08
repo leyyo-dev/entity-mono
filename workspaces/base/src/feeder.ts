@@ -69,7 +69,7 @@ export class EntitySearchFeeder {
    * hook fails.
    */
   async handle(topic: string, data: EntityEventData): Promise<void> {
-    if (!entities.$leyyo.hasDocuments) {
+    if (!entities.$leyyo.hasDocuments(data.entity)) {
       return;
     }
     const repo = repositories.list().find((r) => r.definition.fqn === data.entity);

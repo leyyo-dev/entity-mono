@@ -36,7 +36,8 @@ npm install @leyyo/core @leyyo/entity
 
 Fields marked `@Search('high' | 'middle')` go into a search document per record; an attached hook
 keeps them (`entities.hook(searchIndexHook(searches.get('main')))` over `@leyyo/search`, or a
-transport) and answers `list({ query })` and the pair search with ids. Documents go through the
+transport; `{ models: [Product] }` gives entities hooks of their own, `{ override: true }` a default
+that wins over them) and answers `list({ query })` and the pair search with ids. Documents go through the
 outbox (`entity.record-written`) and `EntitySearchFeeder({ broker })`, which the application starts
 like `EntityWorker`; `repo.reindex()` sends them all again. The design is in
 [`docs/search.md`](../../docs/search.md).

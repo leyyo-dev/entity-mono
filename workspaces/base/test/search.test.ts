@@ -280,3 +280,100 @@ describe.skipIf(meiliUrl === undefined)('[14.4] Meilisearch', () => {
       .attach(),
   );
 });
+
+describe('[14.5] hook levels', () => {
+  /** A hook that records the ids of the documents it gets. */
+  const recorder = (): { hook: EntityHook; ids: string[] } => {
+    const ids: string[] = [];
+    return {
+      ids,
+      hook: {
+        documentUpserted: (d) => {
+          ids.push(d.id);
+          return Promise.resolve();
+        },
+        documentDeleted: () => Promise.resolve(),
+      },
+    };
+  };
+
+  it('[14.5.1] a model with hooks of its own sends only to them, the others to the defaults', async () => {
+    const all = recorder();
+    const mine = recorder();
+    entities.hook(all.hook);
+    entities.hook(mine.hook, { models: [Product] });
+    const brand = await brands.insert({ name: 'Bosch' });
+    const product = await products.insert({ name: 'Grinder', brand: { id: brand['id'] } });
+    await settle();
+    expect(mine.ids).toEqual([product['id']]);
+    expect(all.ids).toEqual([brand['id']]);
+    await products.remove(product['id'] as string);
+    await brands.remove(brand['id'] as string);
+    await settle();
+  });
+
+  it('[14.5.2] a default with override takes every model and skips their own hooks', async () => {
+    const all = recorder();
+    const mine = recorder();
+    const over = recorder();
+    entities.hook(all.hook);
+    entities.hook(mine.hook, { models: [Product] });
+    entities.hook(over.hook, { override: true });
+    const brand = await brands.insert({ name: 'Makita' });
+    const product = await products.insert({ name: 'Sander', brand: { id: brand['id'] } });
+    await settle();
+    expect(mine.ids).toEqual([]);
+    expect(over.ids).toEqual(expect.arrayContaining([brand['id'], product['id']]));
+    expect(all.ids).toEqual([brand['id']]);
+    await products.remove(product['id'] as string);
+    await brands.remove(brand['id'] as string);
+    await settle();
+  });
+
+  it('[14.5.3] each model is searched in the index of its own hooks, else of the defaults', async () => {
+    const shared = await openEngine(SearchMemory.create('shared').configure({}).attach());
+    const own = await openEngine(SearchMemory.create('own').configure({}).attach());
+    entities.hook(searchIndexHook(shared, { index: 'entity_search_shared' }));
+    entities.hook(searchIndexHook(own, { index: 'entity_search_own' }), { models: [Product] });
+    const brand = await brands.insert({ name: 'Hilti' });
+    const product = await products.insert({ name: 'Hammer drill', brand: { id: brand['id'] } });
+    await settle();
+    expect(await found('hammer')).toEqual([product['id']]);
+    expect(
+      (await brands.list({ query: 'hilti' })).items.map((b) => (b as { id: string }).id),
+    ).toEqual([brand['id']]);
+    expect(await own.count('entity_search_own')).toBe(1);
+    expect(await shared.count('entity_search_shared')).toBe(1);
+    await products.remove(product['id'] as string);
+    await brands.remove(brand['id'] as string);
+    await settle();
+  });
+
+  it('[14.5.4] override is for the defaults, and a model has one answering hook', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    const errorOf = (fn: () => void): string | undefined => {
+      try {
+        fn();
+      } catch (e) {
+        return (e as DeveloperError).code;
+      }
+      return undefined;
+    };
+    expect(
+      errorOf(() => {
+        entities.hook({}, { models: [Product], override: true });
+      }),
+    ).toBe('leyyo.entity.invalid-hook');
+    entities.hook(searchIndexHook(engine, { index: 'a' }), { models: [Product] });
+    expect(
+      errorOf(() => {
+        entities.hook(searchIndexHook(engine, { index: 'b' }), { models: [Product] });
+      }),
+    ).toBe('leyyo.entity.search-answered-twice');
+    expect(
+      errorOf(() => {
+        entities.hook(searchIndexHook(engine, { index: 'c' }));
+      }),
+    ).toBeUndefined();
+  });
+});

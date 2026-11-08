@@ -2,10 +2,13 @@ import {
   DeveloperError,
   HookSet,
   isHookTransport,
-  type HookTransport,
-  type TransportHookOptions,
   testResets,
+  type AnyClass,
+  type HookAddOptions,
+  type HookEmitScope,
+  type HookTransport,
 } from '@leyyo/core';
+import { entityMeta } from './meta.ts';
 
 /** Names a record in search: its entity, its id and its isolation values. */
 export interface EntityDocumentKey {
@@ -95,37 +98,51 @@ export interface EntityHook {
 }
 
 /**
- * What only the packages of leyyo use of the entity hooks (`nam.1.6`).
+ * What only the packages of leyyo use of the entity hooks (`nam.1.6`). Each takes the FQN of the
+ * entity: a model with hooks of its own (`entities.hook(h, { models })`) uses only them, unless a
+ * default was attached with `override` (`docs/hooks.md`, section 1.1).
  * @internal
  */
 export interface EntityHooksLeyyo {
-  /** Whether a hook takes search documents: one with `documentUpserted`, or a transport. */
-  readonly hasDocuments: boolean;
-  /** Whether a hook answers searches of ids. */
-  readonly hasSearch: boolean;
-  /** Sends the models, best-effort. */
+  /** Whether a hook of the entity takes search documents: one with `documentUpserted`, or a transport. */
+  hasDocuments(entity: string): boolean;
+  /** Whether a hook of the entity answers searches of ids. */
+  hasSearch(entity: string): boolean;
+  /** Sends the models to every hook, best-effort. */
   announce(event: EntityAnnounced): void;
-  /** Sends a search document to every hook and waits; rejects when one fails. */
+  /** Sends a search document to the hooks of its entity and waits; rejects when one fails. */
   upserted(document: EntitySearchDocument): Promise<void>;
-  /** Tells every hook a record left search and waits; rejects when one fails. */
+  /** Tells the hooks of its entity that a record left search and waits; rejects when one fails. */
   deleted(key: EntityDocumentKey): Promise<void>;
   /**
-   * Asks the hook that answers searches.
-   * @throws {DeveloperError} `leyyo.entity.no-search` when none answers.
+   * Asks the hook of the entity that answers searches.
+   * @throws {DeveloperError} `leyyo.entity.no-search` when none answers,
+   * `leyyo.entity.search-answered-twice` when several do.
    */
   searchIds(request: EntityIdSearch): Promise<EntityIdSearchResult>;
+}
+
+/** Where an entity hook is attached (`docs/hooks.md`, section 1.1). */
+export interface EntityHookOptions extends HookAddOptions {
+  /**
+   * The entity classes this hook belongs to: they send only to their own hooks, the defaults are
+   * skipped for them. Without it the hook is a default of every entity.
+   */
+  readonly models?: readonly AnyClass[];
 }
 
 /** The hooks of the entity area: `entities.hook(searchIndexHook(searches.get('main')))`. */
 export interface EntityHooks {
   /**
    * Attaches a hook: an `EntityHook`, or a transport whose `send` takes the events on
-   * `entity.{event}` and whose `request` answers `entity.search-ids`. Only the application
-   * attaches.
-   * @throws {DeveloperError} `leyyo.entity.search-answered-twice` when a second hook would answer
-   * searches (a hook with `searchIds`, or a transport); the errors of `attachGuard`.
+   * `entity.{event}` and whose `request` answers `entity.search-ids`. Without `models` it is a
+   * default of every entity (`override`: also of the models with hooks of their own, which are
+   * skipped then); with `models` it belongs to those entities only. Only the application attaches.
+   * @throws {DeveloperError} `leyyo.entity.search-answered-twice` when a second hook of the same
+   * entities would answer searches (a hook with `searchIds`, or a transport),
+   * `leyyo.entity.invalid-hook` for `override` together with `models`; the errors of `attachGuard`.
    */
-  hook(value: EntityHook | HookTransport, options?: TransportHookOptions): void;
+  hook(value: EntityHook | HookTransport, options?: EntityHookOptions): void;
   /** Only for tests: forgets every hook. */
   $testReset(): void;
   /**
@@ -135,27 +152,41 @@ export interface EntityHooks {
   readonly $leyyo: EntityHooksLeyyo;
 }
 
+/** An attached hook, as the answerer and the document checks see it. */
+interface EntityHookEntry {
+  readonly value: EntityHook | HookTransport;
+  readonly isOverride: boolean;
+}
+
+/** Whether a hook answers searches: a transport, or a hook with `searchIds`. */
+const answers = (value: EntityHook | HookTransport): boolean =>
+  isHookTransport(value) || typeof value.searchIds === 'function';
+
+/** Whether a hook takes documents: a transport, or a hook with `documentUpserted`. */
+const takesDocuments = (value: EntityHook | HookTransport): boolean =>
+  isHookTransport(value) || typeof value.documentUpserted === 'function';
+
 class EntityHooksImpl implements EntityHooks {
-  private readonly _set = new HookSet<EntityHook>('entity', '@leyyo/entity');
-  private _answerer: EntityHook | HookTransport | undefined;
-  private _hasDocuments = false;
+  private readonly _defaults = new HookSet<EntityHook>('entity', '@leyyo/entity');
+  private _defaultEntries: readonly EntityHookEntry[] = [];
+  private readonly _own = new Map<string, HookSet<EntityHook>>();
+  private readonly _ownEntries = new Map<string, readonly EntityHookEntry[]>();
   private readonly _view: EntityHooksLeyyo;
 
   constructor() {
-    const hasDocuments = (): boolean => this._hasDocuments;
-    const hasSearch = (): boolean => this._answerer !== undefined;
     this._view = {
-      get hasDocuments(): boolean {
-        return hasDocuments();
-      },
-      get hasSearch(): boolean {
-        return hasSearch();
-      },
+      hasDocuments: (entity) => this._targets(entity).some((e) => takesDocuments(e.value)),
+      hasSearch: (entity) => this._targets(entity).some((e) => answers(e.value)),
       announce: (event) => {
-        this._set.$leyyo.emit('announced', () => event);
+        this._defaults.$leyyo.emit('announced', () => event);
+        for (const set of this._own.values()) {
+          set.$leyyo.emit('announced', () => event);
+        }
       },
-      upserted: (document) => this._set.$leyyo.deliver('documentUpserted', () => document),
-      deleted: (key) => this._set.$leyyo.deliver('documentDeleted', () => key),
+      upserted: (document) =>
+        this._defaults.$leyyo.deliver('documentUpserted', () => document, this._scope(document)),
+      deleted: (key) =>
+        this._defaults.$leyyo.deliver('documentDeleted', () => key, this._scope(key)),
       searchIds: (request) => this._searchIds(request),
     };
   }
@@ -164,44 +195,95 @@ class EntityHooksImpl implements EntityHooks {
     return this._view;
   }
 
-  hook(value: EntityHook | HookTransport, options: TransportHookOptions = {}): void {
-    const isTransport = isHookTransport(value);
-    const answers = isTransport || typeof value.searchIds === 'function';
-    if (answers && this._answerer !== undefined) {
+  hook(value: EntityHook | HookTransport, options: EntityHookOptions = {}): void {
+    const { models, ...add } = options;
+    const entry: EntityHookEntry = { value, isOverride: add.override === true };
+    if (models === undefined) {
+      this._checkAnswer(value, this._defaultEntries);
+      this._defaults.add(value, add);
+      this._defaultEntries = [...this._defaultEntries, entry];
+      return;
+    }
+    if (entry.isOverride) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-hook',
+        'A hook of some models cannot override; override is for the defaults',
+      );
+    }
+    const fqns = models.map((m) => entityMeta.of(m).fqn);
+    for (const fqn of fqns) {
+      this._checkAnswer(value, this._ownEntries.get(fqn) ?? []);
+    }
+    for (const fqn of fqns) {
+      let set = this._own.get(fqn);
+      if (set === undefined) {
+        set = new HookSet<EntityHook>('entity', '@leyyo/entity');
+        this._own.set(fqn, set);
+      }
+      set.add(value, add);
+      this._ownEntries.set(fqn, [...(this._ownEntries.get(fqn) ?? []), entry]);
+    }
+  }
+
+  $testReset(): void {
+    this._defaults.$testReset();
+    this._defaultEntries = [];
+    this._own.clear();
+    this._ownEntries.clear();
+  }
+
+  /** Refuses a second hook that answers searches among the hooks it would join. */
+  private _checkAnswer(
+    value: EntityHook | HookTransport,
+    others: readonly EntityHookEntry[],
+  ): void {
+    if (answers(value) && others.some((e) => answers(e.value))) {
       throw new DeveloperError(
         'leyyo.entity.search-answered-twice',
         'Only one entity hook may answer searches; one is attached already',
       );
     }
-    this._set.add(value, options);
-    if (answers) {
-      this._answerer = value;
-    }
-    if (isTransport || typeof value.documentUpserted === 'function') {
-      this._hasDocuments = true;
-    }
   }
 
-  $testReset(): void {
-    this._set.$testReset();
-    this._answerer = undefined;
-    this._hasDocuments = false;
+  /** The scope of an entity's events: its own hooks, if it has any. */
+  private _scope(key: { readonly entity: string }): HookEmitScope<EntityHook> {
+    const own = this._own.get(key.entity);
+    return own === undefined ? {} : { own };
+  }
+
+  /** The hooks an entity's events go to, by the rule of `HookSet` (section 1.1). */
+  private _targets(entity: string): readonly EntityHookEntry[] {
+    const own = this._ownEntries.get(entity) ?? [];
+    if (own.length === 0) {
+      return this._defaultEntries;
+    }
+    const overrides = this._defaultEntries.filter((e) => e.isOverride);
+    return overrides.length > 0 ? overrides : own;
   }
 
   private async _searchIds(request: EntityIdSearch): Promise<EntityIdSearchResult> {
-    const answerer = this._answerer;
-    if (answerer === undefined) {
+    const answerers = this._targets(request.entity).filter((e) => answers(e.value));
+    const [first] = answerers;
+    if (first === undefined) {
       throw new DeveloperError(
         'leyyo.entity.no-search',
         'No entity hook answers searches; attach one with entities.hook(...)',
         { entity: request.entity },
       );
     }
+    if (answerers.length > 1) {
+      throw new DeveloperError(
+        'leyyo.entity.search-answered-twice',
+        'Several entity hooks would answer searches of this entity',
+        { entity: request.entity },
+      );
+    }
+    const answerer = first.value;
     if (isHookTransport(answerer)) {
       return answerer.request<EntityIdSearchResult>('entity.search-ids', request);
     }
     if (answerer.searchIds === undefined) {
-      // Not reached: a hook is taken as the answerer only when it has the method.
+      // Not reached: only hooks with the method answer.
       throw new DeveloperError(
         'leyyo.entity.no-search',
         'The entity hook does not answer searches',
