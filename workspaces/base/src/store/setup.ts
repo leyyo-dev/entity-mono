@@ -25,6 +25,12 @@ export class EntityStoreSetup<S extends EntityStore, O extends object = object> 
   constructor(name: string | undefined, create: EntityStoreFactory<S, O>) {
     this._name = name;
     this._create = create;
+    attachGuard.check({
+      kind: 'entity store',
+      name: this._name ?? ENTITY_DEFAULT_NAME,
+      owner: '@leyyo/entity',
+      skipCreator: true,
+    });
     storePool.track(this);
   }
 
