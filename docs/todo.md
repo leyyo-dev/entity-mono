@@ -17,7 +17,7 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 ## Later
 
-- **Relations read once per entity** (2026-11-08, from the pair/portion rule of samet-it): the
+- **Relations read once per entity** (2026-11-08): the
   write path builds portions with one `target.find(id)` per item and field (`Repo._portion`); it
   should collect the ids of every field and record per target entity and read them with one
   `getMany`. `_fill` of `views` runs the targets one after the other (in parallel instead), and

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-mysql",
-  "version": "4.1.44",
+  "version": "4.1.45",
   "description": "Entity stores of @leyyo/entity on MySQL, over @leyyo/sql-mysql: a (key, value JSON, cas) table per collection",
   "keywords": [
     "leyyo",
