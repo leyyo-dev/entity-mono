@@ -198,3 +198,48 @@ describe('[6.3] settings', () => {
     expect(await relay.runOnce()).toBe(0);
   });
 });
+
+describe('[6.4] relay without a broker', () => {
+  it('[6.4.1] hands the events to the handlers in order and empties the outbox', async () => {
+    await clear();
+    const got: string[] = [];
+    const handler = (name: string) => ({
+      handle: (topic: string) => {
+        got.push(`${name} ${topic}`);
+        return Promise.resolve();
+      },
+    });
+    const brand = await brands.insert({ name: 'Bolt', country: { id: 'TR' } });
+    await brands.trash(brand['id'] as string);
+    const relay = new OutboxRelay({ handlers: [handler('a'), handler('b')] });
+    expect(await relay.runOnce()).toBe(1);
+    expect(got).toEqual(['a entity.record-trashed', 'b entity.record-trashed']);
+    expect(await waiting()).toEqual([]);
+  });
+
+  it('[6.4.2] an event a handler rejects stays in the outbox for the next round', async () => {
+    await clear();
+    let isDown = true;
+    const relay = new OutboxRelay({
+      handlers: [
+        { handle: () => (isDown ? Promise.reject(new Error('down')) : Promise.resolve()) },
+      ],
+    });
+    await countries.update('TR', { region: { id: 'asia' } });
+    await expect(relay.runOnce()).rejects.toThrow('down');
+    expect(await waiting()).toHaveLength(1);
+    isDown = false;
+    expect(await relay.runOnce()).toBe(1);
+    expect(await waiting()).toEqual([]);
+  });
+
+  it('[6.4.3] a relay sends to a broker or to handlers, one of them', () => {
+    let code: string | undefined;
+    try {
+      new OutboxRelay({ broker, handlers: [] });
+    } catch (e) {
+      code = (e as { code?: string }).code;
+    }
+    expect(code).toBe('leyyo.entity.outbox.invalid-target');
+  });
+});

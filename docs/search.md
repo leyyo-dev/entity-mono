@@ -148,8 +148,7 @@ hook fails), next to today's fire-and-forget `emit`.
   remove write their events for it too.
 - `EntitySearchFeeder({ broker })` consumes the four record topics (consumer group
   `entity-search`) and delivers through the awaited `deliver` of core's `HookSet`. It is started by
-  the application, like `EntityWorker` (not by a host: the host does not know the broker). Without
-  a broker there is no feeder yet.
+  the application, like `EntityWorker` (not by a host: the host does not know the broker). Without a broker the outbox relay hands the events to the feeder in the process (`new OutboxRelay({ handlers: [new EntitySearchFeeder()] })`); a rejected event stays in the outbox and is tried again in the next round, in order (2026-11-08).
 - `EntityHookHost` sends `announced` when the application is ready.
 - `searchIndexHook(engine, { index })` keeps two indexes in an engine of `@leyyo/search`:
   `entity_search` (high, middle and every other text) and `entity_search_suggest` (high and

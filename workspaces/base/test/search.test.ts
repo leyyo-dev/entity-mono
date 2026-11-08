@@ -377,3 +377,21 @@ describe('[14.5] hook levels', () => {
     ).toBeUndefined();
   });
 });
+
+describe('[14.6] without a broker', () => {
+  it('[14.6.1] the relay hands the events to a feeder of the process', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    entities.hook(searchIndexHook(engine, { index: 'entity_search_local' }));
+    const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+    const product = await products.insert({ name: 'Local lamp' });
+    while ((await local.runOnce()) > 0) {
+      // Until the outbox is empty.
+    }
+    expect(await found('lamp')).toEqual([product['id']]);
+    await products.remove(product['id'] as string);
+    while ((await local.runOnce()) > 0) {
+      // Until the outbox is empty.
+    }
+    expect(await found('lamp')).toEqual([]);
+  });
+});

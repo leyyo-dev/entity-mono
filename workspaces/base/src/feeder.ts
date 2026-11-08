@@ -1,13 +1,16 @@
 import { logger } from '@leyyo/core';
 import type { BrokerBase, BrokerMessage, Subscription } from '@leyyo/broker';
-import { ENTITY_TOPICS, type EntityEventData } from './outbox.ts';
+import { ENTITY_TOPICS, type EntityEventData, type OutboxEvent } from './outbox.ts';
 import { repositories } from './repositories.ts';
 import { entities } from './search.ts';
 
 /** What the search feeder consumes. */
 export interface EntitySearchFeederOptions {
-  /** The broker the outbox relay publishes to. */
-  readonly broker: BrokerBase;
+  /**
+   * The broker the outbox relay publishes to; without it the feeder is a handler of the relay
+   * (`new OutboxRelay({ handlers: [feeder] })`) and `start` subscribes to nothing.
+   */
+  readonly broker?: BrokerBase;
   /** The purpose of the consumer group (`<service>.<purpose>`); `entity-search` by default. */
   readonly purpose?: string;
 }
@@ -34,23 +37,27 @@ const log = logger.named('leyyo.entity.search');
  * const feeder = new EntitySearchFeeder({ broker: brokers.get('main') });
  * await feeder.start(); // e.g. in @OnReady
  * await feeder.stop();  // e.g. in @OnDrain
+ *
+ * // Without a broker: the outbox relay hands the events to the feeder in the process.
+ * const relay = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
  * ```
  */
 export class EntitySearchFeeder {
   private readonly _options: EntitySearchFeederOptions;
   private _subscription: Subscription | undefined;
 
-  /** Takes the broker. */
-  constructor(options: EntitySearchFeederOptions) {
+  /** Takes the broker, if there is one. */
+  constructor(options: EntitySearchFeederOptions = {}) {
     this._options = options;
   }
 
-  /** Starts consuming the record events. */
+  /** Starts consuming the record events of the broker; without a broker it does nothing. */
   async start(): Promise<void> {
-    if (this._subscription !== undefined) {
+    const broker = this._options.broker;
+    if (this._subscription !== undefined || broker === undefined) {
       return;
     }
-    this._subscription = await this._options.broker.subscribe<EntityEventData>({
+    this._subscription = await broker.subscribe<EntityEventData>({
       topics: TOPICS,
       purpose: this._options.purpose ?? 'entity-search',
       handler: (m: BrokerMessage<EntityEventData>) => this.handle(m.topic, m.data),
@@ -68,7 +75,14 @@ export class EntitySearchFeeder {
    * Handles one event; the consumer calls it, tests and other transports may too. Rejects when a
    * hook fails.
    */
-  async handle(topic: string, data: EntityEventData): Promise<void> {
+  async handle(topic: string, data: OutboxEvent['data']): Promise<void> {
+    if (!(TOPICS as readonly string[]).includes(topic)) {
+      return;
+    }
+    await this._record(topic, data as EntityEventData);
+  }
+
+  private async _record(topic: string, data: EntityEventData): Promise<void> {
     if (!entities.$leyyo.hasDocuments(data.entity)) {
       return;
     }

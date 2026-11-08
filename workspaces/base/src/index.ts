@@ -71,6 +71,7 @@ export {
   type EntityEventData,
   type ExchangeEventData,
   type OutboxEvent,
+  type OutboxHandler,
   type OutboxRelayOptions,
   type SchemaEventData,
 } from './outbox.ts';

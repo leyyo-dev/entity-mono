@@ -1,4 +1,4 @@
-import { logger, settings } from '@leyyo/core';
+import { DeveloperError, logger, settings } from '@leyyo/core';
 import type { BrokerBase } from '@leyyo/broker';
 import {
   ENTITY_DEFAULT_NAME,
@@ -62,10 +62,22 @@ export interface OutboxEvent {
   readonly createdAt: string;
 }
 
-/** Where the relay reads the outbox and where it publishes. */
+/** What takes the events of the outbox in the process, instead of a broker. */
+export interface OutboxHandler {
+  /** Handles one event; a rejection keeps the event in the outbox for the next round. */
+  handle(topic: string, data: OutboxEvent['data']): Promise<void>;
+}
+
+/** Where the relay reads the outbox and where it sends the events. */
 export interface OutboxRelayOptions {
   /** The broker to publish to. */
-  readonly broker: BrokerBase;
+  readonly broker?: BrokerBase;
+  /**
+   * Without a broker: what handles the events in the process, one after the other in this order
+   * (`EntitySearchFeeder`, `EntityWorker`). An event a handler rejects stays in the outbox and the
+   * round stops there, so it is tried again, in order, in the next round.
+   */
+  readonly handlers?: readonly OutboxHandler[];
   /** The entity store of the outbox; `main` when missing. */
   readonly store?: string;
   /** The outbox collection; `outbox` when missing. */
@@ -82,14 +94,18 @@ export interface OutboxRelayOptions {
 const log = logger.named('leyyo.entity.outbox');
 
 /**
- * Moves outbox events to the broker: publishes them oldest first, then deletes them. Delivery is at
- * least once (a crash between publishing and deleting, or two relays, can send an event twice), so
- * consumers are idempotent; the bulk jobs of entities are by design.
+ * Moves outbox events to the broker, or to handlers in the process when there is no broker:
+ * sends them oldest first, then deletes them. Delivery is at least once (a crash between sending
+ * and deleting, or two relays, can send an event twice), so consumers are idempotent; the bulk jobs
+ * of entities and the search feeder are by design.
  *
  * ```ts
  * const relay = new OutboxRelay({ broker: brokers.get('main') });
  * relay.start();      // e.g. in @OnReady
  * await relay.stop(); // e.g. in @OnDrain
+ *
+ * // Without a broker: the events go straight to the feeder and the worker of this process.
+ * new OutboxRelay({ handlers: [feeder, worker] });
  * ```
  */
 export class OutboxRelay {
@@ -98,12 +114,24 @@ export class OutboxRelay {
   private _isStopping = false;
   private _hasTopics = false;
 
-  /** Takes the broker and where the outbox is. */
+  /**
+   * Takes the broker, or the handlers in the process, and where the outbox is.
+   * @throws {DeveloperError} `leyyo.entity.outbox.invalid-target` without either, or with both.
+   */
   constructor(options: OutboxRelayOptions) {
+    if ((options.broker === undefined) === (options.handlers === undefined)) {
+      throw new DeveloperError(
+        'leyyo.entity.outbox.invalid-target',
+        'An outbox relay sends to a broker or to handlers in the process, one of them',
+      );
+    }
     this._options = options;
   }
 
-  /** Publishes one batch of the oldest events and deletes them; returns how many it published. */
+  /**
+   * Sends one batch of the oldest events and deletes them; returns how many it sent. A failure
+   * stops the batch, and the event that failed stays in the outbox.
+   */
   async runOnce(): Promise<number> {
     const col = this._collection();
     const records = await col.find({
@@ -115,19 +143,26 @@ export class OutboxRelay {
       limit: this._batchSize(),
       isConsistent: true,
     });
-    if (records.length > 0 && !this._hasTopics) {
+    const { broker, handlers = [] } = this._options;
+    if (broker !== undefined && records.length > 0 && !this._hasTopics) {
       // Events may go out before any consumer created the topics.
-      await this._options.broker.ensureTopics(Object.values(ENTITY_TOPICS));
+      await broker.ensureTopics(Object.values(ENTITY_TOPICS));
       this._hasTopics = true;
     }
     let count = 0;
     for (const record of records) {
       const event = record.value as unknown as OutboxEvent;
-      await this._options.broker.publish(event.topic, {
-        key: event.key,
-        data: event.data,
-        dataVersion: event.dataVersion,
-      });
+      if (broker === undefined) {
+        for (const handler of handlers) {
+          await handler.handle(event.topic, event.data);
+        }
+      } else {
+        await broker.publish(event.topic, {
+          key: event.key,
+          data: event.data,
+          dataVersion: event.dataVersion,
+        });
+      }
       await col.remove(record.key).catch((e: unknown) => {
         // Another relay deleted it after publishing it too.
         if (!(e instanceof StoreMissingError)) {
