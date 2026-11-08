@@ -33,12 +33,12 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   `jwt.azp` through `entityContext`, `actor` once the caller context carries `jwt.act`.
 - **Models in the build manifest** (design 17): `@leyyo/build` (leyyo/cli-mono) writes the entities,
   literals and enums with their kind, FQN, path, pair/portion/crud and search fields.
-- **Proposed, to decide: a record's identity** (2026-11-08). A record is named by `{ entity, id }`,
+- **A record's identity** (decided 2026-11-08, design 6.2 and 17). A record is named by `{ entity, id }`,
   `entity` its FQN, plus `isolation` only for an isolated entity; the one-string URN of section 6.2
   stays a derived key for event keys and logs, never stored. A polymorphic relation (a notification
   about any record) is stored as `{ entity, id }`: the isolation is the owner's, since a record
   relates only to records of its own isolation or to global ones.
-- **Proposed, to decide: models of another service** (2026-11-08). A pair source per entity FQN:
+- **Models of another service** (decided 2026-11-08, design 17). A pair source per entity FQN:
   the local repository, or the entity's `@Remote` (`ProductRemote extends ProductApi`, section 15)
   whose `pairsOf` and `portionsOf` routes answer the same shapes, so a relation map works the same
   for a local and a remote target. Its cache (memory, then Redis through leyyo/cache-mono) and the

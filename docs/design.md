@@ -394,7 +394,7 @@ Built on 2026-11-06. `@DateParts()` on a date field stores its parts next to it,
 
 ### 6.2 URN
 
-Not stored; derived from the entity's prefix, its isolation values and the id (an id is unique only within its isolation, so the URN carries it).
+Not stored; derived from the entity's prefix, its isolation values and the id (an id is unique only within its isolation, so the URN carries it). Since 2026-11-08 it is only a derived key (event keys, logs): a record is named by `{ entity, id }` (`entity` its FQN), with `isolation` only for an isolated entity (section 17).
 
 | Shape | URN                                                                                   |
 | ----- | ------------------------------------------------------------------------------------- |
@@ -676,3 +676,13 @@ Answered on 2026-11-08:
 - **The model list goes into the build manifest.** `@leyyo/build` writes the entities, literals and
   enums of a package (kind, FQN, path, pair, portion, crud, search fields) into
   `dist/leyyo.manifest.json`, from their definitions; never a hand-written manifest.
+- **A record's identity** is `{ entity, id }`, `entity` its FQN, plus `isolation` only for an
+  isolated entity; multi-tenancy stays optional. The one-string URN of section 6.2 is a derived key
+  for event keys and logs, never stored. A polymorphic relation (a notification about any record)
+  is stored as `{ entity, id }`: its isolation is the owner's, since a record relates only to
+  records of its own isolation or to global ones. It is filtered by `entity` and `id`.
+- **Models of another service** are pair sources by entity FQN: the local repository, or the
+  entity's `@Remote` (section 15), whose `pairsOf` and `portionsOf` routes answer the same shapes,
+  so a relation map works alike for a local and a remote target. The address comes from the
+  `@Remote`'s config. Their cache (memory, then Redis through leyyo/cache-mono) and the
+  invalidation events come with the applications.
