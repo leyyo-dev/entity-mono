@@ -17,12 +17,32 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 
 ## Later
 
-- **Relations read once per entity** (2026-11-08): the
-  write path builds portions with one `target.find(id)` per item and field (`Repo._portion`); it
-  should collect the ids of every field and record per target entity and read them with one
-  `getMany`. `_fill` of `views` runs the targets one after the other (in parallel instead), and
-  report `_columns` reads the same target again per column (once). Also the in-request memo
-  (`asl.memo`, section 13) and a local cache of 5 to 10 minutes for pairs.
+- **Relations read once per entity** (2026-11-08): the write path builds portions with one
+  `target.find(id)` per item and field (`Repo._portion`); `_fill` of `views` runs the targets one
+  after the other, and report `_columns` reads the same target again per column. Build the relation
+  map, collect the first-level ids per target, read each target once (`getMany`, parts of 500, all
+  targets at once), join single calls of the same tick, keep reads in the request memo
+  (`asl.memo`, section 13) and add a local pair cache of 5 to 10 minutes (design section 17,
+  2026-11-08).
+- **Related values in and out** (2026-11-08, design 5.2, 6.3 and 17): `?{id}` names for missing
+  sources going out; ids or codes going in (the code never in the id's form); single and list
+  values told apart strictly.
+- **Portion routes** of `@leyyo/entity-http` (`GET .../portions/:id`, `POST .../portions`), for
+  services only.
+- **`SysUser` as `[client, user?, actor?]`** (design 17): change the tuple, fill `client` from
+  `jwt.azp` through `entityContext`, `actor` once the caller context carries `jwt.act`.
+- **Models in the build manifest** (design 17): `@leyyo/build` (leyyo/cli-mono) writes the entities,
+  literals and enums with their kind, FQN, path, pair/portion/crud and search fields.
+- **Proposed, to decide: a record's identity** (2026-11-08). A record is named by `{ entity, id }`,
+  `entity` its FQN, plus `isolation` only for an isolated entity; the one-string URN of section 6.2
+  stays a derived key for event keys and logs, never stored. A polymorphic relation (a notification
+  about any record) is stored as `{ entity, id }`: the isolation is the owner's, since a record
+  relates only to records of its own isolation or to global ones.
+- **Proposed, to decide: models of another service** (2026-11-08). A pair source per entity FQN:
+  the local repository, or the entity's `@Remote` (`ProductRemote extends ProductApi`, section 15)
+  whose `pairsOf` and `portionsOf` routes answer the same shapes, so a relation map works the same
+  for a local and a remote target. Its cache (memory, then Redis through leyyo/cache-mono) and the
+  invalidation events come with the applications.
 
 - **Cosmos DB partitions per isolation**: `@leyyo/entity-cosmos` keeps every document of a store
   in one logical partition (20 GB, about 10 000 RU/s), decided on 2026-11-07. One partition per
@@ -41,7 +61,15 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   and map the error to `UniqueConflictError` by its `index`. Depends on the **Index command** below,
   since indexes are applied by a command, never on connect; `entityStoreUniqueSuite` of
   `@leyyo/entity/testing` covers the adapters.
-- **Search** (postponed on 2026-11-06 for three days; design proposed): `@leyyo/search` in leyyo/search-mono (named indexes: `ensureIndex`, `upsert`, `remove`, `search` with the `pag` filter shape; a memory index and `searchSuite`), the first driver Meilisearch or OpenSearch. `@InSearch`, `@Filterable` and `@Sortable` fields, the id, the isolation and the revision make the search document; an `entity.record-written` event through the outbox feeds it, a consumer reads the current record (revision-guarded), trash and remove delete it. `FilterRequest.query` and `GET .../pairs?query=` go through the index, then the store by id in its order; `repo.reindex()` fills it.
+- **Search** (postponed on 2026-11-06 for three days; design proposed; details added 2026-11-08 below): `@leyyo/search` in leyyo/search-mono (named indexes: `ensureIndex`, `upsert`, `remove`, `search` with the `pag` filter shape; a memory index and `searchSuite`), the first driver Meilisearch or OpenSearch. `@InSearch`, `@Filterable` and `@Sortable` fields, the id, the isolation and the revision make the search document; an `entity.record-written` event through the outbox feeds it, a consumer reads the current record (revision-guarded), trash and remove delete it. `FilterRequest.query` and `GET .../pairs?query=` go through the index, then the store by id in its order; `repo.reindex()` fills it.
+  Added 2026-11-08: an entity's search fields come in two levels, `high` and `middle`; every other
+  text is low. The pair search (autosuggest) looks at `high` and `middle` only, a list search at
+  all. The index answers ids only (at most 1000, `more` beyond), the store reads the records by
+  those ids with the filters, sort and paging of the request; without `orderBy` a list with a
+  `query` keeps the index's order (relevance), otherwise `updatedAt` descending. A search document
+  carries the record's revision, and an older one is ignored. Its relations go in with their names
+  in every language (a search pair: `name` as an I18n text), only in search documents. Literals and
+  enums are searched in memory over their values and texts, never through the index.
 - **Collection and index command** (from leyyo/document-mono 4.1.26, 2026-11-07): entity-mono
   decides which collections and indexes an entity needs (its own, `trashes`, `outbox`, the unique
   and filterable indexes) and runs `collection.ensureCollection()` and `ensureIndex` for them, with

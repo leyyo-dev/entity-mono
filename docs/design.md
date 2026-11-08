@@ -293,6 +293,10 @@ class Status {
 
 - A key comes from one field (`@InPair(key)`) or one function of the entity's `pair` option, not both; a field filling a key is a text, or an I18n text for `name`.
 - Without a name source the pair takes the `name` field, else the id; empty keys are left out.
+- A pair never carries a URN (2026-11-01, confirmed 2026-11-08).
+- Going out never fails because of a relation (2026-11-08): a stored id whose source is missing or
+  cannot be reached answers `{ id: '55', name: '?55' }`, the id with a `?` in front as its name, so a
+  record keeps its relation on screen. Going in, a missing source fails the write.
 
 ### 5.2 Derived fields
 
@@ -406,6 +410,11 @@ Not stored; derived from the entity's prefix, its isolation values and the id (a
 - A store with unique indexes (MongoDB, PostgreSQL) enforces it natively. Couchbase has none: every unique value gets a key document (`product::t1::code::foo` → `101`), written with `insert` in the same transaction as the document. The driver reports which way it supports (`hasUniqueIndexes`). Until `DocumentIndex` of `@leyyo/document` has a `unique` flag (requested on 2026-11-07, see `todo.md`), every driver reports `false` and key documents are used on every store.
 - A conflict throws an error class of its own, extending `ConflictError` of `@leyyo/core`, with the field in its params. A store that buffers the writes of a transaction (DynamoDB) reports a taken key only when it commits; the repository remembers which field each key of the transaction claims and maps the conflict there too (2026-11-07).
 - A trashed document does not block a new one with the same value.
+- A unique field that callers may send instead of the id (a `code`) never has the form of the
+  entity's id (2026-11-08): no UUID for a string id, no integer for an integer or `bigint` id; it is
+  checked when the record is created. So an incoming related value in the id's form is an id, any
+  other value a code, read through the unique field; what is stored and answered is always the id.
+  An entity without such a field takes ids only.
 
 ## 7. System fields
 
@@ -601,19 +610,21 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
   export class ProductRemote extends ProductApi {}
   ```
 
-| Route                                | Method    | Does                                                           |
-| ------------------------------------ | --------- | -------------------------------------------------------------- |
-| `GET /products/pairs?limit&offset`   | `pairs`   | a page of pairs                                                |
-| `POST /products/pairs`               | `pairsOf` | the pairs of the ids in the body; `pagination: {}` (`pag.3.3`) |
-| `GET /products/pairs/:id`            | `pair`    | one pair                                                       |
-| `POST /products/filter?limit&offset` | `filter`  | body `FilterRequest`; only `filterable` / `sortable` fields    |
-| `GET /products?limit&offset`         | `list`    | `{ items, pagination }` of views                               |
-| `POST /products`                     | `create`  | insert; 201                                                    |
-| `GET /products/:id`                  | `one`     | one view                                                       |
-| `PUT /products/:id?revision`         | `replace` | replaces the declared fields                                   |
-| `PATCH /products/:id?revision`       | `patch`   | changes the given fields                                       |
-| `DELETE /products/:id`               | `remove`  | to the trash, or for good without one; 204                     |
-| `POST /products/:id/clone`           | `clone`   | the clonable fields plus the body; 201                         |
+| Route                                | Method       | Does                                                           |
+| ------------------------------------ | ------------ | -------------------------------------------------------------- |
+| `GET /products/pairs?limit&offset`   | `pairs`      | a page of pairs                                                |
+| `POST /products/pairs`               | `pairsOf`    | the pairs of the ids in the body; `pagination: {}` (`pag.3.3`) |
+| `GET /products/pairs/:id`            | `pair`       | one pair                                                       |
+| `GET /products/portions/:id`         | `portion`    | one portion; services only (a service token, never public)     |
+| `POST /products/portions`            | `portionsOf` | the portions of the ids in the body; services only             |
+| `POST /products/filter?limit&offset` | `filter`     | body `FilterRequest`; only `filterable` / `sortable` fields    |
+| `GET /products?limit&offset`         | `list`       | `{ items, pagination }` of views                               |
+| `POST /products`                     | `create`     | insert; 201                                                    |
+| `GET /products/:id`                  | `one`        | one view                                                       |
+| `PUT /products/:id?revision`         | `replace`    | replaces the declared fields                                   |
+| `PATCH /products/:id?revision`       | `patch`      | changes the given fields                                       |
+| `DELETE /products/:id`               | `remove`     | to the trash, or for good without one; 204                     |
+| `POST /products/:id/clone`           | `clone`      | the clonable fields plus the body; 201                         |
 
 - Static paths come before `/:id`, so the router matches them first.
 - The input DTOs are made from the entity class (`OmitType`, `PartialType`): its `@Field`s are the body, so plain values are checked against their types before the repository sees them. Relations and enums of a served entity therefore carry `@Field` too (`'object'`, `'object[]'`); `EntityApi` refuses one without it (`leyyo.entity.http.missing-field-type`).
@@ -645,3 +656,23 @@ The legacy packages (`be-db-common`, `be-couchbase-common`, `be-cache-common`, `
 None at the moment.
 
 Answered on 2026-11-01: events carry the URN; dates and their breakdowns are always UTC; views carry the URN, pairs do not; the user comes from `jwt.sub` in the context and every actor is an IAM principal; IAM owns `readonly`, `writable` and `hidden`; the drivers use Couchbase SDK 4.7 and node-redis 6.
+
+Answered on 2026-11-08:
+
+- **Identity is the FQN.** An entity, a literal and an enum are named by their FQN everywhere: texts,
+  relation maps, events, the build manifest. No second identifier (no URN of a model).
+- **Related values in and out.** A single related value never takes an array and a list always is
+  one (a validation error otherwise); an empty single value is `undefined`, an empty list `[]`; a
+  list keeps its order and drops repeated ids. Only the first level's id is read going in; a name
+  sent with it is dropped.
+- **One read per target entity.** The relation fields of an entity form its relation map (from the
+  `@Relation` definitions); the write path and the read path collect the first-level ids per
+  target from every record and field, read each target once (`getMany`, in parts of 500), all
+  targets at the same time, and put the results back. Single calls of the same tick are joined.
+  The repository's request memo keeps what was read for the rest of the request.
+- **`SysUser` becomes `[client, user?, actor?]`**: `jwt.azp`, `jwt.sub`, and `jwt.act` when someone
+  acts for the user. A service writing with its own token has no user; an actor equal to the user
+  is left out. Replaces the order of section 7 (to be done, `todo.md`).
+- **The model list goes into the build manifest.** `@leyyo/build` writes the entities, literals and
+  enums of a package (kind, FQN, path, pair, portion, crud, search fields) into
+  `dist/leyyo.manifest.json`, from their definitions; never a hand-written manifest.
