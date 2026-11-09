@@ -17,7 +17,6 @@ const checked = new Set<string>();
 export class EntityStoreHost {
   /**
    * Opens every attached connection.
-   * @throws {DeveloperError} `leyyo.entity.store.not-attached` when a setup was never attached.
    */
   @OnBootstrap()
   async connect(): Promise<void> {
