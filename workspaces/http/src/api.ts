@@ -129,8 +129,13 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     if ((field.relation !== undefined || field.enum !== undefined) && !declared.has(field.name)) {
       throw new DeveloperError(
         'leyyo.entity.http.missing-field-type',
-        "Relations and enums of an entity served over HTTP carry @Field, e.g. @Field('object')",
-        { entity: fqn, field: field.name },
+        `${fqn}.${field.name}: relations and enums of an entity served over HTTP carry @Field, e.g. @Field('object')`,
+        {
+          entity: fqn,
+          field: field.name,
+          hint: 'The body DTOs of the routes are made from the @Field types of the entity; a field without one would go in unchecked.',
+          fix: `Add @Field next to the relation or enum: @Field('object') @Relation(() => Brand) ${field.name}!: { id: string };`,
+        },
       );
     }
   }

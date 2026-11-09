@@ -31,8 +31,11 @@ export class RepositoriesImpl implements Repositories {
   of(cls: AnyClass): Repo {
     const found = this._repos.get(cls);
     if (found === undefined) {
-      throw new DeveloperError('leyyo.entity.no-repository', 'The entity has no repository', {
-        entity: getFqn(cls) ?? cls.name,
+      const entity = getFqn(cls) ?? cls.name;
+      throw new DeveloperError('leyyo.entity.no-repository', `${entity} has no repository`, {
+        entity,
+        hint: 'Relations and views find the repository of an entity here; it is registered when the repository is created.',
+        fix: `Create its repository before use: class ${cls.name}Repo extends Repo<${cls.name}> { constructor() { super(${cls.name}, { collection: '...' }); } }; an entity of another service goes through pairSources.remote(...).`,
       });
     }
     return found;
@@ -74,9 +77,11 @@ export class RepositoriesImpl implements Repositories {
     if (this._repos.has(cls)) {
       throw new DeveloperError(
         'leyyo.entity.duplicate-repository',
-        'The entity has a repository already',
+        `${getFqn(cls) ?? cls.name} has a repository already`,
         {
           entity: getFqn(cls) ?? cls.name,
+          hint: 'Relations find one repository per entity class, so a second one would leave it unclear which one to read.',
+          fix: 'Create the repository once (one @Injectable() instance); tests call repositories.$testReset() between cases.',
         },
       );
     }

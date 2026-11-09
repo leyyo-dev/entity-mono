@@ -24,8 +24,10 @@ export class EntityStoresImpl implements EntityStores {
   get(name = ENTITY_DEFAULT_NAME): EntityStore {
     const found = this._connections.get(name);
     if (found === undefined) {
-      throw new DeveloperError('leyyo.entity.store.not-found', 'No entity store of this name', {
+      throw new DeveloperError('leyyo.entity.store.not-found', `No entity store named ${name}`, {
         name,
+        hint: 'Repositories find their entity store by name (main by default); it exists once its setup is created at startup.',
+        fix: `Create it at startup with the entity store of your driver, e.g. MongoEntityStore.create('${name}').store('main'), or set the store option of the repository to an attached name.`,
       });
     }
     return found;
@@ -58,8 +60,12 @@ export class EntityStoresImpl implements EntityStores {
     if (this._connections.has(connection.name)) {
       throw new DeveloperError(
         'leyyo.entity.store.duplicate-name',
-        'A entity store of this name is already attached',
-        { name: connection.name },
+        `An entity store named ${connection.name} is already attached`,
+        {
+          name: connection.name,
+          hint: 'Repositories pick an entity store by name, so each name belongs to one store.',
+          fix: "Create each store once, or give the second one another name: MongoEntityStore.create('archive').",
+        },
       );
     }
     this._connections.set(connection.name, connection);

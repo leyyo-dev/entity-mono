@@ -94,8 +94,12 @@ export abstract class DocumentEntityStore<
     if (this._resolved === undefined) {
       throw new DeveloperError(
         'leyyo.entity.document.not-connected',
-        'The document store is there once the entity store is connected',
-        { store: this.name },
+        `The document store of the entity store ${this.name} is there once the entity store is connected`,
+        {
+          store: this.name,
+          hint: 'The entity store finds its document store at connect, which the host runs at bootstrap.',
+          fix: 'Read native after bootstrap (in a handler or an @OnBootstrap step that runs after the stores), not in a constructor.',
+        },
       );
     }
     return this._resolved;
@@ -174,8 +178,13 @@ export abstract class DocumentEntityStore<
     ) {
       throw new DeveloperError(
         'leyyo.entity.document.wrong-store',
-        'The document store of this adapter is of another kind',
-        { store: this.name, tech: this.tech },
+        `The document store of the entity store ${this.name} is not of the kind ${this.tech}`,
+        {
+          store: this.name,
+          tech: this.tech,
+          hint: 'Each entity store adapter works on the document store of its own driver (MongoEntityStore on DocumentMongodb, ...).',
+          fix: "Point .store(...) at a document connection of the same driver: DocumentMongodb.create('main') with MongoEntityStore.create().store('main').",
+        },
       );
     }
     return store as D;

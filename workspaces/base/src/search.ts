@@ -208,6 +208,11 @@ class EntityHooksImpl implements EntityHooks {
       throw new DeveloperError(
         'leyyo.entity.invalid-hook',
         'A hook of some models cannot override; override is for the defaults',
+        {
+          models: models.map((m) => m.name),
+          hint: 'override makes a default hook win over the models own hooks; a hook of some models is already their own.',
+          fix: 'Either entities.hook(hook, { models: [Product] }) or entities.hook(hook, { override: true }), not both options.',
+        },
       );
     }
     const fqns = models.map((m) => entityMeta.of(m).fqn);
@@ -241,6 +246,10 @@ class EntityHooksImpl implements EntityHooks {
       throw new DeveloperError(
         'leyyo.entity.search-answered-twice',
         'Only one entity hook may answer searches; one is attached already',
+        {
+          hint: 'A search returns the ids of one index; two answering hooks among the same targets would give two answers.',
+          fix: 'Attach one search hook per scope: entities.hook(searchIndexHook(searches.get(name))) once, or give the others { models: [...] } of their own.',
+        },
       );
     }
   }
@@ -267,15 +276,23 @@ class EntityHooksImpl implements EntityHooks {
     if (first === undefined) {
       throw new DeveloperError(
         'leyyo.entity.no-search',
-        'No entity hook answers searches; attach one with entities.hook(...)',
-        { entity: request.entity },
+        `No entity hook answers searches of ${request.entity}; attach one with entities.hook(...)`,
+        {
+          entity: request.entity,
+          hint: 'A search text and the pair search ask a search hook for ids; the entity has @Search fields but no hook answers.',
+          fix: "Attach a search hook at startup: entities.hook(searchIndexHook(searches.get('main'))), or a transport to a search server.",
+        },
       );
     }
     if (answerers.length > 1) {
       throw new DeveloperError(
         'leyyo.entity.search-answered-twice',
-        'Several entity hooks would answer searches of this entity',
-        { entity: request.entity },
+        `Several entity hooks would answer searches of ${request.entity}`,
+        {
+          entity: request.entity,
+          hint: 'A search returns the ids of one index, so one hook answers the searches of an entity.',
+          fix: 'Keep one search hook for the entity: its own ({ models: [...] }) or a default; mark one default with { override: true }.',
+        },
       );
     }
     const answerer = first.value;
@@ -289,6 +306,8 @@ class EntityHooksImpl implements EntityHooks {
         'The entity hook does not answer searches',
         {
           entity: request.entity,
+          hint: 'Internal check: only hooks with searchIds are chosen to answer, so this is never reached.',
+          fix: 'This is a bug of leyyo; report it with the stack.',
         },
       );
     }

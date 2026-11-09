@@ -176,8 +176,10 @@ export class EntityMeta {
     }
     const [entry] = registry.decoratorsOf(cls, { def: defs.entity });
     if (entry === undefined) {
-      throw new DeveloperError('leyyo.entity.not-entity', 'The class is not an entity', {
+      throw new DeveloperError('leyyo.entity.not-entity', `${cls.name} is not an entity`, {
         cls: cls.name,
+        hint: 'Repositories, relations and views read the definition that @Entity puts on the class.',
+        fix: `Decorate the class with its FQN: @Entity('com.acme.sales.${cls.name}') class ${cls.name} { ... }, or pass an entity class instead.`,
       });
     }
     const options = entry.options as EntityOptions;
@@ -290,8 +292,13 @@ export class EntityMeta {
       if (name.startsWith('_')) {
         throw new DeveloperError(
           'leyyo.entity.reserved-field',
-          'Fields starting with _ belong to the repository',
-          { entity: def.fqn, field: name },
+          `${def.fqn}.${name}: fields starting with _ belong to the repository`,
+          {
+            entity: def.fqn,
+            field: name,
+            hint: 'The repository keeps its own fields (_portion, _trash, ...) in every record; a field of the entity would clash with them.',
+            fix: `Rename the field without the leading underscore, e.g. ${name.replace(/^_+/, '')}.`,
+          },
         );
       }
     }
@@ -303,8 +310,12 @@ export class EntityMeta {
       if (isSystem && isPortion) {
         throw new DeveloperError(
           'leyyo.entity.system-portion',
-          'System and isolation fields are written by the repository and never follow a source',
-          params,
+          `${def.fqn}.${field.name}: system and isolation fields are written by the repository and never follow a source`,
+          {
+            ...params,
+            hint: 'id, the system dates, createdBy/updatedBy and the isolation fields are set by the repository, never by a relation, enum or polymorphic.',
+            fix: `Remove @Relation, @Enum or @Polymorphic from ${field.name}, or give the relation a field of another name.`,
+          },
         );
       }
       if (field.relation !== undefined) {
@@ -312,8 +323,13 @@ export class EntityMeta {
         if (!this.isEntity(target)) {
           throw new DeveloperError(
             'leyyo.entity.invalid-relation',
-            'A relation targets an entity',
-            params,
+            `${def.fqn}.${field.name}: a relation targets an entity, not ${target.name}`,
+            {
+              ...params,
+              target: target.name,
+              hint: 'A relation stores the portion of its target, which only an @Entity class defines.',
+              fix: `Decorate ${target.name} with @Entity(fqn), or point the relation at an entity: @Relation(() => Brand).`,
+            },
           );
         }
         const targetIsolation = this.of(target).isolation;
@@ -324,8 +340,14 @@ export class EntityMeta {
         if (!fits) {
           throw new DeveloperError(
             'leyyo.entity.isolation-mismatch',
-            'An entity embeds only global entities or entities of its own isolation',
-            { ...params, isolation: def.isolation, targetIsolation },
+            `${def.fqn}.${field.name}: an entity embeds only global entities or entities of its own isolation`,
+            {
+              ...params,
+              isolation: def.isolation,
+              targetIsolation,
+              hint: 'A record reads its relations within its own isolation; a target isolated by other fields could not be found from it.',
+              fix: `Give both entities the same isolation (e.g. isolation: ['tenant'] on both), make the target global, or store a @Polymorphic() reference instead.`,
+            },
           );
         }
       }
@@ -333,15 +355,25 @@ export class EntityMeta {
       if (at !== undefined && (!declared.has(at) || at === field.name)) {
         throw new DeveloperError(
           'leyyo.entity.invalid-exchange',
-          'The at of an exchange field names another declared field',
-          { ...params, at },
+          `${def.fqn}.${field.name}: the at of an exchange field names another declared field, not ${at}`,
+          {
+            ...params,
+            at,
+            hint: 'at names the date field whose day gives the exchange rates, so it is another field of the same entity.',
+            fix: "Name a declared date field: @Exchange({ at: 'saleDate' }), or leave at out to use the day of the write.",
+          },
         );
       }
       if (field.hasDateParts && declared.has(`${field.name}Parts`)) {
         throw new DeveloperError(
           'leyyo.entity.invalid-date-parts',
-          'The parts of a date are written by the repository; the entity does not declare them',
-          { ...params, parts: `${field.name}Parts` },
+          `${def.fqn}.${field.name}Parts: the parts of a date are written by the repository; the entity does not declare them`,
+          {
+            ...params,
+            parts: `${field.name}Parts`,
+            hint: '@DateParts makes the repository write {field}Parts on every write; a declared field of that name would clash.',
+            fix: `Remove the ${field.name}Parts field from the class, or drop @DateParts() from ${field.name}.`,
+          },
         );
       }
       for (const name of [...(field.derived?.from ?? []), ...(field.unique?.with ?? [])]) {
@@ -350,26 +382,42 @@ export class EntityMeta {
             field.derived === undefined
               ? 'leyyo.entity.invalid-unique'
               : 'leyyo.entity.invalid-derived',
-            'A derived or unique field names other declared fields',
-            { ...params, refers: name },
+            `${def.fqn}.${field.name}: a derived or unique field names other declared fields, not ${name}`,
+            {
+              ...params,
+              refers: name,
+              hint: 'from of @Derived and with of @Unique list the other fields the value depends on; each must exist on the entity.',
+              fix: `Fix the name in from / with to a declared field of ${def.fqn} other than ${field.name}, or declare that field.`,
+            },
           );
         }
       }
     }
     const codes = [...def.fields.values()].filter((f) => f.unique?.isCode === true);
     if (codes.length > 1) {
-      throw new DeveloperError('leyyo.entity.invalid-code', 'An entity has at most one code', {
-        entity: def.fqn,
-        fields: codes.map((f) => f.name),
-      });
+      throw new DeveloperError(
+        'leyyo.entity.invalid-code',
+        `${def.fqn} has at most one code: ${codes.map((f) => f.name).join(', ')}`,
+        {
+          entity: def.fqn,
+          fields: codes.map((f) => f.name),
+          hint: 'A related value that is not an id is read through the code field, so there is exactly one place to look.',
+          fix: 'Keep @Unique({ isCode: true }) on one field; mark the others with @Unique() only.',
+        },
+      );
     }
     if (def.code !== undefined) {
       const node = fieldsOf(cls).find((f) => f.name === def.code)?.node;
       if (node !== undefined && !this._isText(node)) {
         throw new DeveloperError(
           'leyyo.entity.invalid-code',
-          'A code is a text, so it never has the form of an integer id',
-          { entity: def.fqn, field: def.code },
+          `${def.fqn}.${def.code}: a code is a text, so it never has the form of an integer id`,
+          {
+            entity: def.fqn,
+            field: def.code,
+            hint: 'A related value with the form of an id is read as an id; only a text code can be told apart from it.',
+            fix: `Declare ${def.code} as a string, or drop isCode from its @Unique.`,
+          },
         );
       }
     }
@@ -381,8 +429,14 @@ export class EntityMeta {
       if (!ok) {
         throw new DeveloperError(
           'leyyo.entity.invalid-pair-field',
-          'A pair field is a text (or an I18n text for name)',
-          { entity: def.fqn, field: name, key },
+          `${def.fqn}.${name}: a pair field is a text (or an I18n text for name)`,
+          {
+            entity: def.fqn,
+            field: name,
+            key,
+            hint: 'A pair is shown as a label, so its fields are texts; only name may be an I18n map, flattened to the language.',
+            fix: `Declare ${name} as a string (name may also be an @I18n() field), or compute the ${key} with @Entity(fqn, { pair: { ${key}: (d) => ... } }).`,
+          },
         );
       }
     }
@@ -457,8 +511,13 @@ export class EntityMeta {
       if (resolved === undefined) {
         throw new DeveloperError(
           'leyyo.entity.missing-mode',
-          'A relation or enum needs a mode, on the field or on the entity',
-          { entity: getFqn(cls) ?? cls.name, field: name },
+          `${getFqn(cls) ?? cls.name}.${name}: a relation or enum needs a mode, on the field or on the entity`,
+          {
+            entity: getFqn(cls) ?? cls.name,
+            field: name,
+            hint: 'The mode decides whether the embedded value keeps what it was written with (historical) or follows its source (current).',
+            fix: "Set it on the field: @Relation(() => Brand, { mode: 'current' }) / @Enum(StatusItems, { mode: 'historical' }), or once on the entity: @Entity(fqn, { mode: 'current' }).",
+          },
         );
       }
       return resolved;
@@ -474,10 +533,12 @@ export class EntityMeta {
     if ([relation, enumDef, polymorphic].filter((o) => o !== undefined).length > 1) {
       throw new DeveloperError(
         'leyyo.entity.invalid-relation',
-        'A field is one of a relation, an enum or a polymorphic relation',
+        `${getFqn(cls) ?? cls.name}.${name}: a field is one of a relation, an enum or a polymorphic relation`,
         {
           entity: getFqn(cls) ?? cls.name,
           field: name,
+          hint: 'Each of them stores the field in its own shape ({ id }, { id: key }, { entity, id }), so a field takes only one.',
+          fix: `Keep one of @Relation, @Enum and @Polymorphic on ${name}; use another field for the other.`,
         },
       );
     }
@@ -550,8 +611,14 @@ export class EntityMeta {
       if (byKey[key] !== undefined || computed[key] !== undefined) {
         throw new DeveloperError(
           'leyyo.entity.invalid-pair',
-          'A pair key comes from one field or one function',
-          { entity: getFqn(cls) ?? cls.name, key },
+          `${getFqn(cls) ?? cls.name}: the pair key ${key} comes from one field or one function`,
+          {
+            entity: getFqn(cls) ?? cls.name,
+            key,
+            field: field.name,
+            hint: 'Each pair field has one source; two would leave it unclear which value the pair shows.',
+            fix: `Keep @InPair('${key}') on one field, or the ${key} function of @Entity(fqn, { pair }), not both.`,
+          },
         );
       }
       byKey[key] = field.name;
@@ -596,22 +663,34 @@ export class EntityMeta {
       // An owner of many sources would go to the trash with any one of them.
       throw new DeveloperError(
         'leyyo.entity.cascade-many',
-        'onDelete cascade works on single relations only',
-        params,
+        `${params.entity}.${name}: onDelete cascade works on single relations only`,
+        {
+          ...params,
+          hint: 'An owner of many sources would go to the trash with any one of them.',
+          fix: "Use onDelete: 'keep' or 'mark' on the isMany relation, or make it a single relation.",
+        },
       );
     }
     if (onDelete === 'cascade' && entityOptions.softDelete === false) {
       throw new DeveloperError(
         'leyyo.entity.cascade-needs-trash',
-        'onDelete cascade moves owners to the trash; the owner entity needs softDelete',
-        params,
+        `${params.entity}.${name}: onDelete cascade moves owners to the trash; the owner entity needs softDelete`,
+        {
+          ...params,
+          hint: 'A cascade only trashes owners, so they can be restored with their source; an entity without trash cannot take them.',
+          fix: "Remove softDelete: false from the owner's @Entity, or use onDelete: 'keep' or 'mark'.",
+        },
       );
     }
     if (onDelete === 'mark' && mode !== 'current') {
       throw new DeveloperError(
         'leyyo.entity.mark-needs-current',
-        'onDelete mark is written only into portions that follow their source (mode current)',
-        { entity: getFqn(cls) ?? cls.name, field: name },
+        `${params.entity}.${name}: onDelete mark is written only into portions that follow their source (mode current)`,
+        {
+          ...params,
+          hint: 'A historical portion never changes after it is written, so a deletion mark could not reach it.',
+          fix: "Set mode: 'current' on the relation (or the entity), or use onDelete: 'keep'.",
+        },
       );
     }
     return onDelete;

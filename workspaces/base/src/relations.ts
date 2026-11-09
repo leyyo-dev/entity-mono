@@ -131,8 +131,12 @@ class PairSourcesImpl implements PairSources {
     if (this._remotes.has(fqn)) {
       throw new DeveloperError(
         'leyyo.entity.duplicate-pair-source',
-        'The entity has a remote pair source already',
-        { entity: fqn },
+        `${fqn} has a remote pair source already`,
+        {
+          entity: fqn,
+          hint: 'Relations read the pairs and portions of an entity from one source, so it is registered once.',
+          fix: 'Call pairSources.remote(Product, inject(ProductRemote)) once at startup, not per module or request.',
+        },
       );
     }
     const def =

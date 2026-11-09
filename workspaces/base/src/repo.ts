@@ -266,8 +266,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (def.code !== undefined && options.ids === 'given') {
       throw new DeveloperError(
         'leyyo.entity.code-needs-id-form',
-        'A code needs ids of a form (uuid or counter) to be told apart from them',
-        { entity: def.fqn, field: def.code },
+        `${def.fqn}.${def.code}: a code needs ids of a form (uuid or counter) to be told apart from them`,
+        {
+          entity: def.fqn,
+          field: def.code,
+          hint: 'A related value with the form of an id is read as an id, else as a code; given ids have no form to tell them apart.',
+          fix: `Use ids: 'uuid' (default) or ids: 'counter' in the repository options, or drop isCode from the @Unique of ${def.code}.`,
+        },
       );
     }
     this.cls = cls;
@@ -326,10 +331,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (spec === undefined || spec.with.length > 0) {
       throw new DeveloperError(
         'leyyo.entity.not-unique',
-        'findBy needs a field unique on its own',
+        `findBy needs a field unique on its own; ${this.definition.fqn}.${field} is not`,
         {
           entity: this.definition.fqn,
           field,
+          hint: 'findBy reads one record through the unique key of the field, which only a field unique on its own has.',
+          fix: `Mark the field @Unique() (without with), or use filter({ where: [...] }) to find records by ${field}.`,
         },
       );
     }
@@ -741,9 +748,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    */
   async trash(id: string | number): Promise<string> {
     if (!this.definition.hasSoftDelete) {
-      throw new DeveloperError('leyyo.entity.no-soft-delete', 'The entity has no trash', {
-        entity: this.definition.fqn,
-      });
+      throw new DeveloperError(
+        'leyyo.entity.no-soft-delete',
+        `${this.definition.fqn} has no trash`,
+        {
+          entity: this.definition.fqn,
+          hint: 'trash moves a record to the trash of an entity with soft delete; this one is declared with softDelete: false.',
+          fix: 'Call remove(id) to delete the record for good, or remove softDelete: false from its @Entity.',
+        },
+      );
     }
     const trashId = randomUUID();
     if (!(await this._trashIn(this._iso(), String(id), trashId, true))) {
@@ -1541,9 +1554,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   async reindex(options: BulkOptions = {}): Promise<number> {
     const { high, middle } = this.definition.search;
     if (high.length === 0 && middle.length === 0) {
-      throw new DeveloperError('leyyo.entity.not-searched', 'The entity has no @Search fields', {
-        entity: this.definition.fqn,
-      });
+      throw new DeveloperError(
+        'leyyo.entity.not-searched',
+        `${this.definition.fqn} has no @Search fields`,
+        {
+          entity: this.definition.fqn,
+          hint: 'reindex sends the search documents of the records, which only fields marked @Search make up.',
+          fix: "Mark the searched fields with @Search('high') or @Search('middle'), or skip reindex for this entity.",
+        },
+      );
     }
     const live: StoreWhere[] = [
       { path: '_revision', op: 'not-undefined' },
@@ -2233,8 +2252,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       if (!store.capabilities.hasTransactions) {
         throw new DeveloperError(
           'leyyo.entity.no-transactions',
-          'The entity store of a repository has no transactions',
-          { entity: this.definition.fqn, store: store.name, driver: store.tech },
+          `The entity store ${store.name} (${store.tech}) of ${this.definition.fqn} has no transactions`,
+          {
+            entity: this.definition.fqn,
+            store: store.name,
+            driver: store.tech,
+            hint: 'A write keeps the record, its unique keys, trash records and outbox events together in one transaction.',
+            fix: 'Point the repository (its store option) at an entity store whose driver has transactions; the README of the driver says which have them.',
+          },
         );
       }
       this._checkedStore = store;
@@ -2294,9 +2319,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   private _docKey(iso: readonly string[], id: string): string {
     if (id === '' || id.includes('::')) {
-      throw new DeveloperError('leyyo.entity.invalid-id', 'An id is not empty and has no ::', {
-        id,
-      });
+      throw new DeveloperError(
+        'leyyo.entity.invalid-id',
+        `An id of ${this.definition.fqn} is not empty and has no ::`,
+        {
+          entity: this.definition.fqn,
+          id,
+          hint: 'A document key joins the isolation values and the id with ::, so an id is never empty and never holds ::.',
+          fix: 'Check the id before the call (an empty route param, a key built by hand); given ids (ids: given) need the same form.',
+        },
+      );
     }
     return [...iso, id].join('::');
   }
@@ -2714,8 +2746,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
       throw new DeveloperError(
         'leyyo.entity.no-pair-source',
-        'A relation targets an entity without a repository or a remote (pairSources.remote)',
-        { entity: this.definition.fqn, field: first?.field.name, target: entity },
+        `${this.definition.fqn}.${first?.field.name ?? '?'}: the relation targets ${entity}, which has no repository or remote (pairSources.remote)`,
+        {
+          entity: this.definition.fqn,
+          field: first?.field.name,
+          target: entity,
+          hint: 'A relation reads the portions of its target from the local repository or from the remote of the service that owns it.',
+          fix: 'Create the target repository in this service, or register the owner: pairSources.remote(Product, inject(ProductRemote)).',
+        },
       );
     }
     const target = first?.field.relation?.target;
@@ -2877,11 +2915,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (version > schema) {
       throw new DeveloperError(
         'leyyo.entity.newer-schema',
-        'The record has a newer schema than this code',
+        `A record of ${fqn} has schema ${String(version)}, newer than this code (${String(schema)})`,
         {
           entity: fqn,
           version,
           schema,
+          hint: 'Records are only upgraded, never downgraded; a newer version was written by a newer deploy of the service.',
+          fix: `Deploy the code with schema: ${String(version)} (and its upgrades) to every pod, or roll the records back; never lower the schema of @Entity.`,
         },
       );
     }

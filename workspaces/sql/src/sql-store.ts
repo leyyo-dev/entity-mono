@@ -150,8 +150,13 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
     if (this.schema !== undefined && !IDENTIFIER.test(this.schema)) {
       throw new DeveloperError(
         'leyyo.entity.sql.invalid-schema',
-        'A schema name is letters, digits and underscores, not starting with a digit',
-        { store: this.name, schema: this.schema },
+        `A schema name is letters, digits and underscores, not starting with a digit: ${this.schema}`,
+        {
+          store: this.name,
+          schema: this.schema,
+          hint: 'The schema goes into every statement as a plain identifier, so it needs no quoting on any database.',
+          fix: "Use a snake_case name: PostgresEntityStore.create().database('main').schema('sales').",
+        },
       );
     }
   }
@@ -164,8 +169,12 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
     if (this._resolved === undefined) {
       throw new DeveloperError(
         'leyyo.entity.sql.not-connected',
-        'The SQL database is there once the entity store is connected',
-        { store: this.name },
+        `The SQL database of the entity store ${this.name} is there once the entity store is connected`,
+        {
+          store: this.name,
+          hint: 'The entity store finds its SQL database at connect, which the host runs at bootstrap.',
+          fix: 'Read native after bootstrap (in a handler or an @OnBootstrap step that runs after the stores), not in a constructor.',
+        },
       );
     }
     return this._resolved;
@@ -291,8 +300,13 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
     ) {
       throw new DeveloperError(
         'leyyo.entity.sql.wrong-database',
-        'The database of this adapter is of another kind',
-        { store: this.name, tech: this.tech },
+        `The SQL database of the entity store ${this.name} is not of the kind ${this.tech}`,
+        {
+          store: this.name,
+          tech: this.tech,
+          hint: 'Each SQL entity store adapter works on the database of its own driver (PostgresEntityStore on SqlPostgres, ...).',
+          fix: "Point .database(...) at a connection of the same driver: SqlPostgres.create('main') with PostgresEntityStore.create().database('main').",
+        },
       );
     }
     return database as Db;
@@ -355,7 +369,12 @@ class SqlStoreTransaction implements StoreTransaction {
       throw new DeveloperError(
         'leyyo.entity.sql.not-read',
         'A transaction replaces or removes only records it read itself',
-        { key: record.key, collection: collection.name },
+        {
+          key: record.key,
+          collection: collection.name,
+          hint: 'A record read in the transaction is locked until it ends; one read outside it could change in between.',
+          fix: 'Read the record with tx.get(collection, key) inside the same transaction, then replace or remove what it returned.',
+        },
       );
     }
   }

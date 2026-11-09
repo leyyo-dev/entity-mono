@@ -74,8 +74,12 @@ export abstract class StoreCollection<N = unknown> {
     if (!NAME.test(name)) {
       throw new DeveloperError(
         'leyyo.entity.store.invalid-collection',
-        'A collection name is letters, digits and underscores, starting with a letter',
-        { name },
+        `A collection name is letters, digits and underscores, starting with a letter: ${name}`,
+        {
+          name,
+          hint: 'Collection names become table and collection names in every store; snake_case works in all of them without quoting.',
+          fix: "Use a snake_case name in the repository options: { collection: 'order_items' }.",
+        },
       );
     }
     this.store = store;
@@ -179,7 +183,13 @@ export abstract class StoreCollection<N = unknown> {
       throw new DeveloperError(
         'leyyo.entity.store.invalid-increment',
         'A counter step is a positive integer and its start a non-negative one',
-        { delta, initial },
+        {
+          collection: this.name,
+          delta,
+          initial,
+          hint: 'A counter only grows (it makes numeric ids), so it moves by a positive step from a non-negative start.',
+          fix: 'Call increment(key, { delta: 1, initial: 1 }) or leave both out (1 and 1).',
+        },
       );
     }
     return this._guarded('increment', () => this.writeIncrement(key, delta, initial));
@@ -219,8 +229,13 @@ export abstract class StoreCollection<N = unknown> {
     if (!NAME.test(index.name) || index.fields.length === 0) {
       throw new DeveloperError(
         'leyyo.entity.store.invalid-index',
-        'An index has a valid name and at least one field',
-        { name: index.name },
+        `The index ${index.name} of ${this.name} has a valid name and at least one field`,
+        {
+          collection: this.name,
+          name: index.name,
+          hint: 'Index names become object names in every store (snake_case), and an index without a field indexes nothing.',
+          fix: "Give a snake_case name and the indexed paths: ensureIndex({ name: 'ix_orders_status', fields: ['status'] }).",
+        },
       );
     }
     index.fields.forEach((f) => storeCheck.path(f));
@@ -228,8 +243,14 @@ export abstract class StoreCollection<N = unknown> {
     if (index.unique === true && !this.store.capabilities.hasUniqueIndexes) {
       throw new DeveloperError(
         'leyyo.entity.store.no-unique-indexes',
-        'This entity store enforces no unique indexes',
-        { store: this.store.name, tech: this.store.tech, name: index.name },
+        `The entity store ${this.store.name} (${this.store.tech}) enforces no unique indexes`,
+        {
+          store: this.store.name,
+          tech: this.store.tech,
+          name: index.name,
+          hint: 'A unique index here would not be enforced by the store; repositories keep unique values with their own unique keys.',
+          fix: 'Drop unique: true from the index (use @Unique() on the entity field), or use a store whose driver enforces unique indexes.',
+        },
       );
     }
     await this._guarded('ensureIndex', () => this.writeIndex(index));
@@ -278,16 +299,27 @@ export abstract class StoreCollection<N = unknown> {
       throw new DeveloperError(
         'leyyo.entity.store.invalid-key',
         `A record key is not empty and at most ${String(MAX_KEY_BYTES)} bytes`,
-        { key },
+        {
+          collection: this.name,
+          key,
+          hint: 'Every store limits the length of a document key; an empty key names no record.',
+          fix: 'Check the id before the call (an empty route param); keep ids and isolation values short, a UUID fits.',
+        },
       );
     }
   }
 
   private _value(value: StoreValue): void {
     if (typeof value !== 'object' || Array.isArray(value)) {
-      throw new DeveloperError('leyyo.entity.store.invalid-value', 'A record is a JSON object', {
-        collection: this.name,
-      });
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-value',
+        `A record of ${this.name} is a JSON object`,
+        {
+          collection: this.name,
+          hint: 'Stores keep each record as one document with named fields, never an array or a plain value.',
+          fix: 'Write an object: insert(key, { name: ... }); wrap a list in a field: { items: [...] }.',
+        },
+      );
     }
   }
 

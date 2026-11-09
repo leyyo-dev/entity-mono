@@ -51,7 +51,11 @@ export function sysUserUpgrade(options: SysUserUpgradeOptions = {}): (doc: Entit
     throw new DeveloperError(
       'leyyo.entity.invalid-upgrade-time',
       'before is an ISO 8601 time, e.g. 2026-11-08T12:00:00.000Z',
-      { before },
+      {
+        before,
+        hint: 'before keeps records written after this time as they are; it is compared with createdAt / updatedAt.',
+        fix: "Pass an ISO 8601 time in UTC: sysUserUpgrade({ before: '2026-11-08T12:00:00.000Z' }).",
+      },
     );
   }
   const limit = before === undefined ? undefined : new Date(before).toISOString();

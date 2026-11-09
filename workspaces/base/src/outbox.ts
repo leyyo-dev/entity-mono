@@ -130,6 +130,12 @@ export class OutboxRelay {
       throw new DeveloperError(
         'leyyo.entity.outbox.invalid-target',
         'An outbox relay sends to a broker or to handlers in the process, one of them',
+        {
+          hasBroker: options.broker !== undefined,
+          hasHandlers: options.handlers !== undefined,
+          hint: 'A relay publishes the outbox to a broker, or (without one) hands it to handlers in the process; never both, never none.',
+          fix: 'Pass one of them: new OutboxRelay({ broker }) or new OutboxRelay({ handlers: [feeder, worker] }).',
+        },
       );
     }
     this._options = options;

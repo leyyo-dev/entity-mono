@@ -124,8 +124,13 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     if ((field.relation !== undefined || field.enum !== undefined) && !declared.has(field.name)) {
       throw new DeveloperError(
         'leyyo.entity.graphql.missing-field-type',
-        "Relations and enums of an entity served over GraphQL carry @Field, e.g. @Field('object')",
-        { entity: fqn, field: field.name },
+        `${fqn}.${field.name}: relations and enums of an entity served over GraphQL carry @Field, e.g. @Field('object')`,
+        {
+          entity: fqn,
+          field: field.name,
+          hint: 'The input types of the mutations are made from the @Field types of the entity; a field without one has no input type.',
+          fix: `Add @Field next to the relation or enum: @Field('object') @Relation(() => Brand) ${field.name}!: { id: string };`,
+        },
       );
     }
   }

@@ -138,13 +138,21 @@ function fail(key: string, message: string, params: Record<string, unknown>): ne
 
 function checkMode(mode: string | undefined): void {
   if (mode !== undefined && !(PortionModeItems as readonly string[]).includes(mode)) {
-    fail('leyyo.entity.invalid-mode', 'The mode is historical or current', { mode });
+    fail('leyyo.entity.invalid-mode', `The mode is historical or current, not ${mode}`, {
+      mode,
+      hint: 'A portion either keeps the value it was written with (historical) or follows its source (current).',
+      fix: "Set mode: 'historical' or mode: 'current', or leave it out to take the entity's mode.",
+    });
   }
 }
 
 function checkOnDelete(onDelete: string | undefined): void {
   if (onDelete !== undefined && !(OnDeleteItems as readonly string[]).includes(onDelete)) {
-    fail('leyyo.entity.invalid-on-delete', 'onDelete is keep, mark or cascade', { onDelete });
+    fail('leyyo.entity.invalid-on-delete', `onDelete is keep, mark or cascade, not ${onDelete}`, {
+      onDelete,
+      hint: 'onDelete says what a deleted source does to the records that embed it; only three behaviors exist.',
+      fix: "Set onDelete: 'keep', 'mark' or 'cascade', or leave it out ('keep', or the entity's onDelete on a relation).",
+    });
   }
 }
 
@@ -154,9 +162,11 @@ function checkEntity(options: EntityOptions): void {
     if (!(PairKeyItems as readonly string[]).includes(key) || typeof compute !== 'function') {
       fail(
         'leyyo.entity.invalid-pair',
-        'pair maps name, icon, color, bgColor or url to a function',
+        `pair maps name, icon, color, bgColor or url to a function; ${key} is not one`,
         {
           key,
+          hint: 'A pair has the fixed fields id, name, icon, color, bgColor and url; each computed one is a function of the document.',
+          fix: 'Use one of the keys with a function: @Entity(fqn, { pair: { name: (d) => `${d.first} ${d.last}` } }).',
         },
       );
     }
@@ -165,6 +175,8 @@ function checkEntity(options: EntityOptions): void {
   if (!isolation.every((n) => NAME.test(n)) || new Set(isolation).size !== isolation.length) {
     fail('leyyo.entity.invalid-isolation', 'Isolation names are distinct camelCase field names', {
       isolation,
+      hint: 'Isolation names are field names of every record and parts of its keys, so each is a camelCase name and appears once.',
+      fix: "List distinct camelCase field names: @Entity(fqn, { isolation: ['tenant'] }).",
     });
   }
   checkMode(options.mode);
@@ -172,22 +184,38 @@ function checkEntity(options: EntityOptions): void {
   if (policy !== undefined && !(UnknownFieldPolicyItems as readonly string[]).includes(policy)) {
     fail('leyyo.entity.invalid-unknown-fields', 'unknownFields is preserve, strip or reject', {
       unknownFields: policy,
+      hint: 'unknownFields says what happens to stored fields the entity does not declare; only three policies exist.',
+      fix: "Set unknownFields: 'preserve', 'strip' or 'reject', or leave it out ('preserve').",
     });
   }
   for (const name of options.dateParts ?? []) {
     if (!(['createdAt', 'updatedAt'] as readonly string[]).includes(name)) {
-      fail('leyyo.entity.invalid-date-parts', 'dateParts lists createdAt or updatedAt', { name });
+      fail(
+        'leyyo.entity.invalid-date-parts',
+        `dateParts lists createdAt or updatedAt, not ${name}`,
+        {
+          name,
+          hint: 'dateParts of @Entity covers only the system dates; a field of the entity takes @DateParts() itself.',
+          fix: "Write dateParts: ['createdAt'] or ['createdAt', 'updatedAt']; put @DateParts() on your own date fields.",
+        },
+      );
     }
   }
   const days = options.trashRetentionDays;
   if (days !== undefined && (!Number.isSafeInteger(days) || days < 0)) {
     fail('leyyo.entity.invalid-trash-retention', 'trashRetentionDays is a non-negative integer', {
       trashRetentionDays: days,
+      hint: 'trashRetentionDays counts whole days a trashed record waits before it is removed for good.',
+      fix: 'Set a whole number of days, e.g. trashRetentionDays: 30, or leave it out to take TrashSettings.retentionDays.',
     });
   }
   const { schema, upgrades } = options;
   if (schema !== undefined && (!Number.isSafeInteger(schema) || schema < 1)) {
-    fail('leyyo.entity.invalid-schema', 'The schema version is a positive integer', { schema });
+    fail('leyyo.entity.invalid-schema', 'The schema version is a positive integer', {
+      schema,
+      hint: 'Schema versions count up from 1; documents of an older version are upgraded step by step when read.',
+      fix: 'Set schema: 2 (or higher) together with upgrades for every version above 1, or leave both out.',
+    });
   }
   const steps = Object.keys(upgrades ?? {}).map(Number);
   const expected = Array.from({ length: Math.max((schema ?? 1) - 1, 0) }, (_v, i) => i + 2);
@@ -198,7 +226,12 @@ function checkEntity(options: EntityOptions): void {
     fail(
       'leyyo.entity.invalid-upgrades',
       'upgrades has one function for every version from 2 to the schema version',
-      { schema, upgrades: steps },
+      {
+        schema,
+        upgrades: steps,
+        hint: 'A document is upgraded one version at a time, so every version above 1 up to the schema needs its step.',
+        fix: 'Give one function per version: @Entity(fqn, { schema: 3, upgrades: { 2: (d) => { ... }, 3: (d) => { ... } } }).',
+      },
     );
   }
 }
@@ -248,15 +281,25 @@ const inHistoryDef = fieldDef<undefined>('InHistory');
 const clonableDef = fieldDef<undefined>('Clonable');
 const searchDef = fieldDef<{ readonly level: SearchLevel }>('Search', (o) => {
   if (!(SearchLevelItems as readonly string[]).includes(o.level)) {
-    fail('leyyo.entity.invalid-search', 'A search level is high or middle', { level: o.level });
+    fail('leyyo.entity.invalid-search', `A search level is high or middle, not ${o.level}`, {
+      level: o.level,
+      hint: 'The search document has two levels: high (names, codes) and middle; the pair search looks at both.',
+      fix: "Write @Search('high') or @Search('middle').",
+    });
   }
 });
 const i18nDef = fieldDef<undefined>('I18n');
 const inPairDef = fieldDef<{ readonly key: PairKey }>('InPair', (o) => {
   if (!(PairKeyItems as readonly string[]).includes(o.key)) {
-    fail('leyyo.entity.invalid-pair', 'A pair field is name, icon, color, bgColor or url', {
-      key: o.key,
-    });
+    fail(
+      'leyyo.entity.invalid-pair',
+      `A pair field is name, icon, color, bgColor or url, not ${o.key}`,
+      {
+        key: o.key,
+        hint: 'A pair has the fixed fields id, name, icon, color, bgColor and url; @InPair fills one of them.',
+        fix: "Write @InPair('name'), @InPair('icon'), @InPair('color'), @InPair('bgColor') or @InPair('url').",
+      },
+    );
   }
 });
 
@@ -287,12 +330,17 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
   checkMode(o.mode);
   checkOnDelete(o.onDelete);
   if (typeof o.target !== 'function') {
-    fail('leyyo.entity.invalid-relation', 'A relation takes its target as a function', {});
+    fail('leyyo.entity.invalid-relation', 'A relation takes its target as a function', {
+      hint: 'The target is read later through a function, so entities may refer to each other before both classes exist.',
+      fix: 'Pass an arrow function that returns the class: @Relation(() => Brand), not @Relation(Brand).',
+    });
   }
   const depth = o.cycleDepth;
   if (depth !== undefined && (!Number.isSafeInteger(depth) || depth < 0)) {
     fail('leyyo.entity.invalid-cycle-depth', 'cycleDepth is a non-negative integer', {
       cycleDepth: depth,
+      hint: 'cycleDepth counts how many levels of the same entity are expanded on a cycle; it is a whole number from 0.',
+      fix: 'Set a whole number, e.g. @Relation(() => Category, { cycleDepth: 2 }), or leave it out (0).',
     });
   }
 });
@@ -309,7 +357,10 @@ export const Relation = relationDef.factory(
 const enumDef = fieldDef<EnumDefinition>('Enum', (o) => {
   checkMode(o.mode);
   if (o.keys.length === 0 || !o.keys.every((k) => typeof k === 'string' && k !== '')) {
-    fail('leyyo.entity.invalid-enum', 'An enum has at least one non-empty key', {});
+    fail('leyyo.entity.invalid-enum', 'An enum has at least one non-empty key', {
+      hint: 'An enum value is stored as { id: key }, so the field needs the list of its keys, each a non-empty text.',
+      fix: 'Pass the literal list of the values: @Enum(OrderStatusItems).',
+    });
   }
 });
 
@@ -323,7 +374,11 @@ export const Enum = enumDef.factory((keys: readonly string[], options: EnumOptio
 
 const uniqueDef = fieldDef<UniqueOptions>('Unique', (o) => {
   if (o.isCode === true && (o.with ?? []).length > 0) {
-    fail('leyyo.entity.invalid-code', 'A code is unique on its own', { with: o.with });
+    fail('leyyo.entity.invalid-code', 'A code is unique on its own', {
+      with: o.with,
+      hint: 'Callers send a code instead of the id, so the code alone must find one record.',
+      fix: 'Use @Unique({ isCode: true }) without with, or drop isCode for a value unique only with other fields.',
+    });
   }
 });
 
@@ -350,10 +405,17 @@ export const Polymorphic = polymorphicDef.factory((options: PolymorphicOptions =
 
 const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
   if (o.from.length === 0) {
-    fail('leyyo.entity.invalid-derived', 'A derived field names the fields it comes from', {});
+    fail('leyyo.entity.invalid-derived', 'A derived field names the fields it comes from', {
+      hint: 'A write of one of the from fields computes the value again; without them it would never be computed.',
+      fix: "List the source fields: @Derived((d) => slug(d.name), { from: ['name'] }).",
+    });
   }
   if (o.when !== undefined && !(DerivedWhenItems as readonly string[]).includes(o.when)) {
-    fail('leyyo.entity.invalid-derived', 'when is insert, always or if-empty', { when: o.when });
+    fail('leyyo.entity.invalid-derived', `when is insert, always or if-empty, not ${o.when}`, {
+      when: o.when,
+      hint: 'when says on which writes the value is computed; only three choices exist.',
+      fix: "Set when: 'insert', 'always' or 'if-empty', or leave it out ('always').",
+    });
   }
 });
 

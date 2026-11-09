@@ -51,9 +51,11 @@ export abstract class EntityStore<N = unknown> {
     if (!NAME.test(given)) {
       throw new DeveloperError(
         'leyyo.entity.store.invalid-name',
-        'An entity store name is kebab-case',
+        `An entity store name is kebab-case: ${given}`,
         {
           name: given,
+          hint: 'Store names are lookup keys of repositories and labels of health checks; kebab-case keeps them one form everywhere.',
+          fix: "Give the setup a kebab-case name: MongoEntityStore.create('sales-archive').",
         },
       );
     }
@@ -99,8 +101,13 @@ export abstract class EntityStore<N = unknown> {
     if (!this.capabilities.hasTransactions) {
       throw new DeveloperError(
         'leyyo.entity.store.no-transactions',
-        'This entity store has no transactions',
-        { store: this.name, tech: this.tech },
+        `The entity store ${this.name} (${this.tech}) has no transactions`,
+        {
+          store: this.name,
+          tech: this.tech,
+          hint: 'The adapter of this store runs no transactions, so writes cannot be grouped into one.',
+          fix: 'Write without transaction(...), or use a store whose driver has transactions; the README of the driver says which have them.',
+        },
       );
     }
     return this._guarded('transaction', () => this.runTransaction(work));

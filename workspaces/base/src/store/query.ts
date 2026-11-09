@@ -191,9 +191,15 @@ export class StoreCheck {
   path(path: string): string[] {
     const segments = path.split('.');
     if (!segments.every((s) => SEGMENT.test(s))) {
-      throw new DeveloperError('leyyo.entity.store.invalid-path', 'A record path is not valid', {
-        path,
-      });
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-path',
+        `A record path is not valid: ${path}`,
+        {
+          path,
+          hint: 'Paths go into the queries of every driver, so each dotted segment is letters, digits and _, not starting with a digit.',
+          fix: "Name a field of the record with dots for nested ones: 'status', 'address.city', 'brand.id'.",
+        },
+      );
     }
     return segments;
   }
@@ -218,7 +224,11 @@ export class StoreCheck {
         throw new DeveloperError(
           'leyyo.entity.store.invalid-window',
           'limit and offset are non-negative integers',
-          { [name]: value },
+          {
+            [name]: value,
+            hint: 'limit is how many records to return and offset how many to skip; both are whole numbers from 0.',
+            fix: 'Pass whole numbers, e.g. { limit: 20, offset: 40 }, or leave them out.',
+          },
         );
       }
     }
@@ -236,34 +246,73 @@ export class StoreCheck {
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.offset === undefined ? {} : { offset: query.offset }),
     });
-    const fail = (reason: string, params: Record<string, unknown>): never => {
-      throw new DeveloperError('leyyo.entity.store.invalid-group', reason, params);
+    const fail = (
+      reason: string,
+      params: Record<string, unknown>,
+      hint: string,
+      fix: string,
+    ): never => {
+      throw new DeveloperError('leyyo.entity.store.invalid-group', reason, {
+        ...params,
+        hint,
+        fix,
+      });
     };
     query.groupBy.forEach((p) => this.path(p));
     if (query.values.length === 0 && query.groupBy.length === 0) {
-      fail('a query of groups has a groupBy or a value', {});
+      fail(
+        'a query of groups has a groupBy or a value',
+        {},
+        'Groups are made by groupBy paths and measured by values; a query with neither returns nothing.',
+        "Add a groupBy path or a value: { groupBy: ['status'], values: [{ as: 'total', fn: 'count' }] }.",
+      );
     }
     const names = new Set<string>();
     for (const value of query.values) {
       if (!NAME.test(value.as) || names.has(value.as)) {
-        fail('a value has a name of its own: letters, digits and _', { as: value.as });
+        fail(
+          'a value has a name of its own: letters, digits and _',
+          { as: value.as },
+          'The name of a value is a column of the result and is used by HAVING and orderBy, so it is unique and plain.',
+          "Give each value a distinct name of letters, digits and _: { as: 'total_amount', fn: 'sum', path: 'amount' }.",
+        );
       }
       names.add(value.as);
       if (!(ReportFnItems as readonly string[]).includes(value.fn)) {
-        fail('unknown function', { as: value.as, fn: value.fn });
+        fail(
+          `unknown function ${value.fn}`,
+          { as: value.as, fn: value.fn },
+          'Every driver translates the same few aggregate functions.',
+          "Use one of count, sum, avg, min, max: { as: 'total', fn: 'sum', path: 'amount' }.",
+        );
       }
       if (value.path !== undefined) {
         this.path(value.path);
       } else if (value.fn !== 'count') {
-        fail('only count takes no path', { as: value.as, fn: value.fn });
+        fail(
+          'only count takes no path',
+          { as: value.as, fn: value.fn },
+          'count counts records; sum, avg, min and max work on the numbers of a field.',
+          `Name the field: { as: '${value.as}', fn: '${value.fn}', path: 'amount' }.`,
+        );
       }
     }
     for (const having of query.having ?? []) {
       if (!names.has(having.as)) {
-        fail('a HAVING names a value', { as: having.as });
+        fail(
+          'a HAVING names a value',
+          { as: having.as },
+          'HAVING filters the groups by one of their values, named by its as.',
+          "Use the as of a value of the query: { having: [{ as: 'total', op: 'gt', values: [10] }] }.",
+        );
       }
       if (!HAVING_OPS.has(having.op)) {
-        fail('a HAVING compares numbers', { as: having.as, op: having.op });
+        fail(
+          'a HAVING compares numbers',
+          { as: having.as, op: having.op },
+          'The values of groups are numbers, so HAVING takes comparisons with numbers only.',
+          "Use eq, not-eq, gt, gte, lt, lte, between, not-between, null or not-null with numbers: { as: 'total', op: 'gte', values: [10] }.",
+        );
       }
       this.condition({
         path: having.as,
@@ -271,12 +320,22 @@ export class StoreCheck {
         ...(having.values === undefined ? {} : { values: having.values }),
       });
       if ((having.values ?? []).some((v) => typeof v !== 'number')) {
-        fail('a HAVING compares numbers', { as: having.as, op: having.op });
+        fail(
+          'a HAVING compares numbers',
+          { as: having.as, op: having.op },
+          'The values of groups are numbers, so HAVING takes comparisons with numbers only.',
+          "Use eq, not-eq, gt, gte, lt, lte, between, not-between, null or not-null with numbers: { as: 'total', op: 'gte', values: [10] }.",
+        );
       }
     }
     for (const order of query.orderBy ?? []) {
       if (!names.has(order.by) && !query.groupBy.includes(order.by)) {
-        fail('groups are sorted by a groupBy path or a value', { by: order.by });
+        fail(
+          'groups are sorted by a groupBy path or a value',
+          { by: order.by },
+          'The result holds only the groupBy paths and the values, so only they can sort it.',
+          "Sort by one of them: { orderBy: [{ by: 'total', direction: 'desc' }] }.",
+        );
       }
     }
   }
@@ -294,6 +353,8 @@ export class StoreCheck {
     if (part.where.length === 0) {
       throw new DeveloperError('leyyo.entity.store.invalid-condition', 'any needs a condition', {
         path: part.any,
+        hint: 'any matches a record when one item of the array meets its conditions; without one it means nothing.',
+        fix: `Give the item conditions: { any: '${part.any}', where: [{ path: 'id', op: 'eq', values: ['x'] }] }.`,
       });
     }
     for (const inner of part.where) {
@@ -309,14 +370,20 @@ export class StoreCheck {
     this.path(condition.path);
     const { op } = condition;
     const values = condition.values ?? [];
-    const fail = (reason: string): never => {
+    const fail = (reason: string, hint: string, fix: string): never => {
       throw new DeveloperError('leyyo.entity.store.invalid-condition', reason, {
         path: condition.path,
         op,
+        hint,
+        fix,
       });
     };
     if (!(FilterOpItems as readonly string[]).includes(op)) {
-      fail('unknown operator');
+      fail(
+        `unknown operator ${op}`,
+        'Every driver translates the same set of filter operators (FilterOpItems of @leyyo/entity-types).',
+        "Use one of them: eq, not-eq, gt, gte, lt, lte, between, in, starts, contains, matches, null, ... (e.g. { path: 'status', op: 'eq', values: ['active'] }).",
+      );
     }
     const arity = ARITY[op];
     if (arity === -1 ? values.length === 0 : values.length !== arity) {
@@ -324,21 +391,39 @@ export class StoreCheck {
         arity === -1
           ? 'the operator takes one or more values'
           : `the operator takes ${String(arity)} values`,
+        'Each operator takes a fixed number of values: none (null, true), one (eq, gt), two (between) or a list (in).',
+        `Pass ${arity === -1 ? 'one or more values' : `${String(arity)} values`} for ${op}: { path: '${condition.path}', op: '${op}', values: [...] }.`,
       );
     }
     if (!values.every((v) => ['string', 'number', 'boolean'].includes(typeof v))) {
-      fail('values are strings, numbers or booleans');
+      fail(
+        'values are strings, numbers or booleans',
+        'Conditions compare plain values that every driver can bind as parameters.',
+        'Pass plain values; send a date as its ISO 8601 text and a relation as its id.',
+      );
     }
     if (values.some((v) => typeof v === 'number' && !Number.isFinite(v))) {
-      fail('numbers are finite');
+      fail(
+        'numbers are finite',
+        'NaN and Infinity have no form in the stores or in JSON.',
+        'Check the number before the call (Number.isFinite) and leave the condition out when it is not one.',
+      );
     }
     if (STRING_OPS.has(op) && !values.every((v) => typeof v === 'string')) {
-      fail('the operator takes strings');
+      fail(
+        'the operator takes strings',
+        `${op} compares text (starts, ends, contains, matches and their not- forms).`,
+        `Pass strings: { path: '${condition.path}', op: '${op}', values: ['abc'] }.`,
+      );
     }
     if (ORDER_OPS.has(op)) {
       const type = typeof values[0];
       if ((type !== 'string' && type !== 'number') || !values.every((v) => typeof v === type)) {
-        fail('the operator takes numbers or strings of one type');
+        fail(
+          'the operator takes numbers or strings of one type',
+          `${op} orders values, so they are all numbers or all strings (dates as ISO 8601 text).`,
+          `Pass values of one type: { path: '${condition.path}', op: '${op}', values: [10] }.`,
+        );
       }
     }
     if (op.endsWith('matches')) {
@@ -359,7 +444,11 @@ export class StoreCheck {
         throw new DeveloperError(
           'leyyo.entity.store.invalid-condition',
           'The regular expression does not compile',
-          { pattern: value },
+          {
+            pattern: value,
+            hint: 'A matches value between slashes is a regular expression; other values use * and ? as wildcards.',
+            fix: "Fix the expression ('/^ab.*$/'), or write a wildcard pattern without slashes ('ab*').",
+          },
         );
       }
     }

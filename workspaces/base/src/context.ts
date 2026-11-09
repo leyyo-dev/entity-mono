@@ -105,8 +105,12 @@ class EntityContextImpl implements EntityContext {
     if (reader === undefined) {
       throw new DeveloperError(
         'leyyo.entity.no-isolation-reader',
-        'Tell entityContext.use({ isolation }) where this isolation is read from',
-        { isolation: name },
+        `Tell entityContext.use({ isolation }) where the isolation ${name} is read from`,
+        {
+          isolation: name,
+          hint: 'Every query and key of an isolated entity is limited to the caller value of each isolation; something has to read it.',
+          fix: `At startup: entityContext.use({ isolation: { ${name}: () => caller.${name}Id } }), reading it from the call.`,
+        },
       );
     }
     return reader();
@@ -118,7 +122,10 @@ class EntityContextImpl implements EntityContext {
       throw new DeveloperError(
         'leyyo.entity.no-exchange-source',
         'Tell entityContext.use({ exchange }) where currencies and rates come from',
-        {},
+        {
+          hint: '@Exchange fields store each amount in every exchange currency, at the rates of a day, from one ExchangeSource.',
+          fix: "At startup: entityContext.use({ exchange: { currencies: ['try', 'usd'], rates: (day, from) => rateService.of(day, from) } }).",
+        },
       );
     }
     return source;
