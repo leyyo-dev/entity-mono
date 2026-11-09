@@ -20,18 +20,6 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   `leyyo.` (the broker's own topics); such an entity's pair event stops the relay's round. Refuse
   such an FQN when its repository is made with `pairEvents` on, or skip its event with a log, once
   one exists.
-- [5][mid] Consume **the text changes of the text server** (user, 2026-11-08; topics of the leyyo
-  rule `nam.3.6` since 2026-11-09, listened to through `textBrokerOf(...)` of `@leyyo/i18n-broker`,
-  a broadcast consumer that applies the change to the text client first), each behind a setting
-  of the project, `false` by default:
-  - `{enum}.i18n-catalog-changed` (the catalog of an enum or a literal, by its FQN): clear the
-    pairs of the enum's values from the local and the own shared cache;
-  - `{entity}.{meta|properties|actions}.i18n-catalog-changed` (`{entity}#meta`, `#properties`,
-    `#actions`): clear every text that describes the entity (its name, the labels and
-    descriptions of its properties, the names of its actions);
-  - `{entity}.i18n-resources-changed` (`{ entity, values }`, rarely used): the owner of the entity
-    writes the texts into the records (a write with its revision, events and outbox); holders of
-    their pairs clear those records' pairs.
 - [6][low] Split **Cosmos DB partitions per isolation**: `@leyyo/entity-cosmos` keeps every
   document of a store in one logical partition (20 GB, about 10 000 RU/s), decided on 2026-11-07.
   One partition per isolation needs every key a repository writes to start with the isolation

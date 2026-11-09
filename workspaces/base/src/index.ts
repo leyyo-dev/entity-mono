@@ -122,3 +122,9 @@ export { TrashSettings } from './trash.settings.ts';
 export { WorkerSettings } from './worker.settings.ts';
 export { sysUserUpgrade, type SysUserUpgradeOptions } from './sys-user-upgrade.ts';
 export { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
+export { TextSettings } from './text.settings.ts';
+export {
+  EntityTextListener,
+  type EntityTextListenerOptions,
+  type ResourceTextChannel,
+} from './text-listener.ts';

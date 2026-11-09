@@ -52,6 +52,12 @@ npm install @leyyo/core @leyyo/entity
   `new EntityPairListener({ broker }).start()` (a broadcast consumer of the pair topics of every
   local and remote pair source) clears the record from the local pair cache and from the
   service's own shared cache in every pod.
+- Texts translated on the text server (leyyo/i18n-mono) reach the `@I18n` fields of the records
+  with `TextSettings.shouldTakeResourceTexts` on (off by default):
+  `new EntityTextListener({ channel: textBrokerOf('main') }).start()` listens to the resources of
+  every entity with `@I18n` fields and writes a changed one into its record (`within` runs the
+  write of an isolated entity in its isolation). Enum names and entity texts need nothing: they
+  are read from `@leyyo/common-i18n` at every read.
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).
