@@ -49,9 +49,10 @@ npm install @leyyo/core @leyyo/entity
   `CacheRedis.create('pairs').configure({ url })`. The writer retires its shared key; with
   `pairEvents` (off by default) an update of the pair, a trash and a remove leave
   `{entity}.pair-changed` (`com.acme.catalog.brand.pair-changed`) in the outbox, and
-  `new EntityPairListener({ broker }).start()` (a broadcast consumer of the pair topics of every
-  local and remote pair source) clears the record from the local pair cache and from the
-  service's own shared cache in every pod.
+  `new EntityPairListener().start()` (it needs the pair topics of every local and remote pair
+  source from the hub of `@leyyo/core`, which the application gives a broker:
+  `hub.useTopics(brokerHubTopics(broker))`) clears the record from the local pair cache and from
+  the service's own shared cache in every pod.
 - Texts translated on the text server (leyyo/i18n-mono) reach the `@I18n` fields of the records
   with `TextSettings.shouldTakeResourceTexts` on (off by default):
   `new EntityTextListener({ channel: textBrokerOf('main') }).start()` listens to the resources of

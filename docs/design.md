@@ -788,3 +788,9 @@ Answered on 2026-11-08:
   so a relation map works alike for a local and a remote target. The address comes from the
   `@Remote`'s config. Their cache (memory, then Redis through leyyo/cache-mono) and the
   invalidation events were built the same day (4.5).
+
+- 2026-11-10: `EntityPairListener` needs its pair topics from the hub of `@leyyo/core`
+  (`hub.need('entity', topic, listener)`, every pod) instead of subscribing a broker itself: the
+  application gives the hub where topics are heard (`hub.useTopics(brokerHubTopics(broker))`), and
+  a topic that another part of the service needs too is still one subscription. It takes no
+  broker any more; without a broker it is still a handler of the outbox relay.

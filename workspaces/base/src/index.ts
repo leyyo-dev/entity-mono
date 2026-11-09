@@ -100,7 +100,7 @@ export {
   type RemotePairSource,
 } from './relations.ts';
 export { RelationSettings } from './relation.settings.ts';
-export { EntityPairListener, type EntityPairListenerOptions } from './pair-listener.ts';
+export { EntityPairListener } from './pair-listener.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
 export { EntitySearchFeeder, type EntitySearchFeederOptions } from './feeder.ts';
 export { EntityHookHost } from './hook-host.ts';

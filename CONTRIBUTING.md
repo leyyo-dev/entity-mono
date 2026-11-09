@@ -55,9 +55,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `{ items }`), so the routes of `EntityApi` and `RemotePairSource` change together.
 - A record's pair change goes on a topic of its entity, `{entity}.pair-changed` (the leyyo rule
   `nam.3`; `entityNames.pairTopic(fqn)`), only with `RelationSettings.pairEvents` on (off by
-  default). `EntityPairListener` consumes the topics of every pair source, local and remote, and
-  clears the local pair cache and the service's own shared pair cache; services never share a
-  cache prefix for pairs.
+  default). `EntityPairListener` needs the topics of every pair source, local and remote, from the
+  hub of `@leyyo/core` (`hub.need('entity', ...)`, every pod; the application gives the hub its
+  broker with `hub.useTopics(brokerHubTopics(broker))`), and clears the local pair cache and the
+  service's own shared pair cache; services never share a cache prefix for pairs.
 - Repositories join the reads of a tick and keep the call's memo (`asl.memo`): a test that counts
   store or cache reads awaits each call, or runs them in one tick on purpose.
 

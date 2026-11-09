@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { asl, DeveloperError, Field, settings } from '@leyyo/core';
-import { brokers } from '@leyyo/broker';
+import { asl, DeveloperError, Field, hub, settings } from '@leyyo/core';
+import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache, type CacheBase } from '@leyyo/cache';
 import type { Pair } from '@leyyo/entity-types';
@@ -648,11 +648,13 @@ describe('[15.7] the shared pair cache and pair events', () => {
     const broker = BrokerMemory.create('pairs').configure({}).attach();
     await broker.connect();
     const subscribe = vi.spyOn(broker, 'subscribe');
-    const onBroker = new EntityPairListener({ broker });
+    hub.useTopics(brokerHubTopics(broker));
+    await hub.start();
+    const onBroker = new EntityPairListener();
     try {
       await onBroker.start();
       expect(subscribe.mock.calls[0]?.[0]).toMatchObject({
-        purpose: 'entity-pairs',
+        purpose: 'hub-topics',
         isBroadcast: true,
       });
       expect(subscribe.mock.calls[0]?.[0].topics).toContain('test.relations.brand.pair-changed');
@@ -676,6 +678,8 @@ describe('[15.7] the shared pair cache and pair events', () => {
       reads.mockRestore();
     } finally {
       await onBroker.stop();
+      await hub.stop();
+      hub.$testReset();
       await broker.close();
       brokers.$testReset();
     }
@@ -742,9 +746,11 @@ describe('[15.7] the shared pair cache and pair events', () => {
     const broker = BrokerMemory.create('pair-topics').configure({}).attach();
     await broker.connect();
     const subscribe = vi.spyOn(broker, 'subscribe');
-    const onBroker = new EntityPairListener({ broker });
+    hub.useTopics(brokerHubTopics(broker));
+    await hub.start();
+    const onBroker = new EntityPairListener();
     try {
-      // Off (the default): it subscribes to nothing.
+      // Off (the default): it needs nothing.
       settings.$testSet(RelationSettings, { pairEvents: false });
       await onBroker.start();
       expect(onBroker.topics).toEqual([]);
@@ -767,9 +773,11 @@ describe('[15.7] the shared pair cache and pair events', () => {
       await vi.waitFor(() => {
         expect(onBroker.topics).toContain('test.relations.late.pair-changed');
       });
+      await hub.whenSynced();
+      expect(hub.topics).toContain('test.relations.late.pair-changed');
       expect(subscribe).toHaveBeenCalledTimes(2);
       expect(subscribe.mock.calls[1]?.[0]).toMatchObject({
-        purpose: 'entity-pairs',
+        purpose: 'hub-topics',
         isBroadcast: true,
       });
       // Every other topic is skipped.
@@ -780,6 +788,8 @@ describe('[15.7] the shared pair cache and pair events', () => {
       });
     } finally {
       await onBroker.stop();
+      await hub.stop();
+      hub.$testReset();
       await broker.close();
       brokers.$testReset();
     }
@@ -793,7 +803,9 @@ describe('[15.7] the shared pair cache and pair events', () => {
     const freshKey = `test.relations.brand:t1:pair:${String(fresh['id'])}`;
     const broker = BrokerMemory.create('pair-clear').configure({}).attach();
     await broker.connect();
-    const onBroker = new EntityPairListener({ broker });
+    hub.useTopics(brokerHubTopics(broker));
+    await hub.start();
+    const onBroker = new EntityPairListener();
     try {
       await onBroker.start();
       await products.views([owner]);
@@ -819,6 +831,8 @@ describe('[15.7] the shared pair cache and pair events', () => {
       reads.mockRestore();
     } finally {
       await onBroker.stop();
+      await hub.stop();
+      hub.$testReset();
       await broker.close();
       brokers.$testReset();
     }
