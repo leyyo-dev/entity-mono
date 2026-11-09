@@ -13,7 +13,7 @@ export type EntityStoreFactory<S extends EntityStore, O extends object> = (
 
 /**
  * The setup of an entity store: the adapter's own method, `.attach()`. Each method is called at
- * most once; a setup is attached once, and one never attached stops the start.
+ * most once; a setup is attached once, and one left without `.attach()` is attached at the start.
  */
 export class EntityStoreSetup<S extends EntityStore, O extends object = object> {
   private readonly _name: string | undefined;
