@@ -627,15 +627,17 @@ What `@leyyo/entity` needs from an adapter (`EntityStore` and `StoreCollection` 
 Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight per pod, nothing cached when the store is down, invalidation on every pod.
 
 ```
-<service>:<entity>:<schema>:<isolation>:@:<id>      → document
+<service>:<entity>:<schema>:<isolation>:@:{<id>}    → document
 <service>:<entity>:<schema>:<isolation>:#code:<v>   → the full key of the document (link of a unique field)
-<service>:<entity>:<schema>:<isolation>:$:<id>      → set of the links of the document
+<service>:<entity>:<schema>:<isolation>:$:{<id>}    → set of the links of the document
 ```
 
 - `@` marks a document, `#` a link and `$` a reference (the user, 2026-11-10). The entity name,
   the isolation, the field and the value are encoded, so these marks and `:` never come from them:
   a unique field named `keys` or `id` no longer meets the reference or the document of a record.
-  `@leyyo/cache-aside` of leyyo/cache-mono uses the same marks.
+  `@leyyo/cache-aside` of leyyo/cache-mono uses the same marks. The id in braces is a hash tag: on
+  a Redis Cluster or behind a proxy with `hash_tag` the document and its reference share a slot
+  (todo [16]); links cannot, so there they are followed and cleared in steps by the driver.
 
 - A read through a link checks the value against the document (`doc.code === v`); a mismatch is a miss and deletes the link.
 - The key set of the legacy code stays: clearing a document removes its reference with every link it holds, also links of old values, and the links of the new values, in one atomic command on Redis (`purge` of `@leyyo/cache`; the reference keeps full keys).

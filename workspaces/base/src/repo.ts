@@ -2353,7 +2353,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * A cache key: `<entity>:<schema>:<isolation>:<kind>:<value>`. The kind is `@` for a record,
+   * A cache key: `<entity>:<schema>:<isolation>:<kind>:<value>`, the id of a record and of its
+   * reference in braces (`@:{42}`, a hash tag). The kind is `@` for a record,
    * `#<field>` for the link of a unique field (holding the id) and `$` for the reference of a
    * record (the set of its links). The name, the isolation, the field and the value are encoded,
    * so `#`, `$` and `:` never come from them: a link never meets a record or a reference.
@@ -2366,7 +2367,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       schema,
       iso.length === 0 ? '-' : iso.map(encodeURIComponent).join('.'),
       kind,
-      encodeURIComponent(value),
+      // The id of a document and of its reference is a hash tag: on a Redis Cluster (or a proxy
+      // with hash_tag) both share a slot, so a write clears them in one command.
+      kind === '@' || kind === '$' ? `{${encodeURIComponent(value)}}` : encodeURIComponent(value),
     ].join(':');
   }
 
