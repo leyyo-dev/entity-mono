@@ -201,6 +201,21 @@ describe('[2.3] unique fields', () => {
     });
     expect(other['tenant']).toEqual({ id: 't2' });
   });
+
+  it('[2.3.3] a link holds the full key of the record, has no entry of not found, and is read in one command', async () => {
+    await inTenant('t3', async () => {
+      expect(await products.findBy('code', 'NEW1')).toBeUndefined();
+      const added = await products.insert({ name: 'New One', code: 'NEW1' });
+      expect((await products.findBy('code', 'NEW1'))?.['id']).toBe(added['id']);
+      const follow = vi.spyOn(cache.get('main'), 'follow');
+      const reads = vi.spyOn(StoreCollection.prototype, 'get');
+      expect((await products.findBy('code', 'NEW1'))?.['id']).toBe(added['id']);
+      expect(follow).toHaveBeenCalledTimes(1);
+      expect(reads).not.toHaveBeenCalled();
+      follow.mockRestore();
+      reads.mockRestore();
+    });
+  });
 });
 
 describe('[2.4] updates', () => {

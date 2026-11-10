@@ -344,14 +344,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const iso = this._iso();
     const text = scalar(value);
     const link = this._cacheKey(iso, `#${encodeURIComponent(field)}`, text);
-    const linked = await this._cacheGet(link);
-    if (linked === NEGATIVE) {
-      return undefined;
-    }
-    if (linked !== undefined) {
-      const doc = await this._load(iso, linked);
-      if (doc !== undefined && scalar(doc[field]) === text) {
-        return doc;
+    // The link holds the full key of the record: one command reads both on Redis, and drops a
+    // link whose record is gone. A link has no entry of "not found": a record added a moment ago,
+    // on another pod too, is found at once.
+    const linked = await this._cacheFollow(link);
+    if (linked !== undefined && linked !== NEGATIVE) {
+      const cached = JSON.parse(linked) as EntityDocument;
+      if (scalar(cached[field]) === text) {
+        this._memo()?.set(this._memoKey(iso, String(cached['id'])), cached);
+        return structuredClone(cached) as T;
       }
       await this._cacheDelete([link]);
     }
@@ -359,10 +360,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const id = keyDoc === undefined ? undefined : String(keyDoc.value['id']);
     const doc = id === undefined ? undefined : await this._load(iso, id);
     if (doc === undefined || scalar(doc[field]) !== text) {
-      await this._cacheSet(link, NEGATIVE, NEGATIVE_TTL);
       return undefined;
     }
-    await this._cacheSet(link, String(doc['id']), TTL);
     await this._cacheLink(iso, String(doc['id']), [link]);
     return doc;
   }
@@ -3176,11 +3175,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     });
   }
 
-  private async _cacheGet(key: string): Promise<string | undefined> {
-    const conn = this._cache();
-    return conn === undefined ? undefined : this._cacheCall(() => conn.get(key));
-  }
-
   private async _cacheGetMany(keys: readonly string[]): Promise<(string | undefined)[]> {
     const conn = this._cache();
     if (conn === undefined || keys.length === 0) {
@@ -3205,13 +3199,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
   }
 
-  private async _cacheSet(key: string, value: string, ttl: number): Promise<void> {
-    const conn = this._cache();
-    if (conn !== undefined) {
-      await this._cacheCall(() => conn.set(key, value, ttl));
-    }
-  }
-
   private async _cacheGuarded(key: string, value: string, revision: number): Promise<void> {
     const conn = this._cache();
     if (conn !== undefined) {
@@ -3226,8 +3213,20 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   ): Promise<void> {
     const conn = this._cache();
     if (conn !== undefined) {
-      await this._cacheCall(() => conn.addRefs(this._cacheKey(iso, '$', id), keys, TTL));
+      // The links hold the full key of the record; the reference keeps them, in one command.
+      await this._cacheCall(() =>
+        conn.setLinked(
+          { target: this._cacheKey(iso, '@', id), links: keys, ref: this._cacheKey(iso, '$', id) },
+          TTL,
+        ),
+      );
     }
+  }
+
+  /** The record a link leads to, in one command on Redis; `undefined` without it. */
+  private async _cacheFollow(link: string): Promise<string | undefined> {
+    const conn = this._cache();
+    return conn === undefined ? undefined : this._cacheCall(() => conn.follow(link));
   }
 
   private async _cacheDelete(keys: readonly string[]): Promise<void> {

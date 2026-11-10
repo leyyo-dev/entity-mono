@@ -628,8 +628,8 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 
 ```
 <service>:<entity>:<schema>:<isolation>:@:<id>      → document
-<service>:<entity>:<schema>:<isolation>:#code:<v>   → id (link of a unique field)
-<service>:<entity>:<schema>:<isolation>:$:<id>      → set of every key of the document
+<service>:<entity>:<schema>:<isolation>:#code:<v>   → the full key of the document (link of a unique field)
+<service>:<entity>:<schema>:<isolation>:$:<id>      → set of the links of the document
 ```
 
 - `@` marks a document, `#` a link and `$` a reference (the user, 2026-11-10). The entity name,
@@ -639,7 +639,7 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 
 - A read through a link checks the value against the document (`doc.code === v`); a mismatch is a miss and deletes the link.
 - The key set of the legacy code stays: clearing a document removes its reference with every link it holds, also links of old values, and the links of the new values, in one atomic command on Redis (`purge` of `@leyyo/cache`; the reference keeps full keys).
-- Unique lookups have negative entries too; an insert clears the negative entries of all unique values of the new document.
+- A link has no entry of "not found" (the user, 2026-11-10): a record added a moment ago, on another pod too, is found by its unique value at once. A link holds the full key of the document, so a read follows it to the document in one command on Redis (`follow` of `@leyyo/cache`), which drops a link whose document is gone, from the reference too; a new link is written with its reference in one command (`setLinked`).
 - `getMany` reads links with one `MGET`, then documents with one `MGET`.
 - Values and TTL are written in one command (`SET ... EX`).
 - **Stale writes**: a read that loaded an old document from the store must not overwrite a newer one written meanwhile. Cache writes carry `_revision` and are refused when the cached revision is higher (a small Lua script on Redis).

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-http",
-  "version": "4.1.69",
+  "version": "4.1.70",
   "description": "The standard endpoints of a Leyyo entity as an HTTP contract: lists, filters, views and pairs",
   "keywords": [
     "leyyo",
@@ -60,7 +60,7 @@
     "@leyyo/entity-types": "^4.1.0"
   },
   "devDependencies": {
-    "@leyyo/cache": "^4.1.29",
+    "@leyyo/cache": "^4.1.32",
     "@leyyo/common-http": "^4.1.151",
     "@leyyo/core": "^4.1.151",
     "@leyyo/entity": "*",
