@@ -8,6 +8,17 @@ Postponed on 2026-11-01 while designing (see `design.md`).
   critical), after todo [1] of leyyo/cache-mono: in `cluster` and `proxy` the document and its
   reference share a hash tag (`t:{product:1:-:42}:@`, `t:{product:1:-:42}:$`), so a write clears
   them in one command; the links are followed and cleared in steps there.
+- [17][hot] Guard the fields a write may not change (the user, 2026-11-10):
+  - Add `@Immutable()`: written by `insert`, never changed after (an order number, a code).
+  - `update`, `replace` and `upsert` refuse a system field (`id`, `createdAt`, `createdBy`,
+    `updatedAt`, `updatedBy`, `_*`, the isolation fields, the date parts) or an immutable field
+    whose value differs from the stored one, with a 400 naming the fields (a new error class,
+    e.g. `FieldNotWritableError({ entity, fields })`); the same value as stored passes silently,
+    so a record read with `GET` and sent back unchanged is fine. Today `_clean` drops them
+    silently.
+  - Add `upsert`: on an existing record it is an `update` (immutable fields locked), on a missing
+    one an `insert` (immutable fields may be set); the check follows whether the record exists.
+    Its cache clearing is both cases' (`cas.1.4`).
 
 ## Phase 2
 
