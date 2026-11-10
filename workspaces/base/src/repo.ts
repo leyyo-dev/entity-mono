@@ -3225,13 +3225,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
   }
 
-  /** Runs a cache call; an unavailable cache only costs a store read. */
+  /**
+   * Runs a cache call; an unavailable cache only costs a store read. Nothing is logged here: the
+   * connection itself tells when it is lost and when it is back, never once per call.
+   */
   private async _cacheCall<R>(call: () => Promise<R>): Promise<R | undefined> {
     try {
       return await call();
     } catch (e) {
       if (e instanceof CacheUnavailableError) {
-        log.warn('cache is unavailable, reading the store', e, { entity: this.definition.fqn });
         return undefined;
       }
       throw e;

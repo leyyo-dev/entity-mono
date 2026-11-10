@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-dynamodb",
-  "version": "4.1.66",
+  "version": "4.1.67",
   "description": "Entity stores of @leyyo/entity on DynamoDB, over @leyyo/document-dynamodb",
   "keywords": [
     "leyyo",
