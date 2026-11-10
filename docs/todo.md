@@ -16,6 +16,11 @@ Postponed on 2026-11-01 while designing (see `design.md`).
     e.g. `FieldNotWritableError({ entity, fields })`); the same value as stored passes silently,
     so a record read with `GET` and sent back unchanged is fine. Today `_clean` drops them
     silently.
+  - A caller with the permission may change an immutable field (the user, 2026-11-10: an admin
+    fixes a wrong code): `glo:set-immutable` for every entity, or one per entity
+    (`<entity>:set-immutable`) for the admin of one area; read from the call's `PERMISSIONS`
+    (the permissions `@LoadPermissions` loads). Such a change is logged (`warn`, the entity, the
+    id, the fields, the user). System fields stay closed to everyone.
   - Add `upsert`: on an existing record it is an `update` (immutable fields locked), on a missing
     one an `insert` (immutable fields may be set); the check follows whether the record exists.
     Its cache clearing is both cases' (`cas.1.4`).
