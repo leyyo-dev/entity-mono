@@ -2,6 +2,13 @@
 
 Postponed on 2026-11-01 while designing (see `design.md`).
 
+## Now
+
+- [16][hot] Put the cache keys of a `Repo` on Redis Cluster and proxies (the user, 2026-11-10:
+  critical), after todo [1] of leyyo/cache-mono: in `cluster` and `proxy` the document and its
+  reference share a hash tag (`t:{product:1:-:42}:@`, `t:{product:1:-:42}:$`), so a write clears
+  them in one command; the links are followed and cleared in steps there.
+
 ## Phase 2
 
 Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
