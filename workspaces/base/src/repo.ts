@@ -3165,15 +3165,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (conn === undefined) {
       return;
     }
-    const linkSet = this._cacheKey(iso, '$', id);
     await this._cacheCall(async () => {
-      const links = await conn.members(linkSet);
       await conn.retire(this._cacheKey(iso, '@', id), revision, TTL);
-      await conn.delete([
-        ...links,
-        linkSet,
-        ...uniques.map((u) => this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value)),
-      ]);
+      // One atomic command on Redis: the reference with every link it holds, and the links of the
+      // new values (their entries of "not found").
+      await conn.purge(
+        [this._cacheKey(iso, '$', id)],
+        uniques.map((u) => this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value)),
+      );
     });
   }
 
@@ -3227,7 +3226,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   ): Promise<void> {
     const conn = this._cache();
     if (conn !== undefined) {
-      await this._cacheCall(() => conn.addToSet(this._cacheKey(iso, '$', id), keys, TTL));
+      await this._cacheCall(() => conn.addRefs(this._cacheKey(iso, '$', id), keys, TTL));
     }
   }
 

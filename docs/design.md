@@ -638,7 +638,7 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
   `@leyyo/cache-aside` of leyyo/cache-mono uses the same marks.
 
 - A read through a link checks the value against the document (`doc.code === v`); a mismatch is a miss and deletes the link.
-- The key set of the legacy code stays: clearing a document reads its set and deletes every key in it, also links of old values.
+- The key set of the legacy code stays: clearing a document removes its reference with every link it holds, also links of old values, and the links of the new values, in one atomic command on Redis (`purge` of `@leyyo/cache`; the reference keeps full keys).
 - Unique lookups have negative entries too; an insert clears the negative entries of all unique values of the new document.
 - `getMany` reads links with one `MGET`, then documents with one `MGET`.
 - Values and TTL are written in one command (`SET ... EX`).
