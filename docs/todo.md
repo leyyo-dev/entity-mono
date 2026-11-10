@@ -18,8 +18,8 @@ Postponed on 2026-11-01 while designing (see `design.md`).
     silently.
   - A caller with the permission may change an immutable field (the user, 2026-11-10: an admin
     fixes a wrong code): `glo:set-immutable` for every service, `this:set-immutable` for every
-    entity of this service (`<service>:set-immutable` in IAM and the token; `this` is the
-    service's name in code only, common-mono todo [8]), or `<entity>:set-immutable` for the admin
+    service of this project group (`<group>:set-immutable` in IAM and the token; `this` is the
+    group's name in code only, common-mono todo [8]), or `<entity>:set-immutable` for the admin
     of one area; read from the call's `PERMISSIONS`
     (the permissions `@LoadPermissions` loads). Such a change is logged (`warn`, the entity, the
     id, the fields, the user). System fields stay closed to everyone.
