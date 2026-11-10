@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DeveloperError, Field } from '@leyyo/core';
-import { brokers } from '@leyyo/broker';
+import { DeveloperError, Field, hub } from '@leyyo/core';
+import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import type { ExchangePortion } from '@leyyo/entity-types';
@@ -81,6 +81,8 @@ beforeAll(async () => {
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   relay = new OutboxRelay({ broker });
+  hub.useTopics(brokerHubTopics(broker));
+  await hub.start();
   entityContext.use({
     isolation: { tenant: () => 't1' },
     exchange: {
@@ -105,6 +107,8 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  await hub.stop();
+  hub.$testReset();
   await closeStores();
   entityStores.$testReset();
   cache.$testReset();
@@ -235,7 +239,7 @@ describe('[12.2] exchange portions', () => {
 
   it('[12.2.4] a new currency is filled into stored amounts by a worker that starts', async () => {
     currencies = [...currencies, 'gbp'];
-    const worker = new EntityWorker({ broker, purgesTrash: false });
+    const worker = new EntityWorker({ purgesTrash: false });
     await worker.start();
     await settle();
     await worker.stop();
@@ -267,7 +271,7 @@ select:
 
 describe('[12.3] trash purge', () => {
   it('[12.3.1] removes what was trashed before the cutoff, with its cascade', async () => {
-    const worker = new EntityWorker({ broker, purgesTrash: false });
+    const worker = new EntityWorker({ purgesTrash: false });
     await worker.start();
     await baskets.insert({ id: 'b1' });
     await basketItems.insert({ id: 'i1', basket: { id: 'b1' } });
@@ -309,7 +313,7 @@ describe('[12.3] trash purge', () => {
     expect(await baskets.purgeTrash('2026-02-01T00:00:00.000Z')).toBe(1);
     expect((await baskets.find('b2'))?.['id']).toBe('b2');
     expect(await entityStores.get().collection('baskets').get('t1::b3')).toBeDefined();
-    const worker = new EntityWorker({ broker });
+    const worker = new EntityWorker();
     await worker.start();
     await worker.stop();
     expect(await worker.purgeTrash()).toBe(0);

@@ -1,27 +1,18 @@
-import { logger } from '@leyyo/core';
-import type { BrokerBase, BrokerMessage, Subscription } from '@leyyo/broker';
-import { ENTITY_TOPICS, type EntityEventData, type OutboxEvent } from './outbox.ts';
+import { hub, logger } from '@leyyo/core';
+import type { EntityEvent } from './entity-event.ts';
+import { entityNames } from './entity-names.ts';
+import {
+  ENTITY_TOPICS,
+  type EntityEventData,
+  type OutboxEvent,
+  type OutboxHandler,
+} from './outbox.ts';
+import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { entities } from './search.ts';
 
-/** What the search feeder consumes. */
-export interface EntitySearchFeederOptions {
-  /**
-   * The broker the outbox relay publishes to; without it the feeder is a handler of the relay
-   * (`new OutboxRelay({ handlers: [feeder] })`) and `start` subscribes to nothing.
-   */
-  readonly broker?: BrokerBase;
-  /** The purpose of the consumer group (`<service>.<purpose>`); `entity-search` by default. */
-  readonly purpose?: string;
-}
-
-/** The topics whose records change in search. */
-const TOPICS = [
-  ENTITY_TOPICS.recordWritten,
-  ENTITY_TOPICS.recordRecovered,
-  ENTITY_TOPICS.recordTrashed,
-  ENTITY_TOPICS.recordRemoved,
-];
+/** The events of an entity whose records change in search, besides `entity.record-written`. */
+const EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-recovered', 'record-removed'];
 
 const log = logger.named('leyyo.entity.search');
 
@@ -33,56 +24,110 @@ const log = logger.named('leyyo.entity.search');
  * one record keep their order. An event older than the stored record is skipped: a later one
  * carries the change.
  *
+ * It needs its topics from the hub of `@leyyo/core` (`hub.need('entity', ...)`, mode `shared`: one
+ * pod of the service takes each event): `entity.record-written` and the `{entity}.record-trashed`,
+ * `.record-recovered` and `.record-removed` of every entity of this service with search fields,
+ * also of the repositories made after `start`. The application gives the hub where topics are
+ * heard (`hub.useTopics(brokerHubTopics(broker))`).
+ *
  * ```ts
- * const feeder = new EntitySearchFeeder({ broker: brokers.get('main') });
+ * const feeder = new EntitySearchFeeder();
  * await feeder.start(); // e.g. in @OnReady
- * await feeder.stop();  // e.g. in @OnDrain
+ * await feeder.stop(); // e.g. in @OnDrain
  *
  * // Without a broker: the outbox relay hands the events to the feeder in the process.
  * const relay = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
  * ```
  */
-export class EntitySearchFeeder {
-  private readonly _options: EntitySearchFeederOptions;
-  private _subscription: Subscription | undefined;
+export class EntitySearchFeeder implements OutboxHandler {
+  /** The needs of the hub, by topic. */
+  private readonly _needs = new Map<string, () => void>();
+  private _isStarted = false;
+  private _stopAdded: (() => void) | undefined;
 
-  /** Takes the broker, if there is one. */
-  constructor(options: EntitySearchFeederOptions = {}) {
-    this._options = options;
+  /** The topics needed now; empty before `start`. */
+  get topics(): readonly string[] {
+    return [...this._needs.keys()].sort();
   }
 
-  /** Starts consuming the record events of the broker; without a broker it does nothing. */
+  /** Needs the record topics of the searched entities from the hub, and of those added later. */
   async start(): Promise<void> {
-    const broker = this._options.broker;
-    if (this._subscription !== undefined || broker === undefined) {
+    if (this._isStarted) {
       return;
     }
-    this._subscription = await broker.subscribe<EntityEventData>({
-      topics: TOPICS,
-      purpose: this._options.purpose ?? 'entity-search',
-      handler: (m: BrokerMessage<EntityEventData>) => this.handle(m.topic, m.data),
+    this._isStarted = true;
+    this._stopAdded = repositories.onAdded(() => {
+      this._follow();
     });
+    this._follow();
+    await hub.whenSynced();
   }
 
-  /** Stops consuming after the running message. */
+  /** Drops every need. */
   async stop(): Promise<void> {
-    const subscription = this._subscription;
-    this._subscription = undefined;
-    await subscription?.stop();
+    this._isStarted = false;
+    this._stopAdded?.();
+    this._stopAdded = undefined;
+    for (const drop of this._needs.values()) {
+      drop();
+    }
+    this._needs.clear();
+    await hub.whenSynced();
   }
 
   /**
-   * Handles one event; the consumer calls it, tests and other transports may too. Rejects when a
+   * Handles one event, routed by its topic (`entity.record-written`, or the event of an entity's
+   * topic); the hub calls it, the outbox relay (without a broker) and tests may too. Rejects when a
    * hook fails.
    */
   async handle(topic: string, data: OutboxEvent['data']): Promise<void> {
-    if (!(TOPICS as readonly string[]).includes(topic)) {
+    const event = topic === ENTITY_TOPICS.recordWritten ? undefined : entityNames.eventOf(topic);
+    if (topic !== ENTITY_TOPICS.recordWritten && (event === undefined || !EVENTS.includes(event))) {
       return;
     }
-    await this._record(topic, data as EntityEventData);
+    const record = data as EntityEventData;
+    // The topic of an entity names it; an event with another entity in it is not this topic's.
+    if (event !== undefined && topic !== entityNames.eventTopic(record.entity, event)) {
+      return;
+    }
+    await this._record(topic, event, record);
   }
 
-  private async _record(topic: string, data: EntityEventData): Promise<void> {
+  /** Needs the topics of every searched entity not needed yet. */
+  private _follow(): void {
+    const topics = [
+      ENTITY_TOPICS.recordWritten,
+      ...repositories
+        .list()
+        .filter((r) => this._isSearched(r))
+        .flatMap((r) => EVENTS.map((event) => entityNames.eventTopic(r.definition.fqn, event))),
+    ];
+    for (const topic of topics) {
+      if (!this._needs.has(topic)) {
+        this._needs.set(
+          topic,
+          hub.need('entity', topic, (data) => this.handle(topic, data as OutboxEvent['data']), {
+            mode: 'shared',
+          }),
+        );
+      }
+    }
+  }
+
+  /**
+   * Whether the entity has search fields; whether a hook takes its documents is asked at every
+   * event, since hooks may be attached after `start`.
+   */
+  private _isSearched(repo: Repo): boolean {
+    const { high, middle } = repo.definition.search;
+    return high.length > 0 || middle.length > 0;
+  }
+
+  private async _record(
+    topic: string,
+    event: EntityEvent | undefined,
+    data: EntityEventData,
+  ): Promise<void> {
     if (!entities.$leyyo.hasDocuments(data.entity)) {
       return;
     }
@@ -97,7 +142,7 @@ export class EntitySearchFeeder {
       id: data.id,
       ...(data.isolation === undefined ? {} : { isolation }),
     };
-    if (topic === ENTITY_TOPICS.recordTrashed || topic === ENTITY_TOPICS.recordRemoved) {
+    if (event === 'record-trashed' || event === 'record-removed') {
       await entities.$leyyo.deleted(key);
       return;
     }

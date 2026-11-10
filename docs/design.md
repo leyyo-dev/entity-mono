@@ -202,23 +202,23 @@ A relation may ask for more (decided on 2026-11-01; built on 2026-11-02 with the
 
 Built on 2026-11-02. An event is written to the `outbox` collection in the same transaction as its record, so a write without its event (or an event without its write) never happens; `OutboxRelay` moves the events to the broker.
 
-| Topic                     | Written when                                                                                                            | Extra data |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `entity.portion-changed`  | an update changes a field of the record's portion and a `current` path follows it                                       | `fields`   |
-| `entity.record-trashed`   | `trash`, when a relation to the entity has `onDelete` `mark` or `cascade`                                               | `trashId`  |
-| `entity.record-recovered` | `recover`, under the same condition                                                                                     | `trashId`  |
-| `entity.record-removed`   | `remove`, under the same condition                                                                                      |            |
-| `{entity}.pair-changed`   | an update changes the record's pair, a `trash` or a `remove` of a live record, with `RelationSettings.pairEvents` (4.5) |            |
+| Topic                       | Written when                                                                                                            | Extra data |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `{entity}.portion-changed`  | an update changes a field of the record's portion and a `current` path follows it                                       | `fields`   |
+| `{entity}.record-trashed`   | `trash`, when a relation to the entity has `onDelete` `mark` or `cascade`                                               | `trashId`  |
+| `{entity}.record-recovered` | `recover`, under the same condition                                                                                     | `trashId`  |
+| `{entity}.record-removed`   | `remove`, under the same condition                                                                                      |            |
+| `{entity}.pair-changed`     | an update changes the record's pair, a `trash` or a `remove` of a live record, with `RelationSettings.pairEvents` (4.5) |            |
 
-- The pair event has a topic per entity, `{entity}.pair-changed` (`com.acme.catalog.Brand` -> `com.acme.catalog.brand.pair-changed`: the FQN with each part in lowercase kebab-case, `entityNames.pairTopic(fqn)`), following the leyyo rule `nam.3` (topics of one model); the other events share the topics of `ENTITY_TOPICS`.
+- The pair event has a topic per entity, `{entity}.pair-changed` (`com.acme.catalog.Brand` -> `com.acme.catalog.brand.pair-changed`: the FQN with each part in lowercase kebab-case, `entityNames.pairTopic(fqn)`), following the leyyo rule `nam.3` (topics of one model). Since 2026-11-10 the four events that records of other entities act on have a topic per entity too, `{entity}.{event}` (`entityNames.eventTopic(fqn, event)`, the literal `EntityEvent`); `entity.record-written`, `entity.schema-outdated` and `entity.exchange-outdated` stay shared topics (`ENTITY_TOPICS`).
 - Every event carries the record's identity and revision, `{ entity, id, revision, isolation? }` (`isolation` by name, only for an isolated entity; since 2026-11-08 no `urn` in the data), `dataVersion: 1`, and the URN as its key, so the events of one record stay in one partition, in order.
 - Whether an entity needs events is read from the dependency graph of every entity defined at the repository's first write. An update that writes an event takes the transaction path even when no unique key changed.
 - The relay reads the oldest events (by `createdAt`, then revision), publishes them one by one and deletes each after publishing. Delivery is at least once: a crash between the two, or two relays, sends an event again; the bulk jobs are idempotent (4.3.2), and a worker reads the source's current state, never the event's copy.
-- The relay creates the topics before their first publish, since events may go out before a consumer exists: the shared topics at once, an entity's pair topic before its first event. It is started and stopped by the service (`relay.start()`, `await relay.stop()`); `@leyyo/broker` is an optional peer dependency, needed only by services that run it.
+- The relay creates the topics before their first publish, since events may go out before a consumer exists: the shared topics at once, a topic of an entity (its events, its pair changes) before its first event. It is started and stopped by the service (`relay.start()`, `await relay.stop()`); `@leyyo/broker` is an optional peer dependency, needed only by services that run it.
 
 #### 4.3.6 Workers
 
-Built on 2026-11-02. `EntityWorker` consumes the four entity topics (group `<service>.entity-worker`) and runs the bulk jobs of 4.3.2 through the repositories of the owners; an owner entity without a repository in the service is left to the service that has it.
+Built on 2026-11-02. `EntityWorker` needs its topics from the hub of `@leyyo/core` in the `shared` mode (since 2026-11-10; it consumed four shared topics in the group `<service>.entity-worker` before) and runs the bulk jobs of 4.3.2 through the repositories of the owners; an owner entity without a repository in the service is left to the service that has it.
 
 | Event               | Job                                                                                                                                                             |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -794,3 +794,22 @@ Answered on 2026-11-08:
   application gives the hub where topics are heard (`hub.useTopics(brokerHubTopics(broker))`), and
   a topic that another part of the service needs too is still one subscription. It takes no
   broker any more; without a broker it is still a handler of the outbox relay.
+- 2026-11-10: the events that records of other entities act on get a topic per entity, like the
+  pair event: `{entity}.portion-changed`, `{entity}.record-trashed`, `{entity}.record-recovered`,
+  `{entity}.record-removed` (`entityNames.eventTopic(fqn, event)`, `entityNames.eventOf(topic)`,
+  the literal `EntityEvent` / `EntityEventItems`). `ENTITY_TOPICS` keeps only the shared
+  `entity.record-written`, `entity.schema-outdated` and `entity.exchange-outdated`. A service
+  hears only the entities it acts on, not every entity event of every service.
+- 2026-11-10: `EntityWorker` and `EntitySearchFeeder` need their topics from the hub
+  (`hub.need('entity', topic, listener, { mode: 'shared' })`: one pod of the service takes each
+  event, and a job that fails fails the event, so the broker tries it again and moves it to its
+  dead letters at last) instead of subscribing a broker themselves; they take no broker and no
+  purpose any more (the worker keeps `batchSize`, `pauseMs` and `purgesTrash`). The worker needs
+  the shared topics, the `portion-changed` topic of every entity that is the source of a `current`
+  portion path (a source reached only through a `historical` hop has none), and the three delete
+  topics of every entity a relation with an `onDelete` other than `keep` points to. The feeder
+  needs `entity.record-written` and the three delete topics of every entity of the service with
+  search fields (whether a hook takes its documents is asked at every event). Both follow the
+  repositories made after `start` (the worker reads its graph again), have `topics`, and route
+  `handle(topic, data)` by the event of the topic, so the outbox relay without a broker calls them
+  as before. The trash purge of the worker runs while it is started.

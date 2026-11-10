@@ -107,7 +107,7 @@ sent; `entity.search-ids` is a request (`request('entity.search-ids', search)`),
 Search documents must not be lost, so they don't take the best-effort path of the other hooks:
 
 1. The repo writes `entity.record-written` to the outbox in the record's transaction (trash and
-   remove already write `entity.record-trashed` and `entity.record-removed`).
+   remove already write `{entity}.record-trashed` and `{entity}.record-removed`).
 2. A feeder (`EntitySearchFeeder`, started by the host when a hook with documents is attached)
    reads these events (from the broker, or from the outbox relay when there is none), reads the
    current record, skips it when the event's revision is older than the stored one, builds the
@@ -118,7 +118,7 @@ Search documents must not be lost, so they don't take the best-effort path of th
 This needs an awaited emit in core's `HookSet` (`$leyyo.deliver(event, data)`, rejecting when a
 hook fails), next to today's fire-and-forget `emit`.
 
-- **Relation renames:** when a related record's portion changes, `entity.portion-changed` already
+- **Relation renames:** when a related record's portion changes, `{entity}.portion-changed` already
   updates the owners; their revision changes, so their documents are sent again. A renamed brand
   is found under its new name in the products that point to it. (Accepted as stale in other
   designs; here it comes for free.)
@@ -148,9 +148,11 @@ hook fails), next to today's fire-and-forget `emit`.
 - A searched entity (it has `@Search` fields and a hook takes documents) writes
   `entity.record-written` in the record's transaction on insert and update; trash, recover and
   remove write their events for it too.
-- `EntitySearchFeeder({ broker })` consumes the four record topics (consumer group
-  `entity-search`) and delivers through the awaited `deliver` of core's `HookSet`. It is started by
-  the application, like `EntityWorker` (not by a host: the host does not know the broker). Without a broker the outbox relay hands the events to the feeder in the process (`new OutboxRelay({ handlers: [new EntitySearchFeeder()] })`); a rejected event stays in the outbox and is tried again in the next round, in order (2026-11-08).
+- `EntitySearchFeeder` needs `entity.record-written` and the `{entity}.record-trashed`,
+  `.record-recovered` and `.record-removed` topics of the entities with search fields from the hub
+  of `@leyyo/core` (`shared` mode, since 2026-11-10; it consumed four shared topics in the group
+  `entity-search` before) and delivers through the awaited `deliver` of core's `HookSet`. It is started by
+  the application, like `EntityWorker` (not by a host). Without a broker the outbox relay hands the events to the feeder in the process (`new OutboxRelay({ handlers: [new EntitySearchFeeder()] })`); a rejected event stays in the outbox and is tried again in the next round, in order (2026-11-08).
 - `EntityHookHost` sends `announced` when the application is ready.
 - `searchIndexHook(engine, { index })` keeps two indexes in an engine of `@leyyo/search`:
   `entity_search` (high, middle and every other text) and `entity_search_suggest` (high and

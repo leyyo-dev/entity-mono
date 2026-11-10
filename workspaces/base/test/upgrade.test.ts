@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DeveloperError, Field } from '@leyyo/core';
-import { brokers } from '@leyyo/broker';
+import { DeveloperError, Field, hub } from '@leyyo/core';
+import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import {
@@ -93,6 +93,8 @@ beforeAll(async () => {
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   relay = new OutboxRelay({ broker });
+  hub.useTopics(brokerHubTopics(broker));
+  await hub.start();
   entityContext.use({ isolation: { tenant: () => 't1' } });
   items = new ItemRepo();
   await stored('t1', 'a', { title: 'A', code: 'a1', _revision: 1 });
@@ -104,6 +106,8 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  await hub.stop();
+  hub.$testReset();
   await closeStores();
   entityStores.$testReset();
   cache.$testReset();
@@ -114,7 +118,7 @@ afterAll(async () => {
 
 describe('[11.1] upgrade of stored records', () => {
   it('[11.1.1] a worker that starts asks for it, and a worker of the group upgrades every isolation', async () => {
-    const worker = new EntityWorker({ broker, batchSize: 2 });
+    const worker = new EntityWorker({ batchSize: 2 });
     await worker.start();
     await settle();
     await worker.stop();
@@ -139,7 +143,7 @@ describe('[11.1] upgrade of stored records', () => {
     await col.remove('t1::d');
     await col.remove('unique::code::t1::d1');
     expect(await items.requestUpgrade()).toBe(false);
-    const worker = new EntityWorker({ broker });
+    const worker = new EntityWorker();
     await worker.start();
     await worker.stop();
     expect(await relay.runOnce()).toBe(0);

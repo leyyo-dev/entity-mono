@@ -9,20 +9,15 @@ import {
 import { OutboxSettings } from './outbox.settings.ts';
 
 /**
- * The shared topics of entity events, by what happened. A record's pair change has a topic per
- * entity instead, `{entity}.pair-changed` (`entityNames.pairTopic(fqn)`).
+ * The shared topics of entity events, by what happened. The events that records of other entities
+ * act on have a topic per entity instead: `{entity}.portion-changed`, `{entity}.record-trashed`,
+ * `{entity}.record-recovered`, `{entity}.record-removed` (`entityNames.eventTopic(fqn, event)`,
+ * `EntityEventItems`), and a record's pair change `{entity}.pair-changed`
+ * (`entityNames.pairTopic(fqn)`).
  */
 export const ENTITY_TOPICS = Object.freeze({
-  /** A field of a record's portion changed; owners that follow it must be updated. */
-  portionChanged: 'entity.portion-changed',
   /** A record of a searched entity was written; its search document is sent again. */
   recordWritten: 'entity.record-written',
-  /** A record went to the trash; owners that mark or cascade must act. */
-  recordTrashed: 'entity.record-trashed',
-  /** A record came back from the trash. */
-  recordRecovered: 'entity.record-recovered',
-  /** A record was deleted for good. */
-  recordRemoved: 'entity.record-removed',
   /** Stored records of an entity are older than its schema; a worker upgrades them. */
   schemaOutdated: 'entity.schema-outdated',
   /** Stored exchange amounts of an entity lack a currency; a worker fills it. */
@@ -59,7 +54,10 @@ export interface ExchangeEventData {
 /** An event waiting in the outbox; written in the same transaction as its record. */
 export interface OutboxEvent {
   readonly id: string;
-  /** One of `ENTITY_TOPICS`, or the entity's `{entity}.pair-changed`. */
+  /**
+   * One of `ENTITY_TOPICS`, an event topic of the entity (`{entity}.record-trashed`, ...) or its
+   * `{entity}.pair-changed`.
+   */
   readonly topic: string;
   /** The record's URN, so events of one record keep their order. */
   readonly key: string;
@@ -221,8 +219,8 @@ export class OutboxRelay {
 
   /**
    * Creates the topic before its first event, since events may go out before any consumer created
-   * it: the shared topics at once, a pair topic of an entity (`{entity}.pair-changed`) when its
-   * first event goes.
+   * it: the shared topics at once, a topic of an entity (`{entity}.record-trashed`,
+   * `{entity}.pair-changed`, ...) when its first event goes.
    */
   private async _ensure(broker: BrokerBase, topic: string): Promise<void> {
     if (this._topics.has(topic)) {

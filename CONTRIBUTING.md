@@ -59,6 +59,17 @@ standard TC39 decorators, `@leyyo/core` imported first.
   hub of `@leyyo/core` (`hub.need('entity', ...)`, every pod; the application gives the hub its
   broker with `hub.useTopics(brokerHubTopics(broker))`), and clears the local pair cache and the
   service's own shared pair cache; services never share a cache prefix for pairs.
+- The events that records of other entities act on go on topics of their entity too:
+  `{entity}.portion-changed`, `{entity}.record-trashed`, `{entity}.record-recovered`,
+  `{entity}.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal `EntityEvent`);
+  `ENTITY_TOPICS` keeps only the shared `entity.record-written`, `entity.schema-outdated` and
+  `entity.exchange-outdated`. `EntityWorker` and `EntitySearchFeeder` take no broker: they need
+  their topics from the hub (`hub.need('entity', ..., { mode: 'shared' })`, one pod of the
+  service per event, a failure retried by the broker), the worker only the portion topics of
+  sources of a `current` path and the delete topics of sources with an `onDelete` other than
+  `keep`, the feeder the delete topics of the entities with search fields. Both follow the
+  repositories made after `start`, and their `handle(topic, data)` routes by the event of the
+  topic, so the outbox relay without a broker calls them as they are.
 - Repositories join the reads of a tick and keep the call's memo (`asl.memo`): a test that counts
   store or cache reads awaits each call, or runs them in one tick on purpose.
 

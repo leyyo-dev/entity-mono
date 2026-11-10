@@ -69,6 +69,7 @@ export {
 } from './meta.ts';
 export { OnDeleteItems, type OnDelete } from './on-delete.ts';
 export { entityNames, PAIR_CHANGED_SUFFIX } from './entity-names.ts';
+export { EntityEventItems, type EntityEvent } from './entity-event.ts';
 export {
   ENTITY_TOPICS,
   OutboxRelay,
@@ -102,7 +103,7 @@ export {
 export { RelationSettings } from './relation.settings.ts';
 export { EntityPairListener } from './pair-listener.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
-export { EntitySearchFeeder, type EntitySearchFeederOptions } from './feeder.ts';
+export { EntitySearchFeeder } from './feeder.ts';
 export { EntityHookHost } from './hook-host.ts';
 export {
   entities,

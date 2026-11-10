@@ -1,12 +1,15 @@
-import { logger, settings, type AnyClass } from '@leyyo/core';
-import type { BrokerBase, BrokerMessage, Subscription } from '@leyyo/broker';
+import { hub, logger, settings, type AnyClass } from '@leyyo/core';
 import type { CascadeAction } from './cascade-action.ts';
+import type { EntityEvent } from './entity-event.ts';
+import { entityNames } from './entity-names.ts';
 import type { EntityGraph } from './graph.ts';
 import { entityMeta } from './meta.ts';
 import {
   ENTITY_TOPICS,
   type EntityEventData,
   type ExchangeEventData,
+  type OutboxEvent,
+  type OutboxHandler,
   type SchemaEventData,
 } from './outbox.ts';
 import type { BulkOptions } from './repo.ts';
@@ -15,21 +18,22 @@ import { TrashSettings } from './trash.settings.ts';
 import { WorkerSettings } from './worker.settings.ts';
 
 /**
- * What the entity workers consume and how hard they work; a batch setting left out is read from
- * `WorkerSettings` at every event, so a change of the settings is seen while running.
+ * How hard the entity worker works; a batch setting left out is read from `WorkerSettings` at
+ * every event, so a change of the settings is seen while running.
  */
 export interface EntityWorkerOptions extends BulkOptions {
-  /** The broker the outbox relay publishes to. */
-  readonly broker: BrokerBase;
-  /** The purpose of the consumer group (`<service>.<purpose>`); `entity-worker` by default. */
-  readonly purpose?: string;
   /** Whether it removes expired trash at the intervals of `TrashSettings`; `true` by default. */
   readonly purgesTrash?: boolean;
 }
 
-type WorkerEventData = EntityEventData | SchemaEventData | ExchangeEventData;
-
 const log = logger.named('leyyo.entity.worker');
+
+/** The events of a source whose deletes owners act on (`onDelete` other than `keep`). */
+const DELETE_EVENTS: readonly EntityEvent[] = [
+  'record-trashed',
+  'record-recovered',
+  'record-removed',
+];
 
 /**
  * Runs the bulk jobs that entity events start: propagation of changed portions to the owners that
@@ -37,44 +41,63 @@ const log = logger.named('leyyo.entity.worker');
  * the source, never the event's copy, and works in batches that a crash or a second delivery
  * continues safely.
  *
+ * It needs its topics from the hub of `@leyyo/core` (`hub.need('entity', ...)`, mode `shared`: one
+ * pod of the service takes each event, and a job that fails fails the event, so the broker tries it
+ * again and moves it to its dead letters at last). The application gives the hub where topics are
+ * heard (`hub.useTopics(brokerHubTopics(broker))`). The topics are the shared ones of
+ * `ENTITY_TOPICS`, the `{entity}.portion-changed` of every entity another one follows through a
+ * `current` portion path, and the `{entity}.record-trashed`, `.record-recovered` and
+ * `.record-removed` of every entity a relation with an `onDelete` other than `keep` points to.
+ *
  * ```ts
- * const worker = new EntityWorker({ broker: brokers.get('main') });
+ * const worker = new EntityWorker();
  * await worker.start(); // e.g. in @OnReady
- * await worker.stop();  // e.g. in @OnDrain
+ * await worker.stop(); // e.g. in @OnDrain
  * ```
  *
+ * Without a broker it is a handler of the outbox relay (`new OutboxRelay({ handlers: [worker] })`).
  * Owners are updated only through repositories of this service; an owner entity without one is
  * left to the service that has it.
  */
-export class EntityWorker {
+export class EntityWorker implements OutboxHandler {
   private readonly _options: EntityWorkerOptions;
-  private _subscription: Subscription | undefined;
+  /** The needs of the hub, by topic. */
+  private readonly _needs = new Map<string, () => void>();
+  private _isStarted = false;
+  private _stopAdded: (() => void) | undefined;
   private _graphCache: EntityGraph | undefined;
   private _purging: Promise<void> | undefined;
   private _wake: (() => void) | undefined;
 
-  /** Takes the broker and the batch settings. */
-  constructor(options: EntityWorkerOptions) {
+  /** Takes the batch settings. */
+  constructor(options: EntityWorkerOptions = {}) {
     this._options = options;
   }
 
+  /** The topics needed now; empty before `start`. */
+  get topics(): readonly string[] {
+    return [...this._needs.keys()].sort();
+  }
+
   /**
-   * Starts consuming the entity topics, then asks every repository whether its stored records are
-   * older than its schema (`requestUpgrade`) or lack an exchange currency (`requestExchange`):
-   * after a deploy that raised a schema or added a currency, one worker of the group brings them
-   * up to date. Then it removes expired trash (`purgeTrash`) at intervals, in every pod; a second
-   * pod finds nothing to do.
+   * Needs the entity topics from the hub, and those of the entities whose repositories are made
+   * later; then asks every repository whether its stored records are older than its schema
+   * (`requestUpgrade`) or lack an exchange currency (`requestExchange`): after a deploy that raised
+   * a schema or added a currency, one worker of the service brings them up to date. Then it removes
+   * expired trash (`purgeTrash`) at intervals, in every pod; a second pod finds nothing to do.
    */
   async start(): Promise<void> {
-    if (this._subscription !== undefined) {
+    if (this._isStarted) {
       return;
     }
-    this._subscription = await this._options.broker.subscribe<WorkerEventData>({
-      // Pair events are for the broadcast consumers (EntityPairListener), not for a worker group.
-      topics: Object.values(ENTITY_TOPICS),
-      purpose: this._options.purpose ?? 'entity-worker',
-      handler: (m: BrokerMessage<WorkerEventData>) => this.handle(m.topic, m.data),
+    this._isStarted = true;
+    this._stopAdded = repositories.onAdded(() => {
+      // A repository made later may come with entities defined later: the graph is read again.
+      this._graphCache = undefined;
+      this._follow();
     });
+    this._follow();
+    await hub.whenSynced();
     for (const repo of repositories.list()) {
       if (await repo.requestUpgrade()) {
         log.info('stored records are older than the schema', { entity: repo.definition.fqn });
@@ -101,18 +124,26 @@ export class EntityWorker {
     return count;
   }
 
-  /** Stops consuming after the running message. */
+  /** Drops every need and ends the purge loop after its running round. */
   async stop(): Promise<void> {
-    const subscription = this._subscription;
-    this._subscription = undefined;
+    this._isStarted = false;
+    this._stopAdded?.();
+    this._stopAdded = undefined;
+    for (const drop of this._needs.values()) {
+      drop();
+    }
+    this._needs.clear();
     this._wake?.();
     await this._purging;
     this._purging = undefined;
-    await subscription?.stop();
+    await hub.whenSynced();
   }
 
-  /** Runs the jobs of one event; the consumer calls it, tests and other transports may too. */
-  async handle(topic: string, data: WorkerEventData): Promise<void> {
+  /**
+   * Runs the jobs of one event, routed by its topic (a shared topic, or the event of an entity's
+   * topic); the hub calls it, the outbox relay (without a broker) and tests may too.
+   */
+  async handle(topic: string, data: OutboxEvent['data']): Promise<void> {
     if (topic === ENTITY_TOPICS.schemaOutdated) {
       await this._upgrade(data as SchemaEventData);
       return;
@@ -121,7 +152,10 @@ export class EntityWorker {
       await this._fillExchange(data);
       return;
     }
-    await this._record(topic, data as EntityEventData);
+    const event = entityNames.eventOf(topic);
+    if (event !== undefined) {
+      await this._record(topic, event, data as EntityEventData);
+    }
   }
 
   /** Upgrades the stored records of the entity, when this service has its repository. */
@@ -166,26 +200,59 @@ export class EntityWorker {
 
   /** Read through a method, so a `stop` during a round is seen after it. */
   private _isRunning(): boolean {
-    return this._subscription !== undefined;
+    return this._isStarted;
   }
 
-  private async _record(topic: string, data: EntityEventData): Promise<void> {
+  /**
+   * Needs every topic of the graph not needed yet: the shared topics, the portion topic of every
+   * source of a `current` path, the delete topics of every source whose deletes owners act on.
+   */
+  private _follow(): void {
+    const graph = this._graph();
+    const topics: string[] = Object.values(ENTITY_TOPICS);
+    for (const source of graph.nodes) {
+      const fqn = entityMeta.of(source).fqn;
+      if (graph.currentPathsTo(source).length > 0) {
+        topics.push(entityNames.eventTopic(fqn, 'portion-changed'));
+      }
+      if (graph.edgesTo(source).some((e) => e.onDelete !== 'keep')) {
+        topics.push(...DELETE_EVENTS.map((event) => entityNames.eventTopic(fqn, event)));
+      }
+    }
+    for (const topic of topics) {
+      if (!this._needs.has(topic)) {
+        this._needs.set(
+          topic,
+          hub.need('entity', topic, (data) => this.handle(topic, data as OutboxEvent['data']), {
+            mode: 'shared',
+          }),
+        );
+      }
+    }
+  }
+
+  private async _record(topic: string, event: EntityEvent, data: EntityEventData): Promise<void> {
+    // The topic names the entity; an event with another entity in it is not this topic's.
+    if (topic !== entityNames.eventTopic(data.entity, event)) {
+      log.debug('event of another entity on a topic', { entity: data.entity, topic });
+      return;
+    }
     const source = this._graph().nodes.find((c) => entityMeta.of(c).fqn === data.entity);
     if (source === undefined) {
       log.debug('event of an unknown entity', { entity: data.entity, topic });
       return;
     }
-    switch (topic) {
-      case ENTITY_TOPICS.portionChanged:
+    switch (event) {
+      case 'portion-changed':
         await this._propagate(source, data);
         return;
-      case ENTITY_TOPICS.recordTrashed:
+      case 'record-trashed':
         await this._deleted(source, data, 'trash');
         return;
-      case ENTITY_TOPICS.recordRecovered:
+      case 'record-recovered':
         await this._deleted(source, data, 'recover');
         return;
-      case ENTITY_TOPICS.recordRemoved:
+      case 'record-removed':
         await this._deleted(source, data, 'remove');
         return;
     }

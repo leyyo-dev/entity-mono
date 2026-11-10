@@ -4,6 +4,7 @@ import { getFqn } from '@leyyo/core';
 import {
   CascadeActionItems,
   DerivedWhenItems,
+  EntityEventItems,
   FilterFieldError,
   ReportSyntaxError,
   InvalidPortionError,
@@ -34,6 +35,7 @@ describe('[7.1] en texts', () => {
     check('leyyo.entity.DerivedWhen', DerivedWhenItems);
     check('leyyo.entity.OnDelete', OnDeleteItems);
     check('leyyo.entity.CascadeAction', CascadeActionItems);
+    check('leyyo.entity.EntityEvent', EntityEventItems);
   });
 
   it('[7.1.2] every error class has a text', () => {

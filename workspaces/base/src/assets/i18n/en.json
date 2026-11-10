@@ -23,6 +23,12 @@
     "recover": "Bring back",
     "remove": "Delete for good"
   },
+  "leyyo.entity.EntityEvent": {
+    "portion-changed": "Portion changed",
+    "record-trashed": "Moved to the trash",
+    "record-recovered": "Brought back",
+    "record-removed": "Deleted for good"
+  },
   "leyyo.entity.error": {
     "RecordNotFoundError": "{{entity}} {{id}} was not found",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",

@@ -55,10 +55,20 @@ npm install @leyyo/core @leyyo/entity
   the service's own shared cache in every pod.
 - Texts translated on the text server (leyyo/i18n-mono) reach the `@I18n` fields of the records
   with `TextSettings.shouldTakeResourceTexts` on (off by default):
-  `new EntityTextListener({ channel: textBrokerOf('main') }).start()` listens to the resources of
+  `new EntityTextListener({ channel: textHub }).start()` listens to the resources of
   every entity with `@I18n` fields and writes a changed one into its record (`within` runs the
   write of an isolated entity in its isolation). Enum names and entity texts need nothing: they
   are read from `@leyyo/common-i18n` at every read.
+- `new EntityWorker().start()` runs the bulk jobs of the events that records of other entities act
+  on, each on a topic of its entity (`entityNames.eventTopic(fqn, event)`):
+  `{entity}.portion-changed` refreshes the portions of the owners that follow it, and
+  `{entity}.record-trashed`, `.record-recovered` and `.record-removed` mark or cascade the owners
+  of a relation with `onDelete` `mark` or `cascade`; the shared `entity.schema-outdated` and
+  `entity.exchange-outdated` upgrade stored records. It needs these topics from the hub of
+  `@leyyo/core` in its `shared` mode (one pod of the service takes each event; a failed job is
+  tried again by the broker), only for the entities its graph needs them for; `EntitySearchFeeder`
+  does the same for the searched entities. Without a broker both are handlers of the outbox relay
+  (`new OutboxRelay({ handlers: [feeder, worker] })`).
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).
@@ -75,6 +85,6 @@ Fields marked `@Search('high' | 'middle')` go into a search document per record;
 keeps them (`entities.hook(searchIndexHook(searches.get('main')))` over `@leyyo/search`, or a
 transport; `{ models: [Product] }` gives entities hooks of their own, `{ override: true }` a default
 that wins over them) and answers `list({ query })` and the pair search with ids. Documents go through the
-outbox (`entity.record-written`) and `EntitySearchFeeder({ broker })`, which the application starts
-like `EntityWorker`; `repo.reindex()` sends them all again. The design is in
+outbox (`entity.record-written`, `{entity}.record-trashed`, ...) and `new EntitySearchFeeder()`,
+which the application starts like `EntityWorker`; `repo.reindex()` sends them all again. The design is in
 [`docs/search.md`](../../docs/search.md).

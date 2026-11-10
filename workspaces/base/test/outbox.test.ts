@@ -9,6 +9,7 @@ import {
   Entity,
   entityContext,
   ENTITY_TOPICS,
+  entityNames,
   Enum,
   OutboxRelay,
   OutboxSettings,
@@ -108,7 +109,7 @@ describe('[6.1] writes', () => {
     const events = await waiting();
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
-      topic: ENTITY_TOPICS.portionChanged,
+      topic: 'test.outbox.country.portion-changed',
       key: countries.urn(country),
       dataVersion: 1,
       data: {
@@ -135,10 +136,12 @@ describe('[6.1] writes', () => {
     const trashId = await brands.trash(brand['id'] as string);
     await brands.recover(trashId);
     const events = await waiting();
+    // Each on a topic of its entity, `entityNames.eventTopic(fqn, event)`.
     expect(events.map((e) => e.topic)).toEqual([
-      ENTITY_TOPICS.recordTrashed,
-      ENTITY_TOPICS.recordRecovered,
+      entityNames.eventTopic('test.outbox.Brand', 'record-trashed'),
+      entityNames.eventTopic('test.outbox.Brand', 'record-recovered'),
     ]);
+    expect(events[0]?.topic).toBe('test.outbox.brand.record-trashed');
     expect(events.map((e) => (e.data as EntityEventData).trashId)).toEqual([trashId, trashId]);
     expect((events[0]?.data as EntityEventData | undefined)?.isolation).toEqual({ tenant: 't1' });
   });
@@ -156,7 +159,12 @@ describe('[6.2] relay', () => {
     await clear();
     const received: BrokerMessage<EntityEventData>[] = [];
     await broker.subscribe<EntityEventData>({
-      topics: Object.values(ENTITY_TOPICS),
+      topics: [
+        ...Object.values(ENTITY_TOPICS),
+        'test.outbox.country.portion-changed',
+        'test.outbox.brand.record-trashed',
+        'test.outbox.brand.record-recovered',
+      ],
       purpose: 'outbox-test',
       fromBeginning: true,
       handler: (m) => {
@@ -214,7 +222,10 @@ describe('[6.4] relay without a broker', () => {
     await brands.trash(brand['id'] as string);
     const relay = new OutboxRelay({ handlers: [handler('a'), handler('b')] });
     expect(await relay.runOnce()).toBe(1);
-    expect(got).toEqual(['a entity.record-trashed', 'b entity.record-trashed']);
+    expect(got).toEqual([
+      'a test.outbox.brand.record-trashed',
+      'b test.outbox.brand.record-trashed',
+    ]);
     expect(await waiting()).toEqual([]);
   });
 

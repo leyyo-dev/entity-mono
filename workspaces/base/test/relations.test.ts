@@ -6,7 +6,6 @@ import { cache, type CacheBase } from '@leyyo/cache';
 import type { Pair } from '@leyyo/entity-types';
 import {
   Entity,
-  ENTITY_TOPICS,
   entityContext,
   entityNames,
   EntityPairListener,
@@ -781,7 +780,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
         isBroadcast: true,
       });
       // Every other topic is skipped.
-      await onBroker.handle(ENTITY_TOPICS.recordTrashed, {
+      await onBroker.handle('test.relations.brand.record-trashed', {
         entity: 'test.relations.Brand',
         id: 'x',
         revision: 1,

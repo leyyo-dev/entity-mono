@@ -11,8 +11,9 @@ type TextValue = Readonly<Record<string, string>>;
 type ResourceTexts = Readonly<Record<string, TextValue>>;
 
 /**
- * Where the listener hears of resource changes: `textBrokerOf(...)` of `@leyyo/i18n-broker` fits as
- * it is (only this method is used, so this package does not depend on it).
+ * Where the listener hears of resource changes: `textHub` of `@leyyo/i18n-client` fits as it is
+ * (it needs the topics from the hub of `@leyyo/core`; only this method is used, so this package
+ * does not depend on it).
  */
 export interface ResourceTextChannel {
   listenResources(
@@ -48,7 +49,7 @@ const log = logger.named('leyyo.entity.text-listener');
  * and its `{entity}.pair-changed` clears the pairs other services hold.
  *
  * ```ts
- * const listener = new EntityTextListener({ channel: textBrokerOf('main') });
+ * const listener = new EntityTextListener({ channel: textHub });
  * await listener.start(); // e.g. in @OnReady
  * await listener.stop(); // e.g. in @OnDrain
  * ```

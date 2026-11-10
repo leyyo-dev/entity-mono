@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Field, type DeveloperError } from '@leyyo/core';
-import { brokers } from '@leyyo/broker';
+import { Field, hub, type DeveloperError } from '@leyyo/core';
+import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import {
@@ -102,12 +102,16 @@ beforeAll(async () => {
   products = repo(Product, 'products');
   tags = repo(Tag, 'tags');
   relay = new OutboxRelay({ broker });
-  feeder = new EntitySearchFeeder({ broker });
+  hub.useTopics(brokerHubTopics(broker));
+  await hub.start();
+  feeder = new EntitySearchFeeder();
   await feeder.start();
 }, 180_000);
 
 afterAll(async () => {
   await feeder.stop();
+  await hub.stop();
+  hub.$testReset();
   await closeStores();
   entityStores.$testReset();
   cache.$testReset();

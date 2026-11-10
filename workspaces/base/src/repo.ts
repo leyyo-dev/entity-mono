@@ -69,6 +69,7 @@ import {
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
 import { entityNames } from './entity-names.ts';
+import type { EntityEvent } from './entity-event.ts';
 import { ENTITY_TOPICS, type EntityEventData, type OutboxEvent } from './outbox.ts';
 import {
   pairCache,
@@ -691,7 +692,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const event =
       changedPortion.length === 0
         ? undefined
-        : this._event(ENTITY_TOPICS.portionChanged, iso, next, { fields: changedPortion });
+        : this._event(this._eventTopic('portion-changed'), iso, next, {
+            fields: changedPortion,
+          });
     const written = this._isSearched()
       ? this._event(ENTITY_TOPICS.recordWritten, iso, next, {})
       : undefined;
@@ -1714,7 +1717,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await this._emit(
           tx,
           this._event(
-            ENTITY_TOPICS.recordTrashed,
+            this._eventTopic('record-trashed'),
             iso,
             { ...current, _revision: revision },
             { trashId },
@@ -1757,7 +1760,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       await this._claim(tx, col, u.key, { id }, u.field);
     }
     if (this._deleteMatters() || this._isSearched()) {
-      await this._emit(tx, this._event(ENTITY_TOPICS.recordRecovered, iso, next, { trashId }));
+      await this._emit(
+        tx,
+        this._event(this._eventTopic('record-recovered'), iso, next, { trashId }),
+      );
     }
     return [id, revision, uniques];
   }
@@ -1782,7 +1788,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       if (this._deleteMatters() || this._isSearched()) {
         await this._emit(
           tx,
-          this._event(ENTITY_TOPICS.recordRemoved, iso, { ...read.value, _revision: revision }, {}),
+          this._event(
+            this._eventTopic('record-removed'),
+            iso,
+            { ...read.value, _revision: revision },
+            {},
+          ),
         );
       }
       // A record that was in the trash has no pair any more.
@@ -2188,6 +2199,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return settings.get(RelationSettings).pairEvents
       ? this._event(entityNames.pairTopic(this.definition.fqn), iso, doc, {})
       : undefined;
+  }
+
+  /** The topic of an event of this entity that records of other entities act on. */
+  private _eventTopic(event: EntityEvent): string {
+    return entityNames.eventTopic(this.definition.fqn, event);
   }
 
   /** Whether a relation to this entity marks or cascades when a record is deleted. */

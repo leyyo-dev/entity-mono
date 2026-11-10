@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Field } from '@leyyo/core';
-import { brokers } from '@leyyo/broker';
+import { Field, hub } from '@leyyo/core';
+import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import {
   Entity,
   entityContext,
+  entityMeta,
   EntityWorker,
   Enum,
   OutboxRelay,
@@ -65,6 +66,18 @@ class Mall {
   @Field('object[]') @Relation(() => Shop, { isMany: true }) shops!: { id: string }[];
 }
 
+// A source reached only through a historical hop, with the default onDelete (keep).
+@Entity('test.worker.Supplier', { mode: 'current' })
+class Supplier {
+  @Field('text') id!: string;
+}
+
+@Entity('test.worker.Invoice', { mode: 'historical' })
+class Invoice {
+  @Field('text') id!: string;
+  @Field('object') @Relation(() => Supplier) supplier!: { id: string };
+}
+
 const repo = (cls: new () => object, collection: string, ids?: 'given'): Repo => {
   const Named = class extends Repo {
     constructor() {
@@ -121,12 +134,16 @@ beforeAll(async () => {
   shops = repo(Shop, 'shops');
   malls = repo(Mall, 'malls');
   relay = new OutboxRelay({ broker });
-  worker = new EntityWorker({ broker, batchSize: 2 });
+  hub.useTopics(brokerHubTopics(broker));
+  await hub.start();
+  worker = new EntityWorker({ batchSize: 2 });
   await worker.start();
 }, 180_000);
 
 afterAll(async () => {
   await worker.stop();
+  await hub.stop();
+  hub.$testReset();
   await closeStores();
   entityStores.$testReset();
   cache.$testReset();
@@ -253,5 +270,43 @@ describe('[8.4] lists', () => {
       { id: 'FR', region: { id: 'europe' } },
       { id: 'DE', region: { id: 'asia' } },
     ]);
+  });
+});
+
+describe('[8.5] topics', () => {
+  it('[8.5.1] the worker needs a portion topic only for a current path, delete topics only when an owner acts', async () => {
+    await hub.whenSynced();
+    const topics = hub.topics;
+    // The shared topics.
+    expect(topics).toEqual(
+      expect.arrayContaining([
+        'entity.record-written',
+        'entity.schema-outdated',
+        'entity.exchange-outdated',
+      ]),
+    );
+    // Sources of a current path; Country and Brand also have owners that mark, Order owners that cascade.
+    for (const source of ['country', 'brand', 'order', 'shop']) {
+      expect(topics).toContain(`test.worker.${source}.portion-changed`);
+    }
+    for (const source of ['country', 'brand', 'order']) {
+      for (const event of ['record-trashed', 'record-recovered', 'record-removed']) {
+        expect(topics).toContain(`test.worker.${source}.${event}`);
+      }
+    }
+    // Mall keeps its shops when one is deleted.
+    expect(topics).not.toContain('test.worker.shop.record-trashed');
+    // Supplier is reached only through a historical hop of Invoice, which keeps it when deleted.
+    expect(
+      entityMeta
+        .graph()
+        .pathsTo(Supplier)
+        .map((p) => p.owner),
+    ).toEqual([Invoice]);
+    expect(topics.filter((t) => t.startsWith('test.worker.supplier.'))).toEqual([]);
+    // Owners that nothing points to have no topics of their own.
+    expect(topics.filter((t) => t.startsWith('test.worker.mall.'))).toEqual([]);
+    // What the worker needs is what the hub subscribed.
+    expect(topics).toEqual(expect.arrayContaining([...worker.topics]));
   });
 });
