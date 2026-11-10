@@ -668,6 +668,7 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 - **Stale writes**: a read that loaded an old document from the store must not overwrite a newer one written meanwhile. Cache writes carry `_revision` and are refused when the cached revision is higher (a small Lua script on Redis).
 - Within one call, documents are memoized in the context (`asl.memo`, built on 2026-11-08, 4.5); a write of the record in the call forgets it.
 - `getMany` and the reads of one tick are joined: one `MGET` and one store read per part (4.5).
+- **Clearing by hand** (todo [30] of leyyo/common-mono, 2026-11-11): `repo.clearCache({ isolation, ids })` removes the records of the ids with their references, links and entries of "not found" (`purge`); without `ids` every key under `<entity>:<schema>:` (or `<entity>:<schema>:<isolation>:`) goes with `deleteByPrefix` of `@leyyo/cache`, which only Redis alone or a cluster can (`canScan`): behind Twemproxy and on Memcached it logs that the records leave with their TTL. The hub's `entity.clear-cache` (`{ service?, entity, isolation?, ids?, reason?, by? }`, `docs/hooks.md` 6.10 of leyyo/common-mono) is heard twice on one topic: by one pod of the service (`shared`) for the shared cache of the records and of the pairs, and by every pod (`broadcast`) for its local pair cache. Off unless `EntityCacheSettings.canClearFromHub`. A service without the entity's repository clears only its pairs of it, of every isolation (it does not know the entity's isolation names).
 
 ## 14. Queries
 

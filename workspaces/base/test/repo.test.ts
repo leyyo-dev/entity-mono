@@ -26,6 +26,7 @@ import {
   type EntityDocument,
   entityStores,
   StoreCollection,
+  entityCacheClearer,
 } from '@leyyo/entity';
 import { openStores } from './stores.ts';
 
@@ -508,5 +509,67 @@ describe('[2.12] fields a write may not change', () => {
     expect((await accounts.upsert('A3', { holder: 'Cem C.' }))['holder']).toBe('Cem C.');
     await expect(accounts.upsert('A3', { number: 'N-2' })).rejects.toThrow(FieldNotWritableError);
     await expect(products.upsert('x', { name: 'X' })).rejects.toThrow(DeveloperError);
+  });
+});
+
+describe('[2.13] clearing the cache', () => {
+  /** How many times a read of the record reaches the store. */
+  async function storeReads(work: () => Promise<unknown>): Promise<number> {
+    const reads = vi.spyOn(StoreCollection.prototype, 'get');
+    reads.mockClear();
+    await work();
+    const count = reads.mock.calls.length;
+    reads.mockRestore();
+    return count;
+  }
+  const id = (): string => bike['id'] as string;
+
+  it('[2.13.1] the ids of an isolation go: the next read takes the record from the store', async () => {
+    await products.find(id());
+    expect(await storeReads(() => products.find(id()))).toBe(0);
+    await products.clearCache({ isolation: { tenant: 't1' }, ids: [id()] });
+    expect(await storeReads(() => products.find(id()))).toBe(1);
+    expect(await storeReads(() => products.find(id()))).toBe(0);
+  });
+
+  it('[2.13.2] without ids every record of the entity goes, of one isolation when given', async () => {
+    await products.find(id());
+    await products.clearCache({ isolation: { tenant: 't2' } });
+    expect(await storeReads(() => products.find(id()))).toBe(0);
+    await products.clearCache({ isolation: { tenant: 't1' } });
+    expect(await storeReads(() => products.find(id()))).toBe(1);
+    await products.clearCache();
+    expect(await storeReads(() => products.find(id()))).toBe(1);
+  });
+
+  it('[2.13.3] ids need every isolation value, and a given isolation needs all of its values', async () => {
+    await expect(products.clearCache({ ids: [id()] })).rejects.toThrow(IsolationMissingError);
+    await expect(products.clearCache({ isolation: {} })).rejects.toThrow(IsolationMissingError);
+    await expect(products.clearCache({ isolation: {}, ids: [] })).rejects.toThrow(
+      IsolationMissingError,
+    );
+  });
+
+  it('[2.13.4] the hub clears the records of the entity; another service or a wrong shape changes nothing', async () => {
+    await products.find(id());
+    await entityCacheClearer.$testApply(
+      { service: 'another-service', entity: 'test.repo.Product', ids: [id()] },
+      true,
+    );
+    await entityCacheClearer.$testApply(
+      { entity: 'test.repo.Product', ids: [1] } as unknown as Parameters<
+        typeof entityCacheClearer.$testApply
+      >[0],
+      true,
+    );
+    expect(await storeReads(() => products.find(id()))).toBe(0);
+    await entityCacheClearer.$testApply(
+      { entity: 'test.repo.Product', isolation: { tenant: 't1' }, ids: [id()], by: 'ops' },
+      true,
+    );
+    expect(await storeReads(() => products.find(id()))).toBe(1);
+    // The local caches of the pod only: the shared cache keeps the record.
+    await entityCacheClearer.$testApply({ entity: 'test.repo.Product' }, false);
+    expect(await storeReads(() => products.find(id()))).toBe(0);
   });
 });

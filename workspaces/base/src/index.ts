@@ -88,6 +88,7 @@ export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
 export {
   Repo,
   type BulkOptions,
+  type CacheClearScope,
   type EntityIsolation,
   type ListWindow,
   type RepoOptions,
@@ -96,6 +97,12 @@ export {
 export * from './store/index.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
+export {
+  entityCacheClearer,
+  type EntityCacheClear,
+  type EntityCacheClearer,
+} from './entity-cache-clear.ts';
+export { EntityCacheSettings } from './entity-cache.settings.ts';
 export {
   pairSources,
   type PairSource,

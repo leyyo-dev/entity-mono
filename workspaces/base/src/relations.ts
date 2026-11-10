@@ -244,6 +244,17 @@ class PairCache {
     this._entries.delete(key);
   }
 
+  /** Forgets the records of an entity, of one isolation (`a::b`) when given. */
+  clearEntity(entity: string, iso?: string): void {
+    const start = iso === undefined ? `${entity}\u0000` : `${entity}\u0000${iso}\u0000`;
+    for (const [key, entries] of this._entries) {
+      if (key.startsWith(start)) {
+        this._size -= entries.size;
+        this._entries.delete(key);
+      }
+    }
+  }
+
   /** Forgets everything. */
   reset(): void {
     this._entries.clear();
@@ -355,6 +366,33 @@ class SharedPairCache {
     if (conn !== undefined) {
       await this._call(entity, () => conn.retire(this.key(entity, iso, id), 1, PAIR_GUARD_SECONDS));
     }
+  }
+
+  /**
+   * Clears the keys of this service for records of an entity: the ids in one isolation, or every
+   * key of the entity (of one isolation when given) when the cache can list its keys.
+   */
+  async clear(
+    entity: string,
+    iso: string | undefined,
+    ids: readonly string[] | undefined,
+  ): Promise<void> {
+    const conn = this.connection();
+    if (conn === undefined) {
+      return;
+    }
+    if (ids !== undefined && iso !== undefined) {
+      await this._call(entity, () => conn.delete(ids.map((id) => this.key(entity, iso, id))));
+      return;
+    }
+    if (!conn.canScan) {
+      log.warn('the shared pair cache cannot list its keys; the pairs leave with their TTL', {
+        entity,
+      });
+      return;
+    }
+    const isolation = iso === undefined ? '' : `${iso === '' ? '-' : iso.split('::').join('.')}:`;
+    await this._call(entity, () => conn.deleteByPrefix(`${entityNames.key(entity)}:${isolation}`));
   }
 
   private async _call<R>(entity: string, call: () => Promise<R>): Promise<R | undefined> {

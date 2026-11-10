@@ -53,6 +53,12 @@ npm install @leyyo/core @leyyo/entity
   source from the hub of `@leyyo/core`, which the application gives a broker:
   `hub.useTopics(brokerHubTopics(broker))`) clears the record from the local pair cache and from
   the service's own shared cache in every pod.
+- `repo.clearCache({ isolation, ids })` clears cached records by hand: the ids with their links, or
+  every record of the entity (of one isolation) where the cache can list its keys (Redis alone or
+  a cluster). The central application sends it on the hub's `entity.clear-cache`
+  (`{ entity, isolation?, ids? }`) when the settings allow it
+  (`{ "leyyo.entity.EntityCacheSettings": { "canClearFromHub": true } }`, off by default): one pod
+  clears the shared cache, every pod its local pair cache.
 - Texts translated on the text server (leyyo/i18n-mono) reach the `@I18n` fields of the records
   with `TextSettings.shouldTakeResourceTexts` on (off by default):
   `new EntityTextListener({ channel: textHub }).start()` listens to the resources of

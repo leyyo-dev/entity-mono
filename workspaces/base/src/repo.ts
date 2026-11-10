@@ -88,6 +88,14 @@ import { TrashSettings } from './trash.settings.ts';
 /** The isolation values of a record, by name; empty for a global entity. */
 export type EntityIsolation = Readonly<Record<string, string>>;
 
+/** Which records `clearCache` clears; every record of the entity without both. */
+export interface CacheClearScope {
+  /** The isolation values, by name; all of them with `ids`. */
+  readonly isolation?: EntityIsolation;
+  /** The ids of the records; with them only these. */
+  readonly ids?: readonly (string | number)[];
+}
+
 /** How a bulk job of the entity workers runs. */
 export interface BulkOptions {
   /** Records per batch; 500 by default. */
@@ -848,6 +856,63 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (!(await this._removeIn(this._iso(), String(id)))) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
+  }
+
+  // endregion
+  // region cache
+
+  /**
+   * Clears the shared cache of records (`docs/design.md` 13): with `ids`, their records in the
+   * isolation with the links of their unique fields and their "not found" entries; without them,
+   * every key of the entity (of the isolation when given), when the cache can list its keys
+   * (`canScan`); else it logs that the records leave with their TTL. The next read takes them from
+   * the store. The hub's `entity.clear-cache` calls it; the local caches of the pods are cleared
+   * there.
+   * @throws {IsolationMissingError} when `ids` are given without every isolation value, or a part
+   * of the isolation is given.
+   */
+  async clearCache(scope: CacheClearScope = {}): Promise<void> {
+    const def = this.definition;
+    const given = scope.isolation;
+    const iso =
+      given === undefined && scope.ids === undefined
+        ? undefined
+        : def.isolation.map((name) => {
+            const value = given?.[name];
+            if (value === undefined || value === '') {
+              throw new IsolationMissingError({ entity: def.fqn, isolation: name });
+            }
+            return value;
+          });
+    const ids = scope.ids?.map(String);
+    if (ids !== undefined && iso !== undefined) {
+      for (const id of ids) {
+        this._forget(iso, id);
+      }
+    }
+    const conn = this._cache();
+    if (conn === undefined) {
+      return;
+    }
+    if (ids !== undefined && iso !== undefined) {
+      if (ids.length === 0) {
+        return;
+      }
+      await this._cacheCall(() =>
+        conn.purge(
+          ids.map((id) => this._cacheKey(iso, '$', id)),
+          ids.map((id) => this._cacheKey(iso, '@', id)),
+        ),
+      );
+      return;
+    }
+    if (!conn.canScan) {
+      log.warn('the cache cannot list its keys; the records of the entity leave with their TTL', {
+        entity: def.fqn,
+      });
+      return;
+    }
+    await this._cacheCall(() => conn.deleteByPrefix(this._cachePrefix(iso)));
   }
 
   // endregion
@@ -2401,17 +2466,26 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * so `#`, `$` and `:` never come from them: a link never meets a record or a reference.
    */
   private _cacheKey(iso: readonly string[], kind: string, value: string): string {
-    const schema = String(this.definition.schema ?? 1);
     // Every part that comes from outside is encoded, so `:`, `#` and `$` are only the marks.
     return [
-      encodeURIComponent(this.name),
-      schema,
-      iso.length === 0 ? '-' : iso.map(encodeURIComponent).join('.'),
+      this._cachePrefix(iso).slice(0, -1),
       kind,
       // The id of a document and of its reference is a hash tag: on a Redis Cluster (or a proxy
       // with hash_tag) both share a slot, so a write clears them in one command.
       kind === '@' || kind === '$' ? `{${encodeURIComponent(value)}}` : encodeURIComponent(value),
     ].join(':');
+  }
+
+  /**
+   * The start of the cache keys of the entity, `<entity>:<schema>:`, and of one isolation,
+   * `<entity>:<schema>:<isolation>:`; it ends with `:`.
+   */
+  private _cachePrefix(iso?: readonly string[]): string {
+    const parts = [encodeURIComponent(this.name), String(this.definition.schema ?? 1)];
+    if (iso !== undefined) {
+      parts.push(iso.length === 0 ? '-' : iso.map(encodeURIComponent).join('.'));
+    }
+    return `${parts.join(':')}:`;
   }
 
   private async _newId(iso: readonly string[], given: unknown): Promise<string | number> {
