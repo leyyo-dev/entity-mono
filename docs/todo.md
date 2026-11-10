@@ -23,6 +23,9 @@ Postponed on 2026-11-01 while designing (see `design.md`).
     of one area; read from the call's `PERMISSIONS`
     (the permissions `@LoadPermissions` loads). Such a change is logged (`warn`, the entity, the
     id, the fields, the user). System fields stay closed to everyone.
+  - `set-immutable` is a reserved action of Leyyo (the user, 2026-11-10): nobody declares it, it
+    exists for every entity with an immutable field, in the three scopes; an application cannot
+    define its own action of that name.
   - Add `upsert`: on an existing record it is an `update` (immutable fields locked), on a missing
     one an `insert` (immutable fields may be set); the check follows whether the record exists.
     Its cache clearing is both cases' (`cas.1.4`).

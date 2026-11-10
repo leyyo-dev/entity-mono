@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-sql",
-  "version": "4.1.75",
+  "version": "4.1.76",
   "description": "Entity stores on the SQL databases of @leyyo/sql: a (key, value, cas) table per collection, the shared part of the PostgreSQL, MySQL, MSSQL and Oracle adapters",
   "keywords": [
     "leyyo",
