@@ -46,6 +46,7 @@
     "StoreChangedError": "Record {{key}} in {{collection}} changed since it was read",
     "StoreMissingError": "Record {{key}} does not exist in {{collection}}",
     "StoreUnavailableError": "Entity store {{store}} is unavailable ({{op}})",
-    "StoreFailedError": "Entity store {{store}} failed ({{op}})"
+    "StoreFailedError": "Entity store {{store}} failed ({{op}})",
+    "FieldNotWritableError": "{{entity}} {{id}} cannot change {{fields}}"
   }
 }

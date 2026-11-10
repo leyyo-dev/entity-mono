@@ -27,6 +27,8 @@ export interface FieldFlags {
   readonly isInHistory: boolean;
   readonly isClonable: boolean;
   readonly isI18n: boolean;
+  /** Written by `insert` only (`@Immutable`). */
+  readonly isImmutable: boolean;
 }
 
 /** A relation field, resolved. */
@@ -136,6 +138,7 @@ const FLAG_DEFS = {
   isInHistory: defs.inHistory,
   isClonable: defs.clonable,
   isI18n: defs.i18n,
+  isImmutable: defs.immutable,
 } as const;
 
 /**

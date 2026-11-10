@@ -84,6 +84,7 @@ describe('[1.1] definitions', () => {
       isInHistory: true,
       isClonable: false,
       isI18n: false,
+      isImmutable: false,
     });
     expect(fields.get('code')?.unique).toEqual({ with: [], isCode: false });
     expect(fields.get('slug')?.derived).toMatchObject({ from: ['name'], when: 'insert' });

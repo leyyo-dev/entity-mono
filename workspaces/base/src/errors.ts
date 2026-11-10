@@ -1,4 +1,5 @@
 import {
+  BadRequestError,
   ConflictError,
   ErrorDef,
   ForbiddenError,
@@ -6,6 +7,16 @@ import {
   ServiceUnavailableError,
   UnprocessableContentError,
 } from '@leyyo/core';
+
+/**
+ * A write gives another value to fields it may not change: system fields (`id`, `createdAt`, ...,
+ * the isolation, `_*`) or `@Immutable` fields without the permission `set-immutable`.
+ */
+@ErrorDef({
+  message: '{{entity}} {{id}} cannot change {{fields}}',
+  fqn: 'leyyo.entity.FieldNotWritableError',
+})
+export class FieldNotWritableError extends BadRequestError {}
 
 /** No live record of the entity has the id (or the unique value). */
 @ErrorDef({ message: '{{entity}} {{id}} was not found', fqn: 'leyyo.entity.RecordNotFoundError' })

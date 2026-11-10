@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   asl,
   DeveloperError,
@@ -52,6 +53,7 @@ import {
   InvalidExchangeError,
   InvalidPortionError,
   IsolationMissingError,
+  FieldNotWritableError,
   RecordNotFoundError,
   RelationNotFoundError,
   ReportSyntaxError,
@@ -659,6 +661,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (options.revision !== undefined && options.revision !== current['_revision']) {
       throw new RevisionConflictError({ entity: this.definition.fqn, id });
     }
+    this._guard(id, current, changes, options.unset ?? []);
     const patch = this._clean(changes);
     const next: EntityDocument = { ...current, ...patch };
     const unset = (options.unset ?? []).filter((n) => !this._isProtected(n));
@@ -739,8 +742,46 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     options: Omit<UpdateOptions, 'unset'> = {},
   ): Promise<T> {
     const given = Object.keys(input);
-    const unset = this._declared().filter((n) => !given.includes(n) && !this._isProtected(n));
+    // An immutable field left out keeps its value: a replace is not meant to clear it.
+    const unset = this._declared().filter(
+      (n) => !given.includes(n) && !this._isProtected(n) && !this._isImmutable(n),
+    );
     return this.update(id, input, { ...options, unset });
+  }
+
+  /**
+   * Writes a record by its id: an `update` when a live record has it (immutable fields keep their
+   * values), an `insert` when none has (immutable fields may be set). For entities whose ids are
+   * given (`ids: 'given'`).
+   * @throws {FieldNotWritableError}, {RevisionConflictError}, {UniqueConflictError},
+   * {UnknownFieldError}, {RecordNotFoundError} for a trashed record; {DeveloperError}
+   * `leyyo.entity.upsert-without-given-ids`.
+   */
+  async upsert(id: string | number, input: Partial<T>, options: UpdateOptions = {}): Promise<T> {
+    if ((this._options.ids ?? 'uuid') !== 'given') {
+      throw new DeveloperError(
+        'leyyo.entity.upsert-without-given-ids',
+        `${this.definition.fqn} makes its own ids, so a missing record cannot be upserted by id`,
+        {
+          entity: this.definition.fqn,
+          hint: 'An upsert inserts the record under the id it is given when none has it; an entity that makes its ids (uuid, counter) never takes one.',
+          fix: `Give the ids: super(${this.cls.name}, { collection, ids: 'given' }), or call update and insert yourself.`,
+        },
+      );
+    }
+    const record = await this._collection().get(this._docKey(this._iso(), String(id)));
+    if (record !== undefined) {
+      return this.update(id, input, options);
+    }
+    try {
+      return await this.insert({ ...input, id });
+    } catch (e) {
+      // Another call inserted it meanwhile: it is an update now.
+      if (e instanceof UniqueConflictError && e.params['field'] === 'id') {
+        return this.update(id, input, options);
+      }
+      throw e;
+    }
   }
 
   /**
@@ -2399,6 +2440,68 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         ...def.isolation,
       ]),
     ];
+  }
+
+  /** Whether the field is written by `insert` only (`@Immutable`). */
+  private _isImmutable(name: string): boolean {
+    return this.definition.fields.get(name)?.flags.isImmutable === true;
+  }
+
+  /**
+   * Refuses a write that gives another value to a system field, or to an immutable field without
+   * the permission `set-immutable` (`glo:` or the entity's FQN); the same value as stored passes, so
+   * a record read and sent back unchanged is fine. A permitted change of an immutable field is
+   * logged.
+   * @throws {FieldNotWritableError}
+   */
+  private _guard(
+    id: string | number,
+    current: EntityDocument,
+    changes: EntityDocument,
+    unset: readonly string[],
+  ): void {
+    const refused = new Set<string>();
+    const immutables = new Set<string>();
+    const check = (name: string, isChanged: boolean): void => {
+      if (!isChanged) {
+        return;
+      }
+      if (this._isProtected(name)) {
+        refused.add(name);
+      } else if (this._isImmutable(name)) {
+        immutables.add(name);
+      }
+    };
+    for (const [name, value] of Object.entries(changes)) {
+      check(name, !isDeepStrictEqual(current[name], value));
+    }
+    for (const name of unset) {
+      check(name, current[name] !== undefined);
+    }
+    if (immutables.size > 0) {
+      const fqn = this.definition.fqn;
+      const permissions = entityContext.permissions();
+      if (
+        permissions.includes('glo:set-immutable') ||
+        permissions.includes(`${fqn}:set-immutable`)
+      ) {
+        log.warn('immutable fields are changed with the permission set-immutable', {
+          entity: fqn,
+          id,
+          fields: [...immutables],
+          user: entityContext.user(),
+        });
+      } else {
+        immutables.forEach((n) => refused.add(n));
+      }
+    }
+    if (refused.size > 0) {
+      throw new FieldNotWritableError({
+        entity: this.definition.fqn,
+        id,
+        fields: [...refused],
+      });
+    }
   }
 
   private _isProtected(name: string): boolean {

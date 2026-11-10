@@ -7,8 +7,10 @@ import {
   entityContext,
   Enum,
   Filterable,
+  FieldNotWritableError,
   FilterFieldError,
   I18n,
+  Immutable,
   InvalidPortionError,
   IsolationMissingError,
   RecordNotFoundError,
@@ -67,6 +69,19 @@ class Product {
   @Field('text | undefined') label?: string;
 }
 
+@Entity('test.repo.Account', { mode: 'current' })
+class Account {
+  @Field('text') id!: string;
+  @Field('text') @Immutable() number!: string;
+  @Field('text') holder!: string;
+}
+
+class AccountRepo extends Repo {
+  constructor() {
+    super(Account, { collection: 'accounts', cache: 'main', ids: 'given' });
+  }
+}
+
 class CountryRepo extends Repo {
   constructor() {
     super(Country, { collection: 'countries', cache: 'main', ids: 'given' });
@@ -105,7 +120,7 @@ async function inTenant<R>(value: string | undefined, work: () => Promise<R>): P
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['countries', 'brands', 'products', 'notes', 'trashes', 'outbox'],
+    ['countries', 'brands', 'products', 'notes', 'trashes', 'outbox', 'accounts'],
     'test',
   );
   entityContext.use({
@@ -245,8 +260,14 @@ describe('[2.4] updates', () => {
     await products.remove(reuse['id'] as string);
   });
 
-  it('[2.4.3] ignores repository fields and rejects unknown ones', async () => {
-    const next = await products.update(bike['id'] as string, { createdBy: ['x'], _revision: 99 });
+  it('[2.4.3] refuses another value of repository fields, takes the same, and rejects unknown ones', async () => {
+    await expect(
+      products.update(bike['id'] as string, { createdBy: ['x'], _revision: 99 }),
+    ).rejects.toThrow(FieldNotWritableError);
+    const next = await products.update(bike['id'] as string, {
+      createdBy: [null, 'u1'],
+      _revision: 3,
+    });
     expect(next['createdBy']).toEqual([null, 'u1']);
     expect(next['_revision']).toBe(4);
     await expect(products.update(bike['id'] as string, { color: 'red' })).rejects.toThrow(
@@ -435,5 +456,57 @@ describe('[2.11] filled views', () => {
       id: brand['id'],
       country: { id: 'TR' },
     });
+  });
+});
+
+describe('[2.12] fields a write may not change', () => {
+  let permissions: string[] = [];
+  let accounts: AccountRepo;
+
+  beforeAll(() => {
+    entityContext.use({ permissions: () => permissions });
+    accounts = new AccountRepo();
+  });
+
+  it('[2.12.1] update refuses another value of a system or immutable field, and takes the same', async () => {
+    const a = await accounts.insert({ id: 'A1', number: 'N-1', holder: 'Ada' });
+    expect(a['number']).toBe('N-1');
+    await expect(accounts.update('A1', { number: 'N-2' })).rejects.toThrow(FieldNotWritableError);
+    await expect(accounts.update('A1', { createdAt: '2000-01-01T00:00:00.000Z' })).rejects.toThrow(
+      FieldNotWritableError,
+    );
+    await expect(accounts.update('A1', {}, { unset: ['number'] })).rejects.toThrow(
+      FieldNotWritableError,
+    );
+    const same = await accounts.update('A1', { ...a, holder: 'Ada L.' });
+    expect(same).toMatchObject({ number: 'N-1', holder: 'Ada L.' });
+    const error = await accounts.update('A1', { number: 'N-3', id: 'A9' }).catch((e: unknown) => e);
+    expect([...((error as FieldNotWritableError).params['fields'] as string[])].sort()).toEqual([
+      'id',
+      'number',
+    ]);
+  });
+
+  it('[2.12.2] replace keeps an immutable field left out, and the permission set-immutable opens it', async () => {
+    await accounts.insert({ id: 'A2', number: 'N-1', holder: 'Bob' });
+    expect(await accounts.replace('A2', { holder: 'Bob B.' })).toMatchObject({ number: 'N-1' });
+    permissions = ['test.repo.Account:set-immutable'];
+    expect((await accounts.update('A2', { number: 'N-7' }))['number']).toBe('N-7');
+    permissions = ['glo:set-immutable'];
+    expect((await accounts.update('A2', { number: 'N-8' }))['number']).toBe('N-8');
+    await expect(accounts.update('A2', { createdAt: '2000-01-01T00:00:00.000Z' })).rejects.toThrow(
+      FieldNotWritableError,
+    );
+    permissions = [];
+  });
+
+  it('[2.12.3] upsert inserts a missing record with its immutable fields and updates an existing one without them', async () => {
+    expect(await accounts.upsert('A3', { number: 'N-1', holder: 'Cem' })).toMatchObject({
+      id: 'A3',
+      number: 'N-1',
+    });
+    expect((await accounts.upsert('A3', { holder: 'Cem C.' }))['holder']).toBe('Cem C.');
+    await expect(accounts.upsert('A3', { number: 'N-2' })).rejects.toThrow(FieldNotWritableError);
+    await expect(products.upsert('x', { name: 'X' })).rejects.toThrow(DeveloperError);
   });
 });

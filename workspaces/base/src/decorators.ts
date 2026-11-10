@@ -279,6 +279,7 @@ const filterableDef = fieldDef<undefined>('Filterable');
 const sortableDef = fieldDef<undefined>('Sortable');
 const inHistoryDef = fieldDef<undefined>('InHistory');
 const clonableDef = fieldDef<undefined>('Clonable');
+const immutableDef = fieldDef<undefined>('Immutable');
 const searchDef = fieldDef<{ readonly level: SearchLevel }>('Search', (o) => {
   if (!(SearchLevelItems as readonly string[]).includes(o.level)) {
     fail('leyyo.entity.invalid-search', `A search level is high or middle, not ${o.level}`, {
@@ -311,6 +312,12 @@ export const Sortable = sortableDef.factory(() => sortableDef.decorate());
 export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
 /** The field is copied when a record is cloned. */
 export const Clonable = clonableDef.factory(() => clonableDef.decorate());
+/**
+ * The field is written by `insert` and never changed after (an order number, a code): `update`,
+ * `replace` and `upsert` refuse another value with `FieldNotWritableError`, unless the caller has
+ * the permission `glo:set-immutable` or `<entity FQN>:set-immutable`.
+ */
+export const Immutable = immutableDef.factory(() => immutableDef.decorate());
 /**
  * The field goes into the record's search document at a level: `@Search('high')` (names, codes),
  * `@Search('middle')`; the pair search looks at these two, a list search at every text. On a
@@ -456,6 +463,7 @@ export const defs = {
   sortable: sortableDef,
   inHistory: inHistoryDef,
   clonable: clonableDef,
+  immutable: immutableDef,
   search: searchDef,
   i18n: i18nDef,
   inPair: inPairDef,

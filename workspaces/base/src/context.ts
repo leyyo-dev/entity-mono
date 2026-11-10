@@ -1,4 +1,4 @@
-import { DeveloperError, testResets } from '@leyyo/core';
+import { asl, DeveloperError, PERMISSIONS, testResets } from '@leyyo/core';
 
 /** Reads a value of the running call, e.g. `() => caller.userId`. */
 export type ContextReader = () => string | undefined;
@@ -16,6 +16,11 @@ export interface EntityContextOptions {
   readonly actor?: ContextReader;
   /** The language of views and pairs, for I18n fields. */
   readonly language?: ContextReader;
+  /**
+   * The permissions of the caller; the `PERMISSIONS` of the call by default, written by
+   * `@LoadPermissions` of `@leyyo/core`.
+   */
+  readonly permissions?: () => readonly string[] | undefined;
   /** One reader per isolation name, e.g. `{ tenant: () => ctx.tenantId }`. */
   readonly isolation?: Readonly<Record<string, ContextReader>>;
   /** The currencies and rates of `@Exchange` fields. */
@@ -59,6 +64,8 @@ export interface EntityContext {
   actor(): string | undefined;
   /** The language of the call, or `undefined`. */
   language(): string | undefined;
+  /** The permissions of the caller; none outside a call. */
+  permissions(): readonly string[];
   /**
    * The value of an isolation in the call, or `undefined`.
    * @throws {DeveloperError} `leyyo.entity.no-isolation-reader` when nothing reads it.
@@ -98,6 +105,10 @@ class EntityContextImpl implements EntityContext {
 
   language(): string | undefined {
     return this._options.language?.();
+  }
+
+  permissions(): readonly string[] {
+    return (this._options.permissions ?? (() => asl.find(PERMISSIONS)))() ?? [];
   }
 
   isolation(name: string): string | undefined {

@@ -489,6 +489,27 @@ Not stored; derived from the entity's prefix, its isolation values and the id (a
 type SysUser = [client: string | null, user?: string | null, actor?: string];
 ```
 
+### 7.1 Fields a write may not change (2026-11-10)
+
+- `update`, `replace` and `upsert` (and the `unset` option of `update`) refuse another value of a
+  system field (`id`, `createdAt`, `createdBy`, `updatedAt`, `updatedBy`, `_*`, the isolation
+  fields, the date parts) or of an `@Immutable` field with `FieldNotWritableError` (400, the
+  fields in `params.fields`). The same value as stored passes, so a record read and sent back
+  unchanged is fine; `insert` writes immutable fields, never system fields.
+- `@Immutable` marks a field written once (an order number, a code). A caller with the
+  permission `glo:set-immutable` (every entity) or `<entity FQN>:set-immutable` (one entity) may
+  change it; such a change is logged (`warn`). `set-immutable` is a reserved action of Leyyo:
+  nobody declares it, and an application does not name an action of its own so. The project
+  group's form (`this:set-immutable`) waits for where a service learns its group (common-mono
+  todo [8]). System fields stay closed to everyone.
+- `replace` keeps an immutable field it is not given; it removes only the other declared fields.
+- `upsert(id, input)` is an `update` when a live record has the id and an `insert` under that id
+  when none has, so immutable fields are locked or set by whether the record exists; for entities
+  with given ids. Its cache clearing is either case's.
+- The permissions come from `entityContext.permissions()`: the `PERMISSIONS` of the call
+  (`@LoadPermissions` of `@leyyo/core`) unless `entityContext.use({ permissions })` reads them
+  elsewhere.
+
 Since 2026-11-08 (it was `[user, client?, actor?]`):
 
 - `client` is `jwt.azp`, `user` is `jwt.sub`, `actor` the direct actor of `jwt.act`, read from the call's context through `entityContext` (below); applications wire them to `caller.clientId`, `caller.userId` and `caller.actorId` of `@leyyo/caller` (leyyo/caller-mono), set by `@leyyo/caller-auth`. Service accounts and cron jobs are IAM principals too, so the slots always hold IAM ids.

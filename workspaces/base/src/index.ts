@@ -4,6 +4,7 @@ import './literals.ts';
 
 export {
   Clonable,
+  Immutable,
   DateParts,
   Derived,
   Entity,
@@ -51,6 +52,7 @@ export {
   RelationNotFoundError,
   RevisionConflictError,
   UniqueConflictError,
+  FieldNotWritableError,
   UnknownFieldError,
 } from './errors.ts';
 export { EntityGraph, type GraphEdge, type GraphPath } from './graph.ts';

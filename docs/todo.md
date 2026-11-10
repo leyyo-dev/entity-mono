@@ -2,30 +2,6 @@
 
 Postponed on 2026-11-01 while designing (see `design.md`).
 
-## Now
-
-- [17][hot] Guard the fields a write may not change (the user, 2026-11-10):
-  - Add `@Immutable()`: written by `insert`, never changed after (an order number, a code).
-  - `update`, `replace` and `upsert` refuse a system field (`id`, `createdAt`, `createdBy`,
-    `updatedAt`, `updatedBy`, `_*`, the isolation fields, the date parts) or an immutable field
-    whose value differs from the stored one, with a 400 naming the fields (a new error class,
-    e.g. `FieldNotWritableError({ entity, fields })`); the same value as stored passes silently,
-    so a record read with `GET` and sent back unchanged is fine. Today `_clean` drops them
-    silently.
-  - A caller with the permission may change an immutable field (the user, 2026-11-10: an admin
-    fixes a wrong code): `glo:set-immutable` for every service, `this:set-immutable` for every
-    service of this project group (`<group>:set-immutable` in IAM and the token; `this` is the
-    group's name in code only, common-mono todo [8]), or `<entity>:set-immutable` for the admin
-    of one area; read from the call's `PERMISSIONS`
-    (the permissions `@LoadPermissions` loads). Such a change is logged (`warn`, the entity, the
-    id, the fields, the user). System fields stay closed to everyone.
-  - `set-immutable` is a reserved action of Leyyo (the user, 2026-11-10): nobody declares it, it
-    exists for every entity with an immutable field, in the three scopes; an application cannot
-    define its own action of that name.
-  - Add `upsert`: on an existing record it is an `update` (immutable fields locked), on a missing
-    one an `insert` (immutable fields may be set); the check follows whether the record exists.
-    Its cache clearing is both cases' (`cas.1.4`).
-
 ## Phase 2
 
 Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
