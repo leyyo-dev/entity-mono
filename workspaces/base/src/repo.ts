@@ -343,7 +343,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     const iso = this._iso();
     const text = scalar(value);
-    const link = this._cacheKey(iso, field, encodeURIComponent(text));
+    const link = this._cacheKey(iso, `#${encodeURIComponent(field)}`, text);
     const linked = await this._cacheGet(link);
     if (linked === NEGATIVE) {
       return undefined;
@@ -636,8 +636,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     this._forget(iso, id);
     await this._cacheDelete([
-      this._cacheKey(iso, 'id', id),
-      ...uniques.map((u) => this._cacheKey(iso, u.field, encodeURIComponent(u.value))),
+      this._cacheKey(iso, '@', id),
+      ...uniques.map((u) => this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value)),
     ]);
     await this.afterInsert?.(doc as T);
     return doc as T;
@@ -2353,9 +2353,22 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return ['unique', field, ...iso, ...values.map(encodeURIComponent)].join('::');
   }
 
+  /**
+   * A cache key: `<entity>:<schema>:<isolation>:<kind>:<value>`. The kind is `@` for a record,
+   * `#<field>` for the link of a unique field (holding the id) and `$` for the reference of a
+   * record (the set of its links). The name, the isolation, the field and the value are encoded,
+   * so `#`, `$` and `:` never come from them: a link never meets a record or a reference.
+   */
   private _cacheKey(iso: readonly string[], kind: string, value: string): string {
     const schema = String(this.definition.schema ?? 1);
-    return [this.name, schema, iso.length === 0 ? '-' : iso.join('.'), kind, value].join(':');
+    // Every part that comes from outside is encoded, so `:`, `#` and `$` are only the marks.
+    return [
+      encodeURIComponent(this.name),
+      schema,
+      iso.length === 0 ? '-' : iso.map(encodeURIComponent).join('.'),
+      kind,
+      encodeURIComponent(value),
+    ].join(':');
   }
 
   private async _newId(iso: readonly string[], given: unknown): Promise<string | number> {
@@ -3044,7 +3057,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     rest: readonly string[],
   ): Promise<Map<string, EntityDocument | undefined>> {
     const out = new Map<string, EntityDocument | undefined>();
-    const cacheKeys = rest.map((id) => this._cacheKey(iso, 'id', id));
+    const cacheKeys = rest.map((id) => this._cacheKey(iso, '@', id));
     const cached = await this._cacheGetMany(cacheKeys);
     const unread: string[] = [];
     const waits: Promise<void>[] = [];
@@ -3067,7 +3080,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (unread.length > 0) {
       const flight = this._readStore(iso, unread);
       for (const id of unread) {
-        const key = this._cacheKey(iso, 'id', id);
+        const key = this._cacheKey(iso, '@', id);
         const one = flight.then((m) => m.get(id) as T | undefined);
         // A failed read rejects its callers through `flight`; the copies only keep the key busy.
         one.catch(() => undefined);
@@ -3080,7 +3093,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         }
       } finally {
         for (const id of unread) {
-          this._flights.delete(this._cacheKey(iso, 'id', id));
+          this._flights.delete(this._cacheKey(iso, '@', id));
         }
       }
     }
@@ -3104,7 +3117,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const writes: Promise<void>[] = [];
     ids.forEach((id, index) => {
       const record = records[index];
-      const key = this._cacheKey(iso, 'id', id);
+      const key = this._cacheKey(iso, '@', id);
       if (record === undefined || record.value['_trashId'] !== undefined) {
         negatives.push(key);
         out.set(id, undefined);
@@ -3152,14 +3165,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (conn === undefined) {
       return;
     }
-    const linkSet = this._cacheKey(iso, 'keys', id);
+    const linkSet = this._cacheKey(iso, '$', id);
     await this._cacheCall(async () => {
       const links = await conn.members(linkSet);
-      await conn.retire(this._cacheKey(iso, 'id', id), revision, TTL);
+      await conn.retire(this._cacheKey(iso, '@', id), revision, TTL);
       await conn.delete([
         ...links,
         linkSet,
-        ...uniques.map((u) => this._cacheKey(iso, u.field, encodeURIComponent(u.value))),
+        ...uniques.map((u) => this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value)),
       ]);
     });
   }
@@ -3214,7 +3227,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   ): Promise<void> {
     const conn = this._cache();
     if (conn !== undefined) {
-      await this._cacheCall(() => conn.addToSet(this._cacheKey(iso, 'keys', id), keys, TTL));
+      await this._cacheCall(() => conn.addToSet(this._cacheKey(iso, '$', id), keys, TTL));
     }
   }
 

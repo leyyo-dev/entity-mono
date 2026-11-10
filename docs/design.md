@@ -627,10 +627,15 @@ What `@leyyo/entity` needs from an adapter (`EntityStore` and `StoreCollection` 
 Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight per pod, nothing cached when the store is down, invalidation on every pod.
 
 ```
-<service>:<entity>:<schema>:<isolation>:id:<id>     → document
-<service>:<entity>:<schema>:<isolation>:code:<v>    → id (link of a unique field)
-<service>:<entity>:<schema>:<isolation>:keys:<id>   → set of every key of the document
+<service>:<entity>:<schema>:<isolation>:@:<id>      → document
+<service>:<entity>:<schema>:<isolation>:#code:<v>   → id (link of a unique field)
+<service>:<entity>:<schema>:<isolation>:$:<id>      → set of every key of the document
 ```
+
+- `@` marks a document, `#` a link and `$` a reference (the user, 2026-11-10). The entity name,
+  the isolation, the field and the value are encoded, so these marks and `:` never come from them:
+  a unique field named `keys` or `id` no longer meets the reference or the document of a record.
+  `@leyyo/cache-aside` of leyyo/cache-mono uses the same marks.
 
 - A read through a link checks the value against the document (`doc.code === v`); a mismatch is a miss and deletes the link.
 - The key set of the legacy code stays: clearing a document reads its set and deletes every key in it, also links of old values.
