@@ -1,5 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { DeveloperError, Field, permissionCheck } from '@leyyo/core';
+import {
+  connections,
+  DeveloperError,
+  Field,
+  permissionCheck,
+  ServiceUnavailableError,
+} from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   Derived,
@@ -580,5 +586,33 @@ describe('[2.13] clearing the cache', () => {
     // The local caches of the pod only: the shared cache keeps the record.
     await entityCacheClearer.$testApply({ entity: 'test.repo.Product' }, false);
     expect(await storeReads(() => products.find(id()))).toBe(0);
+  });
+});
+
+@Entity('test.repo.Memo', { mode: 'current' })
+class Memo {
+  @Field('text') id!: string;
+  @Field('text') text!: string;
+}
+
+class MemoRepo extends Repo {
+  constructor() {
+    super(Memo, { collection: 'notes', cache: 'main', ids: 'given' });
+  }
+}
+
+describe('[2.14] users of the connections', () => {
+  it('[2.14.1] a repository is a user of its store and its cache', async () => {
+    const unavailable = (): Error => new ServiceUnavailableError();
+    const open = (): Promise<void> => Promise.resolve();
+    const store = await connections.open({ area: 'entity-store', name: 'main', open, unavailable });
+    const shared = await connections.open({ area: 'cache', name: 'main', open, unavailable });
+    try {
+      expect(await new MemoRepo().find('m1')).toBeUndefined();
+      expect(store.users).toEqual(['MemoRepo']);
+      expect(shared.users).toEqual(['MemoRepo']);
+    } finally {
+      connections.$testReset();
+    }
   });
 });

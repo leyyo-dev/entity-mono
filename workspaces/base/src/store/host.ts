@@ -1,4 +1,12 @@
-import { Injectable, OnBootstrap, OnShutdown, packageGuard } from '@leyyo/core';
+import {
+  connections,
+  Injectable,
+  OnBootstrap,
+  OnShutdown,
+  packageGuard,
+  type Connection,
+} from '@leyyo/core';
+import { StoreUnavailableError } from './errors.ts';
 import { entityStores, type EntityStoresImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
@@ -16,18 +24,31 @@ const checked = new Set<string>();
 @Injectable()
 export class EntityStoreHost {
   /**
-   * Opens every attached connection.
+   * Opens every attached store through `connections` of `@leyyo/core`; a store is always
+   * required, so one that cannot open stops the start. Its state and the repositories that use
+   * it show in `/infra/ready`.
    */
   @OnBootstrap()
   async connect(): Promise<void> {
     storePool.verify();
-    await Promise.all(storePool.list().map((c) => c.connect()));
+    await Promise.all(
+      storePool.list().map((c) =>
+        connections.open({
+          area: 'entity-store',
+          name: c.name,
+          open: () => c.connect(),
+          probe: () => (c.isConnected ? c.ping() : c.connect()),
+          unavailable: () => new StoreUnavailableError({ store: c.name, op: 'down' }),
+        }),
+      ),
+    );
     await this._attachInfra();
   }
 
   /** Closes every connection; one that fails to close does not keep the others open. */
   @OnShutdown()
   async close(): Promise<void> {
+    connections.stop('entity-store');
     await Promise.allSettled(storePool.list().map((c) => c.close()));
   }
 
@@ -43,9 +64,20 @@ export class EntityStoreHost {
     for (const connection of storePool.list()) {
       const name = `entity-store-${connection.name}`;
       if (!checked.has(name)) {
-        infra.health.register({ name, critical: false, check: () => connection.ping() });
+        infra.health.register({
+          name,
+          critical: false,
+          ...this._connectionOf(connection.name),
+          check: () => connection.ping(),
+        });
         checked.add(name);
       }
     }
+  }
+
+  /** The state of a store for its health check, once it was opened. */
+  private _connectionOf(name: string): { connection?: Connection } {
+    const connection = connections.find('entity-store', name);
+    return connection === undefined ? {} : { connection };
   }
 }

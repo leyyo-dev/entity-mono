@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   asl,
+  connections,
   DeveloperError,
   fieldsOf,
   getFqn,
@@ -263,6 +264,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private readonly _batches = new Map<string, ReadBatch>();
   private _isVerified = false;
   private _checkedStore: EntityStore | undefined;
+  private _usedCache: CacheBase | undefined;
   // The keys a running transaction inserts, with the field each one claims.
   private readonly _claims = new WeakMap<StoreTransaction, Map<string, string>>();
   private _graphCache: EntityGraph | undefined;
@@ -2371,6 +2373,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private _store(): EntityStore {
     const store = entityStores.get(this._options.store ?? ENTITY_DEFAULT_NAME);
     if (store !== this._checkedStore) {
+      // The repository uses the store (`usedBy` of /infra/ready).
+      connections.find('entity-store', store.name)?.use(this._userName());
       if (!store.capabilities.hasTransactions) {
         throw new DeveloperError(
           'leyyo.entity.no-transactions',
@@ -2399,7 +2403,22 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   private _cache(): CacheBase | undefined {
-    return this._options.cache === undefined ? undefined : cache.get(this._options.cache);
+    if (this._options.cache === undefined) {
+      return undefined;
+    }
+    const conn = cache.get(this._options.cache);
+    if (conn !== this._usedCache) {
+      // The repository uses the cache (`usedBy` of /infra/ready).
+      connections.find('cache', conn.name)?.use(this._userName());
+      this._usedCache = conn;
+    }
+    return conn;
+  }
+
+  /** The name the repository is known by in `/infra/ready`: its class, or the entity's FQN. */
+  private _userName(): string {
+    const name = this.constructor.name;
+    return name === 'Repo' || name === '' ? `Repo(${this.definition.fqn})` : name;
   }
 
   private _verify(): void {
