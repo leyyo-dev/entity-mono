@@ -6,6 +6,7 @@ import {
   fieldsOf,
   getFqn,
   logger,
+  permissionCheck,
   settings,
   stereotypes,
   token,
@@ -2554,11 +2555,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     if (immutables.size > 0) {
       const fqn = this.definition.fqn;
-      const permissions = entityContext.permissions();
-      if (
-        permissions.includes('glo:set-immutable') ||
-        permissions.includes(`${fqn}:set-immutable`)
-      ) {
+      // Closed unless a security package says yes: an application without security keeps them.
+      if (permissionCheck.has('set-immutable', fqn, { fallback: false })) {
         log.warn('immutable fields are changed with the permission set-immutable', {
           entity: fqn,
           id,

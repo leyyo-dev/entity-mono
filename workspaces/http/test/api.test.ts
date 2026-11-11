@@ -129,16 +129,22 @@ describe('[1.2] records', () => {
   it('[1.2.2] checks field types before the repository and maps its errors', async () => {
     expect((await call('POST', '', { code: 'B2' })).status).toBe(422);
     const taken = await call('POST', '', { name: 'Other', code: 'B1' });
-    expect(taken).toMatchObject({ status: 409, body: { name: 'UniqueConflictError' } });
+    expect(taken).toMatchObject({
+      status: 409,
+      body: { name: 'leyyo.entity.UniqueConflictError' },
+    });
     const missing = await call('POST', '', { name: 'X', code: 'X1', country: { id: 'XX' } });
-    expect(missing).toMatchObject({ status: 422, body: { name: 'RelationNotFoundError' } });
+    expect(missing).toMatchObject({
+      status: 422,
+      body: { name: 'leyyo.entity.RelationNotFoundError' },
+    });
   });
 
   it('[1.2.3] reads one; a missing one is 404', async () => {
     expect((await call('GET', `/${id}`)).body).toMatchObject({ id, name: 'Bike' });
     expect(await call('GET', '/nope')).toMatchObject({
       status: 404,
-      body: { name: 'RecordNotFoundError' },
+      body: { name: 'leyyo.entity.RecordNotFoundError' },
     });
   });
 
@@ -189,7 +195,7 @@ describe('[1.3] lists and pairs', () => {
     const refused = await call('POST', '/filter', {
       where: [{ name: 'code', op: 'eq', values: ['B1'] }],
     });
-    expect(refused).toMatchObject({ status: 422, body: { name: 'FilterFieldError' } });
+    expect(refused).toMatchObject({ status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 
   it('[1.3.3] answers pairs: a page, by ids and one', async () => {
@@ -218,7 +224,7 @@ describe('[1.3] lists and pairs', () => {
     });
     expect(byYaml).toMatchObject({ status: 200, body: { items: [], pagination: { limit: 5 } } });
     const refused = await call('POST', '/report', { yaml: 'select: [code]' });
-    expect(refused).toMatchObject({ status: 422, body: { name: 'FilterFieldError' } });
+    expect(refused).toMatchObject({ status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 });
 
@@ -243,7 +249,7 @@ describe('[1.4] portions', () => {
     expect(reply).toEqual({ status: 200, body: { id, country: { id: 'TR' } } });
     expect(await call('GET', '/portions/nope')).toMatchObject({
       status: 404,
-      body: { name: 'RecordNotFoundError' },
+      body: { name: 'leyyo.entity.RecordNotFoundError' },
     });
   });
 

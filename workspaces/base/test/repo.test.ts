@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { DeveloperError, Field } from '@leyyo/core';
+import { DeveloperError, Field, permissionCheck } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
   Derived,
@@ -465,8 +465,17 @@ describe('[2.12] fields a write may not change', () => {
   let accounts: AccountRepo;
 
   beforeAll(() => {
-    entityContext.use({ permissions: () => permissions });
+    // What a security package would answer, from the permissions of the call.
+    permissionCheck.use(
+      (action, resource) =>
+        permissions.includes(`glo:${action}`) ||
+        permissions.includes(`${resource ?? ''}:${action}`),
+    );
     accounts = new AccountRepo();
+  });
+
+  afterAll(() => {
+    permissionCheck.$testReset();
   });
 
   it('[2.12.1] update refuses another value of a system or immutable field, and takes the same', async () => {

@@ -64,10 +64,3 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   boundaries, inherited parents) to list and read queries of a repository, compiled natively by
   each adapter like the isolation conditions (`intersects`). Lists stay correctly paged; used by
   `@AuthorizeQuery` (leyyo/common-mono todo [41]).
-- [19][mid] Take the permission names out of `@Immutable` (the user, 2026-11-11; a mistake of
-  2026-11-08, commit d560090): the repository builds `glo:set-immutable` and
-  `<entity>:set-immutable` and compares them with `includes` on `entityContext.permissions()`.
-  Ask `permissionCheck.has('set-immutable', fqn, { fallback: false })` of leyyo/core instead
-  (common-mono todo [35]), so the naming lives in the core's evaluator and an application
-  without security keeps immutable fields closed; drop the `permissions` reader of
-  `entityContext.use`. The warning log of a change stays.
