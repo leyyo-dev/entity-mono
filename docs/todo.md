@@ -36,3 +36,8 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   already; calls that write through the repository directly are not checked yet.
 - [14][low] Add a **composite `findBy`**: reading by a unique field that is unique together with
   other fields.
+- [20][low] Keep the **record ACL (`_auth`)** of the ACL service (the user, 2026-11-12): the
+  repositories drop undeclared fields, so `_auth` (`allowTokens`, `denyTokens`, `inheritLineage`,
+  `lineage`, written only by the ACL service) is lost and the record rules of `@leyyo/security`
+  0.1.11 (`recordAccess`, `@leyyo/security-entity`) read nothing there; keep it on writes without
+  letting callers set it, and index the token lists for the overlap queries.
