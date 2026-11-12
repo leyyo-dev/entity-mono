@@ -740,6 +740,8 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 | `DELETE /products/:id`               | `remove`         | to the trash, or for good without one; 204                                                   |
 | `POST /products/:id/clone`           | `clone`          | the clonable fields plus the body; 201                                                       |
 
+- Route subsets (2026-11-12): `EntityApi(entity, { routes })` serves only the routes named by their methods (the literal `EntityRoute`), `{ except }` all but those; both together or an unknown name is `leyyo.entity.http.invalid-routes`. A route left out keeps its method on the class without the route decorators (a wrapper applies `@Get`, `@Input`, `@Status` only for the routes served), so `routesOf` does not list it, the server answers 404 and the API document leaves it out; the controller's override stays harmless. A service other services embed keeps `pairsOf`, `portionsOf` and `portionsByCode`.
+
 - Static paths come before `/:id`, so the router matches them first.
 - The input DTOs are made from the entity class (`OmitType`, `PartialType`): its `@Field`s are the body, so plain values are checked against their types before the repository sees them. Relations and enums of a served entity therefore carry `@Field` too (`'object'`, `'object[]'`); `EntityApi` refuses one without it (`leyyo.entity.http.missing-field-type`).
 - Request and response shapes are in `@leyyo/entity-types`, so front ends (`ng.14`) and the `PairPool` of leyyo/common-ng rely on one contract for every entity.

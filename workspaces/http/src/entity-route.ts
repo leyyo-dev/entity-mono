@@ -1,0 +1,22 @@
+// samet-define:literal
+const ITEMS = [
+  'pairs',
+  'pairsOf',
+  'pair',
+  'portionsOf',
+  'portionsByCode',
+  'portion',
+  'filter',
+  'report',
+  'list',
+  'create',
+  'one',
+  'replace',
+  'patch',
+  'remove',
+  'clone',
+] as const;
+/** A standard route of an entity, named by its method of `EntityApiShape`. */
+export type EntityRoute = (typeof ITEMS)[number];
+/** Every value of `EntityRoute`, in the order the routes are declared. */
+export const EntityRouteItems: readonly [EntityRoute, ...EntityRoute[]] = ITEMS;

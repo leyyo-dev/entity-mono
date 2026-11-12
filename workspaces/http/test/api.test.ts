@@ -50,6 +50,14 @@ class ProductApi extends EntityApi(Product) {}
 @Controller()
 class ProductController extends EntityController(ProductApi, Product) {}
 
+@HttpApi('/countries')
+class CountryApi extends EntityApi(Country, {
+  routes: ['pairs', 'pairsOf', 'pair', 'list', 'one'],
+}) {}
+
+@Controller()
+class CountryController extends EntityController(CountryApi, Country) {}
+
 let http: MemoryHttpProvider;
 
 interface Reply {
@@ -75,7 +83,7 @@ beforeAll(async () => {
   await entitySchema.apply();
   await countries.insert({ id: 'TR', name: 'Türkiye' });
   http = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
-  httpServer.mount({ controllers: [ProductController] });
+  httpServer.mount({ controllers: [ProductController, CountryController] });
 });
 
 afterAll(() => {
@@ -263,5 +271,67 @@ describe('[1.4] portions', () => {
       body: { items: [{ id, code: 'D1', country: { id: 'TR' } }], pagination: {} },
     });
     expect((await call('POST', '/portions/find', { ids: [id] })).status).toBe(422);
+  });
+});
+
+describe('[1.5] route subsets', () => {
+  @HttpApi('/products')
+  class ReadOnlyProductApi extends EntityApi(Product, {
+    except: ['create', 'replace', 'patch', 'remove', 'clone'],
+  }) {}
+
+  it('[1.5.1] routes serves only the routes named', () => {
+    expect(routesOf(CountryApi).map((r) => `${r.method} ${r.path}`)).toEqual([
+      'GET /countries/pairs',
+      'POST /countries/pairs',
+      'GET /countries/pairs/:id',
+      'GET /countries',
+      'GET /countries/:id',
+    ]);
+  });
+
+  it('[1.5.2] except serves every route but the ones named', () => {
+    expect(routesOf(ReadOnlyProductApi).map((r) => r.member)).toEqual([
+      'pairs',
+      'pairsOf',
+      'pair',
+      'portionsOf',
+      'portionsByCode',
+      'portion',
+      'filter',
+      'report',
+      'list',
+      'one',
+    ]);
+  });
+
+  it('[1.5.3] a controller of a subset serves only its routes; the others are 404', async () => {
+    const one = await http.inject({ method: 'GET', path: '/shop/countries/TR' });
+    expect(one.status).toBe(200);
+    expect(one.body).toMatchObject({ id: 'TR', name: 'Türkiye' });
+    const create = await http.inject({
+      method: 'POST',
+      path: '/shop/countries',
+      body: { id: 'DE', name: 'Germany' },
+    });
+    expect(create.status).toBe(404);
+    expect((await http.inject({ method: 'DELETE', path: '/shop/countries/TR' })).status).toBe(404);
+  });
+
+  it('[1.5.4] unknown routes, or routes and except together, are a developer error', () => {
+    const codeOf = (call: () => unknown): string | undefined => {
+      try {
+        call();
+      } catch (e) {
+        return e instanceof DeveloperError ? e.code : undefined;
+      }
+      return undefined;
+    };
+    expect(codeOf(() => EntityApi(Country, { routes: ['list', 'search' as 'list'] }))).toBe(
+      'leyyo.entity.http.invalid-routes',
+    );
+    expect(codeOf(() => EntityApi(Country, { routes: ['list'], except: ['one'] }))).toBe(
+      'leyyo.entity.http.invalid-routes',
+    );
   });
 });

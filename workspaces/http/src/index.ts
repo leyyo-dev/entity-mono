@@ -3,6 +3,7 @@ import './guard.ts';
 export {
   EntityApi,
   type EntityApiClass,
+  type EntityApiOptions,
   type EntityApiShape,
   type FilterInput,
   type ReportInput,
@@ -14,3 +15,5 @@ export {
   type RevisionInput,
 } from './api.ts';
 export { EntityController } from './controller.ts';
+export type { EntityRoute } from './entity-route.ts';
+export { EntityRouteItems } from './entity-route.ts';

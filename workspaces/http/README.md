@@ -74,6 +74,12 @@ export class ProductRemote extends ProductApi {}
 - The input DTOs come from the entity class, so its `@Field`s are checked before the repository
   sees them; relations and enums need `@Field('object')` (or `'object[]'`) too.
 - Own routes go on the subclass; override a method to change a standard route.
+- An entity may serve a subset of the standard routes, named by their methods (`EntityRoute`):
+  `EntityApi(Country, { routes: ['pairs', 'pairsOf', 'pair', 'list', 'one'] })` serves only
+  those, `EntityApi(Product, { except: ['remove', 'clone'] })` all but those; not both. The other
+  methods stay on the class without a route, so the server answers 404 and a remote calling one
+  fails. Another service that embeds the entity needs `pairsOf`, `portionsOf` and
+  `portionsByCode`.
 - `POST /pairs` and `POST /portions` answer `{ items, pagination: {} }`, in the order of the ids,
   without the missing ones. A portion is the record as other entities embed it: `{ id }` and the
   fields of its portion (`inPortion`).

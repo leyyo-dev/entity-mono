@@ -36,7 +36,6 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   already; calls that write through the repository directly are not checked yet.
 - [14][low] Add a **composite `findBy`**: reading by a unique field that is unique together with
   other fields.
-- [15][mid] Add **route subsets**: serving only some of the standard routes of an entity.
 - [18][mid] Add a **query filter provider** (the user, 2026-11-11): a registered provider adds
   the caller's authorization conditions (overlap of token lists, owner, classification,
   boundaries, inherited parents) to list and read queries of a repository, compiled natively by
