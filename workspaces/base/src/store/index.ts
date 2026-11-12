@@ -20,6 +20,7 @@ export {
   StoreCheck,
   storeCheck,
   type StoreAny,
+  type StoreOr,
   type StoreCondition,
   type StoreGroup,
   type StoreGroupOrder,

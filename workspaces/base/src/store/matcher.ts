@@ -136,8 +136,11 @@ class StoreMatcher {
     }
   }
 
-  /** Whether a record matches a part of the conditions; the semantics of `StoreAny` too. */
+  /** Whether a record matches a part of the conditions; the semantics of `StoreAny` and `StoreOr` too. */
   private _part(doc: StoreValue, part: StoreWhere): boolean {
+    if ('or' in part) {
+      return part.or.some((branch) => this.matches(doc, branch));
+    }
     if (!('any' in part)) {
       return this._condition(doc, part);
     }

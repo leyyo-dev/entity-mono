@@ -350,6 +350,50 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
         col.aggregate({ groupBy: ['c'], values, orderBy: [{ by: 'n', direction: 'asc' }] }),
       ).rejects.toThrow(DeveloperError);
     });
+
+    it(`[${n}.2.12] or: branches of AND lists, also with any and nested or`, async () => {
+      await col.upsert('o:a', { t: 'o', owner: 'u1', lines: [{ sku: 'a' }] });
+      await col.upsert('o:b', { t: 'o', owner: 'u2', shared: true });
+      await col.upsert('o:c', { t: 'o', owner: 'u2', lines: [{ sku: 'b' }], s: 'xyz' });
+      await col.upsert('o:d', { t: 'o', owner: 'u3' });
+      const o = { path: 't', op: 'eq', values: ['o'] } as const;
+      const owner = (id: string): StoreWhere => ({ path: 'owner', op: 'eq', values: [id] });
+      expect(await keys(o, { or: [[owner('u1')], [{ path: 'shared', op: 'true' }]] })).toEqual([
+        'o:a',
+        'o:b',
+      ]);
+      // A branch is an AND list.
+      expect(
+        await keys(o, {
+          or: [[owner('u2'), { path: 'shared', op: 'undefined' }], [owner('u3')]],
+        }),
+      ).toEqual(['o:c', 'o:d']);
+      expect(
+        await keys(o, {
+          or: [
+            [{ any: 'lines', where: [{ path: 'sku', op: 'eq', values: ['a'] }] }],
+            [{ path: 's', op: 'ends', values: ['yz'] }],
+          ],
+        }),
+      ).toEqual(['o:a', 'o:c']);
+      // A nested or, beside other conditions.
+      expect(
+        await keys(
+          o,
+          { path: 'owner', op: 'not-eq', values: ['u3'] },
+          {
+            or: [[{ or: [[owner('u1')], [owner('u3')]] }], [{ path: 'shared', op: 'true' }]],
+          },
+        ),
+      ).toEqual(['o:a', 'o:b']);
+      expect(
+        await col.count([o, { or: [[owner('u1')], [owner('u2')]] }], { isConsistent: true }),
+      ).toBe(3);
+      await expect(col.find({ where: [{ or: [[owner('u1')]] }] })).rejects.toThrow(DeveloperError);
+      await expect(col.find({ where: [{ or: [[owner('u1')], []] }] })).rejects.toThrow(
+        DeveloperError,
+      );
+    });
   });
 
   describe(`[${n}.3] transactions`, () => {
