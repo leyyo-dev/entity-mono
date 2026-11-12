@@ -33,3 +33,8 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   `lineage`, written only by the ACL service) is lost and the record rules of `@leyyo/security`
   0.1.11 (`recordAccess`, `@leyyo/security-entity`) read nothing there; keep it on writes without
   letting callers set it, and index the token lists for the overlap queries.
+- [21][low] Push **`select` down in the SQL stores** (2026-11-12): `StoreQuery.select` is cut
+  after reading there (`selectsNatively` is `false`), so the whole JSON value still crosses the
+  network; build the selected object in the query per dialect (`jsonb_build_object`,
+  `JSON_OBJECT`, MSSQL's `JSON_MODIFY` or `FOR JSON`, Oracle's `JSON_OBJECT`), nested for dotted
+  paths, and run the shared suite's [x.2.13] on every dialect.
