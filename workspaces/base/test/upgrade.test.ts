@@ -15,6 +15,7 @@ import {
   type EntityDocument,
   entityStores,
   type StoreCollection,
+  entitySchema,
 } from '@leyyo/entity';
 import { openStores } from './stores.ts';
 
@@ -76,9 +77,14 @@ async function stored(tenant: string, id: string, doc: EntityDocument): Promise<
     ...doc,
   };
   await col.insert(`${tenant}::${id}`, value);
-  if (value['_trashId'] === undefined) {
+  if (isKeyed() && value['_trashId'] === undefined) {
     await col.insert(`unique::code::${tenant}::${String(value['code'])}`, { id });
   }
+}
+
+/** Whether the store keeps unique values with key documents (no unique indexes). */
+function isKeyed(): boolean {
+  return !col.store.capabilities.hasUniqueIndexes;
 }
 
 async function settle(): Promise<void> {
@@ -97,6 +103,7 @@ beforeAll(async () => {
   await hub.start();
   entityContext.use({ isolation: { tenant: () => 't1' } });
   items = new ItemRepo();
+  await entitySchema.apply();
   await stored('t1', 'a', { title: 'A', code: 'a1', _revision: 1 });
   await stored('t1', 'b', { label: 'B', code: 'b1', _schema: 2, _revision: 4 });
   await stored('t2', 'c', { title: 'C', code: 'c1', _revision: 1, _trashId: 'x' });
@@ -130,10 +137,14 @@ describe('[11.1] upgrade of stored records', () => {
     expect(await raw('t1::b')).toMatchObject({ code: 'B1', _schema: 3, _revision: 5 });
     // A trashed one is upgraded too, without unique keys.
     expect(await raw('t2::c')).toMatchObject({ label: 'C', code: 'C1', _schema: 3 });
-    expect(await raw('unique::code::t2::C1')).toBeUndefined();
-    // The unique keys moved with the values.
-    expect(await raw('unique::code::t1::a1')).toBeUndefined();
-    expect(await raw('unique::code::t1::A1')).toEqual({ id: 'a' });
+    // The unique keys moved with the values, where the store keeps them with key documents.
+    expect([
+      await raw('unique::code::t2::C1'),
+      await raw('unique::code::t1::a1'),
+      await raw('unique::code::t1::A1'),
+    ]).toEqual([undefined, undefined, isKeyed() ? { id: 'a' } : undefined]);
+    expect((await items.findBy('code', 'A1'))?.['id']).toBe('a');
+    expect(await items.findBy('code', 'a1')).toBeUndefined();
     expect((await items.findBy('code', 'B1'))?.['id']).toBe('b');
     // The one whose new code is taken stays as it was.
     expect(await raw('t1::d')).toMatchObject({ title: 'D', code: 'd1', _revision: 1 });
@@ -141,7 +152,9 @@ describe('[11.1] upgrade of stored records', () => {
 
   it('[11.1.2] once nothing is older, a worker that starts asks for nothing', async () => {
     await col.remove('t1::d');
-    await col.remove('unique::code::t1::d1');
+    if (isKeyed()) {
+      await col.remove('unique::code::t1::d1');
+    }
     expect(await items.requestUpgrade()).toBe(false);
     const worker = new EntityWorker();
     await worker.start();

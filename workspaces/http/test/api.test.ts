@@ -12,6 +12,7 @@ import {
   repositories,
   Sortable,
   Unique,
+  entitySchema,
   entityStores,
 } from '@leyyo/entity';
 import { EntityApi, EntityController } from '@leyyo/entity-http';
@@ -70,6 +71,8 @@ beforeAll(async () => {
   entityContext.use({ user: () => 'u1' });
   const countries = new CountryRepo();
   new ProductRepo();
+  // A deploy step: the unique indexes exist before the first write.
+  await entitySchema.apply();
   await countries.insert({ id: 'TR', name: 'Türkiye' });
   http = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
   httpServer.mount({ controllers: [ProductController] });

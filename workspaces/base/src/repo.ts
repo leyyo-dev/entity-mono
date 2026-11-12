@@ -72,6 +72,7 @@ import {
   type PortionShape,
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
+import { entitySchema } from './entity-schema.ts';
 import { entityNames } from './entity-names.ts';
 import type { EntityEvent } from './entity-event.ts';
 import { ENTITY_TOPICS, type EntityEventData, type OutboxEvent } from './outbox.ts';
@@ -280,6 +281,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   // The keys a running transaction inserts, with the field each one claims.
   private readonly _claims = new WeakMap<StoreTransaction, Map<string, string>>();
   private _graphCache: EntityGraph | undefined;
+  // The unique indexes of the records: name to field, and field to the path of its value.
+  private _uniqueIndexes: ReadonlyMap<string, string> | undefined;
+  private _uniquePaths: ReadonlyMap<string, string> | undefined;
 
   /**
    * Registers the repository of the entity.
@@ -392,8 +396,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
       await this._cacheDelete([link]);
     }
-    const keyDoc = await this._collection().get(this._uniqueKey(field, iso, [text]));
-    const id = keyDoc === undefined ? undefined : String(keyDoc.value['id']);
+    const id = this._hasUniqueIndexes()
+      ? await this._idByIndex(iso, field, value)
+      : await this._idByKey(iso, field, text);
     const doc = id === undefined ? undefined : await this._load(iso, id);
     if (doc === undefined || scalar(doc[field]) !== text) {
       return undefined;
@@ -654,16 +659,18 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const id = String(doc['id']);
     const key = this._docKey(iso, id);
     const uniques = this._uniques(doc, iso);
+    // Key documents only where the store has no unique indexes.
+    const keyed = this._keyed(uniques);
     const col = this._collection();
     const written = this._isSearched()
       ? this._event(ENTITY_TOPICS.recordWritten, iso, doc, {})
       : undefined;
-    if (uniques.length === 0 && written === undefined) {
+    if (keyed.length === 0 && written === undefined) {
       await col.insert(key, doc).catch((e: unknown) => this._conflict(e, 'id'));
     } else {
       await this._transaction(async (tx) => {
         await this._claim(tx, col, key, doc, 'id');
-        for (const u of uniques) {
+        for (const u of keyed) {
           await this._claim(tx, col, u.key, { id }, u.field);
         }
         await this._emit(tx, written);
@@ -717,8 +724,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     this._writeParts(next);
     const before = this._uniques(current, iso);
     const after = this._uniques(next, iso);
-    const removed = before.filter((b) => !after.some((a) => a.key === b.key));
-    const added = after.filter((a) => !before.some((b) => b.key === a.key));
+    const removed = this._keyed(before.filter((b) => !after.some((a) => a.key === b.key)));
+    const added = this._keyed(after.filter((a) => !before.some((b) => b.key === a.key)));
     const col = this._collection();
     const changedPortion = this._isSource()
       ? Object.keys(entityMeta.portion(this.cls)).filter(
@@ -1887,7 +1894,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     this._writeParts(next);
     await tx.replace(col, read, next);
     const uniques = this._uniques(next, iso);
-    for (const u of uniques) {
+    for (const u of this._keyed(uniques)) {
       await this._claim(tx, col, u.key, { id }, u.field);
     }
     if (this._deleteMatters() || this._isSearched()) {
@@ -2038,7 +2045,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         const added = after.filter((a) => !before.some((b) => b.key === a.key));
         await tx.replace(col, read, next);
         await this._removeKeys(tx, removed);
-        for (const u of added) {
+        for (const u of this._keyed(added)) {
           await this._claim(tx, col, u.key, { id }, u.field);
         }
         found = { revision, uniques: [...removed, ...added] };
@@ -3068,7 +3075,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   private async _removeKeys(tx: StoreTransaction, uniques: readonly UniqueEntry[]): Promise<void> {
     const col = this._collection();
-    for (const u of uniques) {
+    for (const u of this._keyed(uniques)) {
       const read = await tx.get(col, u.key);
       if (read !== undefined) {
         await tx.remove(col, read);
@@ -3089,7 +3096,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await work(tx);
       });
     } catch (e) {
-      const field = e instanceof StoreExistsError ? claims.get(String(e.params['key'])) : undefined;
+      const field =
+        e instanceof StoreExistsError
+          ? (this._indexField(e) ?? claims.get(String(e.params['key'])))
+          : undefined;
       if (field !== undefined) {
         this._conflict(e, field);
       }
@@ -3109,18 +3119,89 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     await tx.insert(col, key, value).catch((e: unknown) => this._conflict(e, field));
   }
 
+  /** A taken key or unique value as the conflict of its field: the index's, else `field`. */
   private _conflict(e: unknown, field: string): never {
     if (e instanceof StoreExistsError) {
+      throw new UniqueConflictError({
+        entity: this.definition.fqn,
+        field: this._indexField(e) ?? field,
+      });
+    }
+    throw e;
+  }
+
+  /** A write over a changed record as a revision conflict; a broken unique index as its field's. */
+  private _changed(e: unknown, id: string | number): never {
+    if (e instanceof StoreChangedError) {
+      throw new RevisionConflictError({ entity: this.definition.fqn, id });
+    }
+    const field = e instanceof StoreExistsError ? this._indexField(e) : undefined;
+    if (field !== undefined) {
       throw new UniqueConflictError({ entity: this.definition.fqn, field });
     }
     throw e;
   }
 
-  private _changed(e: unknown, id: string | number): never {
-    if (e instanceof StoreChangedError) {
-      throw new RevisionConflictError({ entity: this.definition.fqn, id });
+  /**
+   * Whether the store keeps unique values itself (`hasUniqueIndexes`): then the unique indexes of
+   * `entitySchema` do, made by `leyyo run entity.schema`, and no key documents are written.
+   */
+  private _hasUniqueIndexes(): boolean {
+    return this._store().capabilities.hasUniqueIndexes;
+  }
+
+  /** The unique values that need key documents: none where the store has unique indexes. */
+  private _keyed(uniques: readonly UniqueEntry[]): UniqueEntry[] {
+    return uniques.length === 0 || this._hasUniqueIndexes() ? [] : [...uniques];
+  }
+
+  /** The field of the unique index a write broke, when it is one of the records'. */
+  private _indexField(e: StoreExistsError): string | undefined {
+    const index = e.params['index'];
+    if (typeof index !== 'string') {
+      return undefined;
     }
-    throw e;
+    this._uniqueIndexes ??= new Map(entitySchema.uniques(this).map((u) => [u.index.name, u.field]));
+    return this._uniqueIndexes.get(index);
+  }
+
+  /** The id of the live record whose unique field has the value, read through its key document. */
+  private async _idByKey(
+    iso: readonly string[],
+    field: string,
+    text: string,
+  ): Promise<string | undefined> {
+    const keyDoc = await this._collection().get(this._uniqueKey(field, iso, [text]));
+    return keyDoc === undefined ? undefined : String(keyDoc.value['id']);
+  }
+
+  /**
+   * The id of the live record whose unique field has the value, read by a query on the field
+   * (its unique index answers it); a portion is found by its id.
+   */
+  private async _idByIndex(
+    iso: readonly string[],
+    field: string,
+    value: unknown,
+  ): Promise<string | undefined> {
+    this._uniquePaths ??= new Map(entitySchema.uniques(this).map((u) => [u.field, u.path]));
+    const raw = isObject(value) && value['id'] !== undefined ? value['id'] : value;
+    if (!['string', 'number', 'boolean'].includes(typeof raw)) {
+      return undefined;
+    }
+    const [found] = await this._collection().find({
+      where: [
+        ...this._baseWhere(iso),
+        {
+          path: this._uniquePaths.get(field) ?? field,
+          op: 'eq',
+          values: [raw as string | number | boolean],
+        },
+      ],
+      limit: 1,
+      isConsistent: true,
+    });
+    return found === undefined ? undefined : scalar(found.value['id']);
   }
 
   private _baseWhere(iso: readonly string[]): StoreCondition[] {

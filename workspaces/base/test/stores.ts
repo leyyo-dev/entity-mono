@@ -16,6 +16,7 @@ import type { SqlServerOptions } from '@leyyo/sql';
 import { cache, type CacheBase } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { CacheRedis } from '@leyyo/cache-redis';
+import { entitySchema, entityStores } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 
 const env = process.env;
@@ -360,4 +361,16 @@ export async function openStores(
     throw e;
   }
   return close;
+}
+
+/**
+ * The deploy step of a test, once its repositories are made: `entitySchema.apply()` where the store
+ * keeps unique values in unique indexes, which must exist before the first write. Elsewhere no
+ * write depends on an index, and making them takes long on Couchbase (each run has a primary
+ * index); `upgrade.test.ts` applies the schema on every store.
+ */
+export async function applySchema(): Promise<void> {
+  if (entityStores.get().capabilities.hasUniqueIndexes) {
+    await entitySchema.apply();
+  }
 }

@@ -267,13 +267,18 @@ describe('[17.3] apply', () => {
     await archive.connect();
   });
 
-  it('[17.3.1] the unique index is made where the store has them; the other store keeps values with key documents', async () => {
+  it('[17.3.1] the unique index keeps the values, with no key documents; the other store keeps them with key documents', async () => {
     const applied = await entitySchema.apply();
     expect(applied).toEqual(entitySchema.plan());
     expect(archive.native.has('notes')).toBe(true);
     await brands.insert({ code: 'B1' });
-    await expect(brands.insert({ code: 'B1' })).rejects.toThrow(UniqueConflictError);
-    expect([...main.uniques('brands').keys()]).toEqual(['ux_brands_tenant_id_code']);
+    const error = await brands.insert({ code: 'B1' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(UniqueConflictError);
+    expect((error as UniqueConflictError).params).toMatchObject({
+      entity: 'test.schema.Brand',
+      field: 'code',
+    });
+    expect([...main.docs('brands').keys()].some((k) => k.startsWith('unique::'))).toBe(false);
     await notes.insert({ title: 'n1' });
     await expect(notes.insert({ title: 'n1' })).rejects.toThrow(UniqueConflictError);
     expect([...archive.docs('notes').keys()]).toContain('unique::title::n1');

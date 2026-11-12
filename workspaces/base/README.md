@@ -108,6 +108,15 @@ leyyo run entity.schema --store main  # only that entity store (repeatable)
 - Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` in snake_case
   (`ux_products_tenant_id_code`); a name over 63 characters is cut and ends with a hash of the
   whole, so it never changes. An existing index is left as it is.
+- Unique values (`@Unique`): where the store enforces unique indexes (MongoDB, PostgreSQL, MySQL,
+  Oracle, the memory store) the unique index keeps them, and a write that breaks one fails with
+  `UniqueConflictError` of its field; `findBy` reads with a query on the field. Elsewhere
+  (Couchbase, Firestore, DynamoDB, Cosmos DB, SQL Server) the repository keeps a key document per
+  value in the record collection, in the transaction of the write. **Run `leyyo run entity.schema`
+  before the service writes**: a store with unique indexes takes duplicates while the index is
+  missing, and the repository cannot tell (the stores list no indexes), so the run fails later,
+  when the index cannot be made over the duplicates. Key documents left from an earlier version
+  are no longer read and can be removed.
 - `entitySchema.plan()` returns the plan and `entitySchema.format(plan)` prints it, for a test or a
   check of the application.
 

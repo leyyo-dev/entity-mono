@@ -26,17 +26,6 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   (the record, its unique keys, the counter, the trash record, the outbox event, which is a bare
   UUID today), so a partitioner of `@leyyo/document-cosmos` can read it; a change of the key
   layout on every store, with a data move.
-- [7][mid] Use **native unique indexes**: generate the unique indexes (partial:
-  `where: [{ path: '_trashId', op: 'undefined' }]`; on MongoDB a trashed record needs a non-null
-  `_trashId`), skip the key documents where the store has them, and map the error to
-  `UniqueConflictError` by its `index`. Depends on the collection and index command ([8]), since
-  indexes are applied by a command, never on connect; `entityStoreUniqueSuite` of
-  `@leyyo/entity/testing` covers the adapters.
-  - Built in leyyo/document-mono 4.1.21 on 2026-11-07, at entity-mono's request:
-    `DocumentIndex.unique`, enforced by MongoDB and the memory store (`hasUniqueIndexes: true`;
-    `ensureIndex` refuses it elsewhere); the entity store interface has it too
-    (`StoreIndex.unique`, `StoreExistsError` `{ key, collection, index }`; inside a transaction
-    `key` may be missing).
 - [9][low] Use **`ensureCollection()` in the adapter tests**: DynamoDB's `ensureTable()` is
   deprecated since document-mono 4.1.26; `workspaces/dynamodb/test/dynamodb.test.ts` and
   `workspaces/base/test/stores.ts` switch to `ensureCollection()` (Couchbase's create-and-probe

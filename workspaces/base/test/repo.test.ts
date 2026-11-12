@@ -34,7 +34,7 @@ import {
   StoreCollection,
   entityCacheClearer,
 } from '@leyyo/entity';
-import { openStores } from './stores.ts';
+import { applySchema, openStores } from './stores.ts';
 
 @Entity('test.repo.Country', { mode: 'current' })
 class Country {
@@ -138,6 +138,8 @@ beforeAll(async () => {
   countries = new CountryRepo();
   brands = new BrandRepo();
   products = new ProductRepo();
+  // A deploy step: the unique indexes exist before the first write.
+  await applySchema();
   await countries.insert({ id: 'TR', name: { tr: 'Türkiye', en: 'Turkey' } });
   acme = await brands.insert({ name: 'Acme', country: { id: 'TR' } });
   bike = await products.insert({

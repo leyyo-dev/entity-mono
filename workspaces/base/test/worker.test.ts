@@ -17,7 +17,7 @@ import {
   type EntityDocument,
   entityStores,
 } from '@leyyo/entity';
-import { openStores } from './stores.ts';
+import { applySchema, openStores } from './stores.ts';
 
 // samet-define:literal
 const RegionItems = ['europe', 'asia'] as const;
@@ -133,6 +133,7 @@ beforeAll(async () => {
   lines = repo(OrderLine, 'order_lines');
   shops = repo(Shop, 'shops');
   malls = repo(Mall, 'malls');
+  await applySchema();
   relay = new OutboxRelay({ broker });
   hub.useTopics(brokerHubTopics(broker));
   await hub.start();
