@@ -42,6 +42,11 @@ function codeOf(call: () => unknown): string | undefined {
   return undefined;
 }
 
+// The read of records without the query filter, which every read of targets goes through.
+interface Unfiltered {
+  _getMany(ids: readonly (string | number)[]): Promise<unknown[]>;
+}
+
 @Entity('test.relations.Country')
 class Country {
   @Field('text') id!: string;
@@ -414,7 +419,7 @@ describe('[15.4] one read per target', () => {
   });
 
   it('[15.4.3] a write reads each target once, ids and codes, every target at the same time', async () => {
-    const reads = vi.spyOn(Repo.prototype, 'getMany');
+    const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
     const product = await products.insert({
       name: 'Toaster',
       brand: { id: acme['id'] },
@@ -439,7 +444,7 @@ describe('[15.4] one read per target', () => {
       tags: [{ id: 'red' }, { id: 'blue' }],
       supplier: { id: 's1' },
     });
-    const reads = vi.spyOn(Repo.prototype, 'getMany');
+    const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
     remoteCalls.length = 0;
     const [first, second] = await products.views([a, b]);
     expect(first?.['brand']).toEqual({
@@ -584,7 +589,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     await forgetLocal('test.relations.Brand', brand['id'] as string, { tenant: 't1' });
     await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
     await forgetLocal('test.relations.Country', 'TR');
-    const reads = vi.spyOn(Repo.prototype, 'getMany');
+    const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
     remoteCalls.length = 0;
     const [view] = await products.views([product]);
     expect((view?.['brand'] as EntityDocument)['name']).toBe('Shared');
@@ -658,7 +663,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
       });
       expect(subscribe.mock.calls[0]?.[0].topics).toContain('test.relations.brand.pair-changed');
       await products.views([product]);
-      const reads = vi.spyOn(Repo.prototype, 'getMany');
+      const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
       await products.views([product]);
       expect(reads).not.toHaveBeenCalled();
       await broker.publish('test.relations.brand.pair-changed', {
@@ -824,7 +829,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
       });
       await broker.drain();
       expect(await pairs.get(freshKey)).toBeUndefined();
-      const reads = vi.spyOn(Repo.prototype, 'getMany');
+      const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
       await products.views([owner]);
       expect(reads.mock.calls.map((c) => c[0])).toEqual([[fresh['id']]]);
       reads.mockRestore();

@@ -440,7 +440,10 @@ describe('[2.11] filled views', () => {
     const brand = await brands.insert({ name: 'Globex', country: { id: 'TR' } });
     const a = await products.insert({ name: 'Kettle', code: 'K1', brand: { id: brand['id'] } });
     const b = await products.insert({ name: 'Toaster', code: 'T1', brand: { id: brand['id'] } });
-    const reads = vi.spyOn(Repo.prototype, 'getMany');
+    const reads = vi.spyOn(
+      Repo.prototype as unknown as { _getMany(ids: readonly unknown[]): Promise<unknown[]> },
+      '_getMany',
+    );
     const [first, second] = await products.views([a, b]);
     expect(first?.['brand']).toEqual({
       id: brand['id'],

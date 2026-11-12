@@ -36,8 +36,3 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   already; calls that write through the repository directly are not checked yet.
 - [14][low] Add a **composite `findBy`**: reading by a unique field that is unique together with
   other fields.
-- [18][mid] Add a **query filter provider** (the user, 2026-11-11): a registered provider adds
-  the caller's authorization conditions (overlap of token lists, owner, classification,
-  boundaries, inherited parents) to list and read queries of a repository, compiled natively by
-  each adapter like the isolation conditions (`intersects`). Lists stay correctly paged; used by
-  `@AuthorizeQuery` (leyyo/common-mono todo [41]).

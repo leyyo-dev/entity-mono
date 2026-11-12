@@ -120,6 +120,20 @@ leyyo run entity.schema --store main  # only that entity store (repeatable)
 - `entitySchema.plan()` returns the plan and `entitySchema.format(plan)` prints it, for a test or a
   check of the application.
 
+## Query filter
+
+A security package restricts which records a call may read with one filter, set at startup:
+`queryFilters.use((q) => ...)`. It is asked with the record class, the entity's FQN and the read
+(`list`, `report`, `read`) and answers conditions (`StoreWhere`, with `{ or: [[...], [...]] }`
+for OR), `'none'` when the call may read nothing, or `undefined` when it does not restrict the read.
+
+- `list` and `report` add the conditions to their query, so `limit`, `offset` and `total` stay
+  right; each store runs them natively.
+- `find`, `get`, `getMany`, `findBy`, `getBy` and `exists` leave out a record that does not match
+  (`get` fails with `RecordNotFoundError`, so a hidden record looks like a missing one).
+- What records show of their targets is not filtered: the relations of writes, views, pairs,
+  portions and report columns.
+
 ## Search
 
 Fields marked `@Search('high' | 'middle')` go into a search document per record; an attached hook

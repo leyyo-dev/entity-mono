@@ -39,6 +39,14 @@ export {
   type ExchangeSource,
 } from './context.ts';
 export { datePartsTool, type DatePartsTool } from './date-parts.ts';
+export {
+  queryFilters,
+  type QueryFilter,
+  type QueryFilterAnswer,
+  type QueryFilterQuestion,
+  type QueryFilters,
+  type QueryUse,
+} from './query-filter.ts';
 export { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 export {
   ExchangeRateMissingError,

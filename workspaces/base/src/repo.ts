@@ -44,6 +44,8 @@ import {
 } from '@leyyo/entity-types';
 import type { CascadeAction } from './cascade-action.ts';
 import { entityContext } from './context.ts';
+import { queryFilters, type QueryFilterAnswer, type QueryUse } from './query-filter.ts';
+import { storeMatcher } from './store/matcher.ts';
 import { datePartsTool } from './date-parts.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
@@ -337,7 +339,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * `getMany`, and the call's memo keeps what was read for the rest of the call.
    */
   async find(id: string | number): Promise<T | undefined> {
-    return this._load(this._iso(), String(id));
+    const iso = this._iso();
+    const filter = await this._filter('read');
+    return this._readable(filter, await this._load(iso, String(id)));
   }
 
   /**
@@ -354,6 +358,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * call's memo does not hold; reads of the same tick are joined.
    */
   async getMany(ids: readonly (string | number)[]): Promise<(T | undefined)[]> {
+    const filter = await this._filter('read');
+    return (await this._getMany(ids)).map((d) => this._readable(filter, d));
+  }
+
+  /**
+   * `getMany` without the query filter, for what other records show of their targets: relations of
+   * writes, pairs, portions and report columns.
+   */
+  private async _getMany(ids: readonly (string | number)[]): Promise<(T | undefined)[]> {
     const iso = this._iso();
     const keys = ids.map(String);
     const found = await this._fetch(iso, keys);
@@ -370,6 +383,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * @throws {DeveloperError} `leyyo.entity.not-unique` for a field that is not unique on its own.
    */
   async findBy(field: string, value: unknown): Promise<T | undefined> {
+    const filter = await this._filter('read');
+    return this._readable(filter, await this._findBy(field, value));
+  }
+
+  /** `findBy` without the query filter. */
+  private async _findBy(field: string, value: unknown): Promise<T | undefined> {
     const spec = this.definition.fields.get(field)?.unique;
     if (spec === undefined || spec.with.length > 0) {
       throw new DeveloperError(
@@ -423,7 +442,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    */
   async list(request: FilterRequest = {}, window: ListWindow = {}): Promise<ListResponse<T>> {
     const iso = this._iso();
-    const where = this._baseWhere(iso);
+    const where: StoreWhere[] = this._baseWhere(iso);
     const query = (request.query ?? '').trim();
     for (const c of request.where ?? []) {
       this._checkListField(c.name, 'filter');
@@ -443,6 +462,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     );
     const offset = Math.max(0, Math.trunc(window.offset ?? 0));
     const isConsistent = window.isConsistent === true;
+    const filter = await this._filter('list');
+    if (filter === 'none') {
+      return { items: [], pagination: { limit, offset, total: 0 } };
+    }
+    where.push(...(filter ?? []));
     const col = this._collection();
     if (query !== '') {
       const ids = await this._searchIds(iso, query, window.scope ?? 'all');
@@ -584,6 +608,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       Math.max(LIMIT.min, Math.trunc(paging.limit ?? LIMIT.default)),
     );
     const offset = Math.max(0, Math.trunc(paging.offset ?? 0));
+    const filter = await this._filter('report');
+    if (filter === 'none') {
+      return { items: [], pagination: { limit, offset, total: 0 } };
+    }
+    where.push(...(filter ?? []));
     const result = await this._collection().aggregate({
       where,
       groupBy: groups.map((g) => g.path),
@@ -1368,7 +1397,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     for (const [i, segment] of [...column.rest, ''].entries()) {
       const repo = registry.find(target);
       const ids = [...new Set(refs.filter((r): r is string => r !== undefined))];
-      const found = repo === undefined || ids.length === 0 ? [] : await repo.getMany(ids);
+      const found = repo === undefined || ids.length === 0 ? [] : await repo._getMany(ids);
       const byId = new Map(found.flatMap((d) => (d === undefined ? [] : [[String(d['id']), d]])));
       const docs = refs.map((r) => (r === undefined ? undefined : byId.get(r)));
       if (segment === '') {
@@ -1573,7 +1602,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /** The pairs of the ids, in their order; missing ones are left out. */
   async pairs(ids: readonly (string | number)[]): Promise<Pair[]> {
-    return (await this.getMany(ids)).flatMap((d) => (d === undefined ? [] : [this.pair(d)]));
+    return (await this._getMany(ids)).flatMap((d) => (d === undefined ? [] : [this.pair(d)]));
   }
 
   /**
@@ -1581,7 +1610,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * missing ones are left out. What `POST .../portions` answers to the services that embed them.
    */
   async portions(ids: readonly (string | number)[]): Promise<EntityDocument[]> {
-    return (await this.getMany(ids)).flatMap((d) => (d === undefined ? [] : [this.portion(d)]));
+    return (await this._getMany(ids)).flatMap((d) => (d === undefined ? [] : [this.portion(d)]));
   }
 
   /**
@@ -2979,8 +3008,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       const ids = values.filter((v) => code === undefined || local._isIdForm(v));
       const codes = values.filter((v) => !ids.includes(v));
       const [byId, byCode] = await Promise.all([
-        local.getMany(ids),
-        Promise.all(codes.map((c) => local.findBy(code ?? '', c))),
+        local._getMany(ids),
+        Promise.all(codes.map((c) => local._findBy(code ?? '', c))),
       ]);
       ids.forEach((v, i) => {
         const doc = byId[i];
@@ -3204,6 +3233,21 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       isConsistent: true,
     });
     return found === undefined ? undefined : scalar(found.value['id']);
+  }
+
+  /** The answer of the query filter for a read of this entity in the active call. */
+  private _filter(use: QueryUse): Promise<QueryFilterAnswer> {
+    return queryFilters.isSet
+      ? queryFilters.ask({ cls: this.cls, entity: this.definition.fqn, use })
+      : Promise.resolve(undefined);
+  }
+
+  /** The record when the answer of the query filter lets the call read it. */
+  private _readable(filter: QueryFilterAnswer, doc: T | undefined): T | undefined {
+    if (doc === undefined || filter === undefined) {
+      return doc;
+    }
+    return filter !== 'none' && storeMatcher.matches(doc, filter) ? doc : undefined;
   }
 
   private _baseWhere(iso: readonly string[]): StoreCondition[] {
