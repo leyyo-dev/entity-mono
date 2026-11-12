@@ -33,6 +33,7 @@ import {
   entityStores,
   StoreCollection,
   entityCacheClearer,
+  pairSources,
 } from '@leyyo/entity';
 import { applySchema, openStores } from './stores.ts';
 
@@ -616,5 +617,62 @@ describe('[2.14] users of the connections', () => {
     } finally {
       connections.$testReset();
     }
+  });
+});
+
+describe('[2.15] FQNs that give topics', () => {
+  const errorOf = (call: () => unknown): DeveloperError | undefined => {
+    try {
+      call();
+    } catch (e) {
+      return e instanceof DeveloperError ? e : undefined;
+    }
+    return undefined;
+  };
+  const remote = {
+    pairsOf: () => Promise.resolve({ items: [] }),
+    portionsOf: () => Promise.resolve({ items: [] }),
+  };
+
+  it('[2.15.1] an FQN with signs a topic does not take is refused when its repository is made', () => {
+    @Entity('test.repo.order_line')
+    class OddLine {
+      @Field('text') id!: string;
+    }
+    class OddLineRepo extends Repo {
+      constructor() {
+        super(OddLine, { collection: 'odd_lines' });
+      }
+    }
+    const error = errorOf(() => new OddLineRepo());
+    expect(error?.code).toBe('leyyo.entity.invalid-topic-fqn');
+    expect(error?.params['topic']).toBe('test.repo.order_line.pair-changed');
+    expect(repositories.list().some((r) => r.definition.fqn === 'test.repo.order_line')).toBe(
+      false,
+    );
+  });
+
+  it('[2.15.2] an FQN starting with leyyo. is refused, for a repository and a remote', () => {
+    @Entity('leyyo.repo.Own')
+    class Own {
+      @Field('text') id!: string;
+    }
+    class OwnRepo extends Repo {
+      constructor() {
+        super(Own, { collection: 'owns' });
+      }
+    }
+    expect(errorOf(() => new OwnRepo())?.code).toBe('leyyo.entity.invalid-topic-fqn');
+    expect(
+      errorOf(() => {
+        pairSources.remote('leyyo.repo.Remote', remote);
+      })?.code,
+    ).toBe('leyyo.entity.invalid-topic-fqn');
+    expect(
+      errorOf(() => {
+        pairSources.remote('test.repo.$Remote', remote);
+      })?.code,
+    ).toBe('leyyo.entity.invalid-topic-fqn');
+    expect(pairSources.entities()).not.toContain('leyyo.repo.Remote');
   });
 });

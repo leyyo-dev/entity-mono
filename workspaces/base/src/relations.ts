@@ -62,7 +62,7 @@ export interface PairSources {
    * Reads the entity (its class, or its FQN) through the `@Remote` of the service that owns it:
    * `pairSources.remote(Product, inject(ProductRemote))`. A local repository of the entity wins.
    * The address comes from the `@Remote`'s config.
-   * @throws {DeveloperError} `leyyo.entity.duplicate-pair-source`.
+   * @throws {DeveloperError} `leyyo.entity.duplicate-pair-source`, `leyyo.entity.invalid-topic-fqn`.
    */
   remote(entity: AnyClass | string, remote: RemotePairSource): void;
   /** The source of the entity: its local repository, else its remote; `undefined` when none. */
@@ -128,6 +128,7 @@ class PairSourcesImpl implements PairSources {
 
   remote(entity: AnyClass | string, remote: RemotePairSource): void {
     const fqn = typeof entity === 'string' ? entity : (getFqn(entity) ?? entity.name);
+    entityNames.assertTopics(fqn);
     if (this._remotes.has(fqn)) {
       throw new DeveloperError(
         'leyyo.entity.duplicate-pair-source',

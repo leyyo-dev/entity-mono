@@ -1,7 +1,15 @@
+import { DeveloperError } from '@leyyo/core';
 import { EntityEventItems, type EntityEvent } from './entity-event.ts';
 
 /** The suffix of an entity's pair topic: `{entity}.pair-changed`. */
 export const PAIR_CHANGED_SUFFIX = '.pair-changed';
+
+/** A segment of a broker topic (the leyyo rule `nam.9.1`): lowercase kebab-case. */
+const SEGMENT = '[a-z0-9]+(-[a-z0-9]+)*';
+/** The key of an FQN that gives valid topics: dotted segments. */
+const TOPIC_KEY = new RegExp(`^${SEGMENT}(\\.${SEGMENT})*$`);
+/** Topics of Leyyo itself; the broker refuses them to applications. */
+const LEYYO_PREFIX = 'leyyo.';
 
 /**
  * Names derived from an entity's FQN, the same in every service: the shared pair cache keys, the
@@ -22,6 +30,35 @@ class EntityNames {
           .toLowerCase(),
       )
       .join('.');
+  }
+
+  /**
+   * Refuses an FQN whose topics a broker would refuse: its key (`key`) must be dotted lowercase
+   * kebab-case segments (no `_`, `$` or other signs) and must not start with `leyyo.` (the
+   * broker's own topics). Checked when a repository is made and when a remote is registered, so
+   * an event of such an entity never stops the outbox relay's round.
+   * @throws {DeveloperError} `leyyo.entity.invalid-topic-fqn`.
+   */
+  assertTopics(fqn: string): void {
+    const key = this.key(fqn);
+    if (TOPIC_KEY.test(key) && !key.startsWith(LEYYO_PREFIX)) {
+      return;
+    }
+    const isLeyyo = key.startsWith(LEYYO_PREFIX);
+    throw new DeveloperError(
+      'leyyo.entity.invalid-topic-fqn',
+      isLeyyo
+        ? `${fqn} starts with leyyo., whose topics are Leyyo's own`
+        : `${fqn} gives the topic ${this.pairTopic(fqn)}, which a broker refuses`,
+      {
+        entity: fqn,
+        topic: this.pairTopic(fqn),
+        hint: 'The events of an entity go to topics named after its FQN ({entity}.pair-changed, {entity}.record-trashed); a topic is dotted lowercase kebab-case, and topics starting with leyyo. are kept for Leyyo itself.',
+        fix: isLeyyo
+          ? `Name the entity after your own domain: @Entity('com.acme.sales.Product') instead of @Entity('${fqn}').`
+          : `Write each part of the FQN with letters and digits only, e.g. @Entity('com.acme.sales.OrderLine') instead of an FQN with _, $ or other signs.`,
+      },
+    );
   }
 
   /**

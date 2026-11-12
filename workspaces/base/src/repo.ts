@@ -287,7 +287,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Registers the repository of the entity.
-   * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.duplicate-repository`;
+   * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.duplicate-repository`,
+   * `leyyo.entity.invalid-topic-fqn` (`entityNames.assertTopics`);
    * `leyyo.entity.code-needs-id-form` for a code field (`@Unique({ isCode: true })`) when the ids
    * are given: a given id has no form a code could be told apart from.
    */
@@ -305,6 +306,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         },
       );
     }
+    entityNames.assertTopics(def.fqn);
     this.cls = cls;
     this._options = options;
     this.name = options.name ?? kebab(def.fqn.split('.').pop() ?? cls.name);
