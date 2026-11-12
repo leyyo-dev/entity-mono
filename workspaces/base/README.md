@@ -85,6 +85,13 @@ npm install @leyyo/core @leyyo/entity
   `[user, client?, actor?]`; an entity turns them with a schema upgrade:
   `@Entity(fqn, { schema: 2, upgrades: { 2: sysUserUpgrade() } })` (design section 7).
 
+## Internal fields
+
+`repo.setInternal(id, '_auth', value)` writes a field of another package on a live record (the
+record ACL of `@leyyo/security`, written only by the ACL service); `undefined` removes it. Callers
+never set a `_` field (`FieldNotWritableError`), `update` and `replace` keep it, views never show
+it. The dates and users of the change and the hooks stay as they are; the revision moves on.
+
 ## Collections and indexes
 
 Collections and indexes are created by a command, never on connect: `leyyo run entity.schema` (a

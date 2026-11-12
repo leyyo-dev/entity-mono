@@ -28,11 +28,11 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
 - [12][nth] Add **storage per tenant**: a collection or scope per isolation value.
 - [14][low] Add a **composite `findBy`**: reading by a unique field that is unique together with
   other fields.
-- [20][low] Keep the **record ACL (`_auth`)** of the ACL service (the user, 2026-11-12): the
-  repositories drop undeclared fields, so `_auth` (`allowTokens`, `denyTokens`, `inheritLineage`,
-  `lineage`, written only by the ACL service) is lost and the record rules of `@leyyo/security`
-  0.1.11 (`recordAccess`, `@leyyo/security-entity`) read nothing there; keep it on writes without
-  letting callers set it, and index the token lists for the overlap queries.
+- [20][low] **Index the token lists of the record ACL (`_auth`)** (the user, 2026-11-12; writing
+  it done 2026-11-13 with `Repo.setInternal`): the overlap queries of `recordAccess`
+  (`_auth.allowTokens`, `denyTokens`, `inheritLineage`, `lineage`) scan without an index. A
+  `StoreIndex` has no list fields yet; add them per store (Couchbase `DISTINCT ARRAY`, PostgreSQL
+  GIN on `jsonb`, MongoDB multikey, ...) and let `entitySchema` plan them for the ACL paths.
 - [21][low] Push **`select` down in the SQL stores** (2026-11-12): `StoreQuery.select` is cut
   after reading there (`selectsNatively` is `false`), so the whole JSON value still crosses the
   network; build the selected object in the query per dialect (`jsonb_build_object`,

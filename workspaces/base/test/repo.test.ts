@@ -802,3 +802,48 @@ describe('[2.18] projected reads', () => {
     expect((repositories.find(Person) ?? new PersonRepo()).pairSelect()).toBeUndefined();
   });
 });
+
+describe('[2.19] internal fields', () => {
+  it('[2.19.1] setInternal writes a field callers never set; updates keep it, views hide it', async () => {
+    const lamp = await products.insert({
+      name: 'Desk Lamp',
+      code: 'DL1',
+      brand: { id: acme['id'] },
+      status: { id: 'active' },
+    });
+    const id = String(lamp['id']);
+    const acl = { owner: 'us.ada', allowTokens: ['ro.editor~gr.billing'] };
+    const written = await products.setInternal(id, '_auth', acl);
+    expect(written['_auth']).toEqual(acl);
+    expect(written['_revision']).toBe(Number(lamp['_revision']) + 1);
+    expect(written['updatedAt']).toBe(lamp['updatedAt']);
+    expect((await products.get(id))['_auth']).toEqual(acl);
+    // Callers cannot set it; updates and replaces keep it.
+    await expect(products.update(id, { _auth: { owner: 'us.eve' } })).rejects.toMatchObject({
+      params: expect.objectContaining({ fields: ['_auth'] }) as Record<string, unknown>,
+    });
+    await products.update(id, { name: 'Desk Lamp 2' });
+    await products.replace(id, {
+      name: 'Desk Lamp 3',
+      code: 'DL1',
+      brand: { id: acme['id'] },
+      status: { id: 'active' },
+    });
+    const read = await products.get(id);
+    expect(read['_auth']).toEqual(acl);
+    expect(products.view(read)['_auth']).toBeUndefined();
+    await products.setInternal(id, '_auth', undefined);
+    expect((await products.get(id))['_auth']).toBeUndefined();
+  });
+
+  it('[2.19.2] only internal fields of other packages, on live records', async () => {
+    for (const name of ['_revision', '_trashId', 'name', '_Auth']) {
+      await expect(products.setInternal(String(bike['id']), name, 1)).rejects.toMatchObject({
+        code: 'leyyo.entity.invalid-internal-field',
+      });
+    }
+    await expect(products.setInternal('missing', '_auth', {})).rejects.toBeInstanceOf(
+      RecordNotFoundError,
+    );
+  });
+});

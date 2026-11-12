@@ -230,6 +230,9 @@ type StoredExchange = ExchangePortion & { readonly values: Record<string, number
 type RestoredRecord = [string, number, UniqueEntry[]];
 
 const SYSTEM = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
+/** The `_` fields the repository writes itself; `setInternal` never touches them. */
+const OWN_INTERNAL = ['_revision', '_schema', '_trashId'];
+const INTERNAL = /^_[a-z][A-Za-z0-9]*$/;
 /** A filter path through list elements: `tags[].id`, `lines[].parts[].sku`; never ending in `[]`. */
 const LIST_PATH = /^[A-Za-z_$][\w$]*(\[\])?(\.[A-Za-z_$][\w$]*(\[\])?)*$/;
 const ALWAYS_LISTABLE = ['id', 'createdAt', 'updatedAt'];
@@ -857,6 +860,49 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
     await this.afterUpdate?.(next as T, current as T);
+    return next as T;
+  }
+
+  /**
+   * Writes a field of another package on a live record, one that starts with `_` and that callers
+   * never set (the record ACL `_auth` of `@leyyo/security`, written only by the ACL service);
+   * `undefined` removes it. The other fields, the dates and users of the change and the hooks stay
+   * as they are; the revision moves on, so a cached copy is dropped. `update` and `replace` keep it,
+   * and views never show it.
+   * @throws {RecordNotFoundError}, {RevisionConflictError} when the record changed meanwhile;
+   * {DeveloperError} `leyyo.entity.invalid-internal-field`.
+   */
+  async setInternal(id: string | number, name: string, value: unknown): Promise<T> {
+    if (!INTERNAL.test(name) || OWN_INTERNAL.includes(name)) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-internal-field',
+        `${name} is not an internal field another package may write`,
+        {
+          entity: this.definition.fqn,
+          field: name,
+          hint: 'Internal fields start with _ and a lower case letter; _revision, _schema and _trashId belong to the repository.',
+          fix: "Name the field of your package _<name>, e.g. '_auth'.",
+        },
+      );
+    }
+    const iso = this._iso();
+    const key = this._docKey(iso, String(id));
+    const record = await this._collection().get(key);
+    if (record === undefined || record.value['_trashId'] !== undefined) {
+      throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    }
+    const current = this._upgrade(record.value) as EntityDocument;
+    const next: EntityDocument = { ...current };
+    if (value === undefined) {
+      Reflect.deleteProperty(next, name);
+    } else {
+      next[name] = structuredClone(value);
+    }
+    next['_revision'] = (current['_revision'] as number) + 1;
+    await this._collection()
+      .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
+      .catch((e: unknown) => this._changed(e, id));
+    await this._invalidate(iso, String(id), next['_revision'] as number, []);
     return next as T;
   }
 
