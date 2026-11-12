@@ -220,6 +220,14 @@ export abstract class StoreCollection<N = unknown> {
   }
 
   /**
+   * Creates the collection (a table, a container) unless it exists; run by a command
+   * (`leyyo run entity.schema`), never on connect. A store without such objects does nothing.
+   */
+  async ensureCollection(): Promise<void> {
+    await this._guarded('ensureCollection', () => this.writeCollection());
+  }
+
+  /**
    * Creates the index unless it exists; run by a command, never on connect.
    * @throws {DeveloperError} `leyyo.entity.store.invalid-index`,
    * `leyyo.entity.store.no-unique-indexes`.
@@ -291,6 +299,8 @@ export abstract class StoreCollection<N = unknown> {
   ): Promise<number>;
   /** Groups with a checked query. */
   protected abstract readGroups(query: StoreGroupQuery): Promise<StoreGroupResult>;
+  /** Creates the collection unless it exists. */
+  protected abstract writeCollection(): Promise<void>;
   /** Creates a checked index unless it exists. */
   protected abstract writeIndex(index: StoreIndex): Promise<void>;
 

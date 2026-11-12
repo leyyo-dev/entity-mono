@@ -124,6 +124,18 @@ export interface RepoOptions {
   readonly ids?: 'uuid' | 'counter' | 'given';
 }
 
+/** Where a repository keeps its records, its trash records and its events, defaults filled in. */
+export interface RepoStorage {
+  /** The entity store, by name. */
+  readonly store: string;
+  /** The collection of the records (with their unique key documents and id counters). */
+  readonly collection: string;
+  /** The collection of the trash records. */
+  readonly trashCollection: string;
+  /** The collection of outbox events. */
+  readonly outboxCollection: string;
+}
+
 /** The window of a list: corrected to 1–100 records and a non-negative offset. */
 export interface ListWindow {
   readonly limit?: number;
@@ -299,6 +311,17 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /** The definition of the entity. */
   get definition(): EntityDefinition {
     return entityMeta.of(this.cls);
+  }
+
+  /** Where the records, trash records and events are kept; `entitySchema` plans from it. */
+  get storage(): RepoStorage {
+    const o = this._options;
+    return {
+      store: o.store ?? ENTITY_DEFAULT_NAME,
+      collection: o.collection,
+      trashCollection: o.trashCollection ?? 'trashes',
+      outboxCollection: o.outboxCollection ?? 'outbox',
+    };
   }
 
   // region reads

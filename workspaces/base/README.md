@@ -85,6 +85,32 @@ npm install @leyyo/core @leyyo/entity
   `[user, client?, actor?]`; an entity turns them with a schema upgrade:
   `@Entity(fqn, { schema: 2, upgrades: { 2: sysUserUpgrade() } })` (design section 7).
 
+## Collections and indexes
+
+Collections and indexes are created by a command, never on connect: `leyyo run entity.schema` (a
+task of `@leyyo/core`; the application starts with its connections open, nothing serves) runs
+`entitySchema.apply()`, which calls `ensureCollection()` and `ensureIndex(...)` of the entity
+stores for what every repository needs. Run it as a deploy step, before the new version writes.
+
+```bash
+leyyo run entity.schema --dry-run     # prints the plan, changes nothing
+leyyo run entity.schema               # creates what is missing, prints what it ensured
+leyyo run entity.schema --store main  # only that entity store (repeatable)
+```
+
+- The record collection of each repository: a unique index per `@Unique` field where the store
+  enforces them (`capabilities.hasUniqueIndexes`): the isolation, the field and its `with`
+  fields, partial on "not trashed" (`_trashId` missing); an index per filterable or sortable field,
+  isolation first (not for lists and `@I18n` fields); one per related id the workers look owners
+  up by (`brand.id`); one on `_trashId` for an entity with a trash.
+- The trash collection (`trashes`) by entity and time, the outbox (`outbox`) by time; a collection
+  shared by several entities appears once.
+- Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` in snake_case
+  (`ux_products_tenant_id_code`); a name over 63 characters is cut and ends with a hash of the
+  whole, so it never changes. An existing index is left as it is.
+- `entitySchema.plan()` returns the plan and `entitySchema.format(plan)` prints it, for a test or a
+  check of the application.
+
 ## Search
 
 Fields marked `@Search('high' | 'middle')` go into a search document per record; an attached hook

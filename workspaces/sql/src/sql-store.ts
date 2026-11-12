@@ -682,6 +682,10 @@ export class SqlStoreCollection extends StoreCollection<string> {
     };
   }
 
+  protected writeCollection(): Promise<void> {
+    return this.ensureTable();
+  }
+
   protected async writeIndex(index: StoreIndex): Promise<void> {
     for (const statement of this._dialect.createIndex(this.table, index)) {
       try {

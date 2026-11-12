@@ -1,0 +1,381 @@
+import { createHash } from 'node:crypto';
+import { DeveloperError, logger, tasks } from '@leyyo/core';
+import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
+import type { Repo } from './repo.ts';
+import { repositories } from './repositories.ts';
+import type { StoreIndex } from './store/collection.ts';
+import { entityStores } from './store/pool.ts';
+
+/** A unique index of a repository's records, with the field it keeps unique. */
+export interface EntityUniqueIndex {
+  /** The `@Unique` field. */
+  readonly field: string;
+  /** Where its value is compared: the field, or the id of a portion (`brand.id`). */
+  readonly path: string;
+  readonly index: StoreIndex;
+}
+
+/** A collection the entities need, with its indexes. */
+export interface EntitySchemaCollection {
+  /** The entity store, by name. */
+  readonly store: string;
+  /** The database of the store (`mongodb`, `postgres`, `memory`, ...). */
+  readonly tech: string;
+  /** The collection (a table, a container). */
+  readonly collection: string;
+  /** The entities whose records, trash records or events it holds, by FQN. */
+  readonly entities: readonly string[];
+  /** Its indexes, unique ones first. */
+  readonly indexes: readonly StoreIndex[];
+}
+
+/** Which stores `plan` and `apply` look at. */
+export interface EntitySchemaOptions {
+  /** The entity stores, by name; every store a repository uses when missing. */
+  readonly stores?: readonly string[];
+}
+
+/**
+ * The collections and indexes of the entities: what every repository needs in its store, and
+ * creating them. `leyyo run entity.schema` (a task of `@leyyo/core`) runs `apply`, with
+ * `--dry-run` only prints the plan; indexes are never created on connect.
+ *
+ * - The record collection of each repository: a unique index per `@Unique` field when the store
+ *   enforces them (`capabilities.hasUniqueIndexes`; isolation, the field and its `with` fields,
+ *   partial on "not trashed"), an index per filterable or sortable field (isolation first), one
+ *   per related id the workers look records up by (`brand.id`), and one on `_trashId` for an
+ *   entity with a trash.
+ * - The trash collection (`trashes`) of entities with a trash, by entity and time; the outbox
+ *   collection (`outbox`) by time. Collections shared by several entities appear once.
+ * - Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` (unique), snake_case;
+ *   a name over 63 characters is cut and ends with a hash of the whole, so it stays stable.
+ */
+export interface EntitySchema {
+  /**
+   * What the repositories made so far need, per store and collection, in the order of the
+   * repositories.
+   * @throws {DeveloperError} `leyyo.entity.store.not-found` for a store that is not attached,
+   * `leyyo.entity.schema.index-name-clash` for two different indexes of one name.
+   */
+  plan(options?: EntitySchemaOptions): EntitySchemaCollection[];
+  /**
+   * Creates every collection of the plan and its indexes, unless they exist; returns what it
+   * ensured. The stores are open (the bootstrap stage ran).
+   * @throws {StoreExistsError} When the records break a unique index; the index is not made.
+   */
+  apply(options?: EntitySchemaOptions): Promise<EntitySchemaCollection[]>;
+  /**
+   * The unique indexes of a repository's records, whether or not its store has unique indexes;
+   * the repository maps a broken one to `UniqueConflictError` of its field.
+   */
+  uniques(repo: Repo): readonly EntityUniqueIndex[];
+  /** The plan as lines of text: per store, its collections, per collection its indexes. */
+  format(plan: readonly EntitySchemaCollection[]): string;
+}
+
+/** The task of `leyyo run`. */
+const TASK = 'entity.schema';
+/** The longest index name every store takes (PostgreSQL: 63). */
+const MAX_NAME = 63;
+/** "Not trashed": the condition of every unique index. */
+const LIVE = { path: '_trashId', op: 'undefined' } as const;
+
+const log = logger.named('leyyo.entity.schema');
+
+/** A collection being planned. */
+interface Planned {
+  readonly store: string;
+  readonly tech: string;
+  readonly collection: string;
+  readonly entities: string[];
+  readonly indexes: Map<string, StoreIndex>;
+}
+
+class EntitySchemaImpl implements EntitySchema {
+  plan(options: EntitySchemaOptions = {}): EntitySchemaCollection[] {
+    const planned = new Map<string, Planned>();
+    for (const repo of repositories.list()) {
+      const storage = repo.storage;
+      if (options.stores !== undefined && !options.stores.includes(storage.store)) {
+        continue;
+      }
+      const store = entityStores.get(storage.store);
+      const def = repo.definition;
+      const at = (collection: string): Planned => {
+        const key = `${store.name}\u0000${collection}`;
+        let found = planned.get(key);
+        if (found === undefined) {
+          found = {
+            store: store.name,
+            tech: store.tech,
+            collection,
+            entities: [],
+            indexes: new Map(),
+          };
+          planned.set(key, found);
+        }
+        if (!found.entities.includes(def.fqn)) {
+          found.entities.push(def.fqn);
+        }
+        return found;
+      };
+      const records = at(storage.collection);
+      if (store.capabilities.hasUniqueIndexes) {
+        this.uniques(repo).forEach((u) => {
+          this._add(records, u.index);
+        });
+      }
+      this._records(def, storage.collection).forEach((index) => {
+        this._add(records, index);
+      });
+      if (def.hasSoftDelete) {
+        this._add(
+          at(storage.trashCollection),
+          this._index(storage.trashCollection, ['entity', 'createdAt']),
+        );
+      }
+      this._add(
+        at(storage.outboxCollection),
+        this._index(storage.outboxCollection, ['createdAt', 'data.revision']),
+      );
+    }
+    // Grouped by store, in the order the stores first appear; collections keep their order.
+    const stores = [...new Set([...planned.values()].map((p) => p.store))];
+    return [...planned.values()]
+      .sort((a, b) => stores.indexOf(a.store) - stores.indexOf(b.store))
+      .map((p) => ({
+        store: p.store,
+        tech: p.tech,
+        collection: p.collection,
+        entities: p.entities,
+        indexes: [...p.indexes.values()].sort(
+          (a, b) => Number(b.unique === true) - Number(a.unique === true),
+        ),
+      }));
+  }
+
+  async apply(options: EntitySchemaOptions = {}): Promise<EntitySchemaCollection[]> {
+    const plan = this.plan(options);
+    for (const item of plan) {
+      const collection = entityStores.get(item.store).collection(item.collection);
+      await collection.ensureCollection();
+      for (const index of item.indexes) {
+        await collection.ensureIndex(index);
+      }
+      log.info('collection ensured', {
+        store: item.store,
+        collection: item.collection,
+        indexes: item.indexes.map((i) => i.name),
+      });
+    }
+    return plan;
+  }
+
+  uniques(repo: Repo): readonly EntityUniqueIndex[] {
+    const def = repo.definition;
+    const collection = repo.storage.collection;
+    const iso = this._isolation(def);
+    return [...def.fields.values()].flatMap((field): EntityUniqueIndex[] => {
+      if (field.unique === undefined) {
+        return [];
+      }
+      // A `with` field may be an isolation field already.
+      const fields = new Set([
+        ...iso,
+        this._path(field),
+        ...field.unique.with.map((n) => {
+          const other = def.fields.get(n);
+          return other === undefined ? n : this._path(other);
+        }),
+      ]);
+      return [
+        {
+          field: field.name,
+          path: this._path(field),
+          index: { ...this._index(collection, [...fields], true), where: [LIVE] },
+        },
+      ];
+    });
+  }
+
+  format(plan: readonly EntitySchemaCollection[]): string {
+    if (plan.length === 0) {
+      return 'No collections: no repository was made.\n';
+    }
+    const lines: string[] = [];
+    let store: string | undefined;
+    for (const item of plan) {
+      if (item.store !== store) {
+        store = item.store;
+        lines.push(`store ${item.store} (${item.tech})`);
+      }
+      lines.push(`  collection ${item.collection}  [${item.entities.join(', ')}]`);
+      const width = Math.max(0, ...item.indexes.map((i) => i.name.length));
+      for (const index of item.indexes) {
+        const where = (index.where ?? []).map(
+          (c) => `${c.path} ${c.op}${c.values === undefined ? '' : ` ${JSON.stringify(c.values)}`}`,
+        );
+        lines.push(
+          `    ${index.name.padEnd(width)}  ${index.unique === true ? 'unique ' : ''}(${index.fields.join(', ')})${
+            where.length === 0 ? '' : ` where ${where.join(' and ')}`
+          }`,
+        );
+      }
+    }
+    return `${lines.join('\n')}\n`;
+  }
+
+  /**
+   * The task: `--dry-run` prints the plan, otherwise applies it and prints what it ensured;
+   * `--store <name>` (repeated) limits it to those stores.
+   * @throws {DeveloperError} `leyyo.entity.schema.invalid-argument`.
+   */
+  async run(args: readonly string[]): Promise<void> {
+    let isDryRun = false;
+    const stores: string[] = [];
+    for (let at = 0; at < args.length; at++) {
+      const arg = args[at] ?? '';
+      if (arg === '--dry-run') {
+        isDryRun = true;
+      } else if (arg === '--store' && (args[at + 1] ?? '') !== '') {
+        stores.push(args[at + 1] ?? '');
+        at++;
+      } else if (arg.startsWith('--store=') && arg.length > '--store='.length) {
+        stores.push(arg.slice('--store='.length));
+      } else {
+        throw new DeveloperError(
+          'leyyo.entity.schema.invalid-argument',
+          `entity.schema does not take ${arg === '' ? 'an empty argument' : arg}`,
+          {
+            argument: arg,
+            hint: 'entity.schema takes --dry-run (print the plan only) and --store <name> (only that entity store, repeatable).',
+            fix: 'Run leyyo run entity.schema --dry-run to see the plan, then leyyo run entity.schema to apply it.',
+          },
+        );
+      }
+    }
+    const options = stores.length === 0 ? {} : { stores };
+    if (isDryRun) {
+      process.stdout.write(
+        `entity.schema --dry-run: nothing changed\n${this.format(this.plan(options))}`,
+      );
+      return;
+    }
+    const applied = await this.apply(options);
+    process.stdout.write(`entity.schema: ensured\n${this.format(applied)}`);
+  }
+
+  /**
+   * The ordinary indexes of a record collection: per filterable or sortable field (isolation
+   * first), per related id a worker looks up, the trash id; the isolation alone when nothing else
+   * starts with it.
+   */
+  private _records(def: EntityDefinition, collection: string): StoreIndex[] {
+    const iso = this._isolation(def);
+    const out: StoreIndex[] = [];
+    for (const field of def.fields.values()) {
+      const path = this._path(field);
+      const isListed = field.flags.isFilterable || field.flags.isSortable;
+      // A list or a text per language has no single value to index.
+      if (!isListed || this._isMany(field) || field.flags.isI18n || iso.includes(path)) {
+        continue;
+      }
+      out.push(this._index(collection, [...iso, path]));
+    }
+    if (iso.length > 0 && out.length === 0) {
+      out.push(this._index(collection, iso));
+    }
+    // The owners the workers update, mark or cascade, across isolations.
+    for (const p of entityMeta.graph().paths) {
+      if (p.owner === def.cls && !p.isMany && (p.isCurrent || p.onDelete !== 'keep')) {
+        out.push(this._index(collection, [`${p.path}.id`]));
+      }
+    }
+    if (def.hasSoftDelete) {
+      out.push(this._index(collection, ['_trashId']));
+    }
+    return out;
+  }
+
+  /** The paths of the isolation values in a record. */
+  private _isolation(def: EntityDefinition): string[] {
+    return def.isolation.map((name) => `${name}.id`);
+  }
+
+  /** Where a field's value is compared: the id of a portion, else the field. */
+  private _path(field: EntityField): string {
+    const isPortion =
+      field.relation !== undefined || field.enum !== undefined || field.polymorphic !== undefined;
+    return isPortion && !this._isMany(field) ? `${field.name}.id` : field.name;
+  }
+
+  private _isMany(field: EntityField): boolean {
+    return (
+      field.relation?.isMany === true ||
+      field.enum?.isMany === true ||
+      field.polymorphic?.isMany === true
+    );
+  }
+
+  /** An index with its name: `ix_` or `ux_`, the collection and the fields in snake_case. */
+  private _index(collection: string, fields: readonly string[], isUnique = false): StoreIndex {
+    const words = [collection, ...fields].map((f) =>
+      f
+        .split('.')
+        .map((s) =>
+          s
+            .replace(/^_+/, '')
+            .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+            .replace(/[^A-Za-z0-9_]/g, '_'),
+        )
+        .join('_')
+        .toLowerCase(),
+    );
+    let name = `${isUnique ? 'ux' : 'ix'}_${words.join('_')}`;
+    if (name.length > MAX_NAME) {
+      const hash = createHash('sha256').update(name).digest('hex').slice(0, 8);
+      name = `${name.slice(0, MAX_NAME - hash.length - 1)}_${hash}`;
+    }
+    return { name, fields: [...fields], ...(isUnique ? { unique: true } : {}) };
+  }
+
+  /**
+   * Adds an index to a collection once.
+   * @throws {DeveloperError} `leyyo.entity.schema.index-name-clash`.
+   */
+  private _add(planned: Planned, index: StoreIndex): void {
+    const found = planned.indexes.get(index.name);
+    if (found === undefined) {
+      planned.indexes.set(index.name, index);
+      return;
+    }
+    if (JSON.stringify(found) !== JSON.stringify(index)) {
+      throw new DeveloperError(
+        'leyyo.entity.schema.index-name-clash',
+        `Two different indexes of ${planned.collection} are named ${index.name}`,
+        {
+          store: planned.store,
+          collection: planned.collection,
+          name: index.name,
+          fields: [found.fields, index.fields],
+          hint: 'Index names come from the collection and the fields in snake_case, so fields that differ only in case or separators (fooBar, foo_bar) get one name.',
+          fix: 'Rename one of the fields, or keep the entities that clash in collections of their own (the collection option of the repository).',
+        },
+      );
+    }
+  }
+}
+
+const impl = new EntitySchemaImpl();
+
+/** The collections and indexes of the entities, and the task `entity.schema`. */
+export const entitySchema: EntitySchema = impl;
+
+// `leyyo run entity.schema [--dry-run] [--store <name>]`; defined once, when the package loads.
+if (tasks.find(TASK) === undefined) {
+  tasks.define({
+    name: TASK,
+    description: 'Creates the collections and indexes of the entities',
+    run: (args) => impl.run(args),
+  });
+}

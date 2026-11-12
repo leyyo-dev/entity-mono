@@ -92,9 +92,17 @@ export {
   type EntityIsolation,
   type ListWindow,
   type RepoOptions,
+  type RepoStorage,
   type UpdateOptions,
 } from './repo.ts';
 export * from './store/index.ts';
+export {
+  entitySchema,
+  type EntitySchema,
+  type EntitySchemaCollection,
+  type EntitySchemaOptions,
+  type EntityUniqueIndex,
+} from './entity-schema.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
 export {

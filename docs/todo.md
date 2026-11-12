@@ -37,12 +37,6 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
     `ensureIndex` refuses it elsewhere); the entity store interface has it too
     (`StoreIndex.unique`, `StoreExistsError` `{ key, collection, index }`; inside a transaction
     `key` may be missing).
-- [8][mid] Add the **collection and index command** (from leyyo/document-mono 4.1.26,
-  2026-11-07): entity-mono decides which collections and indexes an entity needs (its own,
-  `trashes`, `outbox`, the unique and filterable indexes) and runs `collection.ensureCollection()`
-  and `ensureIndex` for them, with leyyo/cli-mono; document-mono only offers the calls.
-  `ensureCollection()` exists on every document store (Couchbase waits until the collection is
-  ready; MongoDB, DynamoDB tables, Cosmos DB containers; a no-op on Firestore and memory).
 - [9][low] Use **`ensureCollection()` in the adapter tests**: DynamoDB's `ensureTable()` is
   deprecated since document-mono 4.1.26; `workspaces/dynamodb/test/dynamodb.test.ts` and
   `workspaces/base/test/stores.ts` switch to `ensureCollection()` (Couchbase's create-and-probe

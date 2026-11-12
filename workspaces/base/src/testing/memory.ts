@@ -56,8 +56,22 @@ function splitPath(path: string): [string[], string] {
 
 const copy = (value: StoreValue): StoreValue => structuredClone(value);
 
-/** The setup of `MemoryEntityStore`: `.attach()`. */
-export class MemoryStoreSetup extends EntityStoreSetup<MemoryEntityStore> {}
+/** Options of the memory store's setup. */
+interface MemoryStoreOptions {
+  readonly hasUniqueIndexes: boolean;
+}
+
+/** The setup of `MemoryEntityStore`: `.uniqueIndexes(...)`, `.attach()`. */
+export class MemoryStoreSetup extends EntityStoreSetup<MemoryEntityStore, MemoryStoreOptions> {
+  /**
+   * Whether the store enforces unique indexes; on by default. Off, it stands for a store without
+   * them (Couchbase, Firestore): repositories keep unique values with key documents, and a unique
+   * index is refused.
+   */
+  uniqueIndexes(isOn: boolean): this {
+    return this.set('hasUniqueIndexes', isOn);
+  }
+}
 
 /**
  * An entity store in the process's memory, for tests of code that uses a entity store:
@@ -69,16 +83,21 @@ export class MemoryEntityStore extends EntityStore<Data> {
   private readonly _data: Data = new Map();
   private readonly _counters = new Map<string, number>();
   private readonly _uniques = new Map<string, Map<string, StoreIndex>>();
+  private readonly _hasUniqueIndexes: boolean;
   private _isConnected = false;
   private _cas = 0;
 
   /** The setup of a memory entity store. */
   static create(name?: string): MemoryStoreSetup {
-    return new MemoryStoreSetup(name, (_o, n) => new MemoryEntityStore(n));
+    return new MemoryStoreSetup(
+      name,
+      (o, n) => new MemoryEntityStore(n, o.hasUniqueIndexes ?? true),
+    );
   }
 
-  protected constructor(name: string | undefined) {
+  protected constructor(name: string | undefined, hasUniqueIndexes: boolean) {
     super('memory', name);
+    this._hasUniqueIndexes = hasUniqueIndexes;
   }
 
   /**
@@ -99,7 +118,7 @@ export class MemoryEntityStore extends EntityStore<Data> {
    *
    */
   get capabilities(): StoreCapabilities {
-    return { hasUniqueIndexes: true, hasTransactions: true };
+    return { hasUniqueIndexes: this._hasUniqueIndexes, hasTransactions: true };
   }
 
   /**
@@ -350,6 +369,12 @@ export class MemoryStoreCollection extends StoreCollection<Map<string, Stored>> 
       .map((d) => d.value)
       .filter((d) => storeMatcher.matches(d, where));
     return Promise.resolve(storeMatcher.group(values, query));
+  }
+
+  /** Makes the map of the records; the store makes it on first use anyway. */
+  protected writeCollection(): Promise<void> {
+    this._store.docs(this.name);
+    return Promise.resolve();
   }
 
   /**
