@@ -394,6 +394,28 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
         DeveloperError,
       );
     });
+
+    it(`[${n}.2.13] select: only the paths asked for; lists whole, missing paths left out`, async () => {
+      await col.upsert('p:a', {
+        t: 'p',
+        name: 'A',
+        brand: { id: 'b1', name: 'Brand' },
+        tags: [{ id: 'x' }],
+        big: 'x'.repeat(100),
+      });
+      await col.upsert('p:b', { t: 'p', name: 'B' });
+      const found = await col.find({
+        where: [{ path: 't', op: 'eq', values: ['p'] }],
+        orderBy: [{ path: 'name', direction: 'asc' }],
+        select: ['name', 'brand.id', 'tags', 'nothing.here'],
+        isConsistent: true,
+      });
+      expect(found.map((r) => [r.key, r.value])).toEqual([
+        ['p:a', { name: 'A', brand: { id: 'b1' }, tags: [{ id: 'x' }] }],
+        ['p:b', { name: 'B' }],
+      ]);
+      await expect(col.find({ select: ['bad path'] })).rejects.toThrow(DeveloperError);
+    });
   });
 
   describe(`[${n}.3] transactions`, () => {

@@ -25,15 +25,7 @@ Decided on 2026-11-06 (the db-manager phase of leyyo/common-mono's roadmap).
   deprecated since document-mono 4.1.26; `workspaces/dynamodb/test/dynamodb.test.ts` and
   `workspaces/base/test/stores.ts` switch to `ensureCollection()` (Couchbase's create-and-probe
   loop and MongoDB's `createCollection` can go the same way).
-- [10][mid] Support **list filters on array elements**: a `tags[].id` filter of a list endpoint
-  becomes the document query's `{ any: 'tags', where: [{ path: 'id', op: 'eq', values: [...] }] }`,
-  which document-mono already runs (portions held in arrays).
-- [11][mid] Use **projected reads**: `find({ select: ['a', 'b.c'] })` of `@leyyo/document` 4.1.26
-  returns only those paths (never through lists), pushed down by every driver; for pairs and lists
-  that need a few fields.
 - [12][nth] Add **storage per tenant**: a collection or scope per isolation value.
-- [13][mid] Add **value validation in the repository**: the HTTP layer checks `@Field` types
-  already; calls that write through the repository directly are not checked yet.
 - [14][low] Add a **composite `findBy`**: reading by a unique field that is unique together with
   other fields.
 - [20][low] Keep the **record ACL (`_auth`)** of the ACL service (the user, 2026-11-12): the

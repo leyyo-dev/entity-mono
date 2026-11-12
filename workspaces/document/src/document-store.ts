@@ -319,6 +319,9 @@ export class DocumentStoreCollection extends StoreCollection<DocumentCollection>
     return this._call(key, () => this.native.increment(key, { delta, initial }));
   }
 
+  /** `@leyyo/document` pushes `select` down to every driver. */
+  protected override readonly selectsNatively: boolean = true;
+
   protected readQuery(query: StoreQuery): Promise<StoreRecord[]> {
     return this._call(undefined, () => this.native.find(query));
   }

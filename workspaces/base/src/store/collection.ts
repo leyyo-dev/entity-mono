@@ -1,5 +1,6 @@
 import { BaseError, DeveloperError } from '@leyyo/core';
 import { StoreFailedError, StoreUnavailableError } from './errors.ts';
+import { storeMatcher } from './matcher.ts';
 import {
   storeCheck,
   type StoreCondition,
@@ -195,10 +196,17 @@ export abstract class StoreCollection<N = unknown> {
     return this._guarded('increment', () => this.writeIncrement(key, delta, initial));
   }
 
-  /** The records that match the query. */
+  /**
+   * The records that match the query; with `select`, only those paths of each record (pushed
+   * down where the driver can, `selectsNatively`, else left out here after reading).
+   */
   async find(query: StoreQuery = {}): Promise<StoreRecord[]> {
     storeCheck.query(query);
-    return this._guarded('find', () => this.readQuery(query));
+    const records = await this._guarded('find', () => this.readQuery(query));
+    const select = query.select;
+    return select === undefined || this.selectsNatively
+      ? records
+      : records.map((r) => ({ ...r, value: storeMatcher.project(r.value, select) }));
   }
 
   /** How many records match the conditions. */
@@ -291,6 +299,12 @@ export abstract class StoreCollection<N = unknown> {
   /** Increments a counter. */
   protected abstract writeIncrement(key: string, delta: number, initial: number): Promise<number>;
   /** Runs a checked query. */
+  /**
+   * Whether `readQuery` applies `StoreQuery.select` itself (in the database); else the base
+   * leaves the other paths out after reading. `false` by default.
+   */
+  protected readonly selectsNatively: boolean = false;
+
   protected abstract readQuery(query: StoreQuery): Promise<StoreRecord[]>;
   /** Counts with checked conditions. */
   protected abstract readCount(

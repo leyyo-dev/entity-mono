@@ -27,6 +27,38 @@ class StoreMatcher {
   }
 
   /**
+   * The record with only the selected paths (`StoreQuery.select`): a path inside another one adds
+   * nothing, a list or another value on the way is taken whole, a missing path is left out.
+   */
+  project(value: StoreValue, select: readonly string[]): StoreValue {
+    const out: Record<string, unknown> = {};
+    for (const path of select) {
+      const segments = path.split('.');
+      let source: unknown = value;
+      let target = out;
+      for (const [i, segment] of segments.entries()) {
+        if (!isObject(source) || !(segment in source)) {
+          break;
+        }
+        const next = source[segment];
+        if (i === segments.length - 1 || !isObject(next)) {
+          target[segment] = structuredClone(next);
+          break;
+        }
+        const existing = target[segment];
+        if (existing !== undefined && !isObject(existing)) {
+          // A shorter path took the whole value already.
+          break;
+        }
+        target[segment] = existing ?? {};
+        target = target[segment] as Record<string, unknown>;
+        source = next;
+      }
+    }
+    return out;
+  }
+
+  /**
    * The order of two records by the sort keys, in the collation of SQL++: missing, null,
    * false, true, numbers, strings (by UTF-16 code unit), arrays, objects.
    */

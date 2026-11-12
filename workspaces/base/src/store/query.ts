@@ -63,6 +63,13 @@ export interface StoreQuery {
   readonly offset?: number;
   /** Reads its own writes made just before (slower); for tests and read-after-write flows. */
   readonly isConsistent?: boolean;
+  /**
+   * Only these dotted paths of each record: `['id', 'name', 'brand.id']`; the rest is left out.
+   * A path never goes into a list: a list on the way is taken whole. Without it the records are
+   * whole. Document stores push it down to the database; the SQL and memory stores leave the
+   * rest out after reading.
+   */
+  readonly select?: readonly string[];
 }
 
 /** A value of a group: `fn` over the field at `path` (`count` without a path counts records). */
@@ -227,6 +234,9 @@ export class StoreCheck {
     }
     for (const order of query.orderBy ?? []) {
       this.path(order.path);
+    }
+    for (const path of query.select ?? []) {
+      this.path(path);
     }
     for (const [name, value] of [
       ['limit', query.limit],

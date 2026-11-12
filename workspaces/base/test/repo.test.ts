@@ -5,6 +5,7 @@ import {
   Field,
   permissionCheck,
   ServiceUnavailableError,
+  ValidationError,
 } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import {
@@ -128,7 +129,7 @@ async function inTenant<R>(value: string | undefined, work: () => Promise<R>): P
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['countries', 'brands', 'products', 'notes', 'trashes', 'outbox', 'accounts'],
+    ['countries', 'brands', 'products', 'notes', 'trashes', 'outbox', 'accounts', 'orders'],
     'test',
   );
   entityContext.use({
@@ -677,5 +678,127 @@ describe('[2.15] FQNs that give topics', () => {
       })?.code,
     ).toBe('leyyo.entity.invalid-topic-fqn');
     expect(pairSources.entities()).not.toContain('leyyo.repo.Remote');
+  });
+});
+
+describe('[2.16] values checked by their @Field', () => {
+  it('[2.16.1] insert and update refuse a value of the wrong type, as the HTTP layer does', async () => {
+    const memos = repositories.find(Memo) ?? new MemoRepo();
+    await expect(memos.insert({ id: 'v1', text: { a: 1 } })).rejects.toThrow(ValidationError);
+    expect(await memos.find('v1')).toBeUndefined();
+    await memos.insert({ id: 'v1', text: 'fine' });
+    await expect(memos.update('v1', { text: { a: 1 } })).rejects.toThrow(ValidationError);
+    expect((await memos.get('v1'))['text']).toBe('fine');
+  });
+
+  it('[2.16.2] the error names the field; values are cast as in HTTP; null still clears', async () => {
+    const memos = repositories.find(Memo) ?? new MemoRepo();
+    await memos.insert({ id: 'v2', text: 42 });
+    expect((await memos.get('v2'))['text']).toBe('42');
+    const error = await memos.update('v2', { text: { a: 1 } }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(JSON.stringify(error)).toContain('$.text');
+    const cleared = await memos.update('v2', { text: null });
+    expect(cleared['text']).toBeNull();
+  });
+});
+
+@Entity('test.repo.Order', { mode: 'current' })
+class Order {
+  @Field('text') id!: string;
+  @Field('object[] | undefined') @Filterable() lines?: { sku: string; qty: number }[];
+  @Field('object[] | undefined') notes?: { text: string }[];
+}
+
+class OrderRepo extends Repo {
+  constructor() {
+    super(Order, { collection: 'orders', ids: 'given' });
+  }
+}
+
+describe('[2.17] filters on the elements of lists', () => {
+  it('[2.17.1] lines[].sku matches a record with one such element', async () => {
+    const orders = repositories.find(Order) ?? new OrderRepo();
+    await orders.insert({
+      id: 'o1',
+      lines: [
+        { sku: 'a', qty: 2 },
+        { sku: 'b', qty: 1 },
+      ],
+    });
+    await orders.insert({ id: 'o2', lines: [{ sku: 'c', qty: 5 }] });
+    await orders.insert({ id: 'o3' });
+    const ids = async (
+      where: { name: string; op: 'eq' | 'in' | 'gt'; values: (string | number)[] }[],
+    ) => (await orders.list({ where }, { isConsistent: true })).items.map((d) => d['id']).sort();
+    expect(await ids([{ name: 'lines[].sku', op: 'eq', values: ['a'] }])).toEqual(['o1']);
+    expect(await ids([{ name: 'lines[].sku', op: 'in', values: ['b', 'c'] }])).toEqual([
+      'o1',
+      'o2',
+    ]);
+    expect(await ids([{ name: 'lines[].qty', op: 'gt', values: [3] }])).toEqual(['o2']);
+  });
+
+  it('[2.17.2] only filters go through lists, by a filterable field, never ending in []', async () => {
+    const orders = repositories.find(Order) ?? new OrderRepo();
+    await expect(
+      orders.list({ orderBy: [{ name: 'lines[].sku', direction: 'asc' }] }),
+    ).rejects.toThrow(FilterFieldError);
+    await expect(
+      orders.list({ where: [{ name: 'lines[]', op: 'eq', values: ['a'] }] }),
+    ).rejects.toThrow(FilterFieldError);
+    await expect(
+      orders.list({ where: [{ name: 'notes[].text', op: 'eq', values: ['x'] }] }),
+    ).rejects.toThrow(FilterFieldError);
+    await expect(
+      orders.list({ where: [{ name: 'lines[]x.sku', op: 'eq', values: ['a'] }] }),
+    ).rejects.toThrow(FilterFieldError);
+  });
+});
+
+describe('[2.18] projected reads', () => {
+  it('[2.18.1] select reads only the paths asked for, with the id', async () => {
+    const page = await products.list(
+      { where: [{ name: 'name', op: 'eq', values: ['Lamp'] }] },
+      { isConsistent: true, select: ['name', 'brand.id', 'code'] },
+    );
+    expect(page.items).toEqual([{ id: page.items[0]?.['id'], name: 'Lamp', code: 'L1' }]);
+    expect(page.pagination.total).toBe(1);
+  });
+
+  it('[2.18.2] a record of an older schema is read whole, upgraded, then cut', async () => {
+    await entityStores
+      .get()
+      .collection('products')
+      .insert('t1::old2', {
+        id: 'old2',
+        tenant: { id: 't1' },
+        name: 'Older',
+        title: 'From v1 too',
+        _revision: 1,
+      });
+    const page = await products.list(
+      { where: [{ name: 'name', op: 'eq', values: ['Older'] }] },
+      { isConsistent: true, select: ['label'] },
+    );
+    expect(page.items).toEqual([{ id: 'old2', label: 'From v1 too' }]);
+  });
+
+  it('[2.18.3] pairSelect names the fields of a pair; a computed pair key reads all', () => {
+    expect(brands.pairSelect()).toEqual(['id', 'name']);
+    @Entity('test.repo.Person', {
+      pair: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
+    })
+    class Person {
+      @Field('text') id!: string;
+      @Field('text') first!: string;
+      @Field('text') last!: string;
+    }
+    class PersonRepo extends Repo {
+      constructor() {
+        super(Person, { collection: 'notes' });
+      }
+    }
+    expect((repositories.find(Person) ?? new PersonRepo()).pairSelect()).toBeUndefined();
   });
 });

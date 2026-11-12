@@ -35,7 +35,7 @@ class Country {
 class Product {
   @Field('text') id!: string;
   @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
-  @Field('object') @Enum(RegionItems, { isMany: true }) markets!: { id: string }[];
+  @Field('object[]') @Enum(RegionItems, { isMany: true }) markets!: { id: string }[];
   @Field('object') @Enum(StatusItems) status!: { id: string };
 }
 

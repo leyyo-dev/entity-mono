@@ -7,11 +7,14 @@ import {
   fieldsOf,
   getFqn,
   logger,
+  parseInput,
+  PartialType,
   permissionCheck,
   settings,
   stereotypes,
   token,
   type AnyClass,
+  type DtoClass,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
 import { cache, CacheUnavailableError, type CacheBase } from '@leyyo/cache';
@@ -29,11 +32,13 @@ import {
   type EntityStore,
   type StoreTransaction,
   type StoreValue,
+  type StoreScalar,
   type StoreWhere,
 } from './store/index.ts';
 import {
   PairKeyItems,
   type ExchangePortion,
+  type FilterOp,
   type FilterRequest,
   type ListResponse,
   type Pair,
@@ -150,6 +155,13 @@ export interface ListWindow {
    * fields only (`suggest`, the pair search).
    */
   readonly scope?: 'all' | 'suggest';
+  /**
+   * Only these dotted paths of each record, read from the store alone (`id` always comes too):
+   * `['name', 'brand.id']`. A record of an older schema is read whole, upgraded, then cut, so the
+   * paths are those of the current schema. For reads that need a few fields, like the pairs
+   * (`pairSelect`); `views` needs whole records.
+   */
+  readonly select?: readonly string[];
 }
 
 /** Options of `update` and `replace`. */
@@ -218,6 +230,8 @@ type StoredExchange = ExchangePortion & { readonly values: Record<string, number
 type RestoredRecord = [string, number, UniqueEntry[]];
 
 const SYSTEM = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
+/** A filter path through list elements: `tags[].id`, `lines[].parts[].sku`; never ending in `[]`. */
+const LIST_PATH = /^[A-Za-z_$][\w$]*(\[\])?(\.[A-Za-z_$][\w$]*(\[\])?)*$/;
 const ALWAYS_LISTABLE = ['id', 'createdAt', 'updatedAt'];
 const NEGATIVE = '!';
 const TTL = 600;
@@ -274,6 +288,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /** Short name in cache keys and URNs. */
   readonly name: string;
   private readonly _options: RepoOptions;
+  /** The entity's `@Field`s, each optional: what `_typed` checks a write against; made once. */
+  private _inputDto: DtoClass | undefined;
   private readonly _flights = new Map<string, Promise<T | undefined>>();
   // The reads waiting for the end of the tick, by isolation.
   private readonly _batches = new Map<string, ReadBatch>();
@@ -446,11 +462,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const query = (request.query ?? '').trim();
     for (const c of request.where ?? []) {
       this._checkListField(c.name, 'filter');
-      where.push({
-        path: c.name,
-        op: c.op,
-        ...(c.values === undefined ? {} : { values: c.values }),
-      });
+      where.push(this._conditionOf(c.name, c.op, c.values));
     }
     const orderBy: StoreOrder[] = (request.orderBy ?? []).map((o) => {
       this._checkListField(o.name, 'sort');
@@ -462,6 +474,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     );
     const offset = Math.max(0, Math.trunc(window.offset ?? 0));
     const isConsistent = window.isConsistent === true;
+    // `_schema` comes too, so `_read` sees which records need an upgrade.
+    const select =
+      window.select === undefined
+        ? {}
+        : { select: [...new Set(['id', '_schema', ...window.select])] };
     const filter = await this._filter('list');
     if (filter === 'none') {
       return { items: [], pagination: { limit, offset, total: 0 } };
@@ -476,26 +493,64 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       where.push({ path: 'id', op: 'in', values: ids });
       if (orderBy.length === 0) {
         // The order of the search (relevance): every match is read, at most the search's 1000.
-        const found = await col.find({ where, limit: ids.length, isConsistent });
-        const byId = new Map(found.map((r) => [scalar(r.value['id']), r.value]));
+        const found = await col.find({ where, limit: ids.length, isConsistent, ...select });
+        const byId = new Map(found.map((r) => [scalar(r.value['id']), r]));
         const ordered = ids.flatMap((id) => {
-          const value = byId.get(id);
-          return value === undefined ? [] : [value];
+          const record = byId.get(id);
+          return record === undefined ? [] : [record];
         });
         return {
-          items: ordered.slice(offset, offset + limit).map((v) => this._upgrade(v)),
+          items: await this._readFound(ordered.slice(offset, offset + limit), window.select),
           pagination: { limit, offset, total: ordered.length },
         };
       }
     }
     const [records, total] = await Promise.all([
-      col.find({ where, orderBy, limit, offset, isConsistent }),
+      col.find({ where, orderBy, limit, offset, isConsistent, ...select }),
       col.count(where, { isConsistent }),
     ]);
     return {
-      items: records.map((r) => this._upgrade(r.value)),
+      items: await this._readFound(records, window.select),
       pagination: { limit, offset, total },
     };
+  }
+
+  /**
+   * The paths a pair is made of (`id` and the pair fields), for `list(..., { select })`;
+   * `undefined` when a pair key is computed: its function may read any field.
+   */
+  pairSelect(): readonly string[] | undefined {
+    const { fields, computed } = this.definition.pair;
+    if (Object.keys(computed).length > 0) {
+      return undefined;
+    }
+    return ['id', ...Object.values(fields)];
+  }
+
+  /**
+   * The records a query found, as the entity's documents: upgraded; with `select`, cut to its
+   * paths and `id`, an older record read whole first so its upgrade sees every field.
+   */
+  private async _readFound(
+    records: readonly StoreRecord[],
+    select: readonly string[] | undefined,
+  ): Promise<T[]> {
+    if (select === undefined) {
+      return records.map((r) => this._upgrade(r.value));
+    }
+    const paths = [...new Set(['id', ...select])];
+    const { schema } = this.definition;
+    const col = this._collection();
+    return Promise.all(
+      records.map(async (r) => {
+        const version = (r.value['_schema'] as number | undefined) ?? 1;
+        if (schema === undefined || version === schema) {
+          return storeMatcher.project(r.value, paths) as T;
+        }
+        const whole = await col.get(r.key);
+        return storeMatcher.project(this._upgrade(whole?.value ?? r.value), paths) as T;
+      }),
+    );
   }
 
   /**
@@ -593,7 +648,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         throw new FilterFieldError({ entity: def.fqn, field: c.name, use: 'having' });
       } else {
         this._checkListField(c.name, 'filter');
-        where.push({ path: c.name, op: c.op, ...rest });
+        where.push(this._conditionOf(c.name, c.op, c.values));
       }
     }
     const orderBy = (request.orderBy ?? []).map((o) => {
@@ -661,7 +716,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * Writes a new record: an id when it has none, the isolation, derived fields, portions, system
    * fields and unique keys. Returns the stored record.
    * @throws {UniqueConflictError} When the id or a unique value is taken.
-   * @throws {UnknownFieldError}, {InvalidPortionError}, {RelationNotFoundError}.
+   * @throws {UnknownFieldError}, {InvalidPortionError}, {RelationNotFoundError};
+   * {ValidationError} when a value breaks the type or a rule of its `@Field`.
    */
   async insert(input: Partial<T>): Promise<T> {
     const def = this.definition;
@@ -2792,7 +2848,36 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (unknown.length > 0 && def.unknownFields === 'reject') {
       throw new UnknownFieldError({ entity: def.fqn, fields: unknown });
     }
+    this._typed(doc);
     return doc;
+  }
+
+  /**
+   * Takes the values of the entity's `@Field`s through the input pipeline of `@leyyo/core`, as the
+   * HTTP layer does with a body: types, casts, pipes and validators. A write through the
+   * repository is checked the same way, whoever calls it. Only the given values are checked
+   * (every field optional, as in a patch); `null` and `undefined` clear a field and pass, and
+   * relations and enums are left to the portions (`InvalidPortionError`). The
+   * checked values replace the given ones, so a trimming pipe trims here too.
+   * @throws {ValidationError} with one item per wrong value or broken rule.
+   */
+  private _typed(doc: EntityDocument): void {
+    const meta = this.definition.fields;
+    // Relations and enums are checked by the repository itself (InvalidPortionError).
+    const names = fieldsOf(this.cls)
+      .map((f) => f.name)
+      .filter((n) => meta.get(n)?.relation === undefined && meta.get(n)?.enum === undefined);
+    const given = Object.fromEntries(
+      Object.entries(doc).filter(([k, v]) => names.includes(k) && v !== undefined && v !== null),
+    );
+    if (Object.keys(given).length === 0) {
+      return;
+    }
+    this._inputDto ??= PartialType(this.cls as DtoClass<EntityDocument>);
+    const parsed = parseInput<EntityDocument>(given, this._inputDto);
+    for (const name of Object.keys(given)) {
+      doc[name] = parsed[name];
+    }
   }
 
   private _derive(
@@ -3262,8 +3347,40 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /** Grouping takes filterable fields, like filtering. */
+  /**
+   * The store condition of a filter. A path through the elements of a list, `tags[].id`, is a
+   * condition on one element (`StoreAny`): `{ any: 'tags', where: [{ path: 'id', ... }] }`, so
+   * `tags[].id in [a, b]` matches a record with a tag `a` or `b`; lists in lists nest
+   * (`lines[].parts[].sku`). Every store runs it natively.
+   */
+  private _conditionOf(
+    name: string,
+    op: FilterOp,
+    values: readonly unknown[] | undefined,
+  ): StoreWhere {
+    const at = name.indexOf('[].');
+    if (at < 0) {
+      return {
+        path: name,
+        op,
+        ...(values === undefined ? {} : { values: values as readonly StoreScalar[] }),
+      };
+    }
+    return {
+      any: name.slice(0, at),
+      where: [this._conditionOf(name.slice(at + 3), op, values)],
+    };
+  }
+
   private _checkListField(field: string, use: 'filter' | 'sort' | 'group'): void {
-    let path = field;
+    // Only a filter goes through the elements of a list (`tags[].id`); its root field decides.
+    if (
+      field.includes('[]') &&
+      (use !== 'filter' || !LIST_PATH.test(field) || field.endsWith('[]'))
+    ) {
+      throw new FilterFieldError({ entity: this.definition.fqn, field, use });
+    }
+    let path = field.replaceAll('[]', '');
     let root = path.split('.')[0] ?? path;
     // The parts of a date (`saleDateParts.month`) are listed like the date.
     const date = root.slice(0, -'Parts'.length);
