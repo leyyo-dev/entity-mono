@@ -225,6 +225,9 @@ interface PathHop {
 /** What a bulk job did with one record: changed it, left it for good, or met a concurrent write. */
 type BulkStep = 'done' | 'skip' | 'retry';
 
+/** How a write of a fed record went: written, changed meanwhile, or gone. */
+type FedWrite = 'done' | 'changed' | 'missing';
+
 /** An exchange field as stored. */
 type StoredExchange = ExchangePortion & { readonly values: Record<string, number> };
 
@@ -919,7 +922,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * never set (the record ACL `_auth` of `@leyyo/security`, written only by the ACL service);
    * `undefined` removes it. The other fields, the dates and users of the change and the hooks stay
    * as they are; the revision moves on, so a cached copy is dropped. `update` and `replace` keep it,
-   * and views never show it.
+   * and views never show it. For a fed entity (search, `recordFeeds`) the write leaves
+   * `entity.record-written` in its transaction, like every write.
    * @throws {RecordNotFoundError}, {RevisionConflictError} when the record changed meanwhile;
    * {DeveloperError} `leyyo.entity.invalid-internal-field`.
    */
@@ -950,9 +954,19 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       next[name] = structuredClone(value);
     }
     next['_revision'] = (current['_revision'] as number) + 1;
-    await this._collection()
-      .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
-      .catch((e: unknown) => this._changed(e, id));
+    if (this._isFed()) {
+      const written = await this._replaceFed(key, record.value['_revision'], next);
+      if (written === 'changed') {
+        throw new RevisionConflictError({ entity: this.definition.fqn, id });
+      }
+      if (written === 'missing') {
+        throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+      }
+    } else {
+      await this._collection()
+        .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
+        .catch((e: unknown) => this._changed(e, id));
+    }
     await this._invalidate(iso, String(id), next['_revision'] as number, []);
     return next as T;
   }
@@ -2195,6 +2209,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     const revision = (r.value['_revision'] as number) + 1;
     next['_revision'] = revision;
+    if (this._isFed()) {
+      if ((await this._replaceFed(r.key, r.value['_revision'], next)) !== 'done') {
+        return 'retry';
+      }
+      await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
+      return 'done';
+    }
     try {
       await this._collection().replace(r.key, next, r.cas === undefined ? {} : { cas: r.cas });
     } catch (e) {
@@ -2240,6 +2261,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await this._removeKeys(tx, removed);
         for (const u of this._keyed(added)) {
           await this._claim(tx, col, u.key, { id }, u.field);
+        }
+        if (isLive && this._isFed()) {
+          await this._emit(tx, iso, this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
         }
         found = { revision, uniques: [...removed, ...added] };
       });
@@ -2400,13 +2424,26 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
   }
 
-  /** Patches an owner under its CAS, raising its revision; `retry` when it changed meanwhile. */
+  /**
+   * Patches an owner under its CAS, raising its revision; `retry` when it changed meanwhile. A fed
+   * owner is replaced in a transaction with its `entity.record-written` instead (`_replaceFed`).
+   */
   private async _patchOwner(
     r: StoreRecord,
     set: Readonly<Record<string, unknown>>,
     unset: readonly string[],
   ): Promise<BulkStep> {
     const revision = (r.value['_revision'] as number) + 1;
+    if (this._isFed()) {
+      const next: EntityDocument = { ...r.value, ...set, _revision: revision };
+      unset.forEach((n) => Reflect.deleteProperty(next, n));
+      const written = await this._replaceFed(r.key, r.value['_revision'], next);
+      if (written !== 'done') {
+        return written === 'changed' ? 'retry' : 'skip';
+      }
+      await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
+      return 'done';
+    }
     try {
       await this._collection().patch(
         r.key,
@@ -2424,6 +2461,46 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
     return 'done';
+  }
+
+  /**
+   * Replaces a record that a job read with `next` (its revision raised) in a transaction of its
+   * own, with `entity.record-written` when the record is live, so the feeds of the entity (search,
+   * `recordFeeds`) follow the write: one event per changed record. For a fed entity (`_isFed`).
+   * `changed` when the record's revision moved meanwhile, `missing` when it is gone.
+   */
+  private async _replaceFed(
+    key: string,
+    revision: unknown,
+    next: EntityDocument,
+  ): Promise<FedWrite> {
+    const col = this._collection();
+    const iso = this._isoOf(next);
+    let result = 'done' as FedWrite;
+    try {
+      await this._transaction(async (tx) => {
+        result = 'done';
+        const read = await tx.get(col, key);
+        if (read === undefined) {
+          result = 'missing';
+          return;
+        }
+        if (read.value['_revision'] !== revision) {
+          result = 'changed';
+          return;
+        }
+        await tx.replace(col, read, next);
+        if (next['_trashId'] === undefined) {
+          await this._emit(tx, iso, this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
+        }
+      });
+    } catch (e) {
+      if (e instanceof StoreChangedError) {
+        return 'changed';
+      }
+      throw e;
+    }
+    return result;
   }
 
   /** The conditions that keep a job inside the source's isolation; none for a global source. */

@@ -17,7 +17,3 @@ Postponed on 2026-11-01 while designing (see `design.md`).
   tests of `workspaces/base` on `DOCUMENT_COSMOS_ENDPOINT` with both on, and a way to move the
   documents of an existing store to the keys that start with the isolation.
 - [12][nth] Add **storage per tenant**: a collection or scope per isolation value.
-- [22][low] Emit **`entity.record-written` from the bulk writes of the workers** (2026-11-13): the
-  portion refresh, marks, schema upgrades, exchange fills and `Repo.setInternal` write records
-  without the event, so search and the ClickHouse mirror (`design.md` 12.1) catch up only at the
-  record's next write or a `copyAll`.

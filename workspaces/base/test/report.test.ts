@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { defineLiteral, Field } from '@leyyo/core';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { asl, defineLiteral, Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
@@ -16,6 +16,7 @@ import {
   reportYaml,
   repositories,
   entityStores,
+  StoreCollection,
 } from '@leyyo/entity';
 
 // samet-define:literal
@@ -273,5 +274,27 @@ orderBy: [product]
       groupBy: ['product'],
       columns: ['product.supplier'],
     });
+  });
+
+  it('[10.3.4] each target of the columns is read once per step, the columns at the same time', async () => {
+    const spy = vi.spyOn(StoreCollection.prototype, 'getMany');
+    const single = vi.spyOn(StoreCollection.prototype, 'get');
+    await asl.$test({}, async () => {
+      await lines.report(`
+select:
+  - product
+  - product.title
+  - product.supplier.name
+  - product.supplier
+  - total: sum(quantity)
+`);
+    });
+    const names = [...spy.mock.contexts, ...single.mock.contexts].map(
+      (c) => (c as StoreCollection).name,
+    );
+    spy.mockRestore();
+    single.mockRestore();
+    expect(names.filter((n) => n === 'products')).toEqual(['products']);
+    expect(names.filter((n) => n === 'suppliers')).toEqual(['suppliers']);
   });
 });

@@ -1,0 +1,274 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { Field } from '@leyyo/core';
+import { cache } from '@leyyo/cache';
+import type { ExchangePortion } from '@leyyo/entity-types';
+import {
+  entities,
+  Entity,
+  entityContext,
+  EntitySearchFeeder,
+  entityStores,
+  EntityWorker,
+  Enum,
+  Exchange,
+  OutboxRelay,
+  recordFeeds,
+  Relation,
+  Repo,
+  repositories,
+  Search,
+  searchIndexHook,
+  type EntityDocument,
+  type EntityEventData,
+  type OutboxHandler,
+  type StoreCollection,
+} from '@leyyo/entity';
+import { SearchMemory, searches } from '@leyyo/search';
+import { applySchema, openStores } from './stores.ts';
+
+// samet-define:literal
+const RegionItems = ['europe', 'asia'] as const;
+
+@Entity('test.feeds.Country', { mode: 'current' })
+class Country {
+  @Field('text') id!: string;
+  @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
+}
+
+@Entity('test.feeds.Brand', { isolation: ['tenant'], mode: 'current' })
+class Brand {
+  @Field('text') id!: string;
+  @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
+}
+
+@Entity('test.feeds.Product', { isolation: ['tenant'], mode: 'current' })
+class Product {
+  @Field('text') id!: string;
+  @Field('object') @Relation(() => Brand, { onDelete: 'mark' }) brand!: { id: string };
+  @Field('object | undefined') @Exchange() price?: ExchangePortion;
+}
+
+// Version 1 had `title`; 2 renamed it to `label`.
+@Entity('test.feeds.Item', {
+  isolation: ['tenant'],
+  mode: 'current',
+  schema: 2,
+  upgrades: {
+    2: (d) => {
+      d['label'] = d['title'];
+      delete d['title'];
+    },
+  },
+})
+class Item {
+  @Field('text') id!: string;
+  @Field('text') @Search('high') label!: string;
+}
+
+const repo = (cls: new () => object, collection: string): Repo =>
+  new (class extends Repo {
+    constructor() {
+      super(cls, { collection, cache: 'main', ids: 'given' });
+    }
+  })();
+
+/** What one unit of a currency is worth in TRY, on every day. */
+const IN_TRY: Record<string, number> = { try: 1, usd: 35, eur: 40, gbp: 46 };
+
+/** The `entity.record-written` events handed to the feed, in order. */
+const written: EntityEventData[] = [];
+const recorder: OutboxHandler = {
+  handle: (topic, data) => {
+    if (topic === 'entity.record-written') {
+      written.push(data as EntityEventData);
+    }
+    return Promise.resolve();
+  },
+};
+
+let currencies = ['try', 'usd'];
+let countries: Repo;
+let brands: Repo;
+let products: Repo;
+let items: Repo;
+let itemCol: StoreCollection;
+let relay: OutboxRelay;
+let closeStores: () => Promise<void>;
+let unfollow: (() => void)[] = [];
+
+/** Hands what waits in the outbox to the worker and the feed, until nothing is left. */
+async function settle(): Promise<void> {
+  while ((await relay.runOnce()) > 0) {
+    // Until the outbox is empty.
+  }
+}
+
+/** The ids of the records of an entity that `entity.record-written` named, sorted. */
+function writtenIds(entity: string): string[] {
+  return written
+    .filter((d) => d.entity === entity)
+    .map((d) => d.id)
+    .sort();
+}
+
+/** Follows the entities with a feed until the end of the test. */
+function follow(...classes: (new () => object)[]): void {
+  for (const cls of classes) {
+    unfollow.push(recordFeeds.follow(`test.feeds.${cls.name}`));
+  }
+}
+
+/** A record as an old deploy stored it. */
+async function stored(tenant: string, id: string, doc: EntityDocument): Promise<void> {
+  await itemCol.insert(`${tenant}::${id}`, {
+    id,
+    tenant: { id: tenant },
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    _revision: 1,
+    ...doc,
+  });
+}
+
+beforeAll(async () => {
+  closeStores = await openStores(
+    ['countries', 'brands', 'products', 'items', 'trashes', 'outbox'],
+    'feeds',
+  );
+  entityContext.use({
+    user: () => 'u-1',
+    isolation: { tenant: () => 't1' },
+    exchange: {
+      get currencies() {
+        return currencies;
+      },
+      rates: (_day, from) => {
+        const base = IN_TRY[from];
+        return Promise.resolve(
+          base === undefined
+            ? undefined
+            : Object.fromEntries(Object.entries(IN_TRY).map(([c, inTry]) => [c, base / inTry])),
+        );
+      },
+    },
+  });
+  countries = repo(Country, 'countries');
+  brands = repo(Brand, 'brands');
+  products = repo(Product, 'products');
+  items = repo(Item, 'items');
+  itemCol = entityStores.get().collection('items');
+  await applySchema();
+  relay = new OutboxRelay({ handlers: [new EntityWorker({ batchSize: 2 }), recorder] });
+  await countries.insert({ id: 'TR', region: { id: 'europe' } });
+  await brands.insert({ id: 'b1', country: { id: 'TR' } });
+  await brands.insert({ id: 'b2', country: { id: 'TR' } });
+  for (const id of ['p1', 'p2', 'p3']) {
+    await products.insert({
+      id,
+      brand: { id: 'b1' },
+      price: { currency: { id: 'usd' }, amount: 2 },
+    });
+  }
+  await products.insert({ id: 'p4', brand: { id: 'b2' } });
+  await settle();
+}, 60_000);
+
+afterAll(async () => {
+  await closeStores();
+  entityStores.$testReset();
+  cache.$testReset();
+  repositories.$testReset();
+  entityContext.$testReset();
+});
+
+afterEach(() => {
+  for (const stop of unfollow) {
+    stop();
+  }
+  unfollow = [];
+  written.length = 0;
+  entities.$testReset();
+  searches.$testReset();
+});
+
+describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
+  it('[20.1.1] a portion refresh leaves one event per changed owner; an entity not followed none', async () => {
+    follow(Product);
+    await countries.update('TR', { region: { id: 'asia' } });
+    await settle();
+    expect(writtenIds('test.feeds.Product')).toEqual(['p1', 'p2', 'p3', 'p4']);
+    expect(writtenIds('test.feeds.Brand')).toEqual([]);
+    const p1 = await products.get('p1');
+    expect(p1['brand']).toEqual({ id: 'b1', country: { id: 'TR', region: { id: 'asia' } } });
+    // Each event names the revision the refresh wrote.
+    expect(written.find((d) => d.id === 'p1')?.revision).toBe(p1['_revision']);
+    expect(written.find((d) => d.id === 'p1')?.isolation).toEqual({ tenant: 't1' });
+  });
+
+  it('[20.1.2] a mark and its removal leave one event per owner of the source', async () => {
+    follow(Product);
+    const trashId = await brands.trash('b1');
+    await settle();
+    expect(writtenIds('test.feeds.Product')).toEqual(['p1', 'p2', 'p3']);
+    expect(((await products.get('p2'))['brand'] as EntityDocument)['_trashId']).toBe(trashId);
+    written.length = 0;
+    await brands.recover(trashId);
+    await settle();
+    expect(writtenIds('test.feeds.Product')).toEqual(['p1', 'p2', 'p3']);
+    expect(((await products.get('p2'))['brand'] as EntityDocument)['_trashId']).toBeUndefined();
+  });
+
+  it('[20.1.3] an exchange fill leaves one event per filled record', async () => {
+    follow(Product);
+    currencies = [...currencies, 'eur'];
+    expect(await products.requestExchange()).toBe(true);
+    await settle();
+    expect(writtenIds('test.feeds.Product')).toEqual(['p1', 'p2', 'p3']);
+    expect((await products.get('p3'))['price']).toMatchObject({ values: { usd: 2, eur: 1.75 } });
+  });
+
+  it('[20.1.4] setInternal leaves an event; without a feed it leaves none', async () => {
+    await products.setInternal('p4', '_auth', { owner: 'us.ada' });
+    await settle();
+    expect(written).toEqual([]);
+    follow(Product);
+    const p4 = await products.setInternal('p4', '_auth', { owner: 'us.eve' });
+    await settle();
+    expect(written).toEqual([
+      {
+        entity: 'test.feeds.Product',
+        id: 'p4',
+        revision: p4['_revision'],
+        isolation: { tenant: 't1' },
+      },
+    ]);
+    expect((await products.get('p4'))['_auth']).toEqual({ owner: 'us.eve' });
+  });
+
+  it('[20.1.5] the upgrade of stored records leaves one event per live record, none for the trash', async () => {
+    follow(Item);
+    await stored('t1', 'i1', { title: 'One' });
+    await stored('t2', 'i2', { title: 'Two' });
+    await stored('t2', 'i3', { title: 'Three', _trashId: 'x' });
+    expect(await items.upgradeStored()).toBe(3);
+    await settle();
+    expect(writtenIds('test.feeds.Item')).toEqual(['i1', 'i2']);
+    expect(written.find((d) => d.id === 'i2')?.isolation).toEqual({ tenant: 't2' });
+    expect((await items.get('i1'))['label']).toBe('One');
+  });
+});
+
+describe('[20.2] the bulk writes of the workers, for search', () => {
+  it('[20.2.1] an upgraded record is found in search by its new value', async () => {
+    const engine = SearchMemory.create().configure({}).attach();
+    await engine.connect();
+    entities.hook(searchIndexHook(engine, { index: 'entity_feeds' }));
+    const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+    await stored('t1', 'i4', { title: 'Copper kettle' });
+    expect(await items.upgradeStored()).toBe(1);
+    while ((await local.runOnce()) > 0) {
+      // Until the outbox is empty.
+    }
+    const page = await items.list({ query: 'kettle' });
+    expect(page.items.map((i) => (i as { id: string }).id)).toEqual(['i4']);
+  });
+});

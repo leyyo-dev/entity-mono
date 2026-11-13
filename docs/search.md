@@ -146,8 +146,10 @@ hook fails), next to today's fire-and-forget `emit`.
   transport, answers searches, and a second one is refused (`leyyo.entity.search-answered-twice`).
   Documents go to every hook with `documentUpserted` and to every transport.
 - A searched entity (it has `@Search` fields and a hook takes documents) writes
-  `entity.record-written` in the record's transaction on insert and update; trash, recover and
-  remove write their events for it too.
+  `entity.record-written` in the record's transaction on insert and update, and on the bulk
+  writes of the workers (portion refresh, marks, schema upgrades, exchange fills) and `setInternal`
+  (built on 2026-11-13: one event per changed live record, each record in a transaction of its
+  own); trash, recover and remove write their events for it too.
 - `EntitySearchFeeder` needs `entity.record-written` and the `{entity}.record-trashed`,
   `.record-recovered` and `.record-removed` topics of the entities with search fields from the hub
   of `@leyyo/core` (`shared` mode, since 2026-11-10; it consumed four shared topics in the group
