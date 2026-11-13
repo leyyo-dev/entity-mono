@@ -86,9 +86,9 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `pairs` | `GET /pairs?limit&offset` | a page of pairs |
  * | `pairsOf` | `POST /pairs` | the pairs of the ids in the body |
  * | `pair` | `GET /pairs/:id` | one pair |
- * | `portionsOf` | `POST /portions` | the portions of the ids in the body; meant for services |
- * | `portionsByCode` | `POST /portions/find` | the portions of the codes in the body; meant for services |
- * | `portion` | `GET /portions/:id` | one portion; meant for services |
+ * | `portionsOf` | `POST /portions` | the portions of the ids in the body; services only |
+ * | `portionsByCode` | `POST /portions/find` | the portions of the codes in the body; services only |
+ * | `portion` | `GET /portions/:id` | one portion; services only |
  * | `filter` | `POST /filter?limit&offset` | a page of views that match the filter in the body |
  * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
  * | `list` | `GET ?limit&offset` | a page of views |
@@ -298,8 +298,8 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
 
     /**
      * The portions of the ids, as other entities embed them (`{ id }` and the portion's fields),
-     * in their order; missing ones are left out and `pagination` is `{}`. Meant for services;
-     * the check of a service token comes with IAM.
+     * in their order; missing ones are left out and `pagination` is `{}`. For services only: the
+     * controller takes a machine token alone (`@RequireM2m()` of `@leyyo/security`).
      */
     @on('portionsOf', Post('/portions'), Input(Ids), Status(200))
     portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
@@ -311,14 +311,14 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * field's name, so the caller can tell which code named which record; missing ones are left
      * out, an entity without a code field answers no items, `pagination` is `{}`. A service that
      * embeds the entity sends here what `portionsOf` did not find as an id: only this service
-     * knows the form of its ids. Meant for services, like `portionsOf`.
+     * knows the form of its ids. For services only, like `portionsOf`.
      */
     @on('portionsByCode', Post('/portions/find'), Input(Codes), Status(200))
     portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 
-    /** One portion; a missing record is 404. Meant for services, like `portionsOf`. */
+    /** One portion; a missing record is 404. For services only, like `portionsOf`. */
     @on('portion', Get('/portions/:id'), Input(IdOnly))
     portion(input: IdInput): Promise<EntityDocument> {
       return contract(input);

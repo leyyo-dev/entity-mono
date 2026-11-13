@@ -40,7 +40,7 @@ filters, pairs, portions, create, replace, patch, delete and clone, served from 
 repository.
 
 ```bash
-npm install @leyyo/core @leyyo/common-http @leyyo/entity @leyyo/entity-http
+npm install @leyyo/core @leyyo/common-http @leyyo/entity @leyyo/entity-http @leyyo/security
 ```
 
 ```ts
@@ -88,8 +88,17 @@ export class ProductRemote extends ProductApi {}
   (`{ id, code: 'ACME', ... }`), `pagination: {}`; an entity without a code field answers no
   items. A service that embeds the entity sends here what `POST /portions` did not find as an id,
   since only the owner knows the form of its ids.
-- The portion routes are meant for services, not for front ends. Like the pair routes they carry
-  no security yet; the check of a service token comes with the IAM phase.
+- The portion routes are for services only, never for front ends. `EntityController` puts
+  `@Authenticate()`, `@RequireM2m()` and `@AllowM2m()` of `@leyyo/security` (a peer dependency) on
+  `portionsOf`, `portionsByCode` and `portion`: the call is authenticated with the schemes of
+  `authSchemes.defaults` (`jwt` unless the service sets others), a call without a token is 401,
+  and only a machine token (a service, no user) passes; a user's token is 403
+  (`UserTokenDeniedError`), whatever it is granted. A machine token passes the permission rules
+  the service puts on its controller class. So every service that serves an entity installs a
+  scheme (e.g. `@leyyo/security-jwt`), and every service that reads the portions sends its own
+  machine token: its remote takes a `tokenProvider` of the client-credentials grant
+  (`@Remote({ baseUrl, tokenProvider: oidcClientCredentials({ ... }) })` of `@leyyo/http`). The
+  other routes keep the security the service gives its controller.
 - A remote (`ProductRemote extends ProductApi`) has `pairsOf`, `pair`, `portionsOf`,
   `portionsByCode` and `portion` too, so another service reads the entity's pairs and portions
   through it, and resolves its codes.

@@ -766,7 +766,8 @@ Follows `cas`: cache first, negative cache, 10 / 5 minute TTLs, single flight pe
 - Request and response shapes are in `@leyyo/entity-types`, so front ends (`ng.14`) and the `PairPool` of leyyo/common-ng rely on one contract for every entity.
 - Own routes are added to the subclass; a standard route is changed by overriding its method. Choosing a subset of the standard routes is a later phase.
 - Recovery belongs to the Trash entity's API: `POST /trashes/:id/recover`.
-- Route permissions attach when the security middleware of leyyo/core is rewritten (postponed); field visibility comes from the field metadata.
+- The portion routes take a machine token only (2026-11-13): `EntityController` puts `@Authenticate()`, `@RequireM2m()` and `@AllowM2m()` of `@leyyo/security` (a peer dependency of `@leyyo/entity-http`) on `portion`, `portionsOf` and `portionsByCode`. No call is answered without a token (401); a user's token is refused (`UserTokenDeniedError`, 403) whatever it is granted, since a permission alone would also let a user who holds it through; a machine token passes the permission rules the service puts on its controller class. So every service serving an entity installs an authentication scheme, and every service reading portions sends its machine token (`tokenProvider` of its `@Remote`, the client-credentials grant).
+- The other routes take the security the service gives its controller; field visibility comes from the field metadata.
 
 ## 16. Lessons from the legacy code
 

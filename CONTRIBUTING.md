@@ -28,8 +28,9 @@ nothing a CI runs needs it.
   an adapter workspace, `@leyyo/entity-<database>`, that depends on its driver (`@leyyo/document-*`
   of leyyo/document-mono, `@leyyo/sql-*` of leyyo/sql-mono) and on the shared adapter of its kind
   (`@leyyo/entity-document`, `@leyyo/entity-sql`). The cache is `@leyyo/cache` of leyyo/cache-mono.
-- `@leyyo/entity-http` builds on `@leyyo/common-http` (from the registry) and `@leyyo/entity`
-  (linked with `"*"`), both peer dependencies.
+- `@leyyo/entity-http` builds on `@leyyo/common-http` and `@leyyo/security` (from the registry;
+  the portion routes take a machine token only) and `@leyyo/entity` (linked with `"*"`), all peer
+  dependencies.
 - `@leyyo/entity-graphql` builds on `@leyyo/graphql` and `@leyyo/common-http` (from the registry)
   and `@leyyo/entity` (linked with `"*"`), all peer dependencies.
 - `@leyyo/common-i18n` (from the registry) is a peer dependency of `@leyyo/entity`: enum labels

@@ -1,6 +1,7 @@
 import type { AnyClass } from '@leyyo/core';
 import { HttpList } from '@leyyo/common-http';
 import { entityMeta, repositories, type EntityDocument, type Repo } from '@leyyo/entity';
+import { AllowM2m, Authenticate, RequireM2m } from '@leyyo/security';
 import type { Pair, ReportRequest, ReportRow } from '@leyyo/entity-types';
 import type {
   CodesInput,
@@ -24,6 +25,11 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
 /**
  * Serves an entity's contract from its repository: views and pairs out, lists with their paging,
  * 201 on create and clone, 204 on delete (to the trash, or for good without one).
+ *
+ * The portion routes (`portionsOf`, `portionsByCode`, `portion`) are for services only: they
+ * authenticate the call (`@Authenticate()` of `@leyyo/security`, the schemes of
+ * `authSchemes.defaults`) and take only a machine token (`@RequireM2m()`, a user's token is 403),
+ * which passes the permission rules of the class (`@AllowM2m()`).
  *
  * ```ts
  * @Controller()
@@ -71,25 +77,28 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       return r.pair(await r.get(input.id));
     }
 
-    /**
-     *
-     */
+    /** For services only: a machine token. */
+    @Authenticate()
+    @RequireM2m()
+    @AllowM2m()
     override async portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
       const r = repo();
       const docs = await r.getMany(input.ids);
       return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.portion(d)])));
     }
 
-    /**
-     *
-     */
+    /** For services only: a machine token. */
+    @Authenticate()
+    @RequireM2m()
+    @AllowM2m()
     override async portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
       return HttpList.of(await repo().portionsByCode(input.codes));
     }
 
-    /**
-     *
-     */
+    /** For services only: a machine token. */
+    @Authenticate()
+    @RequireM2m()
+    @AllowM2m()
     override async portion(input: IdInput): Promise<EntityDocument> {
       const r = repo();
       return r.portion(await r.get(input.id));

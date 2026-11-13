@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DeveloperError, Field, provider } from '@leyyo/core';
+import { AUTH_CLAIMS, CALL_REQUEST, DeveloperError, Field, provider } from '@leyyo/core';
 import { HttpApi, routesOf } from '@leyyo/common-http';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
@@ -16,6 +16,7 @@ import {
   entityStores,
 } from '@leyyo/entity';
 import { EntityApi, EntityController } from '@leyyo/entity-http';
+import { Authenticate, authSchemes } from '@leyyo/security';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @Entity('test.http.Country', { mode: 'current' })
@@ -65,16 +66,35 @@ interface Reply {
   readonly body: Record<string, unknown>;
 }
 
-async function call(method: string, path: string, body?: unknown): Promise<Reply> {
+/** The token of a service (a machine: no `sub`) and of a user; the test scheme reads them as JSON. */
+const SERVICE = { azp: 'orders-service' };
+const USER = { sub: 'u1', azp: 'web' };
+
+async function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  claims?: Record<string, unknown>,
+): Promise<Reply> {
   const reply = await http.inject({
     method: method as 'GET',
     path: `/shop/products${path}`,
     ...(body === undefined ? {} : { body }),
+    ...(claims === undefined
+      ? {}
+      : { headers: { Authorization: `Bearer ${JSON.stringify(claims)}` } }),
   });
   return { status: reply.status, body: (reply.body ?? {}) as Record<string, unknown> };
 }
 
 beforeAll(async () => {
+  // The scheme of a bare @Authenticate() (jwt): the claims are the JSON after `Bearer `.
+  authSchemes.register('jwt', {
+    extract: (ctx) => ctx.find(CALL_REQUEST)?.headers['authorization']?.slice('Bearer '.length),
+    verify: (credential, ctx) => {
+      ctx.set(AUTH_CLAIMS, JSON.parse(credential) as Record<string, unknown>);
+    },
+  });
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({ user: () => 'u1' });
   const countries = new CountryRepo();
@@ -87,6 +107,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  authSchemes.$testReset();
   httpServer.$testReset();
   provider.$testClear('http-server');
   entityStores.$testReset();
@@ -248,7 +269,7 @@ describe('[1.4] portions', () => {
   });
 
   it('[1.4.1] answers the portions of the ids without paging', async () => {
-    const reply = await call('POST', '/portions', { ids: [id, 'nope'] });
+    const reply = await call('POST', '/portions', { ids: [id, 'nope'] }, SERVICE);
     expect(reply).toEqual({
       status: 200,
       body: { items: [{ id, country: { id: 'TR' } }], pagination: {} },
@@ -256,21 +277,50 @@ describe('[1.4] portions', () => {
   });
 
   it('[1.4.2] answers one portion; a missing one is 404', async () => {
-    const reply = await call('GET', `/portions/${id}`);
+    const reply = await call('GET', `/portions/${id}`, undefined, SERVICE);
     expect(reply).toEqual({ status: 200, body: { id, country: { id: 'TR' } } });
-    expect(await call('GET', '/portions/nope')).toMatchObject({
+    expect(await call('GET', '/portions/nope', undefined, SERVICE)).toMatchObject({
       status: 404,
       body: { name: 'leyyo.entity.RecordNotFoundError' },
     });
   });
 
   it('[1.4.3] answers the portions of the codes, each with its code, without paging', async () => {
-    const reply = await call('POST', '/portions/find', { codes: ['nope', 'D1', 'D1'] });
+    const reply = await call('POST', '/portions/find', { codes: ['nope', 'D1', 'D1'] }, SERVICE);
     expect(reply).toEqual({
       status: 200,
       body: { items: [{ id, code: 'D1', country: { id: 'TR' } }], pagination: {} },
     });
-    expect((await call('POST', '/portions/find', { ids: [id] })).status).toBe(422);
+    expect((await call('POST', '/portions/find', { ids: [id] }, SERVICE)).status).toBe(422);
+  });
+
+  it('[1.4.4] are for services only: no token is 401, a user token 403', async () => {
+    const routes: readonly (readonly [string, string, unknown])[] = [
+      ['POST', '/portions', { ids: [id] }],
+      ['POST', '/portions/find', { codes: ['D1'] }],
+      ['GET', `/portions/${id}`, undefined],
+    ];
+    for (const [method, path, body] of routes) {
+      expect((await call(method, path, body)).status).toBe(401);
+      expect(await call(method, path, body, USER)).toMatchObject({
+        status: 403,
+        body: { name: 'leyyo.security.UserTokenDeniedError' },
+      });
+    }
+  });
+
+  it('[1.4.5] the other routes keep the security of the service', async () => {
+    expect((await call('GET', `/${id}`)).status).toBe(200);
+    expect((await call('POST', '/pairs', { ids: [id] }, USER)).status).toBe(200);
+  });
+
+  it('[1.4.6] a controller authenticated as a whole keeps the checks of the portion routes', () => {
+    expect(() => {
+      @Controller()
+      @Authenticate()
+      class SecuredController extends EntityController(ProductApi, Product) {}
+      return SecuredController;
+    }).not.toThrow();
   });
 });
 
