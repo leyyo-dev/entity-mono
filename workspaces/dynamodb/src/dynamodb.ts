@@ -26,6 +26,6 @@ export class DynamoEntityStore extends DocumentEntityStore<DocumentDynamodb> {
     name: string | undefined,
     options: Readonly<Partial<DocumentEntityStoreOptions<DocumentDynamodb>>>,
   ) {
-    super('dynamodb', name, options.store, DocumentDynamodb);
+    super('dynamodb', name, options.store, DocumentDynamodb, options.hasIsolationKeys);
   }
 }

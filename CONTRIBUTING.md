@@ -6,18 +6,19 @@ decisions are in `docs/design.md`, the later phases in `docs/todo.md`. The devel
 (version, commit, publish, banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`);
 nothing a CI runs needs it.
 
-| Folder                 | Package                   | Role                                                         |
-| ---------------------- | ------------------------- | ------------------------------------------------------------ |
-| `workspaces/types`     | `@leyyo/entity-types`     | types shared with front ends; no runtime code                |
-| `workspaces/base`      | `@leyyo/entity`           | entity definitions, repositories, cache-aside, entity stores |
-| `workspaces/http`      | `@leyyo/entity-http`      | the standard endpoints of an entity as a contract            |
-| `workspaces/graphql`   | `@leyyo/entity-graphql`   | the standard GraphQL fields of an entity                     |
-| `workspaces/document`  | `@leyyo/entity-document`  | entity stores on the document stores of `@leyyo/document`    |
-| `workspaces/couchbase` | `@leyyo/entity-couchbase` | the entity store on Couchbase                                |
-| `workspaces/mongodb`   | `@leyyo/entity-mongodb`   | the entity store on MongoDB                                  |
-| `workspaces/firestore` | `@leyyo/entity-firestore` | the entity store on Firestore                                |
-| `workspaces/dynamodb`  | `@leyyo/entity-dynamodb`  | the entity store on DynamoDB                                 |
-| `workspaces/cosmos`    | `@leyyo/entity-cosmos`    | the entity store on Azure Cosmos DB                          |
+| Folder                  | Package                    | Role                                                         |
+| ----------------------- | -------------------------- | ------------------------------------------------------------ |
+| `workspaces/types`      | `@leyyo/entity-types`      | types shared with front ends; no runtime code                |
+| `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories, cache-aside, entity stores |
+| `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract            |
+| `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                     |
+| `workspaces/document`   | `@leyyo/entity-document`   | entity stores on the document stores of `@leyyo/document`    |
+| `workspaces/couchbase`  | `@leyyo/entity-couchbase`  | the entity store on Couchbase                                |
+| `workspaces/mongodb`    | `@leyyo/entity-mongodb`    | the entity store on MongoDB                                  |
+| `workspaces/firestore`  | `@leyyo/entity-firestore`  | the entity store on Firestore                                |
+| `workspaces/dynamodb`   | `@leyyo/entity-dynamodb`   | the entity store on DynamoDB                                 |
+| `workspaces/cosmos`     | `@leyyo/entity-cosmos`     | the entity store on Azure Cosmos DB                          |
+| `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica on ClickHouse, fed from the outbox (design 12.1)   |
 
 ## Dependencies
 
@@ -100,14 +101,16 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `DOCUMENT_DYNAMODB_ENDPOINT`                                        | DynamoDB Local         | a table prefix                                        |
   | `DOCUMENT_COSMOS_ENDPOINT`, `_KEY`, `_DATABASE`                     | Cosmos DB              | a container in `leyyo_test`                           |
 
-  With `CACHE_REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers are the
+| `COLUMNAR_CLICKHOUSE_URL`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse (only its own tests) | tables of their own |
 
-  containers of `~/projects/manage/docker/README.md`, whose Env blocks give the variables:
-  `my-couchbase`, `my-mongo`, `my-postgres`, `my-mysql` (as root: it creates databases),
-  `my-mssql` (SQL Server 2025, limited to 2 GB of memory, or Docker kills it),
-  `my-oracle` (as SYSTEM: it creates a user per run), `my-firestore-emulator`, `my-dynamodb`,
-  `my-cosmos` (it does not check the key) and `my-redis`. SQL Server runs emulated on Apple
-  silicon, so the repository tests of `workspaces/base` need `--no-file-parallelism` on it.
+With `CACHE_REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers are the
+
+containers of `~/projects/manage/docker/README.md`, whose Env blocks give the variables:
+`my-couchbase`, `my-mongo`, `my-postgres`, `my-mysql` (as root: it creates databases),
+`my-mssql` (SQL Server 2025, limited to 2 GB of memory, or Docker kills it),
+`my-oracle` (as SYSTEM: it creates a user per run), `my-firestore-emulator`, `my-dynamodb`,
+`my-cosmos` (it does not check the key), `my-clickhouse` and `my-redis`. SQL Server runs emulated on Apple
+silicon, so the repository tests of `workspaces/base` need `--no-file-parallelism` on it.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
   `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests

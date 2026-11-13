@@ -44,9 +44,10 @@ export type DocumentStoreRef<D extends DocumentBase> = string | Token<D> | D;
 /** Options a document adapter's setup collects, by setup method. */
 export interface DocumentEntityStoreOptions<D extends DocumentBase> {
   readonly store?: DocumentStoreRef<D>;
+  readonly hasIsolationKeys?: boolean;
 }
 
-/** The setup of a document adapter: `.store(...)`, `.attach()`. */
+/** The setup of a document adapter: `.store(...)`, `.isolationKeys(...)`, `.attach()`. */
 export class DocumentEntityStoreSetup<
   S extends DocumentEntityStore<D>,
   D extends DocumentBase,
@@ -57,6 +58,16 @@ export class DocumentEntityStoreSetup<
    */
   store(store: DocumentStoreRef<D>): this {
     return this.set('store', store);
+  }
+
+  /**
+   * Whether every key a repository writes starts with the isolation (`hasIsolationKeys` of
+   * `EntityStore`); off by default, so the key layout stays as it is. A Cosmos DB store
+   * partitioned per isolation needs it (see `@leyyo/entity-cosmos`); turning it on for a store that
+   * has records needs a data move.
+   */
+  isolationKeys(isOn: boolean): this {
+    return this.set('hasIsolationKeys', isOn);
   }
 }
 
@@ -74,14 +85,18 @@ export abstract class DocumentEntityStore<
   private readonly _kind: DocumentStoreClass<D>;
   private _resolved: D | undefined;
 
-  /** Takes the database, the name, the document store given to the setup and its class. */
+  /**
+   * Takes the database, the name, the document store given to the setup, its class and whether
+   * keys start with the isolation.
+   */
   protected constructor(
     tech: string,
     name: string | undefined,
     given: DocumentStoreRef<D> | undefined,
     kind: DocumentStoreClass<D>,
+    hasIsolationKeys = false,
   ) {
-    super(tech, name);
+    super(tech, name, hasIsolationKeys);
     this._given = given;
     this._kind = kind;
   }
@@ -109,6 +124,14 @@ export abstract class DocumentEntityStore<
   get isConnected(): boolean {
     return this._resolved?.isConnected === true;
   }
+
+  /**
+   * Whether a list index (`StoreIndex.isList`) goes to the document store as a plain index on the
+   * list field: MongoDB makes it multikey, Firestore and Cosmos DB index elements by themselves,
+   * DynamoDB makes none. `false` where a plain index on the list would index only the whole value
+   * (Couchbase, whose array indexes `@leyyo/document` cannot express yet); the index is skipped.
+   */
+  readonly hasListIndexes: boolean = true;
 
   /** What the document store supports. */
   get capabilities(): StoreCapabilities {
@@ -339,6 +362,9 @@ export class DocumentStoreCollection extends StoreCollection<DocumentCollection>
   }
 
   protected writeIndex(index: StoreIndex): Promise<void> {
+    if (index.isList === true && !this._store.hasListIndexes) {
+      return Promise.resolve();
+    }
     return this._call(undefined, () => this.native.ensureIndex(index));
   }
 

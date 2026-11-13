@@ -11,6 +11,7 @@ import {
   SqlEntityStore,
   SqlEntityStoreSetup,
   type SqlEntityStoreOptions,
+  type SqlSelectNode,
   type SqlSession,
 } from '@leyyo/entity-sql';
 import { SqlMysql } from '@leyyo/sql-mysql';
@@ -37,6 +38,20 @@ function jsonPath(segments: readonly string[]): string {
 class MysqlBuilder extends SqlBuilder {
   path(path: string): string {
     return `JSON_EXTRACT(${this.root}, '${jsonPath(this.segments(path))}')`;
+  }
+
+  /** `JSON_MERGE_PRESERVE` of one `JSON_OBJECT` per present key, nested for an object. */
+  protected project(nodes: readonly SqlSelectNode[]): string {
+    const parts = nodes.map((n) => {
+      const x = this.path(n.path);
+      const whole = `JSON_OBJECT('${n.key}', ${x})`;
+      const object =
+        n.children.length === 0
+          ? ''
+          : `WHEN JSON_TYPE(${x}) = 'OBJECT' THEN JSON_OBJECT('${n.key}', ${this.project(n.children)}) `;
+      return `CASE WHEN ${x} IS NULL THEN JSON_OBJECT() ${object}ELSE ${whole} END`;
+    });
+    return `JSON_MERGE_PRESERVE(JSON_OBJECT(), JSON_OBJECT()${parts.map((p) => `, ${p}`).join('')})`;
   }
 
   any(part: StoreAny): string {
@@ -251,6 +266,12 @@ class MysqlDialect extends SqlDialect {
    */
   createIndex(table: string, index: StoreIndex): readonly string[] {
     const sql = new MysqlBuilder(this, '`value`', true);
+    if (index.isList === true) {
+      // A multi-valued index over the elements (as text); JSON_OVERLAPS and JSON_CONTAINS use it.
+      return [
+        `CREATE INDEX \`${index.name}\` ON ${table} ((CAST(${sql.path(index.fields[0] ?? '')} AS CHAR(${String(INDEX_CHARS)}) ARRAY)))`,
+      ];
+    }
     const where = sql.where(index.where ?? []);
     const fields = index.fields
       .map((f) => {

@@ -11,6 +11,7 @@ import {
   SqlEntityStore,
   SqlEntityStoreSetup,
   type SqlEntityStoreOptions,
+  type SqlSelectNode,
   type SqlSession,
 } from '@leyyo/entity-sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
@@ -30,6 +31,20 @@ type PgClient = PgPool['connect'] extends { (): Promise<infer C>; (callback: nev
 class PostgresBuilder extends SqlBuilder {
   path(path: string): string {
     return `(${this.root} #> '{${this.segments(path).join(',')}}')`;
+  }
+
+  /** `'{}'::jsonb || ...`: one `jsonb_build_object` per present key, nested for an object. */
+  protected project(nodes: readonly SqlSelectNode[]): string {
+    const parts = nodes.map((n) => {
+      const x = this.path(n.path);
+      const whole = `jsonb_build_object('${n.key}', ${x})`;
+      const object =
+        n.children.length === 0
+          ? ''
+          : `WHEN jsonb_typeof(${x}) = 'object' THEN jsonb_build_object('${n.key}', ${this.project(n.children)}) `;
+      return `CASE WHEN ${x} IS NULL THEN '{}'::jsonb ${object}ELSE ${whole} END`;
+    });
+    return `('{}'::jsonb${parts.map((p) => ` || ${p}`).join('')})`;
   }
 
   any(part: StoreAny): string {
@@ -109,7 +124,9 @@ class PostgresBuilder extends SqlBuilder {
     const contains = (): string => `strpos(${scalar}, ${text(first)}) > 0`;
     const regex = (): string => `${scalar} ~ ${text(this.pattern(first))}`;
     const all = (): string => `${x} @> ${json(values)}`;
-    const some = (): string => `${x} @> ANY(${jsons(values.map((v) => [v]))})`;
+    // One containment per value, joined with OR, so a GIN index of the list serves each.
+    const some = (): string =>
+      values.length === 0 ? 'false' : `(${values.map((v) => `${x} @> ${json([v])}`).join(' OR ')})`;
     const keys = (): string => {
       const names = [...new Set(values.map(String))];
       return this.isInline
@@ -170,11 +187,12 @@ class PostgresBuilder extends SqlBuilder {
       case 'not-in':
         return this.when(isValued, `NOT (${x} = ANY(${jsons(values)}))`);
       case 'includes':
-        return this.when(isArray, all());
+        // Containing an element holds only for an array, so no CASE hides it from a GIN index.
+        return values.length === 0 ? this.when(isArray, all()) : all();
       case 'not-includes':
         return this.when(isArray, `NOT (${all()})`);
       case 'intersects':
-        return this.when(isArray, some());
+        return some();
       case 'not-intersects':
         return this.when(isArray, `NOT (${some()})`);
       case 'exists':
@@ -252,6 +270,12 @@ class PostgresDialect extends SqlDialect {
    */
   createIndex(table: string, index: StoreIndex): readonly string[] {
     const sql = new PostgresBuilder(this, 'value', true);
+    if (index.isList === true) {
+      // GIN over the elements; `@>` (what intersects and includes run) uses it.
+      return [
+        `CREATE INDEX IF NOT EXISTS "${index.name}" ON ${table} USING GIN ((${sql.path(index.fields[0] ?? '')}) jsonb_path_ops)`,
+      ];
+    }
     const fields = index.fields.map((f) => `(${sql.path(f)})`).join(', ');
     const where = sql.where(index.where ?? []);
     return [

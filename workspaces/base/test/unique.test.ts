@@ -143,6 +143,27 @@ function suite(section: number, m: (typeof MODES)[number]): void {
       expect(await items.findBy('code', 'R1')).toBeUndefined();
       expect((await items.insert({ code: 'R1' }))['code']).toBe('R1');
     });
+
+    it(`[${id}.7] finds by a value unique together with other fields`, async () => {
+      expect((await items.findBy('slot', 's1', { group: 'g1' }))?.['id']).toBe(first['id']);
+      expect((await items.getBy('slot', 's1', { group: 'g1' }))['id']).toBe(first['id']);
+      // Read again through the cache link.
+      expect((await items.findBy('slot', 's1', { group: 'g1' }))?.['id']).toBe(first['id']);
+      const other = await items.findBy('slot', 's1', { group: 'g2' });
+      expect(other?.['code']).toBe('C3');
+      expect(await items.findBy('slot', 's1', { group: 'g9' })).toBeUndefined();
+      await items.update(first['id'] as string, { slot: 's2' });
+      expect(await items.findBy('slot', 's1', { group: 'g1' })).toBeUndefined();
+      expect((await items.findBy('slot', 's2', { group: 'g1' }))?.['id']).toBe(first['id']);
+      await expect(items.findBy('slot', 's1')).rejects.toThrow(/needs the values of group/);
+      await expect(items.findBy('slot', 's1', { group: 'g1', code: 'C1' })).rejects.toThrow(
+        /needs the values of group/,
+      );
+      await expect(items.findBy('code', 'C1', { group: 'g1' })).rejects.toThrow(
+        /needs the values of no other fields/,
+      );
+      await expect(items.findBy('group', 'g1')).rejects.toThrow(/needs a unique field/);
+    });
   });
 }
 

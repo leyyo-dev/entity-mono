@@ -113,6 +113,7 @@ export {
 } from './entity-schema.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
+export { recordFeeds, type RecordFeeds } from './record-feeds.ts';
 export {
   entityCacheClearer,
   type EntityCacheClear,

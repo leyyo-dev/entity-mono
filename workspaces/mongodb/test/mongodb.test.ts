@@ -21,7 +21,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
     })
     .attach();
   await store.connect();
-  await store.connected.db.createCollection(name);
+  await store.collection(name).ensureCollection();
   const adapter = MongoEntityStore.create(prefix).store(store).attach();
   await adapter.connect();
   return {

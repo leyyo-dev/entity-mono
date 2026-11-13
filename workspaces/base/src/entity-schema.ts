@@ -4,6 +4,7 @@ import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import type { StoreIndex } from './store/collection.ts';
+import { storeCheck } from './store/query.ts';
 import { entityStores } from './store/pool.ts';
 
 /** A unique index of a repository's records, with the field it keeps unique. */
@@ -12,6 +13,8 @@ export interface EntityUniqueIndex {
   readonly field: string;
   /** Where its value is compared: the field, or the id of a portion (`brand.id`). */
   readonly path: string;
+  /** The paths of its `with` fields, in their order, compared the same way. */
+  readonly withPaths: readonly string[];
   readonly index: StoreIndex;
 }
 
@@ -47,6 +50,8 @@ export interface EntitySchemaOptions {
  *   entity with a trash.
  * - The trash collection (`trashes`) of entities with a trash, by entity and time; the outbox
  *   collection (`outbox`) by time. Collections shared by several entities appear once.
+ * - A list index (`isList`) per path of `useListPaths` in every record collection: the list fields
+ *   other packages query with `intersects` or `includes` (the record ACL of `@leyyo/security`).
  * - Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` (unique), snake_case;
  *   a name over 63 characters is cut and ends with a hash of the whole, so it stays stable.
  */
@@ -71,6 +76,18 @@ export interface EntitySchema {
   uniques(repo: Repo): readonly EntityUniqueIndex[];
   /** The plan as lines of text: per store, its collections, per collection its indexes. */
   format(plan: readonly EntitySchemaCollection[]): string;
+  /**
+   * Adds list fields that a package queries on the records of every repository with
+   * `intersects` or `includes` (the token lists of the record ACL of `@leyyo/security`:
+   * `_auth.allowTokens`, `_auth.denyTokens`, `_auth.inheritLineage`, `_auth.lineage`): `plan` gives
+   * each record collection a list index (`StoreIndex.isList`) per path. Once per owner, at startup,
+   * before `entity.schema` runs.
+   * @throws {DeveloperError} `leyyo.entity.schema.list-paths-set` when the owner added its paths
+   * already, `leyyo.entity.store.invalid-path` for a path that is not a record path.
+   */
+  useListPaths(owner: string, paths: readonly string[]): void;
+  /** Forgets the list paths of `useListPaths`. Only for tests. */
+  $testReset(): void;
 }
 
 /** The task of `leyyo run`. */
@@ -92,6 +109,29 @@ interface Planned {
 }
 
 class EntitySchemaImpl implements EntitySchema {
+  // The list paths of `useListPaths`, by owner.
+  private readonly _lists = new Map<string, readonly string[]>();
+
+  useListPaths(owner: string, paths: readonly string[]): void {
+    if (this._lists.has(owner)) {
+      throw new DeveloperError(
+        'leyyo.entity.schema.list-paths-set',
+        `The list paths of ${owner} are set already`,
+        {
+          owner,
+          hint: 'A package adds the list fields it queries once, at startup; a second call would hide which paths it meant.',
+          fix: `Call entitySchema.useListPaths('${owner}', [...]) once, with every path.`,
+        },
+      );
+    }
+    paths.forEach((p) => storeCheck.path(p));
+    this._lists.set(owner, [...paths]);
+  }
+
+  $testReset(): void {
+    this._lists.clear();
+  }
+
   plan(options: EntitySchemaOptions = {}): EntitySchemaCollection[] {
     const planned = new Map<string, Planned>();
     for (const repo of repositories.list()) {
@@ -179,19 +219,17 @@ class EntitySchemaImpl implements EntitySchema {
       if (field.unique === undefined) {
         return [];
       }
+      const withPaths = field.unique.with.map((n) => {
+        const other = def.fields.get(n);
+        return other === undefined ? n : this._path(other);
+      });
       // A `with` field may be an isolation field already.
-      const fields = new Set([
-        ...iso,
-        this._path(field),
-        ...field.unique.with.map((n) => {
-          const other = def.fields.get(n);
-          return other === undefined ? n : this._path(other);
-        }),
-      ]);
+      const fields = new Set([...iso, this._path(field), ...withPaths]);
       return [
         {
           field: field.name,
           path: this._path(field),
+          withPaths,
           index: { ...this._index(collection, [...fields], true), where: [LIVE] },
         },
       ];
@@ -216,7 +254,7 @@ class EntitySchemaImpl implements EntitySchema {
           (c) => `${c.path} ${c.op}${c.values === undefined ? '' : ` ${JSON.stringify(c.values)}`}`,
         );
         lines.push(
-          `    ${index.name.padEnd(width)}  ${index.unique === true ? 'unique ' : ''}(${index.fields.join(', ')})${
+          `    ${index.name.padEnd(width)}  ${index.unique === true ? 'unique ' : ''}${index.isList === true ? 'list ' : ''}(${index.fields.join(', ')})${
             where.length === 0 ? '' : ` where ${where.join(' and ')}`
           }`,
         );
@@ -293,6 +331,10 @@ class EntitySchemaImpl implements EntitySchema {
     }
     if (def.hasSoftDelete) {
       out.push(this._index(collection, ['_trashId']));
+    }
+    // The lists other packages query on every record (the record ACL), over their elements.
+    for (const path of new Set([...this._lists.values()].flat())) {
+      out.push({ ...this._index(collection, [path]), isList: true });
     }
     return out;
   }

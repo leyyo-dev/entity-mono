@@ -416,10 +416,87 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       ]);
       await expect(col.find({ select: ['bad path'] })).rejects.toThrow(DeveloperError);
     });
+
+    it(`[${n}.2.14] select: nulls and types kept, nested paths, a shorter path wins`, async () => {
+      await col.upsert('s:a', {
+        t: 's',
+        k: 1,
+        nil: null,
+        flag: false,
+        num: 2.5,
+        text: 'x "y" \\ z',
+        deep: { a: { b: 1, c: [1, { d: 2 }] }, e: 'f' },
+        scalar: 'top',
+        list: [{ id: 1 }],
+        empty: {},
+      });
+      await col.upsert('s:b', { t: 's', k: 2, deep: { e: null } });
+      const found = await col.find({
+        where: [{ path: 't', op: 'eq', values: ['s'] }],
+        orderBy: [{ path: 'k', direction: 'asc' }],
+        select: [
+          'nil',
+          'flag',
+          'num',
+          'text',
+          'deep.a.c',
+          'deep.e',
+          'deep.missing',
+          'deep.a.b',
+          'deep.a',
+        ],
+        isConsistent: true,
+      });
+      expect(found.map((r) => r.value)).toEqual([
+        {
+          nil: null,
+          flag: false,
+          num: 2.5,
+          text: 'x "y" \\ z',
+          deep: { a: { b: 1, c: [1, { d: 2 }] }, e: 'f' },
+        },
+        { deep: { e: null } },
+      ]);
+      const none = await col.find({
+        where: [{ path: 't', op: 'eq', values: ['s'] }],
+        select: [],
+        isConsistent: true,
+      });
+      expect(none.map((r) => r.value)).toEqual([{}, {}]);
+    });
+
+    it(`[${n}.2.15] a list index over the elements is made once; intersects and includes answer`, async () => {
+      await col.upsert('a:a', { t: 'a', acl: { tokens: ['r~1', 'r~2'] } });
+      await col.upsert('a:b', { t: 'a', acl: { tokens: ['r~3'] } });
+      await col.upsert('a:c', { t: 'a', acl: {} });
+      const index = { name: `ix_${col.name}_acl_tokens`, fields: ['acl.tokens'], isList: true };
+      await col.ensureIndex(index);
+      await col.ensureIndex(index);
+      const a = { path: 't', op: 'eq', values: ['a'] } as const;
+      expect(
+        await keys(a, { path: 'acl.tokens', op: 'intersects', values: ['r~2', 'r~3'] }),
+      ).toEqual(['a:a', 'a:b']);
+      expect(await keys(a, { path: 'acl.tokens', op: 'intersects', values: ['r~9'] })).toEqual([]);
+      expect(await keys(a, { path: 'acl.tokens', op: 'includes', values: ['r~1', 'r~2'] })).toEqual(
+        ['a:a'],
+      );
+      expect(await keys(a, { path: 'acl.tokens', op: 'not-intersects', values: ['r~1'] })).toEqual([
+        'a:b',
+      ]);
+      await col.upsert('a:d', { t: 'a', acl: { tokens: ['r~2'] } });
+      expect(await keys(a, { path: 'acl.tokens', op: 'intersects', values: ['r~2'] })).toEqual([
+        'a:a',
+        'a:d',
+      ]);
+    });
   });
 
   describe(`[${n}.3] transactions`, () => {
-    it(`[${n}.3.1] commits every write of the work`, async () => {
+    it(`[${n}.3.1] commits every write of the work`, async (ctx) => {
+      // A replica without transactions (ClickHouse) is written by one writer, never in one.
+      if (!col.store.capabilities.hasTransactions) {
+        ctx.skip();
+      }
       await col.store.transaction(async (tx) => {
         await tx.insert(col, 't1', { v: 1 });
         await tx.insert(col, 't2', { v: 2 });
@@ -432,7 +509,10 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       expect((await col.get('k2'))?.value).toEqual({ a: 'tx' });
     });
 
-    it(`[${n}.3.2] a failing write rolls back the others and comes out as it was`, async () => {
+    it(`[${n}.3.2] a failing write rolls back the others and comes out as it was`, async (ctx) => {
+      if (!col.store.capabilities.hasTransactions) {
+        ctx.skip();
+      }
       const error = await col.store
         .transaction(async (tx) => {
           await tx.insert(col, 't3', { v: 3 });
@@ -451,7 +531,10 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       expect(await col.exists('t1')).toBe(true);
     });
 
-    it(`[${n}.3.3] a failed transaction keeps the writes others made meanwhile`, async () => {
+    it(`[${n}.3.3] a failed transaction keeps the writes others made meanwhile`, async (ctx) => {
+      if (!col.store.capabilities.hasTransactions) {
+        ctx.skip();
+      }
       await col.insert('o1', { v: 1 });
       const error = await col.store
         .transaction(async (tx) => {

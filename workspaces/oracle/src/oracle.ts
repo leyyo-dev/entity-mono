@@ -11,6 +11,7 @@ import {
   SqlEntityStore,
   SqlEntityStoreSetup,
   type SqlEntityStoreOptions,
+  type SqlSelectNode,
   type SqlSession,
 } from '@leyyo/entity-sql';
 import { SqlOracle, oracledb } from '@leyyo/sql-oracle';
@@ -107,6 +108,28 @@ class OracleBuilder extends SqlBuilder {
       return `COUNT(CASE WHEN ${t} <> 'null' THEN 1 END)`;
     }
     return `${value.fn.toUpperCase()}(CASE WHEN ${t} IN ${NUMBER_TYPES} THEN ${this._number(at)} END)`;
+  }
+
+  /**
+   * `JSON_OBJECT` of the present keys (`ABSENT ON NULL`), each value its JSON text (the array
+   * wrapper of `_json` cut off), an object nested; returned as `JSON`, which the driver parses.
+   */
+  protected project(nodes: readonly SqlSelectNode[], isNested = false): string {
+    const entries = nodes.map((n) => {
+      const at = this._at(this.path(n.path));
+      const t = this._type(at);
+      const wrapped = this._json(at, 'CLOB');
+      const whole = `SUBSTR(${wrapped}, 2, LENGTH(${wrapped}) - 2)`;
+      const object =
+        n.children.length === 0
+          ? ''
+          : `WHEN ${t} = 'object' THEN ${this.project(n.children, true)} `;
+      return `KEY '${n.key}' VALUE CASE WHEN ${t} IS NULL THEN NULL ${object}ELSE ${whole} END FORMAT JSON`;
+    });
+    const returning = `RETURNING ${isNested ? 'CLOB' : 'JSON'}`;
+    return entries.length === 0
+      ? `JSON_OBJECT(${returning})`
+      : `JSON_OBJECT(${entries.join(', ')} ABSENT ON NULL ${returning})`;
   }
 
   /** The value as JSON text in an array, `["x"]`, read back with `JSON.parse`; NULL when missing. */
@@ -375,6 +398,20 @@ class OracleDialect extends SqlDialect {
    */
   createIndex(table: string, index: StoreIndex): readonly string[] {
     const sql = new OracleBuilder(this, '"value"', true);
+    if (index.isList === true) {
+      // A multivalue index over the string elements; JSON_EXISTS with a filter on them uses it.
+      // The path is checked by `ensureIndex`.
+      const path = (index.fields[0] ?? '')
+        .split('.')
+        .map((s) => `."${s}"`)
+        .join('');
+      return [
+        unlessExists(
+          `CREATE MULTIVALUE INDEX "${index.name}" ON ${table} t (t."value"${path}.string())`,
+          EXISTING,
+        ),
+      ];
+    }
     const keys = index.fields.map((f) => sql.indexKey(f));
     const tests = [
       ...(index.where === undefined || index.where.length === 0 ? [] : [sql.where(index.where)]),

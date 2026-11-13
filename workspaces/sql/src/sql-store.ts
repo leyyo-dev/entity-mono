@@ -382,6 +382,8 @@ class SqlStoreTransaction implements StoreTransaction {
 
 /** A collection of a SQL entity store: a table of its schema. */
 export class SqlStoreCollection extends StoreCollection<string> {
+  /** `select` is built in the query (`SqlBuilder.select`), so only the paths cross the network. */
+  protected override readonly selectsNatively: boolean = true;
   private readonly _store: SqlEntityStore;
 
   /**
@@ -588,10 +590,12 @@ export class SqlStoreCollection extends StoreCollection<string> {
   protected async readQuery(query: StoreQuery): Promise<StoreRecord[]> {
     const d = this._dialect;
     const sql = d.builder('d.' + d.quote('value'));
+    // In the order of the text, for `?` placeholders; the joins of the paths come last.
+    const value = query.select === undefined ? undefined : sql.select(query.select);
     const where = sql.where(query.where ?? []);
     const order = (query.orderBy ?? []).map((o) => d.order(sql.orderKey(o.path), o.direction));
     const statement = [
-      `SELECT ${this._columns()} FROM ${this.table} d${sql.from()} WHERE ${where}`,
+      `SELECT ${this._columns(value)} FROM ${this.table} d${sql.from()} WHERE ${where}`,
       order.length > 0 ? `ORDER BY ${order.join(', ')}` : '',
       d.window(query.limit, query.offset, order.length > 0),
     ]
@@ -702,9 +706,10 @@ export class SqlStoreCollection extends StoreCollection<string> {
     return this._store.dialect;
   }
 
-  private _columns(): string {
+  /** The key, the value (or the expression that stands for it) and the CAS of a record. */
+  private _columns(value = `d.${this._dialect.quote('value')}`): string {
     const d = this._dialect;
-    return `d.${d.quote('key')} AS ${d.quote('key')}, d.${d.quote('value')} AS ${d.quote('value')}, d.${d.quote('cas')} AS ${d.quote('cas')}`;
+    return `d.${d.quote('key')} AS ${d.quote('key')}, ${value} AS ${d.quote('value')}, d.${d.quote('cas')} AS ${d.quote('cas')}`;
   }
 
   private _keyColumns(): string {

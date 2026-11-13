@@ -46,10 +46,24 @@ CosmosEntityStore.create().store('main').attach(); // the entity store `main`
 
 - Every collection of the store lives in the one container of the document store, partitioned by
   `/pk`. A repository writes a record with its unique keys, its trash record and its outbox event
-  in one transaction, and a transaction of Cosmos DB stays inside one partition key value; not all
-  of those keys name the record's isolation, so every document goes to one logical partition (the
-  document store's default `_`, at most 20 GB and about 10 000 RU/s). Give the document store no
-  partitioner. One partition per isolation is a later step (`docs/todo.md`).
+  in one transaction, and a transaction of Cosmos DB stays inside one partition key value. By
+  default not all of those keys name the record's isolation, so every document goes to one logical
+  partition (the document store's default `_`, at most 20 GB and about 10 000 RU/s): give the
+  document store no partitioner.
+- One partition per isolation: `.isolationKeys(true)` makes every key a repository writes start
+  with the isolation (`t1::42`, `t1::unique::code::A`, `t1::counter`, `t1::<uuid>`; `_` for global
+  entities), and `cosmosEntityPartitions.partitioner` gives the document store the first segment
+  of each key, the first isolation value (a tenant). Both go together, on a new container or after
+  moving the documents to their new keys; not yet run on an account.
+
+  ```ts
+  DocumentCosmos.create('main')
+    .configure({ endpoint, key, database: 'sales' })
+    .native({ partitioner: cosmosEntityPartitions.partitioner })
+    .attach();
+  CosmosEntityStore.create().store('main').isolationKeys(true).attach();
+  ```
+
 - A transaction holds at most 100 documents and 2 MB; one write of a repository stays far below.
 - Cosmos DB has no unique indexes after a container is made: `@leyyo/entity` keeps unique fields
   with its own key records.

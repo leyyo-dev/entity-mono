@@ -92,6 +92,7 @@ import {
   type SharedPairs,
 } from './relations.ts';
 import { RelationSettings } from './relation.settings.ts';
+import { recordFeeds } from './record-feeds.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
 
@@ -175,6 +176,7 @@ export interface UpdateOptions {
 interface UniqueEntry {
   readonly field: string;
   readonly key: string;
+  /** The value of the cache link: the text, with the texts of the `with` fields. */
   readonly value: string;
 }
 
@@ -237,6 +239,8 @@ const INTERNAL = /^_[a-z][A-Za-z0-9]*$/;
 const LIST_PATH = /^[A-Za-z_$][\w$]*(\[\])?(\.[A-Za-z_$][\w$]*(\[\])?)*$/;
 const ALWAYS_LISTABLE = ['id', 'createdAt', 'updatedAt'];
 const NEGATIVE = '!';
+/** What the keys of a global entity start with in a store with `hasIsolationKeys`. */
+const GLOBAL_KEY = '_';
 const TTL = 600;
 const NEGATIVE_TTL = 300;
 const LIMIT = { min: 1, max: 100, default: 20 };
@@ -302,9 +306,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   // The keys a running transaction inserts, with the field each one claims.
   private readonly _claims = new WeakMap<StoreTransaction, Map<string, string>>();
   private _graphCache: EntityGraph | undefined;
-  // The unique indexes of the records: name to field, and field to the path of its value.
+  // The unique indexes of the records: name to field, and field to the paths of its values.
   private _uniqueIndexes: ReadonlyMap<string, string> | undefined;
-  private _uniquePaths: ReadonlyMap<string, string> | undefined;
+  private _uniquePaths: ReadonlyMap<string, readonly string[]> | undefined;
 
   /**
    * Registers the repository of the entity.
@@ -398,49 +402,92 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * The live record whose unique field has the value, or `undefined`.
-   * @throws {DeveloperError} `leyyo.entity.not-unique` for a field that is not unique on its own.
+   * The live record whose unique field has the value, or `undefined`. A field unique together
+   * with other fields (`@Unique({ with: ['group'] })`) takes their values in `withValues`:
+   * `findBy('slot', 's1', { group: 'g1' })`; a portion is given by its id or as `{ id }`.
+   * @throws {DeveloperError} `leyyo.entity.not-unique` for a field that is not unique,
+   * `leyyo.entity.unique-with-values` when `withValues` does not give exactly its `with` fields.
    */
-  async findBy(field: string, value: unknown): Promise<T | undefined> {
+  async findBy(
+    field: string,
+    value: unknown,
+    withValues?: Readonly<Record<string, unknown>>,
+  ): Promise<T | undefined> {
     const filter = await this._filter('read');
-    return this._readable(filter, await this._findBy(field, value));
+    return this._readable(filter, await this._findBy(field, value, withValues));
   }
 
   /** `findBy` without the query filter. */
-  private async _findBy(field: string, value: unknown): Promise<T | undefined> {
+  private async _findBy(
+    field: string,
+    value: unknown,
+    withValues: Readonly<Record<string, unknown>> = {},
+  ): Promise<T | undefined> {
     const spec = this.definition.fields.get(field)?.unique;
-    if (spec === undefined || spec.with.length > 0) {
+    if (spec === undefined) {
       throw new DeveloperError(
         'leyyo.entity.not-unique',
-        `findBy needs a field unique on its own; ${this.definition.fqn}.${field} is not`,
+        `findBy needs a unique field; ${this.definition.fqn}.${field} is not`,
         {
           entity: this.definition.fqn,
           field,
-          hint: 'findBy reads one record through the unique key of the field, which only a field unique on its own has.',
-          fix: `Mark the field @Unique() (without with), or use filter({ where: [...] }) to find records by ${field}.`,
+          hint: 'findBy reads one record through the unique key or index of the field, which only a @Unique field has.',
+          fix: `Mark the field @Unique(), or use filter({ where: [...] }) to find records by ${field}.`,
+        },
+      );
+    }
+    const given = Object.keys(withValues);
+    const isComplete =
+      given.length === spec.with.length &&
+      spec.with.every((n) => {
+        const v = withValues[n];
+        return v !== undefined && v !== null && v !== '';
+      });
+    if (!isComplete) {
+      throw new DeveloperError(
+        'leyyo.entity.unique-with-values',
+        `findBy of ${this.definition.fqn}.${field} needs the values of ${spec.with.length === 0 ? 'no other fields' : spec.with.join(', ')}`,
+        {
+          entity: this.definition.fqn,
+          field,
+          with: spec.with,
+          given,
+          hint: 'A value unique together with other fields is found only with the values of all of them, and only of them.',
+          fix:
+            spec.with.length === 0
+              ? `Call findBy('${field}', value) without withValues.`
+              : `Give every field of with: findBy('${field}', value, { ${spec.with.map((n) => `${n}: ...`).join(', ')} }).`,
         },
       );
     }
     const iso = this._iso();
     const text = scalar(value);
-    const link = this._cacheKey(iso, `#${encodeURIComponent(field)}`, text);
+    const withTexts = spec.with.map((n) => scalar(withValues[n]));
+    const link = this._cacheKey(
+      iso,
+      `#${encodeURIComponent(field)}`,
+      this._linkValue(text, withTexts),
+    );
+    // A record whose unique value and `with` values are the ones asked for.
+    const isMatch = (doc: EntityDocument): boolean =>
+      scalar(doc[field]) === text && spec.with.every((n, at) => scalar(doc[n]) === withTexts[at]);
     // The link holds the full key of the record: one command reads both on Redis, and drops a
     // link whose record is gone. A link has no entry of "not found": a record added a moment ago,
     // on another pod too, is found at once.
     const linked = await this._cacheFollow(link);
     if (linked !== undefined && linked !== NEGATIVE) {
       const cached = JSON.parse(linked) as EntityDocument;
-      if (scalar(cached[field]) === text) {
+      if (isMatch(cached)) {
         this._memo()?.set(this._memoKey(iso, String(cached['id'])), cached);
         return structuredClone(cached) as T;
       }
       await this._cacheDelete([link]);
     }
     const id = this._hasUniqueIndexes()
-      ? await this._idByIndex(iso, field, value)
-      : await this._idByKey(iso, field, text);
+      ? await this._idByIndex(iso, field, [value, ...spec.with.map((n) => withValues[n])])
+      : await this._idByKey(iso, field, [text, ...withTexts]);
     const doc = id === undefined ? undefined : await this._load(iso, id);
-    if (doc === undefined || scalar(doc[field]) !== text) {
+    if (doc === undefined || !isMatch(doc)) {
       return undefined;
     }
     await this._cacheLink(iso, String(doc['id']), [link]);
@@ -448,11 +495,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * The live record whose unique field has the value.
+   * The live record whose unique field has the value; `withValues` as in `findBy`.
    * @throws {RecordNotFoundError} When there is none.
    */
-  async getBy(field: string, value: unknown): Promise<T> {
-    return this._found(await this.findBy(field, value), scalar(value));
+  async getBy(
+    field: string,
+    value: unknown,
+    withValues?: Readonly<Record<string, unknown>>,
+  ): Promise<T> {
+    return this._found(await this.findBy(field, value, withValues), scalar(value));
   }
 
   /**
@@ -752,7 +803,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     // Key documents only where the store has no unique indexes.
     const keyed = this._keyed(uniques);
     const col = this._collection();
-    const written = this._isSearched()
+    const written = this._isFed()
       ? this._event(ENTITY_TOPICS.recordWritten, iso, doc, {})
       : undefined;
     if (keyed.length === 0 && written === undefined) {
@@ -763,7 +814,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         for (const u of keyed) {
           await this._claim(tx, col, u.key, { id }, u.field);
         }
-        await this._emit(tx, written);
+        await this._emit(tx, iso, written);
       });
     }
     this._forget(iso, id);
@@ -828,7 +879,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         : this._event(this._eventTopic('portion-changed'), iso, next, {
             fields: changedPortion,
           });
-    const written = this._isSearched()
+    const written = this._isFed()
       ? this._event(ENTITY_TOPICS.recordWritten, iso, next, {})
       : undefined;
     const pairChanged = this._pairChanged(current, next) ? this._pairEvent(iso, next) : undefined;
@@ -853,9 +904,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         for (const u of added) {
           await this._claim(tx, col, u.key, { id: String(id) }, u.field);
         }
-        await this._emit(tx, event);
-        await this._emit(tx, written);
-        await this._emit(tx, pairChanged);
+        await this._emit(tx, iso, event);
+        await this._emit(tx, iso, written);
+        await this._emit(tx, iso, pairChanged);
       });
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
@@ -1188,7 +1239,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       dataVersion: 1,
       createdAt: new Date().toISOString(),
     };
-    await this._outboxCollection().insert(event.id, event as unknown as EntityDocument);
+    await this._outboxCollection().insert(
+      this._eventKey([], event.id),
+      event as unknown as EntityDocument,
+    );
     return true;
   }
 
@@ -1242,7 +1296,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       dataVersion: 1,
       createdAt: new Date().toISOString(),
     };
-    await this._outboxCollection().insert(event.id, event as unknown as EntityDocument);
+    await this._outboxCollection().insert(
+      this._eventKey([], event.id),
+      event as unknown as EntityDocument,
+    );
     return true;
   }
 
@@ -1984,9 +2041,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         def.isolation.forEach((name, i) => (record[name] = { id: iso[i] }));
         await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
       }
-      if (this._deleteMatters() || this._isSearched()) {
+      if (this._deleteMatters() || this._isFed()) {
         await this._emit(
           tx,
+          iso,
           this._event(
             this._eventTopic('record-trashed'),
             iso,
@@ -1995,7 +2053,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           ),
         );
       }
-      await this._emit(tx, this._pairEvent(iso, { ...current, _revision: revision }));
+      await this._emit(tx, iso, this._pairEvent(iso, { ...current, _revision: revision }));
     });
     if (found === undefined) {
       return false;
@@ -2030,9 +2088,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     for (const u of this._keyed(uniques)) {
       await this._claim(tx, col, u.key, { id }, u.field);
     }
-    if (this._deleteMatters() || this._isSearched()) {
+    if (this._deleteMatters() || this._isFed()) {
       await this._emit(
         tx,
+        iso,
         this._event(this._eventTopic('record-recovered'), iso, next, { trashId }),
       );
     }
@@ -2056,9 +2115,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       found = { revision, uniques };
       await this._removeKeys(tx, uniques);
       await tx.remove(col, read);
-      if (this._deleteMatters() || this._isSearched()) {
+      if (this._deleteMatters() || this._isFed()) {
         await this._emit(
           tx,
+          iso,
           this._event(
             this._eventTopic('record-removed'),
             iso,
@@ -2069,7 +2129,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
       // A record that was in the trash has no pair any more.
       if (read.value['_trashId'] === undefined) {
-        await this._emit(tx, this._pairEvent(iso, { ...read.value, _revision: revision }));
+        await this._emit(tx, iso, this._pairEvent(iso, { ...read.value, _revision: revision }));
       }
     });
     if (found === undefined) {
@@ -2434,13 +2494,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * Whether the records' search documents are kept: the entity has `@Search` fields and a hook
-   * takes documents (`entities.hook(...)`); then every write leaves an event in the outbox.
+   * Whether every write leaves an event in the outbox for a feed: the records' search documents
+   * are kept (the entity has `@Search` fields and a hook takes documents, `entities.hook(...)`), or
+   * another feed follows the entity (`recordFeeds`, e.g. the ClickHouse mirror).
    */
-  private _isSearched(): boolean {
+  private _isFed(): boolean {
     const { high, middle } = this.definition.search;
+    const fqn = this.definition.fqn;
     return (
-      (high.length > 0 || middle.length > 0) && entities.$leyyo.hasDocuments(this.definition.fqn)
+      ((high.length > 0 || middle.length > 0) && entities.$leyyo.hasDocuments(fqn)) ||
+      recordFeeds.isFollowed(fqn)
     );
   }
 
@@ -2511,9 +2574,17 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /** Writes the event to the outbox in the transaction of its record. */
-  private async _emit(tx: StoreTransaction, event: OutboxEvent | undefined): Promise<void> {
+  private async _emit(
+    tx: StoreTransaction,
+    iso: readonly string[],
+    event: OutboxEvent | undefined,
+  ): Promise<void> {
     if (event !== undefined) {
-      await tx.insert(this._outboxCollection(), event.id, event as unknown as EntityDocument);
+      await tx.insert(
+        this._outboxCollection(),
+        this._eventKey(iso, event.id),
+        event as unknown as EntityDocument,
+      );
     }
   }
 
@@ -2634,11 +2705,46 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         },
       );
     }
-    return [...iso, id].join('::');
+    return [...this._keyIsolation(iso), id].join('::');
+  }
+
+  /**
+   * What a key starts with: the isolation values of the record; with `hasIsolationKeys` of the
+   * store, `_` for a global entity too.
+   */
+  private _keyIsolation(iso: readonly string[]): readonly string[] {
+    return iso.length === 0 && this._store().hasIsolationKeys ? [GLOBAL_KEY] : iso;
   }
 
   private _uniqueKey(field: string, iso: readonly string[], values: readonly string[]): string {
-    return ['unique', field, ...iso, ...values.map(encodeURIComponent)].join('::');
+    const encoded = values.map((v) => encodeURIComponent(v));
+    return (
+      this._store().hasIsolationKeys
+        ? [...this._keyIsolation(iso), 'unique', field, ...encoded]
+        : ['unique', field, ...iso, ...encoded]
+    ).join('::');
+  }
+
+  /** The key of the id counter of an isolation. */
+  private _counterKey(iso: readonly string[]): string {
+    return (
+      this._store().hasIsolationKeys ? [...this._keyIsolation(iso), 'counter'] : ['counter', ...iso]
+    ).join('::');
+  }
+
+  /** The key of an outbox event: its id, after the isolation with `hasIsolationKeys`. */
+  private _eventKey(iso: readonly string[], id: string): string {
+    return this._store().hasIsolationKeys ? [...this._keyIsolation(iso), id].join('::') : id;
+  }
+
+  /**
+   * The value in the cache link of a unique field: the text alone, or with the texts of its
+   * `with` fields, each encoded and joined with `&`, so two parts never run into each other.
+   */
+  private _linkValue(text: string, withTexts: readonly string[]): string {
+    return withTexts.length === 0
+      ? text
+      : [text, ...withTexts].map((t) => encodeURIComponent(t)).join('&');
   }
 
   /**
@@ -2682,9 +2788,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (mode === 'given') {
       throw new UnknownFieldError({ entity: this.definition.fqn, fields: ['id'] });
     }
-    return mode === 'uuid'
-      ? randomUUID()
-      : this._collection().increment(['counter', ...iso].join('::'));
+    return mode === 'uuid' ? randomUUID() : this._collection().increment(this._counterKey(iso));
   }
 
   /** The names the entity declares: `@Field`s, entity decorators and isolations. */
@@ -3228,7 +3332,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       const text = scalar(value);
       out.push({
         field: field.name,
-        value: text,
+        value: this._linkValue(text, withValues),
         key: this._uniqueKey(field.name, iso, [text, ...withValues]),
       });
     }
@@ -3327,39 +3431,47 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return this._uniqueIndexes.get(index);
   }
 
-  /** The id of the live record whose unique field has the value, read through its key document. */
+  /**
+   * The id of the live record whose unique field has the value (and its `with` fields theirs, in
+   * their order), read through its key document.
+   */
   private async _idByKey(
     iso: readonly string[],
     field: string,
-    text: string,
+    texts: readonly string[],
   ): Promise<string | undefined> {
-    const keyDoc = await this._collection().get(this._uniqueKey(field, iso, [text]));
+    const keyDoc = await this._collection().get(this._uniqueKey(field, iso, texts));
     return keyDoc === undefined ? undefined : String(keyDoc.value['id']);
   }
 
   /**
-   * The id of the live record whose unique field has the value, read by a query on the field
-   * (its unique index answers it); a portion is found by its id.
+   * The id of the live record whose unique field has the value, read by a query on the field and
+   * its `with` fields (the values in their order; its unique index answers it); a portion is found
+   * by its id.
    */
   private async _idByIndex(
     iso: readonly string[],
     field: string,
-    value: unknown,
+    values: readonly unknown[],
   ): Promise<string | undefined> {
-    this._uniquePaths ??= new Map(entitySchema.uniques(this).map((u) => [u.field, u.path]));
-    const raw = isObject(value) && value['id'] !== undefined ? value['id'] : value;
-    if (!['string', 'number', 'boolean'].includes(typeof raw)) {
-      return undefined;
+    this._uniquePaths ??= new Map(
+      entitySchema.uniques(this).map((u) => [u.field, [u.path, ...u.withPaths]]),
+    );
+    const paths = this._uniquePaths.get(field) ?? [field];
+    const where: StoreWhere[] = [];
+    for (const [at, value] of values.entries()) {
+      const raw = isObject(value) && value['id'] !== undefined ? value['id'] : value;
+      if (!['string', 'number', 'boolean'].includes(typeof raw)) {
+        return undefined;
+      }
+      where.push({
+        path: paths[at] ?? field,
+        op: 'eq',
+        values: [raw as string | number | boolean],
+      });
     }
     const [found] = await this._collection().find({
-      where: [
-        ...this._baseWhere(iso),
-        {
-          path: this._uniquePaths.get(field) ?? field,
-          op: 'eq',
-          values: [raw as string | number | boolean],
-        },
-      ],
+      where: [...this._baseWhere(iso), ...where],
       limit: 1,
       isConsistent: true,
     });

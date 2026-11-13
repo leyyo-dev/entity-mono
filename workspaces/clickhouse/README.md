@@ -1,0 +1,72 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                      ░██   ░██   ░██
+                      ░██         ░██
+ ░███████ ░████████░████████░██░████████░██    ░██
+░██    ░██░██    ░██  ░██   ░██   ░██   ░██    ░██
+░█████████░██    ░██  ░██   ░██   ░██   ░██    ░██
+░██       ░██    ░██  ░██   ░██   ░██   ░██   ░███
+ ░███████ ░██    ░██   ░████░██    ░████ ░█████░██
+                                               ░██
+                                         ░███████
+
+          ░██░██          ░██       ░██
+          ░██             ░██       ░██
+ ░███████ ░██░██ ░███████ ░██    ░██░████████  ░███████ ░██    ░██ ░███████  ░███████
+░██    ░██░██░██░██    ░██░██   ░██ ░██    ░██░██    ░██░██    ░██░██       ░██    ░██
+░██       ░██░██░██       ░███████  ░██    ░██░██    ░██░██    ░██ ░███████ ░█████████
+░██    ░██░██░██░██    ░██░██   ░██ ░██    ░██░██    ░██░██   ░███       ░██░██
+ ░███████ ░██░██ ░███████ ░██    ░██░██    ░██ ░███████  ░█████░██ ░███████  ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 entity
+🟩 clickhouse
+🟩 columnar
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/entity-clickhouse
+
+A replica of entity records on ClickHouse, for reports and BI: an entity store of
+`@leyyo/entity` over a database of `@leyyo/columnar-clickhouse`, and `ClickhouseEntityMirror`,
+which copies the records from the store that owns them through the outbox (change data capture,
+never a second write of the repository). The design is section 12.1 of entity-mono's
+`docs/design.md`.
+
+```bash
+npm install @leyyo/core @leyyo/columnar @leyyo/columnar-clickhouse @leyyo/entity @leyyo/entity-clickhouse
+```
+
+```ts
+ColumnarClickhouse.create('main').configure(COLUMNAR_CLICKHOUSE_CONFIG).attach();
+ClickhouseEntityStore.create('analytics').database('main').attach();
+
+// In every pod of the service that owns the entities (Couchbase, ...):
+const mirror = new ClickhouseEntityMirror({ store: 'analytics' }); // or { entities: [Sale] }
+await mirror.ensureTables(); // a command: the tables and their plain columns
+await mirror.start(); // follows the entities, needs their topics from the hub (shared mode)
+await mirror.copyAll(); // once, for the records written before the mirror existed
+await mirror.stop();
+```
+
+- A table per collection, `ReplacingMergeTree(cas, is_deleted) ORDER BY key`: `key`, `value`
+  (the record as JSON text), `cas`, `is_deleted`, `doc JSON` (the record as ClickHouse's JSON
+  type, a typed subcolumn per path) and the plain columns of `clickhouseColumns.of(definition,
+currencies)`: the date parts (`sale_date_year`, `created_at_date_key`, ...) and the exchange
+  values (`total_amount`, `total_currency`, `total_rate_at`, `total_usd`, ...), computed from the
+  record when a row is written.
+- No transactions and no unique indexes: a repository refuses the store. Writes read, check and
+  write, right for one writer per key (the mirror). Reads use `FINAL`; every condition, order and
+  group runs in ClickHouse with the `JSON*` functions.
+- Without a broker the outbox relay hands the events to the mirror:
+  `new OutboxRelay({ handlers: [mirror] })`.
+- Its tests run the shared tests of `@leyyo/entity/testing` (without the transaction tests) and
+  the mirror's tests when `COLUMNAR_CLICKHOUSE_URL` is set, with the other
+  `COLUMNAR_CLICKHOUSE_*` keys of `@leyyo/columnar-clickhouse`'s config (`my-clickhouse`).

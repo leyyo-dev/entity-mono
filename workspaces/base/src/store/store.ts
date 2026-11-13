@@ -41,12 +41,22 @@ export abstract class EntityStore<N = unknown> {
   readonly name: string;
   /** The database of the adapter, e.g. `couchbase`, `postgres`. */
   readonly tech: string;
+  /**
+   * Whether every key a repository writes in this store starts with the isolation values (`_` for
+   * a global entity): the record and its trash record (`t1::42`, as always for an isolated
+   * entity), the unique keys (`t1::unique::code::foo`), the id counter (`t1::counter`) and the
+   * outbox events (`t1::<uuid>`). Off by default, so existing stores keep their key layout
+   * (`unique::code::t1::foo`, `counter::t1`, a bare UUID); turning it on for a store with records
+   * needs a data move. A store partitioned by the first segment of the key (Cosmos DB) needs it,
+   * so a record and everything written with it share one partition.
+   */
+  readonly hasIsolationKeys: boolean;
 
   /**
-   * Takes the database and the name.
+   * Takes the database, the name and whether keys start with the isolation.
    * @throws {DeveloperError} `leyyo.entity.store.invalid-name`.
    */
-  protected constructor(tech: string, name: string | undefined) {
+  protected constructor(tech: string, name: string | undefined, hasIsolationKeys = false) {
     const given = name ?? ENTITY_DEFAULT_NAME;
     if (!NAME.test(given)) {
       throw new DeveloperError(
@@ -61,6 +71,7 @@ export abstract class EntityStore<N = unknown> {
     }
     this.tech = tech;
     this.name = given;
+    this.hasIsolationKeys = hasIsolationKeys;
   }
 
   /** The object of the adapter's library (a document store, a database), for what Leyyo does not offer. */

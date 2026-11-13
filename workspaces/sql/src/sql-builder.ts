@@ -9,6 +9,20 @@ import {
 } from '@leyyo/entity';
 import type { SqlDialect } from './sql-dialect.ts';
 
+/**
+ * A key of a projected object (`StoreQuery.select`): the path of its value, and the keys below it.
+ * Without keys below, the whole value; with them, the object of those keys when the value is an
+ * object, else the whole value.
+ */
+export interface SqlSelectNode {
+  /** The key, the last segment of the path. */
+  readonly key: string;
+  /** The checked, dotted path of the value. */
+  readonly path: string;
+  /** The keys below it; empty for the whole value. */
+  readonly children: readonly SqlSelectNode[];
+}
+
 // The comparison of each operator a HAVING takes, over a number of a group.
 const HAVING: Readonly<Record<string, string>> = {
   eq: '=',
@@ -54,6 +68,16 @@ export abstract class SqlBuilder {
     return conditions.length === 0
       ? this.dialect.isTrue
       : conditions.map((c) => `(${this.part(c)})`).join(' AND ');
+  }
+
+  /**
+   * The expression of the record cut to the paths of `select`, with the semantics of
+   * `storeMatcher.project`: a missing path is left out, a list or a scalar on the way is taken
+   * whole, a shorter path takes the whole value of a longer one. Read back with
+   * `SqlDialect.value`. Built before the conditions, so `?` placeholders keep the text's order.
+   */
+  select(paths: readonly string[]): string {
+    return this.project(this._selectTree(paths, []));
   }
 
   /** A part of the conditions: a condition, an `any`, or an `or` of AND lists. */
@@ -135,6 +159,42 @@ export abstract class SqlBuilder {
   protected when(test: string, then: string): string {
     return `CASE WHEN ${test} THEN ${then} ELSE ${this.dialect.isFalse} END`;
   }
+
+  /** The keys of a projection, below the path `parent` (its segments). */
+  private _selectTree(paths: readonly string[], parent: readonly string[]): SqlSelectNode[] {
+    const below = new Map<string, string[][]>();
+    for (const path of paths) {
+      const segments = this.segments(path);
+      const [key, ...rest] = segments;
+      if (key === undefined) {
+        continue;
+      }
+      const found = below.get(key);
+      if (found === undefined) {
+        below.set(key, [rest]);
+      } else {
+        found.push(rest);
+      }
+    }
+    return [...below].map(([key, rests]) => {
+      const at = [...parent, key];
+      // A path that ends here takes the whole value.
+      const isWhole = rests.some((r) => r.length === 0);
+      return {
+        key,
+        path: at.join('.'),
+        children: isWhole
+          ? []
+          : this._selectTree(
+              rests.map((r) => r.join('.')),
+              at,
+            ),
+      };
+    });
+  }
+
+  /** The object of the keys of a projection at the root, each read with `path`. */
+  protected abstract project(nodes: readonly SqlSelectNode[]): string;
 
   /** The JSON at a path: SQL NULL when it is missing. */
   abstract path(path: string): string;

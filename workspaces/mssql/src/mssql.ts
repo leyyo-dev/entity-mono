@@ -11,6 +11,7 @@ import {
   SqlEntityStore,
   SqlEntityStoreSetup,
   type SqlEntityStoreOptions,
+  type SqlSelectNode,
   type SqlSession,
 } from '@leyyo/entity-sql';
 import { SqlMssql, mssql } from '@leyyo/sql-mssql';
@@ -94,6 +95,24 @@ class MssqlBuilder extends SqlBuilder {
       return `CAST(COUNT(CASE WHEN ${x}.t IS NOT NULL AND ${x}.t <> 0 THEN 1 END) AS float)`;
     }
     return `${value.fn.toUpperCase()}(CASE WHEN ${x}.t = ${String(TYPE.number)} THEN TRY_CAST(${x}.v AS float) END)`;
+  }
+
+  /**
+   * The object as JSON text: `{`, a `,"key":value` per present key (the value as JSON text, an
+   * object nested), the first comma cut, `}`. SQL Server has no function that builds JSON of a
+   * value of any type.
+   */
+  protected project(nodes: readonly SqlSelectNode[]): string {
+    const parts = nodes.map((n) => {
+      const x = this.path(n.path);
+      const whole = `CONCAT(N',"${n.key}":', ${this.groupKey(n.path)})`;
+      const object =
+        n.children.length === 0
+          ? ''
+          : `WHEN ${x}.t = ${String(TYPE.object)} THEN CONCAT(N',"${n.key}":', ${this.project(n.children)}) `;
+      return `CASE WHEN ${x}.t IS NULL THEN N'' ${object}ELSE ${whole} END`;
+    });
+    return `CONCAT(N'{', STUFF(CONCAT(${[...parts, "N''", "N''"].join(', ')}), 1, 1, N''), N'}')`;
   }
 
   /** The value as JSON text, read back with `JSON.parse`; NULL when missing. */
@@ -329,6 +348,10 @@ class MssqlDialect extends SqlDialect {
    * a partial index are left out, so it covers every record.
    */
   createIndex(table: string, index: StoreIndex): readonly string[] {
+    if (index.isList === true) {
+      // SQL Server indexes no elements of a JSON list; the conditions read them through OPENJSON.
+      return [];
+    }
     const columns = index.fields.map((f, i) => ({
       name: `${index.name}_${String(i)}`,
       path: jsonPath(f.split('.')),

@@ -26,6 +26,6 @@ export class MongoEntityStore extends DocumentEntityStore<DocumentMongodb> {
     name: string | undefined,
     options: Readonly<Partial<DocumentEntityStoreOptions<DocumentMongodb>>>,
   ) {
-    super('mongodb', name, options.store, DocumentMongodb);
+    super('mongodb', name, options.store, DocumentMongodb, options.hasIsolationKeys);
   }
 }

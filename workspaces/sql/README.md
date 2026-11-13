@@ -39,6 +39,9 @@ database, not this package:
 
 - Every condition, order and group runs in SQL on the database's JSON functions; nothing is parsed or
   filtered in the process. A dialect (`SqlDialect`, `SqlBuilder`) writes what differs.
+- A query with `select` builds the cut record in SQL (`SqlBuilder.select`), so only the selected
+  paths cross the network: `jsonb_build_object` on PostgreSQL, `JSON_OBJECT` on MySQL and Oracle,
+  JSON text from the `OPENJSON` joins on SQL Server.
 - Writes are guarded by the `cas` column; upserts, patches and counters read the row locked in a
   transaction. Each adapter runs transactions on one connection of its driver.
 - `.database(...)` takes the database by its name, a DI token or itself; `.schema(...)` the schema of

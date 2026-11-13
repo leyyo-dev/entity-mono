@@ -1,3 +1,8 @@
 import './guard.ts';
 
-export { CosmosEntityStore, CosmosEntityStoreSetup } from './cosmos.ts';
+export {
+  CosmosEntityStore,
+  CosmosEntityStoreSetup,
+  cosmosEntityPartitions,
+  type CosmosEntityPartitions,
+} from './cosmos.ts';

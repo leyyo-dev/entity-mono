@@ -117,13 +117,19 @@ leyyo run entity.schema --store main  # only that entity store (repeatable)
   whole, so it never changes. An existing index is left as it is.
 - Unique values (`@Unique`): where the store enforces unique indexes (MongoDB, PostgreSQL, MySQL,
   Oracle, the memory store) the unique index keeps them, and a write that breaks one fails with
-  `UniqueConflictError` of its field; `findBy` reads with a query on the field. Elsewhere
+  `UniqueConflictError` of its field; `findBy` reads with a query on the field (and on its `with`
+  fields: `findBy('slot', 's1', { group: 'g1' })` for `@Unique({ with: ['group'] })`). Elsewhere
   (Couchbase, Firestore, DynamoDB, Cosmos DB, SQL Server) the repository keeps a key document per
   value in the record collection, in the transaction of the write. **Run `leyyo run entity.schema`
   before the service writes**: a store with unique indexes takes duplicates while the index is
   missing, and the repository cannot tell (the stores list no indexes), so the run fails later,
   when the index cannot be made over the duplicates. Key documents left from an earlier version
   are no longer read and can be removed.
+- List indexes: `entitySchema.useListPaths(owner, paths)` adds list fields that a package queries
+  on every record (the token lists of the record ACL, which `@leyyo/security-entity` would add); each
+  record collection then gets an index over the elements of each (`StoreIndex.isList`): GIN on
+  PostgreSQL, a multi-valued index on MySQL, a multivalue index on Oracle, multikey on MongoDB;
+  nothing on SQL Server, Couchbase (not yet), Firestore, DynamoDB and Cosmos DB.
 - `entitySchema.plan()` returns the plan and `entitySchema.format(plan)` prints it, for a test or a
   check of the application.
 

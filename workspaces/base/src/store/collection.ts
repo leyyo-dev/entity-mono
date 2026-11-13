@@ -50,6 +50,14 @@ export interface StoreIndex {
    * params. Only stores with `hasUniqueIndexes` take it.
    */
   readonly unique?: boolean;
+  /**
+   * The one field holds a list, and the index is over its elements (a multikey or inverted index),
+   * for `intersects` and `includes`: a GIN index on PostgreSQL, a multi-valued index on MySQL, a
+   * multivalue index on Oracle, a multikey index on MongoDB. A store that cannot index elements
+   * (SQL Server, Couchbase for now) or indexes them by itself (Firestore, Cosmos DB) makes nothing.
+   * Never unique, never partial.
+   */
+  readonly isList?: boolean;
 }
 
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -238,7 +246,7 @@ export abstract class StoreCollection<N = unknown> {
   /**
    * Creates the index unless it exists; run by a command, never on connect.
    * @throws {DeveloperError} `leyyo.entity.store.invalid-index`,
-   * `leyyo.entity.store.no-unique-indexes`.
+   * `leyyo.entity.store.invalid-list-index`, `leyyo.entity.store.no-unique-indexes`.
    * @throws {StoreExistsError} When a unique index finds records that break it.
    */
   async ensureIndex(index: StoreIndex): Promise<void> {
@@ -256,6 +264,22 @@ export abstract class StoreCollection<N = unknown> {
     }
     index.fields.forEach((f) => storeCheck.path(f));
     storeCheck.query({ where: index.where ?? [] });
+    if (
+      index.isList === true &&
+      (index.fields.length !== 1 || index.unique === true || (index.where ?? []).length > 0)
+    ) {
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-list-index',
+        `The list index ${index.name} of ${this.name} has one field, is not unique and has no conditions`,
+        {
+          collection: this.name,
+          name: index.name,
+          fields: index.fields,
+          hint: 'An index over the elements of a list takes one list field; stores index no other fields, no uniqueness and no conditions with it.',
+          fix: "Give the list field alone: ensureIndex({ name: 'ix_items_tags', fields: ['tags'], isList: true }).",
+        },
+      );
+    }
     if (index.unique === true && !this.store.capabilities.hasUniqueIndexes) {
       throw new DeveloperError(
         'leyyo.entity.store.no-unique-indexes',

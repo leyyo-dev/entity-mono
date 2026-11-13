@@ -1,11 +1,12 @@
-import { describe } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { DocumentCosmos } from '@leyyo/document-cosmos';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
   type EntityStoreSuiteFactory,
 } from '@leyyo/entity/testing';
-import { CosmosEntityStore } from '@leyyo/entity-cosmos';
+import { entityStores } from '@leyyo/entity';
+import { cosmosEntityPartitions, CosmosEntityStore } from '@leyyo/entity-cosmos';
 
 // Runs against an account or the emulator when DOCUMENT_COSMOS_ENDPOINT is set, with
 // DOCUMENT_COSMOS_KEY and DOCUMENT_COSMOS_DATABASE (`leyyo_test` by default); skipped otherwise.
@@ -47,3 +48,27 @@ describe.skipIf(endpoint === undefined)(
   },
   120_000,
 );
+
+describe('[3.1] partitions per isolation, without an account', () => {
+  afterEach(() => {
+    entityStores.$testReset();
+  });
+
+  it('[3.1.1] keys start with the isolation only with isolationKeys(true)', () => {
+    expect(CosmosEntityStore.create('plain').attach().hasIsolationKeys).toBe(false);
+    expect(CosmosEntityStore.create('iso').isolationKeys(true).attach().hasIsolationKeys).toBe(
+      true,
+    );
+  });
+
+  it('[3.1.2] the partition is the first segment of the key: the first isolation value', () => {
+    const of = (key: string): string => cosmosEntityPartitions.of(key);
+    expect(of('t1::eu::42')).toBe('t1');
+    expect(of('t1::eu::unique::code::A')).toBe('t1');
+    expect(of('t1::counter')).toBe('t1');
+    expect(of('_::TR')).toBe('_');
+    expect(of('plain')).toBe('plain');
+    expect(of('')).toBe('_');
+    expect(cosmosEntityPartitions.partitioner('items', 't2::9')).toBe('t2');
+  });
+});

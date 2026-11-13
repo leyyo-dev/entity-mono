@@ -9,11 +9,6 @@ import { CouchbaseEntityStore } from '@leyyo/entity-couchbase';
 const env = process.env;
 const url = env['DOCUMENT_COUCHBASE_URL'];
 
-const wait = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
   const store = DocumentCouchbase.create(`${prefix}-doc`)
@@ -28,21 +23,9 @@ const create: EntityStoreSuiteFactory = async (name) => {
   await store.connect();
   const manager = store.connected.bucket.collections();
   await manager.createScope(name);
-  await manager.createCollection(name, name);
   const collection = store.collection(name);
-  // A new collection takes a moment before it accepts writes.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await collection.native.upsert('probe', {});
-      await collection.native.remove('probe');
-      break;
-    } catch (e) {
-      if (attempt > 40) {
-        throw e;
-      }
-      await wait(250);
-    }
-  }
+  // Creates the collection and waits until it takes requests.
+  await collection.ensureCollection();
   await store.native.query(`CREATE PRIMARY INDEX ON ${collection.keyspace}`);
   const adapter = CouchbaseEntityStore.create(prefix).store(store).attach();
   await adapter.connect();

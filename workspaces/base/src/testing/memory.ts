@@ -59,9 +59,10 @@ const copy = (value: StoreValue): StoreValue => structuredClone(value);
 /** Options of the memory store's setup. */
 interface MemoryStoreOptions {
   readonly hasUniqueIndexes: boolean;
+  readonly hasIsolationKeys: boolean;
 }
 
-/** The setup of `MemoryEntityStore`: `.uniqueIndexes(...)`, `.attach()`. */
+/** The setup of `MemoryEntityStore`: `.uniqueIndexes(...)`, `.isolationKeys(...)`, `.attach()`. */
 export class MemoryStoreSetup extends EntityStoreSetup<MemoryEntityStore, MemoryStoreOptions> {
   /**
    * Whether the store enforces unique indexes; on by default. Off, it stands for a store without
@@ -70,6 +71,15 @@ export class MemoryStoreSetup extends EntityStoreSetup<MemoryEntityStore, Memory
    */
   uniqueIndexes(isOn: boolean): this {
     return this.set('hasUniqueIndexes', isOn);
+  }
+
+  /**
+   * Whether every key a repository writes starts with the isolation (`hasIsolationKeys` of
+   * `EntityStore`); off by default. On, it stands for a store partitioned by the isolation
+   * (Cosmos DB with the partitioner of `@leyyo/entity-cosmos`).
+   */
+  isolationKeys(isOn: boolean): this {
+    return this.set('hasIsolationKeys', isOn);
   }
 }
 
@@ -91,12 +101,16 @@ export class MemoryEntityStore extends EntityStore<Data> {
   static create(name?: string): MemoryStoreSetup {
     return new MemoryStoreSetup(
       name,
-      (o, n) => new MemoryEntityStore(n, o.hasUniqueIndexes ?? true),
+      (o, n) => new MemoryEntityStore(n, o.hasUniqueIndexes ?? true, o.hasIsolationKeys ?? false),
     );
   }
 
-  protected constructor(name: string | undefined, hasUniqueIndexes: boolean) {
-    super('memory', name);
+  protected constructor(
+    name: string | undefined,
+    hasUniqueIndexes: boolean,
+    hasIsolationKeys: boolean,
+  ) {
+    super('memory', name, hasIsolationKeys);
     this._hasUniqueIndexes = hasUniqueIndexes;
   }
 

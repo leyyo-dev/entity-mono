@@ -30,11 +30,6 @@ const server = (prefix: string): SqlServerOptions => ({
   password: env[`${prefix}_PASSWORD`],
 });
 
-const wait = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
 /** Opens the store `main` with the collections of a run; returns what removes and closes it. */
 type StoreOpener = (collections: readonly string[], run: string) => Promise<() => Promise<void>>;
 
@@ -59,23 +54,9 @@ const openCouchbase: StoreOpener = async (collections, run) => {
   };
   try {
     for (const name of collections) {
-      await manager.createCollection(name, run);
-    }
-    for (const name of collections) {
       const collection = store.collection(name);
-      // A new collection takes a moment before it accepts writes.
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await collection.native.upsert('probe', {});
-          await collection.native.remove('probe');
-          break;
-        } catch (e) {
-          if (attempt > 40) {
-            throw e;
-          }
-          await wait(250);
-        }
-      }
+      // Creates the collection and waits until it takes requests.
+      await collection.ensureCollection();
       await store.native.query(`CREATE PRIMARY INDEX ON ${collection.keyspace}`);
     }
     await CouchbaseEntityStore.create().store(store).attach().connect();
@@ -104,7 +85,7 @@ const openMongo: StoreOpener = async (collections, run) => {
   try {
     // Transactions do not create collections on every version; create them first.
     for (const name of collections) {
-      await store.connected.db.createCollection(name);
+      await store.collection(name).ensureCollection();
     }
     await MongoEntityStore.create().store(store).attach().connect();
   } catch (e) {
@@ -128,7 +109,7 @@ const openPostgres: StoreOpener = async (collections, run) => {
     const store = PostgresEntityStore.create().database(database).schema(run).attach();
     await store.connect();
     for (const name of collections) {
-      await store.collection(name).ensureTable();
+      await store.collection(name).ensureCollection();
     }
   } catch (e) {
     await close();
@@ -151,7 +132,7 @@ const openMysql: StoreOpener = async (collections, run) => {
     const store = MysqlEntityStore.create().database(database).schema(run).attach();
     await store.connect();
     for (const name of collections) {
-      await store.collection(name).ensureTable();
+      await store.collection(name).ensureCollection();
     }
   } catch (e) {
     await close();
@@ -183,7 +164,7 @@ const openMssql: StoreOpener = async (collections, run) => {
     const store = MssqlEntityStore.create().database(database).schema(run).attach();
     await store.connect();
     for (const name of collections) {
-      await store.collection(name).ensureTable();
+      await store.collection(name).ensureCollection();
     }
   } catch (e) {
     await close();
@@ -207,7 +188,7 @@ const openOracle: StoreOpener = async (collections, run) => {
     const store = OracleEntityStore.create().database(database).schema(run).attach();
     await store.connect();
     for (const name of collections) {
-      await store.collection(name).ensureTable();
+      await store.collection(name).ensureCollection();
     }
   } catch (e) {
     await close();

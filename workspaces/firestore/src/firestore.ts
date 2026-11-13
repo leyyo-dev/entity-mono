@@ -26,6 +26,6 @@ export class FirestoreEntityStore extends DocumentEntityStore<DocumentFirestore>
     name: string | undefined,
     options: Readonly<Partial<DocumentEntityStoreOptions<DocumentFirestore>>>,
   ) {
-    super('firestore', name, options.store, DocumentFirestore);
+    super('firestore', name, options.store, DocumentFirestore, options.hasIsolationKeys);
   }
 }

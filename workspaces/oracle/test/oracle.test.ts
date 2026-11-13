@@ -35,7 +35,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
   const store = OracleEntityStore.create(prefix).database(database).schema(name).attach();
   await store.connect();
   const collection = store.collection(name);
-  await collection.ensureTable();
+  await collection.ensureCollection();
   return {
     collection,
     dispose: async () => {

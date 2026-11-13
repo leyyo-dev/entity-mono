@@ -172,6 +172,7 @@ describe('[17.1] the plan', () => {
       {
         field: 'title',
         path: 'title',
+        withPaths: [],
         index: {
           name: 'ux_notes_title',
           fields: ['title'],
@@ -301,5 +302,49 @@ describe('[17.3] apply', () => {
     expect((error as StoreExistsError).params['index']).toBe('ux_codes_value');
     expect(legacy.uniques('codes').size).toBe(0);
     await legacy.close();
+  });
+});
+
+describe('[17.4] list paths', () => {
+  afterEach(() => {
+    entitySchema.$testReset();
+  });
+
+  it('[17.4.1] every record collection gets a list index per path of useListPaths, once', () => {
+    entitySchema.useListPaths('test.acl', ['_auth.allowTokens', '_auth.denyTokens']);
+    entitySchema.useListPaths('test.other', ['_auth.allowTokens']);
+    const plan = entitySchema.plan();
+    expect(planned(plan, 'archive', 'notes')?.indexes).toEqual([
+      { name: 'ix_notes_trash_id', fields: ['_trashId'] },
+      { name: 'ix_notes_auth_allow_tokens', fields: ['_auth.allowTokens'], isList: true },
+      { name: 'ix_notes_auth_deny_tokens', fields: ['_auth.denyTokens'], isList: true },
+    ]);
+    expect(planned(plan, 'main', 'trashes')?.indexes.some((i) => i.isList === true)).toBe(false);
+    expect(entitySchema.format(plan)).toMatch(
+      /\n {4}ix_notes_auth_allow_tokens +list \(_auth\.allowTokens\)\n/,
+    );
+  });
+
+  it('[17.4.2] an owner adds its paths once; a path is a record path', () => {
+    entitySchema.useListPaths('test.acl', ['_auth.lineage']);
+    expect(() => {
+      entitySchema.useListPaths('test.acl', ['_auth.lineage']);
+    }).toThrow(/list paths of test.acl are set already/);
+    expect(() => {
+      entitySchema.useListPaths('test.bad', ['a b']);
+    }).toThrow(DeveloperError);
+  });
+
+  it('[17.4.3] apply makes the list indexes; a list index takes one field, no unique, no where', async () => {
+    entitySchema.useListPaths('test.acl', ['_auth.allowTokens']);
+    await entitySchema.apply({ stores: ['archive'] });
+    const col = archive.collection('notes');
+    for (const index of [
+      { name: 'ix_bad', fields: ['a', 'b'], isList: true },
+      { name: 'ix_bad', fields: ['a'], isList: true, unique: true },
+      { name: 'ix_bad', fields: ['a'], isList: true, where: [{ path: 'b', op: 'null' as const }] },
+    ]) {
+      await expect(col.ensureIndex(index)).rejects.toThrow(/list index ix_bad of notes/);
+    }
   });
 });
