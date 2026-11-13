@@ -53,8 +53,9 @@ export interface StoreIndex {
   /**
    * The one field holds a list, and the index is over its elements (a multikey or inverted index),
    * for `intersects` and `includes`: a GIN index on PostgreSQL, a multi-valued index on MySQL, a
-   * multivalue index on Oracle, a multikey index on MongoDB. A store that cannot index elements
-   * (SQL Server, Couchbase for now) or indexes them by itself (Firestore, Cosmos DB) makes nothing.
+   * multivalue index on Oracle, a multikey index on MongoDB, an array index (`DISTINCT ARRAY`) on
+   * Couchbase. A store that cannot index elements (SQL Server) or indexes them by itself
+   * (Firestore, Cosmos DB) makes nothing.
    * Never unique, never partial.
    */
   readonly isList?: boolean;

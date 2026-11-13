@@ -22,13 +22,6 @@ export class CouchbaseEntityStore extends DocumentEntityStore<DocumentCouchbase>
     return new CouchbaseEntityStoreSetup(name, (o, n) => new CouchbaseEntityStore(n, o));
   }
 
-  /**
-   * No list indexes yet: a Couchbase index over list elements is `DISTINCT ARRAY t FOR t IN path
-   * END`, which `DocumentIndex` of `@leyyo/document` cannot express, and the `intersects` query of
-   * `@leyyo/document-couchbase` iterates the values, not the list, so no array index would serve it.
-   */
-  override readonly hasListIndexes: boolean = false;
-
   protected constructor(
     name: string | undefined,
     options: Readonly<Partial<DocumentEntityStoreOptions<DocumentCouchbase>>>,

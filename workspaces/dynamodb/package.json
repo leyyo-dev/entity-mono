@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-dynamodb",
-  "version": "4.1.95",
+  "version": "4.1.96",
   "description": "Entity stores of @leyyo/entity on DynamoDB, over @leyyo/document-dynamodb",
   "keywords": [
     "leyyo",
@@ -55,15 +55,15 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^4.1.195",
-    "@leyyo/document": "^4.1.40",
-    "@leyyo/document-dynamodb": "^4.1.40",
+    "@leyyo/document": "^4.1.43",
+    "@leyyo/document-dynamodb": "^4.1.43",
     "@leyyo/entity": "^4.1.0",
     "@leyyo/entity-document": "^4.1.0"
   },
   "devDependencies": {
     "@leyyo/core": "^4.1.195",
-    "@leyyo/document": "^4.1.40",
-    "@leyyo/document-dynamodb": "^4.1.40",
+    "@leyyo/document": "^4.1.43",
+    "@leyyo/document-dynamodb": "^4.1.43",
     "@leyyo/entity": "*",
     "@leyyo/entity-document": "*",
     "vitest": "^5.0.5"

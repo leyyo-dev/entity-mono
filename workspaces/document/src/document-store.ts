@@ -125,14 +125,6 @@ export abstract class DocumentEntityStore<
     return this._resolved?.isConnected === true;
   }
 
-  /**
-   * Whether a list index (`StoreIndex.isList`) goes to the document store as a plain index on the
-   * list field: MongoDB makes it multikey, Firestore and Cosmos DB index elements by themselves,
-   * DynamoDB makes none. `false` where a plain index on the list would index only the whole value
-   * (Couchbase, whose array indexes `@leyyo/document` cannot express yet); the index is skipped.
-   */
-  readonly hasListIndexes: boolean = true;
-
   /** What the document store supports. */
   get capabilities(): StoreCapabilities {
     const { hasUniqueIndexes, hasTransactions } = (this._resolved ?? this._resolve()).capabilities;
@@ -362,9 +354,6 @@ export class DocumentStoreCollection extends StoreCollection<DocumentCollection>
   }
 
   protected writeIndex(index: StoreIndex): Promise<void> {
-    if (index.isList === true && !this._store.hasListIndexes) {
-      return Promise.resolve();
-    }
     return this._call(undefined, () => this.native.ensureIndex(index));
   }
 
