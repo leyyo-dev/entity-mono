@@ -81,7 +81,11 @@ export class ProductRemote extends ProductApi {}
   fails. Another service that embeds the entity needs `pairsOf`, `portionsOf` and
   `portionsByCode`.
 - `POST /pairs` and `POST /portions` answer `{ items, pagination: {} }`, in the order of the ids,
-  without the missing ones. A portion is the record as other entities embed it: `{ id }` and the
+  without the missing ones and the ones the query filter hides (`getMany`). They and
+  `POST /portions/find` take at most 1000 ids or codes; more is a `ValidationError` of the input.
+- The bodies of `POST /filter` and `POST /report` are typed (`where`, `having`: `{ name, op, values }`,
+  `op` one of `FilterOpItems`; `orderBy`: `{ name, direction }`, `asc` or `desc`; `values`:
+  `{ as, fn, name }`); the repository checks the rest and answers `InvalidFilterError` (422). A portion is the record as other entities embed it: `{ id }` and the
   fields of its portion (`inPortion`).
 - `POST /portions/find` takes `{ codes }` (the values of the entity's `@Unique({ isCode: true })`
   field) and answers the portions found, each with its code under the code field's name

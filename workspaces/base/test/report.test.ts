@@ -2,16 +2,19 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { asl, defineLiteral, Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import type { Repo } from '@leyyo/entity';
 import {
   Entity,
   entityContext,
   Enum,
   Filterable,
   FilterFieldError,
+  InHistory,
   InPair,
+  InvalidFilterError,
+  queryFilters,
   Relation,
-  Repo,
   ReportSyntaxError,
   reportYaml,
   repositories,
@@ -35,6 +38,8 @@ class Product {
   @Field('text') @InPair('name') title!: string;
   @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
   @Field('object') @Enum(StatusItems, { inPortion: true }) status!: { id: string };
+  /** An entity field, but neither filterable nor in the pair or the portion: others never read it. */
+  @Field('text | undefined') @InHistory() cost?: string;
 }
 
 @Entity('test.report.OrderLine', { isolation: ['tenant'], mode: 'historical' })
@@ -45,14 +50,8 @@ class OrderLine {
   @Field('text') note!: string;
 }
 
-const repo = (cls: new () => object, collection: string): Repo => {
-  const Named = class extends Repo {
-    constructor() {
-      super(cls, { collection, ids: 'given' });
-    }
-  };
-  return new Named();
-};
+const repo = (cls: new () => object, collection: string): Repo =>
+  repoOf(cls, { collection, ids: 'given' });
 
 let lines: Repo;
 
@@ -70,6 +69,7 @@ beforeAll(async () => {
     title: 'Gömlek',
     supplier: { id: 's1' },
     status: { id: 'active' },
+    cost: '42',
   });
   await products.insert({
     id: 'p2',
@@ -296,5 +296,66 @@ select:
     single.mockRestore();
     expect(names.filter((n) => n === 'products')).toEqual(['products']);
     expect(names.filter((n) => n === 'suppliers')).toEqual(['suppliers']);
+  });
+});
+
+describe('[10.4] requests from callers', () => {
+  it('[10.4.1] a column is a field its entity shows: filterable, in its pair or its portion', async () => {
+    await expect(
+      lines.report({
+        groupBy: ['product'],
+        columns: ['product.cost'],
+        values: [{ as: 'lines', fn: 'count' }],
+      }),
+    ).rejects.toThrow(FilterFieldError);
+  });
+
+  it('[10.4.2] the columns are read with the query filter of their entity', async () => {
+    queryFilters.use((q) =>
+      q.entity === 'test.report.Product' && q.use === 'read'
+        ? [{ path: 'id', op: 'eq', values: ['p1'] }]
+        : undefined,
+    );
+    try {
+      const report = await lines.report({
+        groupBy: ['product'],
+        columns: ['product.title'],
+        values: [{ as: 'lines', fn: 'count' }],
+        orderBy: [{ name: 'product', direction: 'asc' }],
+      });
+      expect(report.items.map((r) => r['product.title'])).toEqual(['Gömlek', null, null]);
+    } finally {
+      queryFilters.$testReset();
+    }
+  });
+
+  it('[10.4.3] a request of the wrong shape is InvalidFilterError', async () => {
+    const refused = async (request: unknown): Promise<void> => {
+      await expect(lines.report(request as never), JSON.stringify(request)).rejects.toThrow(
+        InvalidFilterError,
+      );
+    };
+    await refused({ groupBy: 'product' });
+    await refused({ groupBy: ['product.__proto__'] });
+    await refused({ values: [{ as: 'total', fn: 'median', name: 'quantity' }] });
+    await refused({ values: [{ as: 'a-b', fn: 'count' }] });
+    await refused({ values: [{ as: 'total', fn: 'sum' }] });
+    await refused({
+      values: [
+        { as: 'n', fn: 'count' },
+        { as: 'n', fn: 'count' },
+      ],
+    });
+    await refused({
+      groupBy: ['product'],
+      values: [{ as: 'n', fn: 'count' }],
+      having: [{ name: 'n', op: 'starts', values: ['1'] }],
+    });
+    await refused({
+      groupBy: ['product'],
+      values: [{ as: 'n', fn: 'count' }],
+      orderBy: [{ name: 'n', direction: 'up' }],
+    });
+    await refused({});
   });
 });

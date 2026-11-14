@@ -245,9 +245,9 @@ class StoreMatcher {
       case 'not-contains':
         return str !== undefined && !str.includes(v as string);
       case 'matches':
-        return str !== undefined && storeCheck.pattern(v as string).test(str);
+        return str !== undefined && storeCheck.test(v as string, str);
       case 'not-matches':
-        return str !== undefined && !storeCheck.pattern(v as string).test(str);
+        return str !== undefined && !storeCheck.test(v as string, str);
       case 'in':
         return values.includes(x as string);
       case 'not-in':

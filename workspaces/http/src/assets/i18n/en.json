@@ -1,0 +1,19 @@
+{
+  "leyyo.entity.http.EntityRoute": {
+    "pairs": "Search pairs",
+    "pairsOf": "Pairs by id",
+    "pair": "One pair",
+    "portionsOf": "Portions by id",
+    "portionsByCode": "Portions by code",
+    "portion": "One portion",
+    "filter": "Filter",
+    "report": "Report",
+    "list": "List",
+    "create": "Create",
+    "one": "Read one",
+    "replace": "Replace",
+    "patch": "Patch",
+    "remove": "Remove",
+    "clone": "Clone"
+  }
+}

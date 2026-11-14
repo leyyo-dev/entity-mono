@@ -1,18 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
+import type { Repo } from '@leyyo/entity';
 import {
   Entity,
   entityContext,
   entitySchema,
   entityStores,
   RecordNotFoundError,
-  Repo,
   repositories,
   Unique,
   UniqueConflictError,
   type EntityDocument,
 } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 
 /** A store with unique indexes (`native`) and one that keeps key documents (`keyed`). */
 const MODES = [
@@ -32,11 +32,7 @@ function itemRepo(mode: string, store: string): Repo {
     @Field('text | undefined') group?: string;
     @Field('text | undefined') @Unique({ with: ['group'] }) slot?: string;
   }
-  return new (class extends Repo {
-    constructor() {
-      super(Item, { collection: 'items', store });
-    }
-  })();
+  return repoOf(Item, { collection: 'items', store });
 }
 
 async function inTenant<R>(value: string, work: () => Promise<R>): Promise<R> {

@@ -275,7 +275,18 @@ function fieldDef<O>(name: string, validate?: (options: O) => void): DecoratorDe
   );
 }
 
-const filterableDef = fieldDef<undefined>('Filterable');
+/** Options of `@Filterable`. */
+export interface FilterableOptions {
+  /**
+   * `matches` takes a regular expression (`/.../`) on the field too, not only a `*` `?` pattern.
+   * Off by default: an expression from a caller runs in the database (PostgreSQL `~`,
+   * `REGEXP_LIKE`), where a bad one costs time; turn it on only for fields whose callers are
+   * trusted or whose values are short.
+   */
+  readonly isRegex?: boolean;
+}
+
+const filterableDef = fieldDef<FilterableOptions | undefined>('Filterable');
 const sortableDef = fieldDef<undefined>('Sortable');
 const inHistoryDef = fieldDef<undefined>('InHistory');
 const clonableDef = fieldDef<undefined>('Clonable');
@@ -304,8 +315,13 @@ const inPairDef = fieldDef<{ readonly key: PairKey }>('InPair', (o) => {
   }
 });
 
-/** The field may be used in the conditions of a list filter. */
-export const Filterable = filterableDef.factory(() => filterableDef.decorate());
+/**
+ * The field may be used in the conditions of a list filter. `matches` takes a `*` `?` pattern of
+ * at most 100 characters; a regular expression (`/.../`) only with `@Filterable({ isRegex: true })`.
+ */
+export const Filterable = filterableDef.factory((options?: FilterableOptions) =>
+  filterableDef.decorate(options),
+);
 /** The field may be used to sort a list. */
 export const Sortable = sortableDef.factory(() => sortableDef.decorate());
 /** Changes of the field are recorded in the history. */

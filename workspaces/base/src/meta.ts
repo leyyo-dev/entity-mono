@@ -23,6 +23,8 @@ import type { UnknownFieldPolicy } from './unknown-field-policy.ts';
 /** The flags of a field. */
 export interface FieldFlags {
   readonly isFilterable: boolean;
+  /** `matches` takes a regular expression on it (`@Filterable({ isRegex: true })`). */
+  readonly isRegexFilterable: boolean;
   readonly isSortable: boolean;
   readonly isInHistory: boolean;
   readonly isClonable: boolean;
@@ -506,9 +508,10 @@ export class EntityMeta {
       entries.find((e) => e.def.fqn === def.fqn)?.options as O | undefined;
     const has = (def: { readonly fqn: string }): boolean =>
       entries.some((e) => e.def.fqn === def.fqn);
-    const flags = Object.fromEntries(
-      Object.entries(FLAG_DEFS).map(([flag, def]) => [flag, has(def)]),
-    ) as unknown as FieldFlags;
+    const flags = {
+      ...Object.fromEntries(Object.entries(FLAG_DEFS).map(([flag, def]) => [flag, has(def)])),
+      isRegexFilterable: options(defs.filterable)?.isRegex === true,
+    } as unknown as FieldFlags;
     const mode = (given: PortionMode | undefined): PortionMode => {
       const resolved = given ?? entityMode;
       if (resolved === undefined) {

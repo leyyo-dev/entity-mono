@@ -19,6 +19,7 @@ import {
   type StoreValue,
   type StoreWhere,
   type StoreWriteOptions,
+  storePatcher,
 } from '@leyyo/entity';
 import {
   SqlAuthenticationError,
@@ -42,6 +43,23 @@ export interface SqlSession {
 export interface SqlRun {
   readonly rows: readonly Record<string, unknown>[];
   readonly affected: number;
+}
+
+/**
+ * The steps of one transaction on a connection of a driver, for `SqlEntityStore.stepTransaction`:
+ * the driver says how, the store runs them in the same order for every database.
+ */
+export interface SqlTransactionSteps {
+  /** Runs one statement on the connection; its errors come out as the driver threw them. */
+  run(sql: string, params: readonly unknown[]): Promise<SqlRun>;
+  /** Starts the transaction. */
+  begin(): Promise<void>;
+  /** Commits it; throws when the database did not commit. */
+  commit(): Promise<void>;
+  /** Rolls it back. */
+  rollback(): Promise<void>;
+  /** Gives the connection back; `isBroken` when the rollback failed, so it is never used again. */
+  release(isBroken: boolean): Promise<void> | void;
 }
 
 /** A class of SQL databases, to check what a name or a token resolves to. */
@@ -82,38 +100,6 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** A new CAS. */
 function newCas(): string {
   return randomUUID();
-}
-
-/** Whether a value is a plain object (not an array, not null). */
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** The body after a patch: set paths are created, a parent that is not an object is replaced. */
-function patched(value: StoreValue, patch: StorePatch): StoreValue {
-  const next = structuredClone(value);
-  for (const [path, v] of Object.entries(patch.set ?? {})) {
-    const segments = path.split('.');
-    const last = segments.pop() ?? path;
-    let target: Record<string, unknown> = next;
-    for (const segment of segments) {
-      const child = target[segment];
-      target = isObject(child) ? child : (target[segment] = {});
-    }
-    target[last] = structuredClone(v);
-  }
-  for (const path of patch.unset ?? []) {
-    const segments = path.split('.');
-    const last = segments.pop() ?? path;
-    let parent: unknown = next;
-    for (const segment of segments) {
-      parent = isObject(parent) ? parent[segment] : undefined;
-    }
-    if (isObject(parent)) {
-      Reflect.deleteProperty(parent, last);
-    }
-  }
-  return next;
 }
 
 /**
@@ -241,6 +227,83 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
    */
   abstract inTransaction<T>(work: (session: SqlSession) => Promise<T>): Promise<T>;
 
+  /**
+   * Runs the work in a transaction of the driver's steps, for `inTransaction`: begin, the work,
+   * commit; a rollback when any of them throws, the error coming out as it was thrown; the
+   * connection released in the end, as broken when the rollback failed. The statements' errors
+   * come out as the errors of `@leyyo/sql` (`SqlBase.mapError`).
+   */
+  protected async stepTransaction<T>(
+    steps: SqlTransactionSteps,
+    work: (session: SqlSession) => Promise<T>,
+  ): Promise<T> {
+    const database = this.native;
+    const session: SqlSession = {
+      run: async (sql, params) => {
+        try {
+          return await steps.run(sql, params ?? []);
+        } catch (e) {
+          throw database.mapError(e);
+        }
+      },
+    };
+    let isBroken = false;
+    try {
+      await steps.begin();
+      const result = await work(session);
+      await steps.commit();
+      return result;
+    } catch (e) {
+      try {
+        await steps.rollback();
+      } catch {
+        isBroken = true;
+      }
+      throw e;
+    } finally {
+      await steps.release(isBroken);
+    }
+  }
+
+  /**
+   * Runs the work in a transaction (`inTransaction`). The errors of the database (of the
+   * session's statements, of BEGIN, COMMIT and ROLLBACK) come out as errors of `@leyyo/entity`
+   * (`mapError`); an error of the work's own (a `TypeError`, an error of the repository) comes out
+   * as it was thrown, never as a database error.
+   */
+  async transact<T>(params: ErrorParams, work: (session: SqlSession) => Promise<T>): Promise<T> {
+    // The errors the session's statements threw: only they, and the transaction's own, are mapped.
+    const fromDatabase = new Set<unknown>();
+    let own: { readonly error: unknown } | undefined;
+    try {
+      return await this.inTransaction(async (session) => {
+        const watched: SqlSession = {
+          run: async (sql, values) => {
+            try {
+              return await session.run(sql, values);
+            } catch (e) {
+              fromDatabase.add(e);
+              throw e;
+            }
+          },
+        };
+        try {
+          return await work(watched);
+        } catch (e) {
+          if (!fromDatabase.has(e)) {
+            own = { error: e };
+          }
+          throw e;
+        }
+      });
+    } catch (e) {
+      if (own !== undefined && own.error === e) {
+        throw e;
+      }
+      throw this.mapError(e, params);
+    }
+  }
+
   /** Runs a call on the database; its errors come out as errors of `@leyyo/entity`. */
   async mapped<T>(params: ErrorParams, call: () => Promise<T>): Promise<T> {
     try {
@@ -277,8 +340,8 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
   }
 
   protected async runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
-    return this.mapped({ op: 'transaction' }, () =>
-      this.inTransaction((session) => work(new SqlStoreTransaction(session))),
+    return this.transact({ op: 'transaction' }, (session) =>
+      work(new SqlStoreTransaction(session)),
     );
   }
 
@@ -552,7 +615,7 @@ export class SqlStoreCollection extends StoreCollection<string> {
         throw new StoreChangedError({ key, collection: this.name });
       }
       const cas = newCas();
-      await this.updateIn(session, key, patched(found.value, patch), undefined, cas);
+      await this.updateIn(session, key, storePatcher.apply(found.value, patch), undefined, cas);
       return cas;
     });
   }
@@ -749,9 +812,7 @@ export class SqlStoreCollection extends StoreCollection<string> {
     key: string,
     work: (session: SqlSession) => Promise<T>,
   ): Promise<T> {
-    return this._store.mapped({ key, collection: this.name }, () =>
-      this._store.inTransaction(work),
-    );
+    return this._store.transact({ key, collection: this.name }, work);
   }
 
   private async _run(

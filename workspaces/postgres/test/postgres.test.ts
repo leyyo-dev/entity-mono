@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { container, DeveloperError, token } from '@leyyo/core';
 import { entityStores } from '@leyyo/entity';
 import {
   entityStoreSuite,
@@ -7,8 +6,9 @@ import {
   type EntityStoreSuiteFactory,
 } from '@leyyo/entity/testing';
 import { PostgresEntityStore } from '@leyyo/entity-postgres';
-import { sqls, type SqlServerOptions } from '@leyyo/sql';
+import { SqlDatabaseError, sqls, type SqlServerOptions } from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
+import { sqlSetupSuite } from '../../../test/sql-setup.ts';
 
 // Runs against a real server when SQL_POSTGRES_HOST is set, with the other SQL_POSTGRES_* keys of the
 // driver's config; skipped otherwise. Each run creates a schema of its own and drops it at the end.
@@ -47,41 +47,52 @@ describe.skipIf(!isSet)('[2] postgres', () => {
   entityStoreUniqueSuite(2, 5, create);
 });
 
-const codeOf = async (call: () => Promise<unknown>): Promise<unknown> =>
-  call().then(
-    () => undefined,
-    (e: unknown) => (e as DeveloperError).code,
-  );
+sqlSetupSuite({
+  role: 'postgres',
+  create: (name) => PostgresEntityStore.create(name),
+  tables: ['"items"', '"docs"."x"'],
+  hasUniqueIndexes: true,
+  resetDatabases: () => {
+    sqls.$testReset();
+  },
+});
 
-describe('[3.1] setup without a server', () => {
-  afterEach(() => {
+describe.skipIf(!isSet)('[4.1] transactions on a server', () => {
+  afterEach(async () => {
+    await sqls.get('tx-db').close();
     entityStores.$testReset();
     sqls.$testReset();
   });
 
-  it('[3.1.1] the database is not there before connecting', () => {
-    const store = PostgresEntityStore.create('early').attach();
-    expect(store.isConnected).toBe(false);
-    expect(() => store.native).toThrow(DeveloperError);
-    expect(store.collection('items').table).toBe('"items"');
-    expect(store.capabilities).toEqual({ hasUniqueIndexes: true, hasTransactions: true });
+  const open = async (): Promise<PostgresEntityStore> => {
+    const database = SqlPostgres.create('tx-db').configure(server()).attach();
+    await database.connect();
+    const store = PostgresEntityStore.create('tx').database(database).attach();
+    await store.connect();
+    return store;
+  };
+
+  it('[4.1.1] a COMMIT that the server answers with ROLLBACK is an error, never a success', async () => {
+    const store = await open();
+    const error = await store
+      .inTransaction(async (session) => {
+        // The failed statement aborts the transaction; the work catches it and goes on.
+        await session.run('SELECT 1 / 0').catch(() => undefined);
+        return 'done';
+      })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(error).toBeInstanceOf(SqlDatabaseError);
   });
 
-  it('[3.1.2] a missing name or a token of something else is a developer error', async () => {
-    expect(
-      await codeOf(() => PostgresEntityStore.create('none').database('missing').attach().connect()),
-    ).toBe('leyyo.sql.not-found');
-    const key = token<SqlPostgres>('test.entity.postgres.NotADatabase');
-    container.provide(key, { useValue: {} as SqlPostgres });
-    expect(
-      await codeOf(() => PostgresEntityStore.create('wrong').database(key).attach().connect()),
-    ).toBe('leyyo.entity.sql.wrong-database');
-  });
-
-  it('[3.1.3] a schema is an identifier', () => {
-    expect(() => PostgresEntityStore.create('bad').schema('a-b').attach()).toThrow(DeveloperError);
-    expect(PostgresEntityStore.create('own').schema('docs').attach().collection('x').table).toBe(
-      '"docs"."x"',
-    );
+  it('[4.1.2] the errors of the work come out as they were thrown; those of the database mapped', async () => {
+    const store = await open();
+    const own = new TypeError('own');
+    await expect(store.transact({ op: 'test' }, () => Promise.reject(own))).rejects.toBe(own);
+    await expect(
+      store.transact({ op: 'test' }, (session) => session.run('SELECT * FROM no_such_table')),
+    ).rejects.not.toBeInstanceOf(TypeError);
   });
 });

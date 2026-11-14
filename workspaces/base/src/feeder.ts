@@ -19,7 +19,8 @@ const log = logger.named('leyyo.entity.search');
 /**
  * Keeps the search documents of the records current (`docs/search.md`, section 4): for every
  * write it reads the current record, builds its document and hands it to the hooks that take
- * documents (`entities.hook(...)`), awaited; trashed and removed records leave search. A failure
+ * documents (`entities.hook(...)`), awaited; trashed and removed records leave search, unless the
+ * store holds them live again (a late event after a recover). A failure
  * rejects, so the broker retries the event and sends it to its dead letter topic at last; events of
  * one record keep their order. An event older than the stored record is skipped: a later one
  * carries the change.
@@ -143,6 +144,12 @@ export class EntitySearchFeeder implements OutboxHandler {
       ...(data.isolation === undefined ? {} : { isolation }),
     };
     if (event === 'record-trashed' || event === 'record-removed') {
+      // A record live again (recovered, or inserted again with its id) stays in search: its
+      // later event put it back, and a late delete must not take it out.
+      const state = await repo.stateIn(isolation, data.id);
+      if (state !== undefined && state.trashId === undefined) {
+        return;
+      }
       await entities.$leyyo.deleted(key);
       return;
     }

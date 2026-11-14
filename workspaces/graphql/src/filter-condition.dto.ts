@@ -5,6 +5,6 @@ import type { FilterOp } from '@leyyo/entity-types';
 export class FilterConditionDto {
   @Field('text') name!: string;
   @Field('leyyo.entity.FilterOp') op!: FilterOp;
-  @Field('unknown[] | undefined') values?: (string | number | boolean)[];
+  @Field('(string | number | boolean)[] | undefined') values?: (string | number | boolean)[];
 }
 setFqn(FilterConditionDto, 'leyyo.entity.graphql.FilterConditionDto');

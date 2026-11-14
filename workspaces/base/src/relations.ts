@@ -245,7 +245,7 @@ class PairCache {
     this._entries.delete(key);
   }
 
-  /** Forgets the records of an entity, of one isolation (`a::b`) when given. */
+  /** Forgets the records of an entity, of one isolation (`entityNames.isolationKey`) when given. */
   clearEntity(entity: string, iso?: string): void {
     const start = iso === undefined ? `${entity}\u0000` : `${entity}\u0000${iso}\u0000`;
     for (const [key, entries] of this._entries) {
@@ -284,7 +284,7 @@ const log = logger.named('leyyo.entity.relations');
  * service under its own prefix. One key per record holds its pairs by language:
  * `<prefix>:<entity>:<isolation>:pair:<id>`, `<entity>` the FQN with every part in kebab-case
  * (`com.acme.shop.order-line`), `<isolation>` the values joined with `.` (`-` for a global
- * entity). Missing records are never kept (a missing source is named `?{id}`).
+ * entity), each encoded by `entityNames.keyPart`, so no value can stand for two. Missing records are never kept (a missing source is named `?{id}`).
  *
  * The writer retires the key after every write of the record (`retire`): the value goes and the
  * key refuses readers' writes for `PAIR_GUARD_SECONDS`, so a read that started before the write
@@ -299,7 +299,10 @@ class SharedPairCache {
     return name === '' ? undefined : cache.get(name);
   }
 
-  /** The key of a record; `iso` as the local pair cache has it (values joined with `::`). */
+  /**
+   * The key of a record; `iso` as the local pair cache has it (`entityNames.isolationKey`: each
+   * value encoded, so it holds neither `.` nor `:`).
+   */
   key(entity: string, iso: string, id: string): string {
     const isolation = iso === '' ? '-' : iso.split('::').join('.');
     return [entityNames.key(entity), isolation, 'pair', id].join(':');

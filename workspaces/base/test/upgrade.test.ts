@@ -18,6 +18,7 @@ import {
   entitySchema,
 } from '@leyyo/entity';
 import { openStores } from './stores.ts';
+import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
 // Version 1 had `title`; 2 renamed it to `label`; 3 writes codes in capitals.
 @Entity('test.upgrade.Item', {
@@ -88,9 +89,7 @@ function isKeyed(): boolean {
 }
 
 async function settle(): Promise<void> {
-  while ((await relay.runOnce()) > 0) {
-    await broker.drain();
-  }
+  await drainOutbox(relay, () => broker.drain());
 }
 
 beforeAll(async () => {
@@ -169,16 +168,8 @@ describe('[11.2] the old order of createdBy and updatedBy', () => {
   let memos: Repo;
 
   beforeAll(async () => {
-    notes = new (class extends Repo {
-      constructor() {
-        super(Note, { collection: 'notes', ids: 'given' });
-      }
-    })();
-    memos = new (class extends Repo {
-      constructor() {
-        super(Memo, { collection: 'memos', ids: 'given' });
-      }
-    })();
+    notes = repoOf(Note, { collection: 'notes', ids: 'given' });
+    memos = repoOf(Memo, { collection: 'memos', ids: 'given' });
     const notesCol = entityStores.get().collection('notes');
     const put = (key: string, doc: EntityDocument) =>
       (key.startsWith('m') ? entityStores.get().collection('memos') : notesCol).insert(key, {

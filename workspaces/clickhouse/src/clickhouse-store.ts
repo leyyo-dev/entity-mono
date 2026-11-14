@@ -20,6 +20,7 @@ import {
   type StoreValue,
   type StoreWhere,
   type StoreWriteOptions,
+  storePatcher,
 } from '@leyyo/entity';
 import { ClickhouseBuilder } from './builder.ts';
 
@@ -73,38 +74,6 @@ let lastCas = 0;
 function newCas(): number {
   lastCas = Math.max(Date.now() * 1000, lastCas + 1);
   return lastCas;
-}
-
-/** Whether a value is a plain object (not an array, not null). */
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** The body after a patch: set paths are created, a parent that is not an object is replaced. */
-function patched(value: StoreValue, patch: StorePatch): StoreValue {
-  const next = structuredClone(value);
-  for (const [path, v] of Object.entries(patch.set ?? {})) {
-    const segments = path.split('.');
-    const last = segments.pop() ?? path;
-    let target: Record<string, unknown> = next;
-    for (const segment of segments) {
-      const child = target[segment];
-      target = isObject(child) ? child : (target[segment] = {});
-    }
-    target[last] = structuredClone(v);
-  }
-  for (const path of patch.unset ?? []) {
-    const segments = path.split('.');
-    const last = segments.pop() ?? path;
-    let parent: unknown = next;
-    for (const segment of segments) {
-      parent = isObject(parent) ? parent[segment] : undefined;
-    }
-    if (isObject(parent)) {
-      Reflect.deleteProperty(parent, last);
-    }
-  }
-  return next;
 }
 
 /**
@@ -353,7 +322,7 @@ export class ClickhouseStoreCollection extends StoreCollection<string> {
     options: StoreWriteOptions,
   ): Promise<string | undefined> {
     const found = await this._current(key, options);
-    return this._write(key, patched(found.value, patch));
+    return this._write(key, storePatcher.apply(found.value, patch));
   }
 
   protected async writeRemove(key: string, options: StoreWriteOptions): Promise<void> {

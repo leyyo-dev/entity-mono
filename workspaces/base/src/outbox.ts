@@ -1,4 +1,4 @@
-import { DeveloperError, logger, settings } from '@leyyo/core';
+import { BaseError, DeveloperError, logger, ServiceUnavailableError, settings } from '@leyyo/core';
 import type { BrokerBase } from '@leyyo/broker';
 import {
   ENTITY_DEFAULT_NAME,
@@ -64,11 +64,25 @@ export interface OutboxEvent {
   readonly data: EntityEventData | SchemaEventData | ExchangeEventData;
   readonly dataVersion: number;
   readonly createdAt: string;
+  /** How often sending it failed; missing before the first failure. */
+  readonly attempts?: number;
+  /** When it is tried again after a failure (ISO 8601); missing before the first failure. */
+  readonly retryAt?: string;
+  /**
+   * When it was parked after `maxAttempts` failures (ISO 8601): the relay leaves it in the
+   * outbox and never sends it again; an operator sends it again by removing the field.
+   */
+  readonly parkedAt?: string;
+  /** The name of the error of its last failure. */
+  readonly failure?: string;
 }
 
 /** What takes the events of the outbox in the process, instead of a broker. */
 export interface OutboxHandler {
-  /** Handles one event; a rejection keeps the event in the outbox for the next round. */
+  /**
+   * Handles one event; a rejection keeps the event in the outbox, tried again later (see
+   * `OutboxRelay`).
+   */
   handle(topic: string, data: OutboxEvent['data']): Promise<void>;
 }
 
@@ -78,8 +92,8 @@ export interface OutboxRelayOptions {
   readonly broker?: BrokerBase;
   /**
    * Without a broker: what handles the events in the process, one after the other in this order
-   * (`EntitySearchFeeder`, `EntityWorker`). An event a handler rejects stays in the outbox and the
-   * round stops there, so it is tried again, in order, in the next round.
+   * (`EntitySearchFeeder`, `EntityWorker`). An event a handler rejects stays in the outbox and is
+   * tried again later, as with a broker (see `OutboxRelay`).
    */
   readonly handlers?: readonly OutboxHandler[];
   /** The entity store of the outbox; `main` when missing. */
@@ -93,7 +107,19 @@ export interface OutboxRelayOptions {
    * `OutboxSettings.intervalMs` (1000) when missing.
    */
   readonly intervalMs?: number;
+  /** The failures of an event before it is parked; `OutboxSettings.maxAttempts` (10) when missing. */
+  readonly maxAttempts?: number;
+  /**
+   * The first wait before a failed event is tried again, in milliseconds, doubling up to 5
+   * minutes; `OutboxSettings.retryMs` (1000) when missing.
+   */
+  readonly retryMs?: number;
 }
+
+/** The longest wait before a failed event is tried again. */
+const RETRY_MAX_MS = 300_000;
+/** The most keys held back by failed events that a round leaves out by name. */
+const HELD_MAX = 1000;
 
 const log = logger.named('leyyo.entity.outbox');
 
@@ -102,6 +128,13 @@ const log = logger.named('leyyo.entity.outbox');
  * sends them oldest first, then deletes them. Delivery is at least once (a crash between sending
  * and deleting, or two relays, can send an event twice), so consumers are idempotent; the bulk jobs
  * of entities and the search feeder are by design.
+ *
+ * An unavailable broker or handler (`ServiceUnavailableError`) stops the round; the events wait
+ * and are tried again, never counted as failed. Any other failure is the event's own: it counts an
+ * attempt and waits (`retryMs`, doubling up to 5 minutes) while the round goes on with the others;
+ * the later events of its record (the same key) wait behind it, so they keep their order. After
+ * `maxAttempts` failures the event is parked (`parkedAt`) and logged as an error: it stays in the
+ * outbox and is never sent again, and the events of its record go on without it.
  *
  * ```ts
  * const relay = new OutboxRelay({ broker: brokers.get('main') });
@@ -140,12 +173,38 @@ export class OutboxRelay {
   }
 
   /**
-   * Sends one batch of the oldest events and deletes them; returns how many it sent. A failure
-   * stops the batch, and the event that failed stays in the outbox.
+   * Sends one batch of the oldest events that are due and deletes them; returns how many it sent.
+   * An unavailable broker or handler stops the batch and is thrown; an event that fails otherwise
+   * stays in the outbox, waits and counts an attempt (see the class), and the batch goes on.
    */
   async runOnce(): Promise<number> {
     const col = this._collection();
+    const now = new Date().toISOString();
+    // The keys of events that wait after a failure: their later events wait too.
+    const held = new Set(
+      (
+        await col.find({
+          where: [
+            { path: 'parkedAt', op: 'undefined' },
+            { path: 'retryAt', op: 'gt', values: [now] },
+          ],
+          select: ['key'],
+          limit: HELD_MAX,
+          isConsistent: true,
+        })
+      ).map((r) => String(r.value['key'])),
+    );
     const records = await col.find({
+      where: [
+        { path: 'parkedAt', op: 'undefined' },
+        {
+          or: [
+            [{ path: 'retryAt', op: 'undefined' }],
+            [{ path: 'retryAt', op: 'lte', values: [now] }],
+          ],
+        },
+        ...(held.size === 0 ? [] : [{ path: 'key', op: 'not-in' as const, values: [...held] }]),
+      ],
       // Events of one record written in the same millisecond keep their order by revision.
       orderBy: [
         { path: 'createdAt', direction: 'asc' },
@@ -154,21 +213,23 @@ export class OutboxRelay {
       limit: this._batchSize(),
       isConsistent: true,
     });
-    const { broker, handlers = [] } = this._options;
     let count = 0;
     for (const record of records) {
       const event = record.value as unknown as OutboxEvent;
-      if (broker === undefined) {
-        for (const handler of handlers) {
-          await handler.handle(event.topic, event.data);
+      if (held.has(event.key)) {
+        continue;
+      }
+      try {
+        await this._send(event);
+      } catch (e) {
+        if (e instanceof ServiceUnavailableError) {
+          throw e;
         }
-      } else {
-        await this._ensure(broker, event.topic);
-        await broker.publish(event.topic, {
-          key: event.key,
-          data: event.data,
-          dataVersion: event.dataVersion,
-        });
+        // The later events of its record wait behind it, unless it is parked now.
+        if (!(await this._failed(col, record.key, record.cas, event, e))) {
+          held.add(event.key);
+        }
+        continue;
       }
       await col.remove(record.key).catch((e: unknown) => {
         // Another relay deleted it after publishing it too.
@@ -179,6 +240,79 @@ export class OutboxRelay {
       count++;
     }
     return count;
+  }
+
+  /** Sends one event to the broker or to every handler. */
+  private async _send(event: OutboxEvent): Promise<void> {
+    const { broker, handlers = [] } = this._options;
+    if (broker === undefined) {
+      for (const handler of handlers) {
+        await handler.handle(event.topic, event.data);
+      }
+      return;
+    }
+    await this._ensure(broker, event.topic);
+    await broker.publish(event.topic, {
+      key: event.key,
+      data: event.data,
+      dataVersion: event.dataVersion,
+    });
+  }
+
+  /**
+   * Counts a failure of an event: it waits before the next try, or is parked after the last one;
+   * returns whether it was parked. Written under the CAS read, so another relay that sent or
+   * counted it meanwhile wins.
+   */
+  private async _failed(
+    col: StoreCollection,
+    key: string,
+    cas: string | undefined,
+    event: OutboxEvent,
+    error: unknown,
+  ): Promise<boolean> {
+    const attempts = (event.attempts ?? 0) + 1;
+    const maxAttempts = Math.max(
+      1,
+      this._options.maxAttempts ?? settings.get(OutboxSettings).maxAttempts,
+    );
+    const retryMs = Math.max(0, this._options.retryMs ?? settings.get(OutboxSettings).retryMs);
+    const failure = error instanceof Error ? error.name : typeof error;
+    const isParked = attempts >= maxAttempts;
+    const set: Record<string, string | number> = isParked
+      ? { attempts, failure, parkedAt: new Date().toISOString() }
+      : {
+          attempts,
+          failure,
+          retryAt: new Date(
+            Date.now() + Math.min(RETRY_MAX_MS, retryMs * 2 ** (attempts - 1)),
+          ).toISOString(),
+        };
+    try {
+      await col.patch(key, { set }, cas === undefined ? {} : { cas });
+    } catch (e) {
+      // Sent, removed or counted by another relay meanwhile; it reads it again.
+      log.warn('a failure of an outbox event could not be written', BaseError.cast(e), {
+        id: event.id,
+        topic: event.topic,
+      });
+      return false;
+    }
+    if (isParked) {
+      log.error('an outbox event failed too often and is parked', BaseError.cast(error), {
+        id: event.id,
+        topic: event.topic,
+        key: event.key,
+        attempts,
+      });
+    } else {
+      log.warn('an outbox event failed and waits', BaseError.cast(error), {
+        id: event.id,
+        topic: event.topic,
+        attempts,
+      });
+    }
+    return isParked;
   }
 
   /** Runs rounds until `stop`; a failed round is logged and tried again after the interval. */

@@ -1,6 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { container, DeveloperError, token } from '@leyyo/core';
-import { entityStores } from '@leyyo/entity';
+import { describe } from 'vitest';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
@@ -9,6 +7,7 @@ import {
 import { MssqlEntityStore } from '@leyyo/entity-mssql';
 import { sqls, type SqlServerOptions } from '@leyyo/sql';
 import { SqlMssql } from '@leyyo/sql-mssql';
+import { sqlSetupSuite } from '../../../test/sql-setup.ts';
 
 // Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of the
 // driver's config (SQL Server 2025 or Azure SQL); skipped otherwise. Each run creates a schema of
@@ -57,41 +56,12 @@ describe.skipIf(!isSet)('[2] mssql', () => {
   entityStoreUniqueSuite(2, 5, create);
 });
 
-const codeOf = async (call: () => Promise<unknown>): Promise<unknown> =>
-  call().then(
-    () => undefined,
-    (e: unknown) => (e as DeveloperError).code,
-  );
-
-describe('[3.1] setup without a server', () => {
-  afterEach(() => {
-    entityStores.$testReset();
+sqlSetupSuite({
+  role: 'mssql',
+  create: (name) => MssqlEntityStore.create(name),
+  tables: ['[items]', '[docs].[x]'],
+  hasUniqueIndexes: false,
+  resetDatabases: () => {
     sqls.$testReset();
-  });
-
-  it('[3.1.1] the database is not there before connecting', () => {
-    const store = MssqlEntityStore.create('early').attach();
-    expect(store.isConnected).toBe(false);
-    expect(() => store.native).toThrow(DeveloperError);
-    expect(store.collection('items').table).toBe('[items]');
-    expect(store.capabilities).toEqual({ hasUniqueIndexes: false, hasTransactions: true });
-  });
-
-  it('[3.1.2] a missing name or a token of something else is a developer error', async () => {
-    expect(
-      await codeOf(() => MssqlEntityStore.create('none').database('missing').attach().connect()),
-    ).toBe('leyyo.sql.not-found');
-    const key = token<SqlMssql>('test.entity.mssql.NotADatabase');
-    container.provide(key, { useValue: {} as SqlMssql });
-    expect(
-      await codeOf(() => MssqlEntityStore.create('wrong').database(key).attach().connect()),
-    ).toBe('leyyo.entity.sql.wrong-database');
-  });
-
-  it('[3.1.3] a schema is an identifier', () => {
-    expect(() => MssqlEntityStore.create('bad').schema('a-b').attach()).toThrow(DeveloperError);
-    expect(MssqlEntityStore.create('own').schema('docs').attach().collection('x').table).toBe(
-      '[docs].[x]',
-    );
-  });
+  },
 });

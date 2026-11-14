@@ -48,7 +48,8 @@ OracleEntityStore.create().database('main').schema('SALES').attach(); // the ent
 
 - Conditions use `JSON_VALUE` with the `type()` item method; a path counts only when each of its
   parents is an object, since lax paths would step into arrays. `any` runs over `JSON_TABLE`,
-  arrays over `JSON_EXISTS` filters, `matches` over `REGEXP_LIKE`.
+  arrays over `JSON_EXISTS` filters, `matches` over `LIKE` for a `*` `?` pattern (its `%`, `_` and
+  `\` escaped) and `REGEXP_LIKE` for a regular expression.
 - Oracle stores an empty string as NULL: strings are compared with a mark in front, so `""` is
   still a string.
 - A unique index is a function-based index whose key is NULL outside its conditions and when one

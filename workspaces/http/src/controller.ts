@@ -66,7 +66,10 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
      *
      */
     override async pairsOf(input: IdsInput): Promise<HttpList<Pair>> {
-      return HttpList.of(await repo().pairs(input.ids));
+      // The caller's ids: read with the query filter, like `pair`.
+      const r = repo();
+      const docs = await r.getMany(input.ids);
+      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.pair(d)])));
     }
 
     /**

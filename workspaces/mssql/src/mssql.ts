@@ -13,6 +13,7 @@ import {
   type SqlEntityStoreOptions,
   type SqlSelectNode,
   type SqlSession,
+  sqlText,
 } from '@leyyo/entity-sql';
 import { SqlMssql, mssql } from '@leyyo/sql-mssql';
 
@@ -22,16 +23,6 @@ const TYPE = { null: 0, string: 1, number: 2, boolean: 3, array: 4, object: 5 } 
 const BINARY = 'Latin1_General_100_BIN2_UTF8';
 // Splits the sort keys of one path, so each gets the direction.
 const ORDER_SEPARATOR = '\u0000';
-
-/** A JSON path of checked segments: `$."a"."b"`. */
-function jsonPath(segments: readonly string[]): string {
-  return `$${segments.map((s) => `."${s}"`).join('')}`;
-}
-
-/** A value of a `LIKE` pattern, its wildcards escaped with `\`. */
-function likeEscaped(value: string): string {
-  return value.replace(/[\\%_[]/g, (c) => `\\${c}`);
-}
 
 /** A scope of `any`: the joins its paths need, by path. */
 type Scope = Map<string, string>;
@@ -178,12 +169,15 @@ class MssqlBuilder extends SqlBuilder {
       typeof first === 'number'
         ? `(${isNumber} AND TRY_CAST(${v} AS float) ${not}BETWEEN ${num(first)} AND ${num(second as number)})`
         : `(${isString} AND ${text} ${not}BETWEEN ${str(first)} AND ${str(second)})`;
-    const starts = (): string => like(`${likeEscaped(String(first))}%`);
-    const ends = (): string => like(`%${likeEscaped(String(first))}`);
-    const contains = (): string => like(`%${likeEscaped(String(first))}%`);
-    // REGEXP_LIKE takes no nvarchar(max) pattern.
+    const starts = (): string => like(`${sqlText.likeEscaped(String(first), '\\', '[')}%`);
+    const ends = (): string => like(`%${sqlText.likeEscaped(String(first), '\\', '[')}`);
+    const contains = (): string => like(`%${sqlText.likeEscaped(String(first), '\\', '[')}%`);
+    // A `/.../` value is a regular expression (REGEXP_LIKE takes no nvarchar(max) pattern); a
+    // `*` `?` pattern is a LIKE, its wildcards escaped.
     const regex = (): string =>
-      `REGEXP_LIKE(${v}, ${this.param(this.pattern(first), (p) => `CAST(${p} AS nvarchar(4000))`)})`;
+      this.isRegex(first)
+        ? `REGEXP_LIKE(${v}, ${this.param(this.pattern(first), (p) => `CAST(${p} AS nvarchar(4000))`)})`
+        : like(this.like(first, (v: string) => sqlText.likeEscaped(v, '\\', '[')));
     switch (condition.op) {
       case 'null':
         return `${t} = ${String(TYPE.null)}`;
@@ -267,7 +261,7 @@ class MssqlBuilder extends SqlBuilder {
         const last = segments.pop() ?? path;
         return (
           ` OUTER APPLY (SELECT TOP 1 o.[type] AS t, o.[value] AS v FROM OPENJSON(${scope.root}, ` +
-          `'${jsonPath(segments)}') o WHERE o.[key] = N'${last}') ${alias}`
+          `'${sqlText.jsonPath(segments)}') o WHERE o.[key] = N'${last}') ${alias}`
         );
       })
       .join('');
@@ -354,7 +348,7 @@ class MssqlDialect extends SqlDialect {
     }
     const columns = index.fields.map((f, i) => ({
       name: `${index.name}_${String(i)}`,
-      path: jsonPath(f.split('.')),
+      path: sqlText.jsonPath(f.split('.')),
     }));
     return [
       ...columns.map(
@@ -399,13 +393,12 @@ export class MssqlEntityStore extends SqlEntityStore<SqlMssql> {
 
   /** Runs the work in an mssql transaction, rolled back when it throws. */
   async inTransaction<T>(work: (session: SqlSession) => Promise<T>): Promise<T> {
-    const database = this.native;
-    const transaction = new mssql.Transaction(database.native);
-    const session: SqlSession = {
-      run: async (sql, params) => {
-        try {
+    const transaction = new mssql.Transaction(this.native.native);
+    return this.stepTransaction(
+      {
+        run: async (sql, params) => {
           const request = new mssql.Request(transaction);
-          (params ?? []).forEach((value, i) => {
+          params.forEach((value, i) => {
             request.input(`p${String(i)}`, value);
           });
           const result = await request.query(sql);
@@ -413,19 +406,20 @@ export class MssqlEntityStore extends SqlEntityStore<SqlMssql> {
           return rows === undefined
             ? { rows: [], affected: result.rowsAffected.reduce((a, b) => a + b, 0) }
             : { rows, affected: 0 };
-        } catch (e) {
-          throw database.mapError(e);
-        }
+        },
+        begin: async () => {
+          await transaction.begin();
+        },
+        commit: async () => {
+          await transaction.commit();
+        },
+        rollback: async () => {
+          await transaction.rollback();
+        },
+        // The transaction holds its connection of the pool only while it runs.
+        release: () => undefined,
       },
-    };
-    await transaction.begin();
-    try {
-      const result = await work(session);
-      await transaction.commit();
-      return result;
-    } catch (e) {
-      await transaction.rollback().catch(() => undefined);
-      throw e;
-    }
+      work,
+    );
   }
 }

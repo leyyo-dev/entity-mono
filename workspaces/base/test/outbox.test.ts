@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Field, settings } from '@leyyo/core';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Field, Logger, ServiceUnavailableError, settings } from '@leyyo/core';
 import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
@@ -234,11 +234,16 @@ describe('[6.4] relay without a broker', () => {
     let isDown = true;
     const relay = new OutboxRelay({
       handlers: [
-        { handle: () => (isDown ? Promise.reject(new Error('down')) : Promise.resolve()) },
+        {
+          handle: () =>
+            isDown ? Promise.reject(new ServiceUnavailableError()) : Promise.resolve(),
+        },
       ],
     });
     await countries.update('TR', { region: { id: 'asia' } });
-    await expect(relay.runOnce()).rejects.toThrow('down');
+    // Unavailable: the round stops and the event counts no attempt.
+    await expect(relay.runOnce()).rejects.toThrow(ServiceUnavailableError);
+    expect((await waiting())[0]?.attempts).toBeUndefined();
     expect(await waiting()).toHaveLength(1);
     isDown = false;
     expect(await relay.runOnce()).toBe(1);
@@ -253,5 +258,86 @@ describe('[6.4] relay without a broker', () => {
       code = (e as { code?: string }).code;
     }
     expect(code).toBe('leyyo.entity.outbox.invalid-target');
+  });
+
+  it('[6.4.4] an event that fails waits and counts; the others flow, the later ones of its record wait', async () => {
+    await clear();
+    const brand = await brands.insert({ name: 'Poison', country: { id: 'TR' } });
+    const poisonId = brand['id'] as string;
+    const poisonTrash = await brands.trash(poisonId);
+    const other = await brands.insert({ name: 'Fine', country: { id: 'TR' } });
+    await brands.trash(other['id'] as string);
+    // A second event of the failing record, after it.
+    await brands.recover(poisonTrash);
+    const got: string[] = [];
+    const relay = new OutboxRelay({
+      handlers: [
+        {
+          handle: (topic, data) => {
+            const { id } = data as EntityEventData;
+            if (id === poisonId && topic.endsWith('record-trashed')) {
+              return Promise.reject(new TypeError('poison'));
+            }
+            got.push(`${id} ${topic}`);
+            return Promise.resolve();
+          },
+        },
+      ],
+      retryMs: 60_000,
+    });
+    expect(await relay.runOnce()).toBe(1);
+    expect(got).toEqual([`${String(other['id'])} test.outbox.brand.record-trashed`]);
+    const left = await waiting();
+    expect(left.map((e) => [e.topic, e.attempts, e.failure])).toEqual([
+      ['test.outbox.brand.record-trashed', 1, 'TypeError'],
+      ['test.outbox.brand.record-recovered', undefined, undefined],
+    ]);
+    expect(Date.parse(left[0]?.retryAt ?? '')).toBeGreaterThan(Date.now() + 50_000);
+    // Not due yet: nothing of the record goes, nothing else is waiting.
+    expect(await relay.runOnce()).toBe(0);
+    expect(got).toHaveLength(1);
+  });
+
+  it('[6.4.5] after maxAttempts the event is parked and logged, and its record goes on', async () => {
+    await clear();
+    const brand = await brands.insert({ name: 'Doomed', country: { id: 'TR' } });
+    const id = brand['id'] as string;
+    const trashId = await brands.trash(id);
+    await brands.recover(trashId);
+    const got: string[] = [];
+    const relay = new OutboxRelay({
+      handlers: [
+        {
+          handle: (topic) => {
+            if (topic.endsWith('record-trashed')) {
+              return Promise.reject(new TypeError('poison'));
+            }
+            got.push(topic);
+            return Promise.resolve();
+          },
+        },
+      ],
+      maxAttempts: 2,
+      retryMs: 0,
+    });
+    const errors: string[] = [];
+    // `error` is a getter of the logger that gives the writer of the level.
+    vi.spyOn(
+      Logger.prototype as unknown as { readonly error: unknown },
+      'error',
+      'get',
+    ).mockReturnValue((message: string) => {
+      errors.push(message);
+    });
+    expect(await relay.runOnce()).toBe(0);
+    expect(await relay.runOnce()).toBe(1);
+    expect(got).toEqual(['test.outbox.brand.record-recovered']);
+    const [parked] = await waiting();
+    expect(parked).toMatchObject({ attempts: 2, failure: 'TypeError' });
+    expect(typeof parked?.parkedAt).toBe('string');
+    expect(errors).toEqual(['an outbox event failed too often and is parked']);
+    // Parked: never sent again.
+    expect(await relay.runOnce()).toBe(0);
+    expect(await waiting()).toHaveLength(1);
   });
 });

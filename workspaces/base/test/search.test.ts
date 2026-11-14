@@ -3,6 +3,7 @@ import { Field, hub, type DeveloperError } from '@leyyo/core';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
+import type { Repo } from '@leyyo/entity';
 import {
   entities,
   Entity,
@@ -13,7 +14,6 @@ import {
   FilterFieldError,
   OutboxRelay,
   Relation,
-  Repo,
   repositories,
   Search,
   searchIndexHook,
@@ -24,6 +24,8 @@ import {
 import { SearchMemory, searches, type SearchBase } from '@leyyo/search';
 import { SearchMeili } from '@leyyo/search-meili';
 import { openStores } from './stores.ts';
+import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+import { codeOf } from '../../../test/support.ts';
 
 @Entity('test.search.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
@@ -56,14 +58,8 @@ class Kit {
   @Field('object[] | undefined') @Relation(() => Tag, { isMany: true }) tags?: unknown;
 }
 
-const repo = (cls: new () => object, collection: string): Repo => {
-  const Named = class extends Repo {
-    constructor() {
-      super(cls, { collection, cache: 'main' });
-    }
-  };
-  return new Named();
-};
+const repo = (cls: new () => object, collection: string): Repo =>
+  repoOf(cls, { collection, cache: 'main' });
 
 let tenant = 't1';
 let brands: Repo;
@@ -76,9 +72,7 @@ let closeStores: () => Promise<void>;
 
 /** Publishes what waits in the outbox and lets the feeder handle it, until nothing is left. */
 async function settle(): Promise<void> {
-  while ((await relay.runOnce()) > 0) {
-    await broker.drain();
-  }
+  await drainOutbox(relay, () => broker.drain());
 }
 
 /** The ids of a search of products, in the order they come back. */
@@ -364,27 +358,19 @@ describe('[14.5] hook levels', () => {
 
   it('[14.5.4] override is for the defaults, and a model has one answering hook', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    const errorOf = (fn: () => void): string | undefined => {
-      try {
-        fn();
-      } catch (e) {
-        return (e as DeveloperError).code;
-      }
-      return undefined;
-    };
     expect(
-      errorOf(() => {
+      codeOf(() => {
         entities.hook({}, { models: [Product], override: true });
       }),
     ).toBe('leyyo.entity.invalid-hook');
     entities.hook(searchIndexHook(engine, { index: 'a' }), { models: [Product] });
     expect(
-      errorOf(() => {
+      codeOf(() => {
         entities.hook(searchIndexHook(engine, { index: 'b' }), { models: [Product] });
       }),
     ).toBe('leyyo.entity.search-answered-twice');
     expect(
-      errorOf(() => {
+      codeOf(() => {
         entities.hook(searchIndexHook(engine, { index: 'c' }));
       }),
     ).toBeUndefined();
@@ -397,14 +383,10 @@ describe('[14.6] without a broker', () => {
     entities.hook(searchIndexHook(engine, { index: 'entity_search_local' }));
     const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
     const product = await products.insert({ name: 'Local lamp' });
-    while ((await local.runOnce()) > 0) {
-      // Until the outbox is empty.
-    }
+    await drainOutbox(local);
     expect(await found('lamp')).toEqual([product['id']]);
     await products.remove(product['id'] as string);
-    while ((await local.runOnce()) > 0) {
-      // Until the outbox is empty.
-    }
+    await drainOutbox(local);
     expect(await found('lamp')).toEqual([]);
   });
 });
@@ -444,5 +426,33 @@ describe('[14.7] relations of a search document', () => {
     });
     const gone = await kits.searchDocument({ ...kit, maker: { id: 'gone' } });
     expect(gone.data['maker']).toEqual({ id: 'gone' });
+  });
+});
+
+describe('[14.8] late events', () => {
+  it('[14.8.1] a record-trashed that comes again after the recover leaves the live record in search', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    entities.hook(searchIndexHook(engine, { index: 'entity_search_late' }));
+    const product = await products.insert({ name: 'Late anvil' });
+    const id = product['id'] as string;
+    await settle();
+    const trashId = await products.trash(id);
+    await settle();
+    expect(await found('anvil')).toEqual([]);
+    await products.recover(trashId);
+    await settle();
+    expect(await found('anvil')).toEqual([id]);
+    // The trash event once more, late (a redelivery): the record is live, so it stays.
+    await feeder.handle('test.search.product.record-trashed', {
+      entity: 'test.search.Product',
+      id,
+      revision: 2,
+      isolation: { tenant: 't1' },
+      trashId,
+    });
+    expect(await found('anvil')).toEqual([id]);
+    await products.remove(id);
+    await settle();
+    expect(await found('anvil')).toEqual([]);
   });
 });

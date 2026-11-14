@@ -9,6 +9,7 @@ import {
   DocumentEntityStoreSetup,
   type DocumentEntityStoreOptions,
 } from '@leyyo/entity-document';
+import { rejectedCodeOf } from '../../../test/support.ts';
 
 /** The adapter on the memory document store, as the database adapters are on theirs. */
 class MemoryAdapter extends DocumentEntityStore<DocumentMemory> {
@@ -23,12 +24,6 @@ class MemoryAdapter extends DocumentEntityStore<DocumentMemory> {
     super('memory', name, options.store, DocumentMemory);
   }
 }
-
-const codeOf = async (call: () => Promise<unknown>): Promise<unknown> =>
-  call().then(
-    () => undefined,
-    (e: unknown) => (e as DeveloperError).code,
-  );
 
 describe('[2] on a memory document store', () => {
   const create = async (name: string) => {
@@ -66,12 +61,12 @@ describe('[3.1] setup', () => {
 
   it('[3.1.2] a missing name or a store of another kind is a developer error', async () => {
     expect(
-      await codeOf(() => MemoryAdapter.create('none').store('missing').attach().connect()),
+      await rejectedCodeOf(() => MemoryAdapter.create('none').store('missing').attach().connect()),
     ).toBe('leyyo.document.not-found');
     const key = token<DocumentMemory>('test.entity.document.NotAStore');
     container.provide(key, { useValue: {} as DocumentBase as DocumentMemory });
-    expect(await codeOf(() => MemoryAdapter.create('wrong').store(key).attach().connect())).toBe(
-      'leyyo.entity.document.wrong-store',
-    );
+    expect(
+      await rejectedCodeOf(() => MemoryAdapter.create('wrong').store(key).attach().connect()),
+    ).toBe('leyyo.entity.document.wrong-store');
   });
 });

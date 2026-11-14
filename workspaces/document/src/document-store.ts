@@ -169,10 +169,36 @@ export abstract class DocumentEntityStore<
     await this._mapped({ op: 'ping' }, () => this.native.ping());
   }
 
+  /**
+   * Runs the work in a transaction of the document store. An error of the work's own (not an
+   * error of a store, e.g. a `TypeError`) comes out as it was thrown, also when the document store
+   * wrapped it.
+   */
   protected async runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
-    return this._mapped({ op: 'transaction' }, () =>
-      this.native.transaction((tx) => work(new DocumentStoreTransaction(tx))),
-    );
+    let own: { readonly error: unknown } | undefined;
+    try {
+      return await this._mapped({ op: 'transaction' }, () =>
+        this.native.transaction(async (tx) => {
+          try {
+            return await work(new DocumentStoreTransaction(tx));
+          } catch (e) {
+            if (!(e instanceof BaseError)) {
+              own = { error: e };
+            }
+            throw e;
+          }
+        }),
+      );
+    } catch (e) {
+      const error = own?.error;
+      if (
+        own !== undefined &&
+        (e === error || (e instanceof BaseError && e.$causes.includes(error as Error)))
+      ) {
+        throw error;
+      }
+      throw e;
+    }
   }
 
   /**

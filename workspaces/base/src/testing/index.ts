@@ -7,3 +7,5 @@ export {
   type EntityStoreSuiteFactory,
   type EntityStoreSuiteTarget,
 } from './suite.ts';
+export { repoOf } from './repo-of.ts';
+export { drainOutbox } from './drain-outbox.ts';

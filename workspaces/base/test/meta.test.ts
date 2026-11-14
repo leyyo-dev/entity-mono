@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeveloperError, Field, getFqn, logger } from '@leyyo/core';
+import { Field, getFqn, logger } from '@leyyo/core';
 import {
   Clonable,
   Derived,
@@ -13,17 +13,9 @@ import {
   Sortable,
   Unique,
 } from '@leyyo/entity';
+import { codeOf } from '../../../test/support.ts';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
-function codeOf(call: () => unknown): string | undefined {
-  try {
-    call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
 afterEach(() => {
   logger.$testReset();
 });
@@ -80,6 +72,7 @@ describe('[1.1] definitions', () => {
     const fields = entityMeta.of(Product).fields;
     expect(fields.get('name')?.flags).toEqual({
       isFilterable: true,
+      isRegexFilterable: false,
       isSortable: true,
       isInHistory: true,
       isClonable: false,

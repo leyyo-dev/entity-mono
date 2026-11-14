@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import type { ExchangePortion } from '@leyyo/entity-types';
+import type { Repo } from '@leyyo/entity';
 import {
   entities,
   Entity,
@@ -14,7 +15,6 @@ import {
   OutboxRelay,
   recordFeeds,
   Relation,
-  Repo,
   repositories,
   Search,
   searchIndexHook,
@@ -25,6 +25,7 @@ import {
 } from '@leyyo/entity';
 import { SearchMemory, searches } from '@leyyo/search';
 import { applySchema, openStores } from './stores.ts';
+import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
 // samet-define:literal
 const RegionItems = ['europe', 'asia'] as const;
@@ -66,11 +67,7 @@ class Item {
 }
 
 const repo = (cls: new () => object, collection: string): Repo =>
-  new (class extends Repo {
-    constructor() {
-      super(cls, { collection, cache: 'main', ids: 'given' });
-    }
-  })();
+  repoOf(cls, { collection, cache: 'main', ids: 'given' });
 
 /** What one unit of a currency is worth in TRY, on every day. */
 const IN_TRY: Record<string, number> = { try: 1, usd: 35, eur: 40, gbp: 46 };
@@ -98,9 +95,7 @@ let unfollow: (() => void)[] = [];
 
 /** Hands what waits in the outbox to the worker and the feed, until nothing is left. */
 async function settle(): Promise<void> {
-  while ((await relay.runOnce()) > 0) {
-    // Until the outbox is empty.
-  }
+  await drainOutbox(relay);
 }
 
 /** The ids of the records of an entity that `entity.record-written` named, sorted. */
@@ -265,9 +260,7 @@ describe('[20.2] the bulk writes of the workers, for search', () => {
     const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
     await stored('t1', 'i4', { title: 'Copper kettle' });
     expect(await items.upgradeStored()).toBe(1);
-    while ((await local.runOnce()) > 0) {
-      // Until the outbox is empty.
-    }
+    await drainOutbox(local);
     const page = await items.list({ query: 'kettle' });
     expect(page.items.map((i) => (i as { id: string }).id)).toEqual(['i4']);
   });

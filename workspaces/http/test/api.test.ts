@@ -7,6 +7,7 @@ import {
   Entity,
   entityContext,
   Filterable,
+  queryFilters,
   Relation,
   Repo,
   repositories,
@@ -18,6 +19,7 @@ import {
 import { EntityApi, EntityController } from '@leyyo/entity-http';
 import { Authenticate, authSchemes } from '@leyyo/security';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
+import { codeOf } from '../../../test/support.ts';
 
 @Entity('test.http.Country', { mode: 'current' })
 class Country {
@@ -369,19 +371,66 @@ describe('[1.5] route subsets', () => {
   });
 
   it('[1.5.4] unknown routes, or routes and except together, are a developer error', () => {
-    const codeOf = (call: () => unknown): string | undefined => {
-      try {
-        call();
-      } catch (e) {
-        return e instanceof DeveloperError ? e.code : undefined;
-      }
-      return undefined;
-    };
     expect(codeOf(() => EntityApi(Country, { routes: ['list', 'search' as 'list'] }))).toBe(
       'leyyo.entity.http.invalid-routes',
     );
     expect(codeOf(() => EntityApi(Country, { routes: ['list'], except: ['one'] }))).toBe(
       'leyyo.entity.http.invalid-routes',
     );
+  });
+});
+
+describe('[1.6] input from callers', () => {
+  it('[1.6.1] pairs by ids are read with the query filter, like one pair', async () => {
+    const page = await call('GET', '/pairs');
+    const ids = (page.body['items'] as { id: string }[]).map((p) => p.id);
+    const [first] = ids;
+    queryFilters.use((q) =>
+      q.use === 'read' ? [{ path: 'id', op: 'eq', values: [first ?? ''] }] : undefined,
+    );
+    try {
+      const byIds = await call('POST', '/pairs', { ids });
+      expect((byIds.body['items'] as { id: string }[]).map((p) => p.id)).toEqual([first]);
+    } finally {
+      queryFilters.$testReset();
+    }
+  });
+
+  it('[1.6.2] more than 1000 ids or codes are refused with 4xx', async () => {
+    const ids = Array.from({ length: 1001 }, (_, i) => `x${String(i)}`);
+    for (const [path, body] of [
+      ['/pairs', { ids }],
+      ['/portions', { ids }],
+      ['/portions/find', { codes: ids }],
+    ] as const) {
+      const reply = await call('POST', path, body, SERVICE);
+      expect(reply.status, path).toBeGreaterThanOrEqual(400);
+      expect(reply.status, path).toBeLessThan(500);
+    }
+    expect((await call('POST', '/pairs', { ids: ids.slice(0, 1000) })).status).toBe(200);
+  });
+
+  it('[1.6.3] a filter or a report of the wrong shape is 4xx, never 500', async () => {
+    for (const [path, body] of [
+      ['/filter', { where: [{ name: 'name', op: 'like', values: ['B'] }] }],
+      ['/filter', { where: [{ name: 'name', op: 'eq', values: ['B', 'C'] }] }],
+      ['/filter', { where: [{ name: 'name', op: 'eq', values: [{ a: 1 }] }] }],
+      ['/filter', { where: [{ name: 'name.__proto__', op: 'null' }] }],
+      ['/filter', { where: [{ name: 'name', op: 'matches', values: ['/^B/'] }] }],
+      ['/filter', { where: 'name' }],
+      ['/filter', { orderBy: [{ name: 'name', direction: 'sideways' }] }],
+      ['/report', { groupBy: ['name.__proto__'] }],
+      ['/report', { values: [{ as: 'n', fn: 'median', name: 'name' }] }],
+      ['/report', {}],
+    ] as const) {
+      const reply = await call('POST', path, body);
+      expect(reply.status, JSON.stringify(body)).toBeGreaterThanOrEqual(400);
+      expect(reply.status, JSON.stringify(body)).toBeLessThan(500);
+    }
+  });
+
+  it('[1.6.4] an id no record can have is 404', async () => {
+    expect((await call('GET', '/a::b')).status).toBe(404);
+    expect((await call('GET', '/pairs/a::b')).status).toBe(404);
   });
 });

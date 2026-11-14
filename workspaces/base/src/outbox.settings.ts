@@ -10,4 +10,14 @@ export class OutboxSettings {
   @Field('integer') batchSize = 100;
   /** The wait after a round that found less than a batch, in milliseconds. */
   @Field('integer') intervalMs = 1000;
+  /**
+   * The failures of one event before it is parked (`parkedAt`, logged as an error), so the events
+   * after it flow; at least 1. An unavailable broker or handler (503) is no failure of the event.
+   */
+  @Field('integer') maxAttempts = 10;
+  /**
+   * The wait before a failed event is tried again, in milliseconds; it doubles with every failure,
+   * up to 5 minutes.
+   */
+  @Field('integer') retryMs = 1000;
 }

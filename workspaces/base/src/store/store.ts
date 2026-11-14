@@ -121,7 +121,39 @@ export abstract class EntityStore<N = unknown> {
         },
       );
     }
-    return this._guarded('transaction', () => this.runTransaction(work));
+    // The errors of the transaction's own calls; any other error of the work is the work's own and
+    // comes out as it was thrown (a `TypeError` too, never a `StoreFailedError`).
+    const fromStore = new Set<unknown>();
+    let own: { readonly error: unknown } | undefined;
+    const watch = async <R>(call: () => Promise<R>): Promise<R> => {
+      try {
+        return await call();
+      } catch (e) {
+        fromStore.add(e);
+        throw e;
+      }
+    };
+    return this._guarded(
+      'transaction',
+      () =>
+        this.runTransaction(async (tx) => {
+          const watched: StoreTransaction = {
+            get: (c, key) => watch(() => tx.get(c, key)),
+            insert: (c, key, value) => watch(() => tx.insert(c, key, value)),
+            replace: (c, record, value) => watch(() => tx.replace(c, record, value)),
+            remove: (c, record) => watch(() => tx.remove(c, record)),
+          };
+          try {
+            return await work(watched);
+          } catch (e) {
+            if (!fromStore.has(e)) {
+              own = { error: e };
+            }
+            throw e;
+          }
+        }),
+      (e) => own !== undefined && own.error === e,
+    );
   }
 
   /** Sends a ping. */
@@ -129,14 +161,18 @@ export abstract class EntityStore<N = unknown> {
   /** Runs the work atomically; rethrows the work's own error. */
   protected abstract runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T>;
 
-  private async _guarded<T>(op: string, call: () => Promise<T>): Promise<T> {
+  private async _guarded<T>(
+    op: string,
+    call: () => Promise<T>,
+    isOwn: (e: unknown) => boolean = () => false,
+  ): Promise<T> {
     if (!this.isConnected) {
       throw new StoreUnavailableError({ store: this.name, op });
     }
     try {
       return await call();
     } catch (e) {
-      if (e instanceof BaseError) {
+      if (e instanceof BaseError || isOwn(e)) {
         throw e;
       }
       throw StoreFailedError.from(e, { store: this.name, op });

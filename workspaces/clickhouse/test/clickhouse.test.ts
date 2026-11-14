@@ -3,6 +3,7 @@ import { container, DeveloperError, Field, token } from '@leyyo/core';
 import { columnars } from '@leyyo/columnar';
 import { ColumnarClickhouse, type ColumnarClickhouseOptions } from '@leyyo/columnar-clickhouse';
 import type { ExchangePortion } from '@leyyo/entity-types';
+import type { Repo } from '@leyyo/entity';
 import {
   DateParts,
   Entity,
@@ -12,7 +13,6 @@ import {
   Exchange,
   OutboxRelay,
   recordFeeds,
-  Repo,
   repositories,
 } from '@leyyo/entity';
 import {
@@ -20,12 +20,14 @@ import {
   entityStoreUniqueSuite,
   MemoryEntityStore,
   type EntityStoreSuiteFactory,
+  repoOf,
 } from '@leyyo/entity/testing';
 import {
   ClickhouseEntityMirror,
   ClickhouseEntityStore,
   clickhouseColumns,
 } from '@leyyo/entity-clickhouse';
+import { rejectedCodeOf } from '../../../test/support.ts';
 
 // Runs against a real server when COLUMNAR_CLICKHOUSE_URL is set, with the other
 // COLUMNAR_CLICKHOUSE_* keys of @leyyo/columnar-clickhouse's config (my-clickhouse); skipped
@@ -61,12 +63,6 @@ describe.skipIf(!isSet)('[2] clickhouse', () => {
   entityStoreUniqueSuite(2, 5, create);
 });
 
-const codeOf = async (call: () => Promise<unknown>): Promise<unknown> =>
-  call().then(
-    () => undefined,
-    (e: unknown) => (e as DeveloperError).code,
-  );
-
 @Entity('test.clickhouse.Sale', { isolation: ['tenant'], dateParts: ['createdAt'] })
 class Sale {
   @Field('text') id!: string;
@@ -92,14 +88,16 @@ describe('[3.1] setup without a server', () => {
 
   it('[3.1.2] a missing name or a token of something else is a developer error', async () => {
     expect(
-      await codeOf(() =>
+      await rejectedCodeOf(() =>
         ClickhouseEntityStore.create('none').database('missing').attach().connect(),
       ),
     ).toBe('leyyo.columnar.not-found');
     const key = token<ColumnarClickhouse>('test.entity.clickhouse.NotADatabase');
     container.provide(key, { useValue: {} as ColumnarClickhouse });
     expect(
-      await codeOf(() => ClickhouseEntityStore.create('wrong').database(key).attach().connect()),
+      await rejectedCodeOf(() =>
+        ClickhouseEntityStore.create('wrong').database(key).attach().connect(),
+      ),
     ).toBe('leyyo.entity.clickhouse.wrong-database');
   });
 
@@ -117,7 +115,7 @@ describe('[3.1] setup without a server', () => {
 
   it('[3.1.4] a transaction is refused', async () => {
     const store = ClickhouseEntityStore.create('tx').attach();
-    expect(await codeOf(() => store.transaction(() => Promise.resolve()))).toBe(
+    expect(await rejectedCodeOf(() => store.transaction(() => Promise.resolve()))).toBe(
       'leyyo.entity.store.no-transactions',
     );
   });
@@ -173,11 +171,7 @@ describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', 
           Promise.resolve(from === 'usd' ? { try: 34.5, usd: 1 } : { try: 1, usd: 1 / 34.5 }),
       },
     });
-    sales = new (class extends Repo {
-      constructor() {
-        super(Sale, { collection: table, ids: 'given' });
-      }
-    })();
+    sales = repoOf(Sale, { collection: table, ids: 'given' });
     mirror = new ClickhouseEntityMirror({ store: 'analytics' });
     relay = new OutboxRelay({ handlers: [mirror] });
   }, 120_000);
@@ -270,7 +264,7 @@ describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', 
     const wrong = new ClickhouseEntityMirror({ store: 'other', entities: [Sale] });
     expect(wrong.repositories).toEqual([sales]);
     expect(
-      await codeOf(() =>
+      await rejectedCodeOf(() =>
         wrong.handle('entity.record-written', {
           entity: 'test.clickhouse.Sale',
           id: 's1',

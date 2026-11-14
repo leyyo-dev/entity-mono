@@ -51,7 +51,8 @@ MssqlEntityStore.create().database('main').attach(); // the entity store `main`
 
 - SQL Server has no function that gives the type of a JSON value: each path of a query is joined
   once with `OUTER APPLY OPENJSON(...)`, whose `type` guards the conditions. `any` runs over
-  `OPENJSON` of the list, `matches` with a regular expression over `REGEXP_LIKE`, and strings
+  `OPENJSON` of the list, `matches` with a `*` `?` pattern over `LIKE` (its `%`, `_`, `[` and `\`
+  escaped) and with a regular expression over `REGEXP_LIKE`, and strings
   compare by code point (`Latin1_General_100_BIN2_UTF8`).
 - Unique indexes are not enforced by the database (`hasUniqueIndexes: false`): an index on a
   computed column counts every NULL, and a filtered index cannot name one. `@leyyo/entity` keeps

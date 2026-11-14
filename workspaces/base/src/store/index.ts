@@ -16,6 +16,7 @@ export {
 } from './errors.ts';
 export { EntityStoreHost } from './host.ts';
 export { entityStores, type EntityStores } from './pool.ts';
+export { storePatcher, type StorePatcher } from './patcher.ts';
 export {
   StoreCheck,
   storeCheck,

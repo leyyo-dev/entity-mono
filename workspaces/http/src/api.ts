@@ -1,4 +1,6 @@
 import {
+  arrayType,
+  defineValidator,
   DeveloperError,
   Field,
   fieldsOf,
@@ -6,6 +8,10 @@ import {
   Input,
   OmitType,
   PartialType,
+  refType,
+  setFqn,
+  toNode,
+  unionType,
   type AnyClass,
   type DtoClass,
   type UniversalDecorator,
@@ -26,8 +32,10 @@ import {
 import { entityMeta, type EntityDocument } from '@leyyo/entity';
 import type {
   FilterCondition,
+  FilterOp,
   FilterOrder,
   Pair,
+  ReportFn,
   ReportRequest,
   ReportRow,
   ReportValue,
@@ -55,12 +63,50 @@ export interface PairSearchInput extends PageInput {
   query?: string;
 }
 
-/** The ids whose pairs are wanted. */
+/** The most ids (or codes) of one `POST .../pairs`, `.../portions` or `.../portions/find`. */
+const MAX_IDS = 1000;
+
+/** A list has at most this many items; more is a `ValidationError` (4xx) of the input. */
+const MaxItems = defineValidator<number>({
+  fqn: 'leyyo.entity.http.MaxItems',
+  message: 'Must have at most {{max}} items',
+  check: (value, max) => (Array.isArray(value) && value.length > max ? { max } : undefined),
+  properties: { 'json-schema': (max) => ({ maxItems: max }) },
+});
+
+/** A condition of `POST .../filter` and `.../report`; the repository checks the rest (`pag.2.8`). */
+class FilterConditionDto {
+  @Field('text') name!: string;
+  @Field('leyyo.entity.FilterOp') op!: FilterOp;
+  @Field('(string | number | boolean)[] | undefined') values?: (string | number | boolean)[];
+}
+setFqn(FilterConditionDto, 'leyyo.entity.http.FilterConditionDto');
+
+/** A sort key of `POST .../filter` and `.../report`: a field and `asc` or `desc`. */
+class FilterOrderDto {
+  @Field('text') name!: string;
+  @Field("'asc' | 'desc'") direction!: 'asc' | 'desc';
+}
+setFqn(FilterOrderDto, 'leyyo.entity.http.FilterOrderDto');
+
+/** A value of each group of `POST .../report`. */
+class ReportValueDto {
+  @Field('text') as!: string;
+  @Field('leyyo.entity.ReportFn') fn!: ReportFn;
+  @Field('text | undefined') name?: string;
+}
+setFqn(ReportValueDto, 'leyyo.entity.http.ReportValueDto');
+
+/** An optional list of a DTO. */
+const listOf = (cls: AnyClass): ReturnType<typeof unionType> =>
+  unionType(arrayType(toNode(cls)), refType('undefined'));
+
+/** The ids whose pairs are wanted (at most 1000). */
 export interface IdsInput {
   ids: string[];
 }
 
-/** The codes whose portions are wanted (`@Unique({ isCode: true })`). */
+/** The codes whose portions are wanted (`@Unique({ isCode: true })`, at most 1000). */
 export interface CodesInput {
   codes: string[];
 }
@@ -249,26 +295,26 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   }
 
   class Ids {
-    @Field('List<text>') ids!: string[];
+    @Field('List<text>') @MaxItems(MAX_IDS) ids!: string[];
   }
 
   class Codes {
-    @Field('List<text>') codes!: string[];
+    @Field('List<text>') @MaxItems(MAX_IDS) codes!: string[];
   }
 
   class Filter extends PageQuery {
     @Field('text | undefined') query?: string;
-    @Field('unknown') where?: FilterCondition[];
-    @Field('unknown') orderBy?: FilterOrder[];
+    @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
+    @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
   }
 
   class Report extends PageQuery {
     @Field('text | undefined') yaml?: string;
-    @Field('unknown') groupBy?: string[];
-    @Field('unknown') values?: ReportValue[];
-    @Field('unknown') where?: FilterCondition[];
-    @Field('unknown') having?: FilterCondition[];
-    @Field('unknown') orderBy?: FilterOrder[];
+    @Field('text[] | undefined') groupBy?: string[];
+    @Field(listOf(ReportValueDto)) values?: ReportValue[];
+    @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
+    @Field(listOf(FilterConditionDto)) having?: FilterCondition[];
+    @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
   }
 
   class Api implements EntityApiShape {

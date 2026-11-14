@@ -43,7 +43,12 @@ database, not this package:
   paths cross the network: `jsonb_build_object` on PostgreSQL, `JSON_OBJECT` on MySQL and Oracle,
   JSON text from the `OPENJSON` joins on SQL Server.
 - Writes are guarded by the `cas` column; upserts, patches and counters read the row locked in a
-  transaction. Each adapter runs transactions on one connection of its driver.
+  transaction. Each adapter runs transactions on one connection of its driver. The errors of the
+  database (its statements, BEGIN, COMMIT) come out as errors of `@leyyo/entity`; an error of the
+  work's own comes out as it was thrown (`SqlEntityStore.transact`). PostgreSQL answers a COMMIT
+  of a failed transaction with ROLLBACK: that is a `SqlDatabaseError`, never a success.
+- `matches` runs a `*` `?` pattern as `LIKE`, the wildcards of `LIKE` in it escaped per dialect;
+  only a regular expression (`/.../`) goes to the database's regular expressions.
 - `.database(...)` takes the database by its name, a DI token or itself; `.schema(...)` the schema of
   the tables. Tables (`ensureTable`) and indexes (`ensureIndex`) are created by a command, never on
   connect.

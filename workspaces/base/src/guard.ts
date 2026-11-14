@@ -5,5 +5,6 @@ import { packageAssets, packageGuard } from '@leyyo/core';
 
 // Its texts are in assets/i18n next to this file.
 packageGuard.register('@leyyo/entity', import.meta.url);
-// @leyyo/entity-types has no runtime code to register itself; its texts are found from here.
+// @leyyo/entity-types has no guard (its only runtime code is its literal lists); its texts are
+// found from here.
 packageAssets.add('@leyyo/entity-types', import.meta.resolve('@leyyo/entity-types'));

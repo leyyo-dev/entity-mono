@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Container, DeveloperError, Field, Lifecycle, Registry, tasks } from '@leyyo/core';
+import type { Repo } from '@leyyo/entity';
 import {
   Entity,
   entityContext,
@@ -9,7 +10,6 @@ import {
   Filterable,
   I18n,
   Relation,
-  Repo,
   repositories,
   Sortable,
   StoreExistsError,
@@ -17,7 +17,7 @@ import {
   UniqueConflictError,
   type EntitySchemaCollection,
 } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 
 @Entity('test.schema.Country', { mode: 'current', softDelete: false })
 class Country {
@@ -54,11 +54,7 @@ class Note {
 }
 
 const repo = (cls: abstract new () => unknown, collection: string, store?: string): Repo =>
-  new (class extends Repo {
-    constructor() {
-      super(cls, { collection, ...(store === undefined ? {} : { store }) });
-    }
-  })();
+  repoOf(cls, { collection, ...(store === undefined ? {} : { store }) });
 
 const LONG = 'gadgets_with_a_rather_long_collection_name';
 let main: MemoryEntityStore;

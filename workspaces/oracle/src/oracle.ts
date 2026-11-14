@@ -13,6 +13,7 @@ import {
   type SqlEntityStoreOptions,
   type SqlSelectNode,
   type SqlSession,
+  sqlText,
 } from '@leyyo/entity-sql';
 import { SqlOracle, oracledb } from '@leyyo/sql-oracle';
 
@@ -27,19 +28,9 @@ const INDEX_TEXT = 'VARCHAR2(1000)';
 // ORA-00955 (the name is taken), ORA-01408 (the columns are indexed already).
 const EXISTING = [-955, -1408];
 
-/** A JSON path of checked segments: `$."a"."b"`. */
-function jsonPath(segments: readonly string[]): string {
-  return `$${segments.map((s) => `."${s}"`).join('')}`;
-}
-
 /** A string as a literal of a JSON path: `"a\"b"`, inside a SQL literal. */
 function pathString(value: string): string {
   return JSON.stringify(value).replaceAll("'", "''");
-}
-
-/** A value of a `LIKE` pattern, its wildcards escaped with `\`. */
-function likeEscaped(value: string): string {
-  return value.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
 /** A statement run in PL/SQL, ignoring the errors of `codes` (21c has no `IF NOT EXISTS`). */
@@ -90,7 +81,7 @@ class OracleBuilder extends SqlBuilder {
       const inner = this.where(part.where);
       return (
         `(${this._type(list)} = 'array' AND EXISTS (SELECT 1 FROM JSON_TABLE(${source}, ` +
-        `'${jsonPath(list.segments)}[*]' COLUMNS (e JSON PATH '$')) ${name} ` +
+        `'${sqlText.jsonPath(list.segments)}[*]' COLUMNS (e JSON PATH '$')) ${name} ` +
         `WHERE JSON_VALUE(${name}.e, '$.type()') = 'object' AND ${inner}))`
       );
     } finally {
@@ -180,7 +171,7 @@ class OracleBuilder extends SqlBuilder {
     const oneOf = (): string => `(${values.map((s) => equals(s)).join(' OR ')})`;
     // An element of the array equals the scalar, of the same type.
     const element = (scalar: StoreScalar): string => {
-      const path = jsonPath(at.segments);
+      const path = sqlText.jsonPath(at.segments);
       if (typeof scalar === 'boolean' || scalar === '') {
         const literal = typeof scalar === 'boolean' ? String(scalar) : '""';
         return `JSON_EXISTS(${at.root}, '${path}[*]?(@ == ${literal})')`;
@@ -191,7 +182,7 @@ class OracleBuilder extends SqlBuilder {
     const some = (): string => `(${values.map((s) => element(s)).join(' OR ')})`;
     const keys = (): string =>
       `(${[...new Set(values.map(String))]
-        .map((k) => `JSON_EXISTS(${at.root}, '${jsonPath(at.segments)}.${pathString(k)}')`)
+        .map((k) => `JSON_EXISTS(${at.root}, '${sqlText.jsonPath(at.segments)}.${pathString(k)}')`)
         .join(' AND ')})`;
     const like = (pattern: string): string => `${text} LIKE ${str(pattern)} ESCAPE '\\'`;
     const ordered = (op: string): string =>
@@ -202,10 +193,14 @@ class OracleBuilder extends SqlBuilder {
       typeof first === 'number'
         ? `(${isNumber} AND ${n} ${not}BETWEEN ${num(first)} AND ${num(second as number)})`
         : `(${isString} AND ${text} ${not}BETWEEN ${str(first)} AND ${str(second)})`;
-    const starts = (): string => like(`${likeEscaped(String(first))}%`);
-    const ends = (): string => like(`%${likeEscaped(String(first))}`);
-    const contains = (): string => like(`%${likeEscaped(String(first))}%`);
-    const regex = (): string => `REGEXP_LIKE(${v}, ${this.param(this.pattern(first))}, 'c')`;
+    const starts = (): string => like(`${sqlText.likeEscaped(String(first))}%`);
+    const ends = (): string => like(`%${sqlText.likeEscaped(String(first))}`);
+    const contains = (): string => like(`%${sqlText.likeEscaped(String(first))}%`);
+    // A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped.
+    const regex = (): string =>
+      this.isRegex(first)
+        ? `REGEXP_LIKE(${v}, ${this.param(this.pattern(first))}, 'c')`
+        : like(this.like(first, (v: string) => sqlText.likeEscaped(v)));
     switch (condition.op) {
       case 'null':
         return `${t} = 'null'`;
@@ -220,9 +215,9 @@ class OracleBuilder extends SqlBuilder {
       case 'false':
         return `(${t} = 'boolean' AND ${v} = 'false')`;
       case 'empty-array':
-        return `(${isArray} AND NOT JSON_EXISTS(${at.root}, '${jsonPath(at.segments)}[0]'))`;
+        return `(${isArray} AND NOT JSON_EXISTS(${at.root}, '${sqlText.jsonPath(at.segments)}[0]'))`;
       case 'not-empty-array':
-        return `(${isArray} AND JSON_EXISTS(${at.root}, '${jsonPath(at.segments)}[0]'))`;
+        return `(${isArray} AND JSON_EXISTS(${at.root}, '${sqlText.jsonPath(at.segments)}[0]'))`;
       case 'eq':
         return equals(first);
       case 'not-eq':
@@ -295,29 +290,29 @@ class OracleBuilder extends SqlBuilder {
 
   /** The type of the value at a path, or NULL when it is missing or a parent is not an object. */
   private _type(at: At): string {
-    const type = `JSON_VALUE(${at.root}, '${jsonPath(at.segments)}.type()')`;
+    const type = `JSON_VALUE(${at.root}, '${sqlText.jsonPath(at.segments)}.type()')`;
     const parents = at.segments
       .slice(0, -1)
       .map(
         (_s, i) =>
-          `JSON_VALUE(${at.root}, '${jsonPath(at.segments.slice(0, i + 1))}.type()') = 'object'`,
+          `JSON_VALUE(${at.root}, '${sqlText.jsonPath(at.segments.slice(0, i + 1))}.type()') = 'object'`,
       );
     return parents.length === 0 ? type : `CASE WHEN ${parents.join(' AND ')} THEN ${type} END`;
   }
 
   /** The scalar at a path as text: `true`, `false`, numbers and strings. */
   private _text(at: At): string {
-    return `JSON_VALUE(${at.root}, '${jsonPath(at.segments)}' RETURNING VARCHAR2(4000))`;
+    return `JSON_VALUE(${at.root}, '${sqlText.jsonPath(at.segments)}' RETURNING VARCHAR2(4000))`;
   }
 
   /** The number at a path. */
   private _number(at: At): string {
-    return `JSON_VALUE(${at.root}, '${jsonPath(at.segments)}' RETURNING BINARY_DOUBLE)`;
+    return `JSON_VALUE(${at.root}, '${sqlText.jsonPath(at.segments)}' RETURNING BINARY_DOUBLE)`;
   }
 
   /** The value at a path as JSON text in an array (`[1]`, `["x"]`, `[[1,2]]`). */
   private _json(at: At, type: string): string {
-    return `JSON_QUERY(${at.root}, '${jsonPath(at.segments)}' RETURNING ${type} WITH ARRAY WRAPPER)`;
+    return `JSON_QUERY(${at.root}, '${sqlText.jsonPath(at.segments)}' RETURNING ${type} WITH ARRAY WRAPPER)`;
   }
 }
 
@@ -463,34 +458,27 @@ export class OracleEntityStore extends SqlEntityStore<SqlOracle> {
     const connection = await database.native.getConnection().catch((e: unknown) => {
       throw database.mapError(e);
     });
-    const session: SqlSession = {
-      run: async (sql, params) => {
-        try {
-          const result = await connection.execute<Record<string, unknown>>(
-            sql,
-            [...(params ?? [])],
-            {
-              outFormat: oracledb.OUT_FORMAT_OBJECT,
-              autoCommit: false,
-            },
-          );
+    return this.stepTransaction(
+      {
+        run: async (sql, params) => {
+          const result = await connection.execute<Record<string, unknown>>(sql, [...params], {
+            outFormat: oracledb.OUT_FORMAT_OBJECT,
+            autoCommit: false,
+          });
           return result.rows === undefined
             ? { rows: [], affected: result.rowsAffected ?? 0 }
             : { rows: result.rows, affected: 0 };
-        } catch (e) {
-          throw database.mapError(e);
-        }
+        },
+        // Oracle starts a transaction with the first statement.
+        begin: () => Promise.resolve(),
+        commit: () => connection.commit(),
+        rollback: () => connection.rollback(),
+        // Closing gives the connection back to the pool; a broken one is dropped by the pool.
+        release: async () => {
+          await connection.close().catch(() => undefined);
+        },
       },
-    };
-    try {
-      const result = await work(session);
-      await connection.commit();
-      return result;
-    } catch (e) {
-      await connection.rollback().catch(() => undefined);
-      throw e;
-    } finally {
-      await connection.close().catch(() => undefined);
-    }
+      work,
+    );
   }
 }

@@ -12,6 +12,7 @@ import {
   type OutboxHandler,
   type SchemaEventData,
 } from './outbox.ts';
+import { WorkerStoppedError } from './errors.ts';
 import type { BulkOptions } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
@@ -68,6 +69,8 @@ export class EntityWorker implements OutboxHandler {
   private _graphCache: EntityGraph | undefined;
   private _purging: Promise<void> | undefined;
   private _wake: (() => void) | undefined;
+  /** Aborted by `stop`, so running jobs end between two records; a new one after it. */
+  private _stopper = new AbortController();
 
   /** Takes the batch settings. */
   constructor(options: EntityWorkerOptions = {}) {
@@ -124,7 +127,11 @@ export class EntityWorker implements OutboxHandler {
     return count;
   }
 
-  /** Drops every need and ends the purge loop after its running round. */
+  /**
+   * Drops every need and ends the running jobs and the purge loop between two records: a job left
+   * this way fails with `WorkerStoppedError`, so its event is tried again later, and the rest of the
+   * trash waits for the next purge.
+   */
   async stop(): Promise<void> {
     this._isStarted = false;
     this._stopAdded?.();
@@ -133,9 +140,11 @@ export class EntityWorker implements OutboxHandler {
       drop();
     }
     this._needs.clear();
+    this._stopper.abort();
     this._wake?.();
     await this._purging;
     this._purging = undefined;
+    this._stopper = new AbortController();
     await hub.whenSynced();
   }
 
@@ -182,6 +191,9 @@ export class EntityWorker implements OutboxHandler {
       try {
         await this.purgeTrash();
       } catch (e) {
+        if (e instanceof WorkerStoppedError) {
+          return;
+        }
         log.warn('trash purge failed', e instanceof Error ? e : undefined);
       }
       if (!this._isRunning()) {
@@ -292,6 +304,14 @@ export class EntityWorker implements OutboxHandler {
     data: EntityEventData,
     action: CascadeAction,
   ): Promise<void> {
+    if (await this._isStale(source, data, action)) {
+      log.debug('a delete event a later write made stale is skipped', {
+        entity: data.entity,
+        id: data.id,
+        action,
+      });
+      return;
+    }
     for (const edge of this._graph().edgesTo(source)) {
       const owner = repositories.find(edge.owner);
       if (owner === undefined || edge.onDelete === 'keep') {
@@ -331,12 +351,41 @@ export class EntityWorker implements OutboxHandler {
     }
   }
 
-  /** The batch settings of a job: the options', else the current settings. */
+  /**
+   * Whether the source's current state no longer fits the event, read from the store: a trash
+   * whose record is live again or in another trash, a recover whose record is gone or in the
+   * trash again, a remove whose record exists again. The later write's own event does what is
+   * needed. A source without a repository in this service cannot be read; its event is acted on.
+   */
+  private async _isStale(
+    source: AnyClass,
+    data: EntityEventData,
+    action: CascadeAction,
+  ): Promise<boolean> {
+    const sourceRepo = repositories.find(source);
+    if (sourceRepo === undefined) {
+      return false;
+    }
+    const state = await sourceRepo.stateIn(data.isolation ?? {}, data.id);
+    switch (action) {
+      case 'trash':
+        return state !== undefined && state.trashId !== data.trashId;
+      case 'recover':
+        return state === undefined || state.trashId !== undefined;
+      case 'remove':
+        return state !== undefined;
+    }
+  }
+
+  /** The batch settings of a job: the options', else the current settings; `stop` ends it. */
   private _bulk(): BulkOptions {
     const current = settings.get(WorkerSettings);
+    const own = this._options.signal;
     return {
       batchSize: Math.max(1, this._options.batchSize ?? current.batchSize),
       pauseMs: this._options.pauseMs ?? current.pauseMs,
+      signal:
+        own === undefined ? this._stopper.signal : AbortSignal.any([own, this._stopper.signal]),
     };
   }
 

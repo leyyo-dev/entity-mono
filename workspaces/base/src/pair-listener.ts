@@ -83,7 +83,7 @@ export class EntityPairListener implements OutboxHandler {
     if (names === undefined) {
       return;
     }
-    const iso = names.map((n) => isolation?.[n] ?? '').join('::');
+    const iso = entityNames.isolationKey(names.map((n) => isolation?.[n] ?? ''));
     pairCache.clear(entity, iso, id);
     await sharedPairCache.retire(entity, iso, id);
   }

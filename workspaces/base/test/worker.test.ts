@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Field, hub } from '@leyyo/core';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Field, hub, settings } from '@leyyo/core';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
+import type { Repo } from '@leyyo/entity';
 import {
   Entity,
   entityContext,
@@ -11,13 +12,18 @@ import {
   Enum,
   OutboxRelay,
   Relation,
-  Repo,
   repositories,
   Unique,
   type EntityDocument,
   entityStores,
+  BulkStalledError,
+  StoreChangedError,
+  StoreCollection,
+  TrashSettings,
+  WorkerStoppedError,
 } from '@leyyo/entity';
 import { applySchema, openStores } from './stores.ts';
+import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
 // samet-define:literal
 const RegionItems = ['europe', 'asia'] as const;
@@ -78,14 +84,8 @@ class Invoice {
   @Field('object') @Relation(() => Supplier) supplier!: { id: string };
 }
 
-const repo = (cls: new () => object, collection: string, ids?: 'given'): Repo => {
-  const Named = class extends Repo {
-    constructor() {
-      super(cls, { collection, cache: 'main', ...(ids === undefined ? {} : { ids }) });
-    }
-  };
-  return new Named();
-};
+const repo = (cls: new () => object, collection: string, ids?: 'given'): Repo =>
+  repoOf(cls, { collection, cache: 'main', ...(ids === undefined ? {} : { ids }) });
 
 let tenant = 't1';
 let countries: Repo;
@@ -99,9 +99,7 @@ let malls: Repo;
 
 /** Publishes what waits in the outbox and lets the worker handle it, until nothing is left. */
 async function settle(broker: BrokerMemory): Promise<void> {
-  while ((await relay.runOnce()) > 0) {
-    await broker.drain();
-  }
+  await drainOutbox(relay, () => broker.drain());
 }
 
 let broker: BrokerMemory;
@@ -309,5 +307,80 @@ describe('[8.5] topics', () => {
     expect(topics.filter((t) => t.startsWith('test.worker.mall.'))).toEqual([]);
     // What the worker needs is what the hub subscribed.
     expect(topics).toEqual(expect.arrayContaining([...worker.topics]));
+  });
+});
+
+describe('[8.6] stale events, stalls and stops', () => {
+  it('[8.6.1] a record-trashed that comes again after the recover leaves the owners unmarked', async () => {
+    tenant = 't1';
+    const brand = await brands.insert({ country: { id: 'TR' } });
+    const product = await products.insert({ brand: { id: brand['id'] } });
+    const trashId = await brands.trash(brand['id'] as string);
+    await settle(broker);
+    await brands.recover(trashId);
+    await settle(broker);
+    // The trash event once more, late (a redelivery): the brand is live, so nothing is marked.
+    await worker.handle('test.worker.brand.record-trashed', {
+      entity: 'test.worker.Brand',
+      id: brand['id'] as string,
+      revision: 2,
+      isolation: { tenant: 't1' },
+      trashId,
+    });
+    expect((await products.get(product['id'] as string))['brand']).toEqual({
+      id: brand['id'],
+      country: brand['country'],
+    });
+  });
+
+  it('[8.6.2] a bulk job that only meets concurrent writes fails with BulkStalledError, without the store key', async () => {
+    tenant = 't1';
+    const brand = await brands.insert({ country: { id: 'TR' } });
+    const product = await products.insert({ brand: { id: brand['id'] } });
+    vi.spyOn(StoreCollection.prototype, 'patch').mockRejectedValue(
+      new StoreChangedError({ key: 'k', collection: 'products' }),
+    );
+    const error = await products
+      .markOwners('brand', brand['id'] as string, { tenant: 't1' }, 'trash-x', true, {
+        batchSize: 1,
+      })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    expect(error).toBeInstanceOf(BulkStalledError);
+    const params = JSON.stringify((error as BulkStalledError).params);
+    expect(params).toContain('test.worker.Product');
+    expect(params).not.toContain(product['id'] as string);
+  });
+
+  it('[8.6.3] stop ends a running purge between two records; the rest of the trash waits', async () => {
+    tenant = 't1';
+    for (let i = 0; i < 3; i++) {
+      await orders.trash((await orders.insert({}))['id'] as string);
+    }
+    const trash = entityStores.get().collection('trashes');
+    const waiting = (): Promise<number> =>
+      trash.count([{ path: 'entity', op: 'eq', values: ['test.worker.Order'] }]);
+    const before = await waiting();
+    settings.$testSet(TrashSettings, { retentionDays: 0 });
+    // The cutoff is `createdAt < now`: let the clock pass the last trash record.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const stopping = new EntityWorker({ purgesTrash: false, batchSize: 1 });
+    let stopped: Promise<void> | undefined;
+    // The worker stops at its first removal (in a store that removes through the collection, the
+    // removal itself is skipped, as after a crash).
+    vi.spyOn(StoreCollection.prototype, 'remove').mockImplementationOnce(() => {
+      stopped = stopping.stop();
+      return Promise.resolve();
+    });
+    try {
+      await expect(stopping.purgeTrash()).rejects.toThrow(WorkerStoppedError);
+      await stopped;
+      // At most the first trash record went; the others wait.
+      expect(before - (await waiting())).toBeLessThanOrEqual(1);
+    } finally {
+      settings.$testReset();
+    }
   });
 });

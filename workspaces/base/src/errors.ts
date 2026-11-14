@@ -74,6 +74,17 @@ export class UnknownFieldError extends UnprocessableContentError {}
 })
 export class FilterFieldError extends UnprocessableContentError {}
 
+/**
+ * A list filter or a report from the caller is not well formed: `problem` says why (an unknown
+ * operator, the wrong number of values, a direction other than `asc` or `desc`, a regular
+ * expression on a field that does not allow one, too many conditions or values).
+ */
+@ErrorDef({
+  message: '{{entity}} cannot use the filter: {{problem}}',
+  fqn: 'leyyo.entity.InvalidFilterError',
+})
+export class InvalidFilterError extends UnprocessableContentError {}
+
 /** A report (its YAML or its request) cannot be read: `problem` says why. */
 @ErrorDef({
   message: 'The report is not valid: {{problem}}',
@@ -101,3 +112,21 @@ export class InvalidExchangeError extends UnprocessableContentError {}
   fqn: 'leyyo.entity.ExchangeRateMissingError',
 })
 export class ExchangeRateMissingError extends ServiceUnavailableError {}
+
+/**
+ * A bulk job of the worker cannot go on: its batches met only records written meanwhile (six times
+ * in a row), or it left more records aside than it can keep track of. The job fails and its event
+ * is tried again later.
+ */
+@ErrorDef({
+  message: 'A bulk job of {{entity}} cannot go on; it is tried again later',
+  fqn: 'leyyo.entity.BulkStalledError',
+})
+export class BulkStalledError extends ConflictError {}
+
+/** The worker stops: the running job ends between two records and its event is left for later. */
+@ErrorDef({
+  message: 'The worker stops; the job of {{entity}} is left for later',
+  fqn: 'leyyo.entity.WorkerStoppedError',
+})
+export class WorkerStoppedError extends ServiceUnavailableError {}

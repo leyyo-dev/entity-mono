@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { container, DeveloperError, token } from '@leyyo/core';
-import { entityStores, type StoreWhere } from '@leyyo/entity';
+import { describe, expect, it } from 'vitest';
+import type { StoreWhere } from '@leyyo/entity';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
@@ -9,6 +8,7 @@ import {
 import { OracleEntityStore } from '@leyyo/entity-oracle';
 import { sqls, type SqlServerOptions } from '@leyyo/sql';
 import { SqlOracle } from '@leyyo/sql-oracle';
+import { sqlSetupSuite } from '../../../test/sql-setup.ts';
 
 // Runs against a real server when SQL_ORACLE_HOST is set, with the other SQL_ORACLE_* keys of the
 // driver's config (Oracle 21c or later, SQL_ORACLE_DATABASE the service name, a user that may create
@@ -75,41 +75,12 @@ describe.skipIf(!isSet)('[4.1] what is particular to Oracle', () => {
   });
 });
 
-const codeOf = async (call: () => Promise<unknown>): Promise<unknown> =>
-  call().then(
-    () => undefined,
-    (e: unknown) => (e as DeveloperError).code,
-  );
-
-describe('[3.1] setup without a server', () => {
-  afterEach(() => {
-    entityStores.$testReset();
+sqlSetupSuite({
+  role: 'oracle',
+  create: (name) => OracleEntityStore.create(name),
+  tables: ['"items"', '"docs"."x"'],
+  hasUniqueIndexes: true,
+  resetDatabases: () => {
     sqls.$testReset();
-  });
-
-  it('[3.1.1] the database is not there before connecting', () => {
-    const store = OracleEntityStore.create('early').attach();
-    expect(store.isConnected).toBe(false);
-    expect(() => store.native).toThrow(DeveloperError);
-    expect(store.collection('items').table).toBe('"items"');
-    expect(store.capabilities).toEqual({ hasUniqueIndexes: true, hasTransactions: true });
-  });
-
-  it('[3.1.2] a missing name or a token of something else is a developer error', async () => {
-    expect(
-      await codeOf(() => OracleEntityStore.create('none').database('missing').attach().connect()),
-    ).toBe('leyyo.sql.not-found');
-    const key = token<SqlOracle>('test.entity.oracle.NotADatabase');
-    container.provide(key, { useValue: {} as SqlOracle });
-    expect(
-      await codeOf(() => OracleEntityStore.create('wrong').database(key).attach().connect()),
-    ).toBe('leyyo.entity.sql.wrong-database');
-  });
-
-  it('[3.1.3] a schema is an identifier', () => {
-    expect(() => OracleEntityStore.create('bad').schema('a-b').attach()).toThrow(DeveloperError);
-    expect(OracleEntityStore.create('own').schema('docs').attach().collection('x').table).toBe(
-      '"docs"."x"',
-    );
-  });
+  },
 });

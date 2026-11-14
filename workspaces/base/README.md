@@ -74,7 +74,14 @@ npm install @leyyo/core @leyyo/entity
   `@leyyo/core` in its `shared` mode (one pod of the service takes each event; a failed job is
   tried again by the broker), only for the entities its graph needs them for; `EntitySearchFeeder`
   does the same for the searched entities. Without a broker both are handlers of the outbox relay
-  (`new OutboxRelay({ handlers: [feeder, worker] })`).
+  (`new OutboxRelay({ handlers: [feeder, worker] })`). Both read the source from the store first
+  and skip an event a later write made stale (a trash that comes after the recover). `stop()` ends
+  a running job between two records with `WorkerStoppedError`, so its event is tried again; a job
+  that cannot go on fails with `BulkStalledError`.
+- The outbox relay sends the events oldest first. An unavailable broker or handler stops the
+  round; any other failure of an event counts an attempt and waits (`OutboxSettings.retryMs`,
+  doubling) while the others flow, the later events of its record behind it; after
+  `OutboxSettings.maxAttempts` (10) it is parked (`parkedAt`) and logged as an error.
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).

@@ -1,18 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
+import { cache } from '@leyyo/cache';
+import { CacheMemory } from '@leyyo/cache/testing';
+import type { Repo } from '@leyyo/entity';
 import {
   Entity,
   entityContext,
+  entityNames,
   entityStores,
   OutboxRelay,
   Relation,
-  Repo,
   repositories,
   Unique,
   type OutboxEvent,
   type OutboxHandler,
 } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 
 @Entity('test.keys.Country', { mode: 'current' })
 class Country {
@@ -34,6 +37,7 @@ class Holder {
 }
 
 let tenant = 't1';
+let region = 'eu';
 let store: MemoryEntityStore;
 let countries: Repo;
 let items: Repo;
@@ -54,27 +58,16 @@ beforeAll(async () => {
   };
   entityContext.use({
     user: () => 'u1',
-    isolation: { tenant: () => tenant, region: () => 'eu' },
+    isolation: { tenant: () => tenant, region: () => region },
   });
-  countries = new (class extends Repo {
-    constructor() {
-      super(Country, { collection: 'countries' });
-    }
-  })();
-  items = new (class extends Repo {
-    constructor() {
-      super(Item, { collection: 'items', ids: 'counter' });
-    }
-  })();
-  new (class extends Repo {
-    constructor() {
-      super(Holder, { collection: 'holders' });
-    }
-  })();
+  countries = repoOf(Country, { collection: 'countries' });
+  items = repoOf(Item, { collection: 'items', ids: 'counter' });
+  repoOf(Holder, { collection: 'holders' });
 });
 
 afterAll(async () => {
   await store.close();
+  cache.$testReset();
   entityStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
@@ -139,5 +132,61 @@ describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
     } finally {
       tenant = 't1';
     }
+  });
+});
+
+@Entity('test.keys.Note', { isolation: ['tenant', 'region'], mode: 'current' })
+class Note {
+  @Field('text') id!: string;
+  @Field('text') text!: string;
+}
+
+describe('[19.2] cache keys of the isolation', () => {
+  const inIsolation = async <R>(t: string, r: string, work: () => Promise<R>): Promise<R> => {
+    const before = [tenant, region] as const;
+    [tenant, region] = [t, r];
+    try {
+      return await work();
+    } finally {
+      [tenant, region] = before;
+    }
+  };
+
+  it('[19.2.1] values with dots never share the keys of another isolation', async () => {
+    await CacheMemory.create('keys').configure({}).attach().connect();
+    const notes = repoOf(Note, { collection: 'notes', cache: 'keys', ids: 'given' });
+    await inIsolation('acme.com', 'x', async () => {
+      await notes.insert({ id: 'n1', text: 'of acme.com' });
+      // Read once, so the cache holds it.
+      expect((await notes.find('n1'))?.['text']).toBe('of acme.com');
+    });
+    await inIsolation('acme', 'com.x', async () => {
+      expect(await notes.find('n1')).toBeUndefined();
+    });
+  });
+
+  it('[19.2.2] the isolation of the pair caches holds no . or :, so no two give one text', () => {
+    const pairs = [
+      [
+        ['acme.com', 'x'],
+        ['acme', 'com.x'],
+      ],
+      [
+        ['a::b', 'c'],
+        ['a', 'b::c'],
+      ],
+      [
+        ['a:', ':b'],
+        ['a', '::b'],
+      ],
+    ] as const;
+    for (const [a, b] of pairs) {
+      expect(entityNames.isolationKey(a)).not.toBe(entityNames.isolationKey(b));
+      // The shared pair cache joins the parts with `.`; every part is free of `.` and `:`.
+      for (const part of [...a, ...b]) {
+        expect(entityNames.keyPart(part)).not.toMatch(/[.:]/);
+      }
+    }
+    expect(entityNames.isolationKey([])).toBe('');
   });
 });

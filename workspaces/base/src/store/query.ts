@@ -124,8 +124,8 @@ export interface StoreGroupResult {
   readonly total: number;
 }
 
-// The operators a HAVING takes.
-const HAVING_OPS: ReadonlySet<FilterOp> = new Set([
+/** The operators a HAVING takes. */
+export const HAVING_OPS: ReadonlySet<FilterOp> = new Set([
   'null',
   'not-null',
   'eq',
@@ -137,10 +137,11 @@ const HAVING_OPS: ReadonlySet<FilterOp> = new Set([
   'between',
   'not-between',
 ] as FilterOp[]);
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** The name of a value of a group (`as`): letters, digits and `_`, not starting with a digit. */
+export const VALUE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-// How many values each operator takes; `-1` is one or more.
-const ARITY: Readonly<Record<FilterOp, number>> = {
+/** How many values each operator takes; `-1` is one or more. */
+export const FILTER_ARITY: Readonly<Record<FilterOp, number>> = {
   null: 0,
   'not-null': 0,
   undefined: 0,
@@ -175,8 +176,8 @@ const ARITY: Readonly<Record<FilterOp, number>> = {
   'not-exists': -1,
 };
 
-// Operators whose values must be strings.
-const STRING_OPS: ReadonlySet<FilterOp> = new Set([
+/** Operators whose values must be strings. */
+export const STRING_OPS: ReadonlySet<FilterOp> = new Set([
   'starts',
   'not-starts',
   'ends',
@@ -189,8 +190,8 @@ const STRING_OPS: ReadonlySet<FilterOp> = new Set([
   'not-exists',
 ]);
 
-// Operators whose values are compared by order: numbers or strings, all of one type.
-const ORDER_OPS: ReadonlySet<FilterOp> = new Set([
+/** Operators whose values are compared by order: numbers or strings, all of one type. */
+export const ORDER_OPS: ReadonlySet<FilterOp> = new Set([
   'gt',
   'gte',
   'lt',
@@ -200,22 +201,28 @@ const ORDER_OPS: ReadonlySet<FilterOp> = new Set([
 ]);
 
 const SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/**
+ * Segments that would reach the prototype of an object when a store or the memory store walks or
+ * writes a path (`a.__proto__.x`).
+ */
+export const FORBIDDEN_SEGMENTS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
 
 /** Checks queries before a driver sees them, so drivers can trust paths and values. */
 export class StoreCheck {
   /**
-   * Checks a path: dotted segments of letters, digits and `_`, not starting with a digit.
+   * Checks a path: dotted segments of letters, digits and `_`, not starting with a digit, none of
+   * them `__proto__`, `constructor` or `prototype`.
    * @throws {DeveloperError} `leyyo.entity.store.invalid-path`.
    */
   path(path: string): string[] {
     const segments = path.split('.');
-    if (!segments.every((s) => SEGMENT.test(s))) {
+    if (!segments.every((s) => SEGMENT.test(s) && !FORBIDDEN_SEGMENTS.includes(s))) {
       throw new DeveloperError(
         'leyyo.entity.store.invalid-path',
         `A record path is not valid: ${path}`,
         {
           path,
-          hint: 'Paths go into the queries of every driver, so each dotted segment is letters, digits and _, not starting with a digit.',
+          hint: 'Paths go into the queries of every driver and walk the records, so each dotted segment is letters, digits and _, not starting with a digit, and never __proto__, constructor or prototype.',
           fix: "Name a field of the record with dots for nested ones: 'status', 'address.city', 'brand.id'.",
         },
       );
@@ -291,7 +298,7 @@ export class StoreCheck {
     }
     const names = new Set<string>();
     for (const value of query.values) {
-      if (!NAME.test(value.as) || names.has(value.as)) {
+      if (!VALUE_NAME.test(value.as) || names.has(value.as)) {
         fail(
           'a value has a name of its own: letters, digits and _',
           { as: value.as },
@@ -427,7 +434,7 @@ export class StoreCheck {
         "Use one of them: eq, not-eq, gt, gte, lt, lte, between, in, starts, contains, matches, null, ... (e.g. { path: 'status', op: 'eq', values: ['active'] }).",
       );
     }
-    const arity = ARITY[op];
+    const arity = FILTER_ARITY[op];
     if (arity === -1 ? values.length === 0 : values.length !== arity) {
       fail(
         arity === -1
@@ -473,13 +480,74 @@ export class StoreCheck {
     }
   }
 
+  /** Whether a `matches` value is a regular expression (`/.../`) rather than a `*` `?` pattern. */
+  isRegex(value: string): boolean {
+    return value.length > 1 && value.startsWith('/') && value.endsWith('/');
+  }
+
+  /**
+   * A `*` `?` pattern as a `LIKE` pattern: `*` is `many`, `?` is `one` (`%` and `_` by default),
+   * every other character as `escape` gives it, so the wildcards of `LIKE` in the text match only
+   * themselves. Each dialect passes its own escape (and its `ESCAPE` character).
+   */
+  like(
+    value: string,
+    escape: (literal: string) => string,
+    wildcards: { readonly many: string; readonly one: string } = { many: '%', one: '_' },
+  ): string {
+    let out = '';
+    for (const c of value) {
+      out += c === '*' ? wildcards.many : c === '?' ? wildcards.one : escape(c);
+    }
+    return out;
+  }
+
+  /**
+   * Whether the text matches a `matches` value: a regular expression between slashes, or a
+   * pattern of the whole text where `*` is any run of characters and `?` one character. A pattern
+   * is matched without a regular expression, in at most text × pattern steps (no backtracking
+   * blow-up, whatever the pattern).
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-condition` for an expression that does not compile.
+   */
+  test(value: string, text: string): boolean {
+    if (this.isRegex(value)) {
+      return this.pattern(value).test(text);
+    }
+    const p = Array.from(value);
+    const t = Array.from(text);
+    let pi = 0;
+    let ti = 0;
+    // The last `*` seen and the text position it was tried at; a mismatch moves it on by one.
+    let star = -1;
+    let mark = 0;
+    while (ti < t.length) {
+      if (pi < p.length && (p[pi] === '?' || (p[pi] !== '*' && p[pi] === t[ti]))) {
+        pi++;
+        ti++;
+      } else if (pi < p.length && p[pi] === '*') {
+        star = pi++;
+        mark = ti;
+      } else if (star >= 0) {
+        pi = star + 1;
+        ti = ++mark;
+      } else {
+        return false;
+      }
+    }
+    while (pi < p.length && p[pi] === '*') {
+      pi++;
+    }
+    return pi === p.length;
+  }
+
   /**
    * The regular expression of a `matches` value: `*` and `?` as wildcards of the whole string, or
-   * the expression between slashes.
+   * the expression between slashes. A store that matches in process uses `test`, which needs no
+   * expression for a pattern.
    * @throws {DeveloperError} `leyyo.entity.store.invalid-condition` for an expression that does not compile.
    */
   pattern(value: string): RegExp {
-    if (value.length > 1 && value.startsWith('/') && value.endsWith('/')) {
+    if (this.isRegex(value)) {
       try {
         return new RegExp(value.slice(1, -1));
       } catch {

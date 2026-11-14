@@ -62,6 +62,26 @@ class EntityNames {
   }
 
   /**
+   * A part of a cache key that comes from outside (an isolation value): percent-encoded, `.`, `!`,
+   * `'`, `(`, `)`, `*` and `~` too, so it never holds `.` or `:`, the marks that join the parts.
+   * `['acme.com', 'x']` and `['acme', 'com.x']` give different keys.
+   */
+  keyPart(value: string): string {
+    return encodeURIComponent(value).replace(
+      /[.!'()*~]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  }
+
+  /**
+   * The isolation of the pair caches: the values, each a `keyPart`, joined with `::` (`''` for a
+   * global entity), so two isolations never give the same text.
+   */
+  isolationKey(values: readonly string[]): string {
+    return values.map((v) => this.keyPart(v)).join('::');
+  }
+
+  /**
    * The topic of the entity's pair changes, `{key}.pair-changed`:
    * `com.acme.catalog.Brand` -> `com.acme.catalog.brand.pair-changed`.
    */

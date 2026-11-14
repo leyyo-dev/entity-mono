@@ -13,7 +13,9 @@ import {
   type SqlEntityStoreOptions,
   type SqlSelectNode,
   type SqlSession,
+  sqlText,
 } from '@leyyo/entity-sql';
+import { SqlDatabaseError } from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 
 /** The pg pool of a PostgreSQL database. */
@@ -122,7 +124,11 @@ class PostgresBuilder extends SqlBuilder {
       return `right(${scalar}, char_length(${value})) = ${value}`;
     };
     const contains = (): string => `strpos(${scalar}, ${text(first)}) > 0`;
-    const regex = (): string => `${scalar} ~ ${text(this.pattern(first))}`;
+    // A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped.
+    const regex = (): string =>
+      this.isRegex(first)
+        ? `${scalar} ~ ${text(this.pattern(first))}`
+        : `${scalar} COLLATE "C" LIKE ${text(this.like(first, (v: string) => sqlText.likeEscaped(v)))} ESCAPE '\\'`;
     const all = (): string => `${x} @> ${json(values)}`;
     // One containment per value, joined with OR, so a GIN index of the list serves each.
     const some = (): string =>
@@ -315,39 +321,41 @@ export class PostgresEntityStore extends SqlEntityStore<SqlPostgres> {
     super('postgres', name, options, SqlPostgres);
   }
 
-  /** Runs the work on one pg client between BEGIN and COMMIT, or ROLLBACK when it throws. */
+  /**
+   * Runs the work on one pg client between BEGIN and COMMIT, or ROLLBACK when it throws. A
+   * transaction that failed on the server answers COMMIT with ROLLBACK: that is an error
+   * (`SqlDatabaseError`), never a silent success.
+   */
   async inTransaction<T>(work: (session: SqlSession) => Promise<T>): Promise<T> {
-    const database = this.native;
-    const client: PgClient = await database.native.connect();
-    const session: SqlSession = {
-      run: async (sql, params) => {
-        try {
-          const result = await client.query(sql, params === undefined ? [] : [...params]);
+    const client: PgClient = await this.native.native.connect();
+    return this.stepTransaction(
+      {
+        run: async (sql, params) => {
+          const result = await client.query(sql, [...params]);
           return {
             rows: result.rows as Record<string, unknown>[],
             affected: result.command === 'SELECT' ? 0 : (result.rowCount ?? 0),
           };
-        } catch (e) {
-          throw database.mapError(e);
-        }
-      },
-    };
-    let isBroken = false;
-    try {
-      await client.query('BEGIN');
-      const result = await work(session);
-      await client.query('COMMIT');
-      return result;
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
+        },
+        begin: async () => {
+          await client.query('BEGIN');
+        },
+        commit: async () => {
+          const commit = await client.query('COMMIT');
+          if (commit.command !== 'COMMIT') {
+            // The server rolled back (an error of the transaction was caught and the work went on).
+            throw new SqlDatabaseError({ op: 'commit', command: commit.command });
+          }
+        },
+        rollback: async () => {
+          await client.query('ROLLBACK');
+        },
         // A client that cannot roll back is not given back to the pool.
-        isBroken = true;
-      }
-      throw e;
-    } finally {
-      client.release(isBroken);
-    }
+        release: (isBroken) => {
+          client.release(isBroken);
+        },
+      },
+      work,
+    );
   }
 }

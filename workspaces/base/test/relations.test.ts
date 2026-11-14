@@ -31,17 +31,10 @@ import {
   type RemotePairSource,
 } from '@leyyo/entity';
 import { openCache, openStores } from './stores.ts';
+import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+import { codeOf } from '../../../test/support.ts';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
-function codeOf(call: () => unknown): string | undefined {
-  try {
-    call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
 // The read of records without the query filter, which every read of targets goes through.
 interface Unfiltered {
   _getMany(ids: readonly (string | number)[]): Promise<unknown[]>;
@@ -110,12 +103,7 @@ const repo = (
   cls: abstract new () => unknown,
   collection: string,
   ids?: 'given' | 'counter',
-): Repo =>
-  new (class extends Repo {
-    constructor() {
-      super(cls, { collection, cache: 'main', ...(ids === undefined ? {} : { ids }) });
-    }
-  })();
+): Repo => repoOf(cls, { collection, cache: 'main', ...(ids === undefined ? {} : { ids }) });
 
 /** The suppliers the remote service has, by id. */
 const SUPPLIERS: Record<string, string> = { s1: 'Supplies Inc', s2: 'Parts Ltd' };
@@ -620,9 +608,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
         listener,
       ],
     });
-    while ((await relay.runOnce()) > 0) {
-      // Whatever earlier tests left in the outbox.
-    }
+    await drainOutbox(relay);
     handled.length = 0;
     settings.$testSet(RelationSettings, { sharedPairCache: 'pairs', pairEvents: true });
     const id = brand['id'] as string;
@@ -633,9 +619,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     await brands.remove(gone['id'] as string);
     const other = await brands.insert({ name: 'Other' });
     await brands.remove(other['id'] as string);
-    while ((await relay.runOnce()) > 0) {
-      // Every event of the writes above.
-    }
+    await drainOutbox(relay);
     const events = handled
       .filter(([topic]) => topic === 'test.relations.brand.pair-changed')
       .map(([, data]) => data as EntityEventData);
@@ -708,9 +692,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
     const handled: OutboxEvent[] = [];
     const relay = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
-    while ((await relay.runOnce()) > 0) {
-      // Whatever earlier tests left in the outbox.
-    }
+    await drainOutbox(relay);
     const outbox = entityStores.get('main').collection('outbox');
     const pairEvents = async (): Promise<OutboxEvent[]> => {
       const records = await outbox.find({ isConsistent: true });
@@ -718,9 +700,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
         .map((r) => r.value as unknown as OutboxEvent)
         .filter((e) => e.topic === 'test.relations.brand.pair-changed');
       handled.push(...events);
-      while ((await relay.runOnce()) > 0) {
-        // Empties the outbox for the next step.
-      }
+      await drainOutbox(relay);
       return events;
     };
     const one = await brands.insert({ name: 'Evented', code: 'EVT' });

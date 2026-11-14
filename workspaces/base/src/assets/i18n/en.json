@@ -38,6 +38,7 @@
     "InvalidCodeError": "{{entity}}.{{field}} has the form of an id",
     "UnknownFieldError": "{{entity}} has no fields {{fields}}",
     "FilterFieldError": "{{entity}} cannot {{use}} by {{field}}",
+    "InvalidFilterError": "{{entity}} cannot use the filter: {{problem}}",
     "IsolationMissingError": "{{entity}} needs the {{isolation}} of the caller",
     "ReportSyntaxError": "The report is not valid: {{problem}}",
     "InvalidExchangeError": "{{entity}}.{{field}} is not a valid exchange amount",
@@ -47,6 +48,8 @@
     "StoreMissingError": "Record {{key}} does not exist in {{collection}}",
     "StoreUnavailableError": "Entity store {{store}} is unavailable ({{op}})",
     "StoreFailedError": "Entity store {{store}} failed ({{op}})",
-    "FieldNotWritableError": "{{entity}} {{id}} cannot change {{fields}}"
+    "FieldNotWritableError": "{{entity}} {{id}} cannot change {{fields}}",
+    "BulkStalledError": "A bulk job of {{entity}} cannot go on; it is tried again later",
+    "WorkerStoppedError": "The worker stops; the job of {{entity}} is left for later"
   }
 }

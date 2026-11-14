@@ -58,6 +58,7 @@ import type { EntityDocument } from './decorators.ts';
 import {
   ExchangeRateMissingError,
   FilterFieldError,
+  InvalidFilterError,
   InvalidCodeError,
   InvalidExchangeError,
   InvalidPortionError,
@@ -67,9 +68,12 @@ import {
   RelationNotFoundError,
   ReportSyntaxError,
   RevisionConflictError,
+  BulkStalledError,
+  WorkerStoppedError,
   UniqueConflictError,
   UnknownFieldError,
 } from './errors.ts';
+import { filterCheck } from './filter-check.ts';
 import type { EntityGraph, GraphPath } from './graph.ts';
 import {
   entityMeta,
@@ -113,6 +117,11 @@ export interface BulkOptions {
   readonly batchSize?: number;
   /** The wait between batches, in milliseconds, so a large job stays light; none by default. */
   readonly pauseMs?: number;
+  /**
+   * Stops the job between two records once aborted, with `WorkerStoppedError`; what is done stays
+   * done and the rest is left for a later run (`EntityWorker.stop`).
+   */
+  readonly signal?: AbortSignal;
 }
 
 /** Where a repository keeps its records. */
@@ -145,7 +154,10 @@ export interface RepoStorage {
   readonly outboxCollection: string;
 }
 
-/** The window of a list: corrected to 1–100 records and a non-negative offset. */
+/**
+ * The window of a list: corrected to 1–100 records (20 when missing or not a number) and an offset
+ * of 0–10000 (0 when missing or not a number), never refused.
+ */
 export interface ListWindow {
   readonly limit?: number;
   readonly offset?: number;
@@ -246,7 +258,10 @@ const NEGATIVE = '!';
 const GLOBAL_KEY = '_';
 const TTL = 600;
 const NEGATIVE_TTL = 300;
-const LIMIT = { min: 1, max: 100, default: 20 };
+/** The most records a bulk job leaves aside (`skip`) before it stops with `BulkStalledError`. */
+const BULK_SKIPPED_MAX = 1000;
+/** The window of a list or a report (`g:pag.2.7`): out of range is corrected, never refused. */
+const LIMIT = { min: 1, max: 100, default: 20, maxOffset: 10_000 };
 /** The most ids a search answers (`g:pag.2.7`). */
 const SEARCH_IDS_MAX = 1000;
 /** The longest search text sent. */
@@ -390,7 +405,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * `getMany` without the query filter, for what other records show of their targets: relations of
-   * writes, pairs, portions and report columns.
+   * writes, pairs and portions. Never for what a caller asks by id (`getMany` is).
    */
   private async _getMany(ids: readonly (string | number)[]): Promise<(T | undefined)[]> {
     const iso = this._iso();
@@ -510,10 +525,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * A page of the live records that match the filter, with the paging really used.
+   * A page of the live records that match the filter, with the paging really used. The filter may
+   * come from a caller as it is: its parts, operators, values and names are checked first
+   * (`matches` takes a `*` `?` pattern of at most 100 characters, a regular expression only on a
+   * field of `@Filterable({ isRegex: true })`).
+   * @throws {InvalidFilterError} For a filter that is not well formed.
    * @throws {FilterFieldError} For a field that is not filterable or sortable, or a search text.
    */
   async list(request: FilterRequest = {}, window: ListWindow = {}): Promise<ListResponse<T>> {
+    filterCheck.request(this.definition.fqn, request, (name) => this._isRegexField(name));
     const iso = this._iso();
     const where: StoreWhere[] = this._baseWhere(iso);
     const query = (request.query ?? '').trim();
@@ -525,11 +545,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       this._checkListField(o.name, 'sort');
       return { path: o.name, direction: o.direction };
     });
-    const limit = Math.min(
-      LIMIT.max,
-      Math.max(LIMIT.min, Math.trunc(window.limit ?? LIMIT.default)),
-    );
-    const offset = Math.max(0, Math.trunc(window.offset ?? 0));
+    const { limit, offset } = this._window(window);
     const isConsistent = window.isConsistent === true;
     // `_schema` comes too, so `_read` sees which records need an upgrade.
     const select =
@@ -616,7 +632,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * filterable fields; a relation or an enum is grouped by its id and named in the rows like in
    * views. Isolation and "not trashed" are always added. The rows are paged like a list; a YAML's
    * `limit` and `offset` come before the window's.
+   * The request may come from a caller as it is: it is checked like the filter of `list`.
    * @throws {ReportSyntaxError} For YAML that is not a report, or one of another entity.
+   * @throws {InvalidFilterError} For a request that is not well formed.
    * @throws {FilterFieldError} For a field that does not allow it.
    */
   async report(
@@ -640,6 +658,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     } else {
       request = input;
     }
+    filterCheck.report(def.fqn, request, (name) => this._isRegexField(name));
     const shape = this._ownShape();
     const nodeAt = (path: string): PortionNode | undefined => {
       let current: PortionShape = shape;
@@ -715,11 +734,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
       return { by: group?.path ?? o.name, direction: o.direction };
     });
-    const limit = Math.min(
-      LIMIT.max,
-      Math.max(LIMIT.min, Math.trunc(paging.limit ?? LIMIT.default)),
-    );
-    const offset = Math.max(0, Math.trunc(paging.offset ?? 0));
+    if (groups.length === 0 && values.length === 0) {
+      throw new InvalidFilterError({
+        entity: def.fqn,
+        problem: 'a report has a groupBy field or a value',
+      });
+    }
+    const { limit, offset } = this._window(paging);
     const filter = await this._filter('report');
     if (filter === 'none') {
       return { items: [], pagination: { limit, offset, total: 0 } };
@@ -821,10 +842,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       });
     }
     this._forget(iso, id);
-    await this._cacheDelete([
-      this._cacheKey(iso, '@', id),
-      ...uniques.map((u) => this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value)),
-    ]);
+    // Retired, not deleted: a read that found nothing before the insert writes its "not found"
+    // under revision 0, which the retired revision refuses (`cas.1.4`).
+    await this._cacheRetire(this._cacheKey(iso, '@', id), doc['_revision'] as number);
+    await this._cacheDelete(
+      uniques.map((u) => this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value)),
+    );
     await this.afterInsert?.(doc as T);
     return doc as T;
   }
@@ -836,6 +859,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * {InvalidPortionError}, {RelationNotFoundError}.
    */
   async update(id: string | number, changes: Partial<T>, options: UpdateOptions = {}): Promise<T> {
+    this._checkId(id);
     const iso = this._iso();
     const key = this._docKey(iso, String(id));
     const record = await this._collection().get(key);
@@ -1040,6 +1064,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         },
       );
     }
+    this._checkId(id);
     const trashId = randomUUID();
     if (!(await this._trashIn(this._iso(), String(id), trashId, true))) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
@@ -1054,6 +1079,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * was taken meanwhile (nothing comes back then).
    */
   async recover(trashId: string): Promise<number> {
+    this._checkId(trashId, 'trash');
     const iso = this._iso();
     const trashCol = this._trashCollection();
     const trashKey = this._docKey(iso, trashId);
@@ -1084,6 +1110,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * @throws {RecordNotFoundError} When there is none.
    */
   async remove(id: string | number): Promise<void> {
+    this._checkId(id);
     if (!(await this._removeIn(this._iso(), String(id)))) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
@@ -1155,6 +1182,30 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       this.definition.isolation.map((n) => isolation[n] ?? ''),
       id,
     );
+  }
+
+  /**
+   * Where the stored record of the id stands now, read from the store past the cache: its
+   * revision and, while it is in the trash, its trash id; `undefined` when it is gone. For jobs
+   * that act on an event and must not act on one that a later write made stale.
+   */
+  async stateIn(
+    isolation: EntityIsolation,
+    id: string,
+  ): Promise<{ readonly revision: number; readonly trashId?: string } | undefined> {
+    const iso = this.definition.isolation.map((n) => isolation[n] ?? '');
+    if (!this._isId(id)) {
+      return undefined;
+    }
+    const found = await this._collection().get(this._docKey(iso, id));
+    if (found === undefined) {
+      return undefined;
+    }
+    const trashId = found.value['_trashId'];
+    return {
+      revision: found.value['_revision'] as number,
+      ...(typeof trashId === 'string' ? { trashId } : {}),
+    };
   }
 
   /**
@@ -1349,6 +1400,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const col = this._trashCollection();
     let count = 0;
     for (;;) {
+      this._checkStop(options);
       const records = await col.find({
         where: [
           { path: 'entity', op: 'eq', values: [def.fqn] },
@@ -1362,6 +1414,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         return count;
       }
       for (const r of records) {
+        this._checkStop(options);
         const iso = this._isoOf(r.value);
         const trashId = scalar(r.value['id']);
         for (const id of r.value['ids'] as string[]) {
@@ -1529,13 +1582,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Whether `rest` names a field of `target` through single relations: every step but the last a
-   * relation, the last any declared field.
+   * relation, and every step a field the entity shows to others (`_isShown`).
    */
   private _isColumn(target: AnyClass, rest: readonly string[]): boolean {
     let current: AnyClass = target;
     for (const [i, segment] of rest.entries()) {
       const field: EntityField | undefined = entityMeta.of(current).fields.get(segment);
-      if (field === undefined || field.relation?.isMany === true) {
+      if (field === undefined || field.relation?.isMany === true || !this._isShown(field)) {
         return false;
       }
       if (i < rest.length - 1) {
@@ -1550,7 +1603,23 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * Fills the columns of report rows from the related records: one `getMany` per column and step.
+   * Whether an entity shows a field to the reports of others: a filterable field, a field of its
+   * pair (`@InPair`), a relation or an enum in its portion, or `id`, `createdAt`, `updatedAt`. Any
+   * other field stays inside its own entity.
+   */
+  private _isShown(field: EntityField): boolean {
+    return (
+      field.flags.isFilterable ||
+      field.pairKey !== undefined ||
+      field.relation?.isInPortion === true ||
+      field.enum?.isInPortion === true ||
+      ALWAYS_LISTABLE.includes(field.name)
+    );
+  }
+
+  /**
+   * Fills the columns of report rows from the related records: one `getMany` per column and step,
+   * with the query filter of the target (a record the call may not read gives `null`).
    * A relation at the end gives its pair, an I18n field its text in the caller's language, a
    * missing record `null`.
    */
@@ -1570,7 +1639,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     for (const [i, segment] of [...column.rest, ''].entries()) {
       const repo = registry.find(target);
       const ids = [...new Set(refs.filter((r): r is string => r !== undefined))];
-      const found = repo === undefined || ids.length === 0 ? [] : await repo._getMany(ids);
+      const found = repo === undefined || ids.length === 0 ? [] : await repo.getMany(ids);
       const byId = new Map(found.flatMap((d) => (d === undefined ? [] : [[String(d['id']), d]])));
       const docs = refs.map((r) => (r === undefined ? undefined : byId.get(r)));
       if (segment === '') {
@@ -1726,15 +1795,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (source.isolation === undefined) {
       return undefined;
     }
-    return source.isolation
-      .map((name) => {
-        const value = entityContext.isolation(name);
-        if (value === undefined || value === '') {
-          throw new IsolationMissingError({ entity: source.entity, isolation: name });
-        }
-        return value;
-      })
-      .join('::');
+    const values = source.isolation.map((name) => {
+      const value = entityContext.isolation(name);
+      if (value === undefined || value === '') {
+        throw new IsolationMissingError({ entity: source.entity, isolation: name });
+      }
+      return value;
+    });
+    return entityNames.isolationKey(values);
   }
 
   /** One view with its portions filled; see `views`. */
@@ -1773,7 +1841,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return this._pick(doc, entityMeta.portion(this.cls));
   }
 
-  /** The pairs of the ids, in their order; missing ones are left out. */
+  /**
+   * The pairs of the ids, in their order; missing ones are left out. Without the query filter: the
+   * pairs that views and reports show of their relations (the local pair source). A caller's ids
+   * (`POST .../pairs`) are read with `getMany`, which has the filter.
+   */
   async pairs(ids: readonly (string | number)[]): Promise<Pair[]> {
     return (await this._getMany(ids)).flatMap((d) => (d === undefined ? [] : [this.pair(d)]));
   }
@@ -1959,7 +2031,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   // endregion
   // region internals
 
-  /** The relation fields of the entity, with their targets and the shapes they store. */
   /** The relations and enums of the entity, each with the portion shape below it. */
   private _ownShape(): PortionShape {
     const shape: Record<string, PortionNode> = {};
@@ -2359,6 +2430,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     let count = 0;
     let stalls = 0;
     for (;;) {
+      this._checkStop(options);
+      // The records left aside still match; a batch reads past them, so they are bounded.
+      if (skipped.size > BULK_SKIPPED_MAX) {
+        throw new BulkStalledError({ entity: this.definition.fqn, skipped: skipped.size });
+      }
       const records = (
         await this._collection().find({ where, limit: size + skipped.size, isConsistent: true })
       ).filter((r) => !skipped.has(r.key));
@@ -2367,6 +2443,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
       let done = 0;
       for (const r of records) {
+        this._checkStop(options);
         const step = await handle(r);
         if (step === 'done') {
           done++;
@@ -2377,7 +2454,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       count += done;
       stalls = done === 0 && records.some((r) => !skipped.has(r.key)) ? stalls + 1 : 0;
       if (stalls > 5) {
-        throw new RevisionConflictError({ entity: this.definition.fqn, id: records[0]?.key ?? '' });
+        // Never the store key: it carries the isolation values.
+        throw new BulkStalledError({ entity: this.definition.fqn });
       }
       await this._pause(options);
     }
@@ -2399,6 +2477,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     ];
     let count = 0;
     for (let offset = 0; ; offset += size) {
+      this._checkStop(options);
       const records = await this._collection().find({
         where,
         orderBy,
@@ -2407,6 +2486,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         isConsistent: true,
       });
       for (const r of records) {
+        this._checkStop(options);
         if ((await handle(r)) === 'done') {
           count++;
         }
@@ -2415,6 +2495,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         return count;
       }
       await this._pause(options);
+    }
+  }
+
+  /**
+   * Ends a bulk job between two records once its signal is aborted.
+   * @throws {WorkerStoppedError} When it is.
+   */
+  private _checkStop(options: BulkOptions): void {
+    if (options.signal?.aborted === true) {
+      throw new WorkerStoppedError({ entity: this.definition.fqn });
     }
   }
 
@@ -2769,8 +2859,24 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return user === undefined ? [client] : [client, user];
   }
 
+  /** Whether a record can have the id: a key joins it with `::`, so it is not empty and has no `::`. */
+  private _isId(id: string): boolean {
+    return id !== '' && !id.includes('::');
+  }
+
+  /**
+   * Refuses an id that no record can have (`_isId`), as a missing record: it comes from the
+   * caller (a route param), so it is not a mistake of the code.
+   * @throws {RecordNotFoundError}
+   */
+  private _checkId(id: string | number, entity = this.definition.fqn): void {
+    if (!this._isId(String(id))) {
+      throw new RecordNotFoundError({ entity, id });
+    }
+  }
+
   private _docKey(iso: readonly string[], id: string): string {
-    if (id === '' || id.includes('::')) {
+    if (!this._isId(id)) {
       throw new DeveloperError(
         'leyyo.entity.invalid-id',
         `An id of ${this.definition.fqn} is not empty and has no ::`,
@@ -2849,7 +2955,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private _cachePrefix(iso?: readonly string[]): string {
     const parts = [encodeURIComponent(this.name), String(this.definition.schema ?? 1)];
     if (iso !== undefined) {
-      parts.push(iso.length === 0 ? '-' : iso.map(encodeURIComponent).join('.'));
+      // Each value is a `keyPart`: it holds no `.`, so two isolations never share a prefix.
+      parts.push(iso.length === 0 ? '-' : iso.map((v) => entityNames.keyPart(v)).join('.'));
     }
     return `${parts.join(':')}:`;
   }
@@ -3581,7 +3688,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return where;
   }
 
-  /** Grouping takes filterable fields, like filtering. */
   /**
    * The store condition of a filter. A path through the elements of a list, `tags[].id`, is a
    * condition on one element (`StoreAny`): `{ any: 'tags', where: [{ path: 'id', ... }] }`, so
@@ -3605,6 +3711,27 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       any: name.slice(0, at),
       where: [this._conditionOf(name.slice(at + 3), op, values)],
     };
+  }
+
+  /** The window of a list or a report, corrected into range (`LIMIT`); see `ListWindow`. */
+  private _window(window: ListWindow): { limit: number; offset: number } {
+    const { limit, offset } = window;
+    return {
+      limit:
+        limit === undefined || !Number.isFinite(limit)
+          ? LIMIT.default
+          : Math.min(LIMIT.max, Math.max(LIMIT.min, Math.trunc(limit))),
+      offset:
+        offset === undefined || !Number.isFinite(offset)
+          ? 0
+          : Math.min(LIMIT.maxOffset, Math.max(0, Math.trunc(offset))),
+    };
+  }
+
+  /** Whether `matches` takes a regular expression on the field (`@Filterable({ isRegex: true })`). */
+  private _isRegexField(name: string): boolean {
+    const root = name.replaceAll('[]', '').split('.')[0] ?? name;
+    return this.definition.fields.get(root)?.flags.isRegexFilterable === true;
   }
 
   private _checkListField(field: string, use: 'filter' | 'sort' | 'group'): void {
@@ -3682,20 +3809,21 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Reads records of the isolation: what the call's memo holds from there, the rest through the
-   * reads of the tick (`_enqueue`); the memo of the call keeps them for the rest of the call.
-   * @throws {DeveloperError} `leyyo.entity.invalid-id` for an empty id or one with `::`.
+   * reads of the tick (`_enqueue`); the memo of the call keeps them for the rest of the call. An
+   * id no record can have (empty, or with `::`, e.g. from a route) is missing.
    */
   private async _fetch(
     iso: readonly string[],
     ids: readonly string[],
   ): Promise<Map<string, EntityDocument | undefined>> {
-    for (const id of ids) {
-      this._docKey(iso, id);
-    }
     const memo = this._memo();
     const out = new Map<string, EntityDocument | undefined>();
     const misses: string[] = [];
     for (const id of ids) {
+      if (!this._isId(id)) {
+        out.set(id, undefined);
+        continue;
+      }
       const key = this._memoKey(iso, id);
       if (memo?.has(key) === true) {
         const doc = memo.get(key);
@@ -3784,18 +3912,29 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         one.catch(() => undefined);
         this._flights.set(key, one);
       }
-      try {
-        const read = await flight;
-        for (const id of unread) {
-          out.set(id, read.get(id));
-        }
-      } finally {
-        for (const id of unread) {
-          this._flights.delete(this._cacheKey(iso, '@', id));
-        }
+      waits.unshift(
+        flight
+          .then((read) => {
+            for (const id of unread) {
+              out.set(id, read.get(id));
+            }
+          })
+          .finally(() => {
+            for (const id of unread) {
+              this._flights.delete(this._cacheKey(iso, '@', id));
+            }
+          }),
+      );
+    }
+    // Every read is awaited, also when one failed first: a joined read that fails later would
+    // otherwise reject with no one listening. The first failure, the own read's before the joined
+    // ones, is thrown.
+    const settled = await Promise.allSettled(waits);
+    for (const result of settled) {
+      if (result.status === 'rejected') {
+        throw result.reason;
       }
     }
-    await Promise.all(waits);
     return out;
   }
 
@@ -3811,23 +3950,22 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         ? [await col.get(keys[0] ?? '')]
         : (await Promise.all(partsOf(keys).map((part) => col.getMany(part)))).flat();
     const out = new Map<string, EntityDocument | undefined>();
-    const negatives: string[] = [];
     const writes: Promise<void>[] = [];
     ids.forEach((id, index) => {
       const record = records[index];
       const key = this._cacheKey(iso, '@', id);
       if (record === undefined || record.value['_trashId'] !== undefined) {
-        negatives.push(key);
         out.set(id, undefined);
+        // Under the revision read (0 for none), like a record: an insert or a recover that
+        // retired the key meanwhile wins, so "not found" never outlives the record's arrival.
+        const revision = record === undefined ? 0 : (record.value['_revision'] as number);
+        writes.push(this._cacheGuarded(key, NEGATIVE, revision, NEGATIVE_TTL));
         return;
       }
       const doc = this._upgrade(record.value);
       out.set(id, doc);
-      writes.push(this._cacheGuarded(key, JSON.stringify(doc), doc['_revision'] as number));
+      writes.push(this._cacheGuarded(key, JSON.stringify(doc), doc['_revision'] as number, TTL));
     });
-    if (negatives.length > 0) {
-      writes.push(this._cacheSetMany(negatives, NEGATIVE, NEGATIVE_TTL));
-    }
     await Promise.all(writes);
     return out;
   }
@@ -3841,13 +3979,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   private _memoKey(iso: readonly string[], id: string): string {
-    return `${this.definition.fqn}\u0000${iso.join('::')}\u0000${id}`;
+    return `${this.definition.fqn}\u0000${entityNames.isolationKey(iso)}\u0000${id}`;
   }
 
   /** After a write of this process: the call's memo and the local pair cache forget the record. */
   private _forget(iso: readonly string[], id: string): void {
     this._memo()?.delete(this._memoKey(iso, id));
-    pairCache.clear(this.definition.fqn, iso.join('::'), id);
+    pairCache.clear(this.definition.fqn, entityNames.isolationKey(iso), id);
   }
 
   /** After a write: the record's key remembers the new revision; its links and negatives go. */
@@ -3858,7 +3996,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     uniques: readonly UniqueEntry[],
   ): Promise<void> {
     this._forget(iso, id);
-    await sharedPairCache.retire(this.definition.fqn, iso.join('::'), id);
+    await sharedPairCache.retire(this.definition.fqn, entityNames.isolationKey(iso), id);
     const conn = this._cache();
     if (conn === undefined) {
       return;
@@ -3886,22 +4024,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return found ?? keys.map(() => undefined);
   }
 
-  private async _cacheSetMany(keys: readonly string[], value: string, ttl: number): Promise<void> {
+  private async _cacheGuarded(
+    key: string,
+    value: string,
+    revision: number,
+    ttl: number,
+  ): Promise<void> {
     const conn = this._cache();
     if (conn !== undefined) {
-      await this._cacheCall(() =>
-        conn.setMany(
-          keys.map((k) => [k, value] as const),
-          ttl,
-        ),
-      );
-    }
-  }
-
-  private async _cacheGuarded(key: string, value: string, revision: number): Promise<void> {
-    const conn = this._cache();
-    if (conn !== undefined) {
-      await this._cacheCall(() => conn.setIfNewer(key, value, revision, TTL));
+      await this._cacheCall(() => conn.setIfNewer(key, value, revision, ttl));
     }
   }
 
@@ -3928,9 +4059,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return conn === undefined ? undefined : this._cacheCall(() => conn.follow(link));
   }
 
-  private async _cacheDelete(keys: readonly string[]): Promise<void> {
+  private async _cacheRetire(key: string, revision: number): Promise<void> {
     const conn = this._cache();
     if (conn !== undefined) {
+      await this._cacheCall(() => conn.retire(key, revision, TTL));
+    }
+  }
+
+  private async _cacheDelete(keys: readonly string[]): Promise<void> {
+    const conn = this._cache();
+    if (conn !== undefined && keys.length > 0) {
       await this._cacheCall(() => conn.delete(keys));
     }
   }

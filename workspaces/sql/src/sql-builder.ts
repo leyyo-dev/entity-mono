@@ -124,9 +124,26 @@ export abstract class SqlBuilder {
     return storeCheck.path(path);
   }
 
-  /** The regular expression of a `matches` value, as its source. */
+  /**
+   * The regular expression of a `matches` value, as its source; only for a value written as
+   * `/.../` (`isRegex`): a `*` `?` pattern is matched with `LIKE` (`like`), never as an expression.
+   */
   protected pattern(value: StoreScalar | undefined): string {
     return storeCheck.pattern(String(value)).source;
+  }
+
+  /** Whether a `matches` value is a regular expression (`/.../`). */
+  protected isRegex(value: StoreScalar | undefined): boolean {
+    return storeCheck.isRegex(String(value));
+  }
+
+  /**
+   * A `*` `?` pattern of `matches` as a `LIKE` pattern: `%` and `_` for the wildcards, every other
+   * character through the dialect's `escape`, so `%`, `_` (and what else the dialect's `LIKE`
+   * reads) in the text match only themselves.
+   */
+  protected like(value: StoreScalar | undefined, escape: (literal: string) => string): string {
+    return storeCheck.like(String(value), escape);
   }
 
   /**

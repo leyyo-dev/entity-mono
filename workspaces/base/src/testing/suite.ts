@@ -489,6 +489,27 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
         'a:d',
       ]);
     });
+
+    it(`[${n}.2.16] a pattern's % _ and \\ match only themselves, * and ? any text`, async () => {
+      await col.upsert('w:a', { t: 'w', s: 'a%b' });
+      await col.upsert('w:b', { t: 'w', s: 'axxb' });
+      await col.upsert('w:c', { t: 'w', s: 'a_b' });
+      await col.upsert('w:d', { t: 'w', s: 'a\\b' });
+      const w = { path: 't', op: 'eq', values: ['w'] } as const;
+      const matching = (pattern: string): Promise<string[]> =>
+        keys(w, { path: 's', op: 'matches', values: [pattern] });
+      expect(await matching('a%b')).toEqual(['w:a']);
+      expect(await matching('a_b')).toEqual(['w:c']);
+      expect(await matching('a\\b')).toEqual(['w:d']);
+      expect(await matching('a?b')).toEqual(['w:a', 'w:c', 'w:d']);
+      expect(await matching('a*b')).toEqual(['w:a', 'w:b', 'w:c', 'w:d']);
+      expect(await matching('%')).toEqual([]);
+      expect(await keys(w, { path: 's', op: 'not-matches', values: ['a_b'] })).toEqual([
+        'w:a',
+        'w:b',
+        'w:d',
+      ]);
+    });
   });
 
   describe(`[${n}.3] transactions`, () => {
@@ -553,6 +574,25 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       expect(await col.exists('o1')).toBe(false);
       expect(await col.exists('o2')).toBe(true);
     });
+
+    it(`[${n}.3.4] an error of the work's own comes out as it was thrown, never as a store error`, async (ctx) => {
+      if (!col.store.capabilities.hasTransactions) {
+        ctx.skip();
+      }
+      // A mistake of the work, after a write: it rolls back, the error stays the work's.
+      const own = new TypeError('not a store error');
+      const error = await col.store
+        .transaction(async (tx) => {
+          await tx.insert(col, 't5', { v: 5 });
+          throw own;
+        })
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(error).toBe(own);
+      expect(await col.exists('t5')).toBe(false);
+    });
   });
 
   describe(`[${n}.4] checks and failures`, () => {
@@ -584,6 +624,22 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       },
       SETUP_MS,
     );
+
+    it(`[${n}.4.4] refuses paths through __proto__, constructor or prototype`, async () => {
+      for (const segment of ['__proto__', 'constructor', 'prototype']) {
+        await expect(col.patch('k1', { set: { [`${segment}.polluted`]: 1 } })).rejects.toThrow(
+          DeveloperError,
+        );
+        await expect(col.patch('k1', { set: { [`a.${segment}`]: 1 } })).rejects.toThrow(
+          DeveloperError,
+        );
+        await expect(col.patch('k1', { unset: [`${segment}.x`] })).rejects.toThrow(DeveloperError);
+        await expect(col.find({ where: [{ path: `${segment}.x`, op: 'null' }] })).rejects.toThrow(
+          DeveloperError,
+        );
+      }
+      expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+    });
   });
 }
 

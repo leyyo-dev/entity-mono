@@ -8,7 +8,7 @@ nothing a CI runs needs it.
 
 | Folder                  | Package                    | Role                                                         |
 | ----------------------- | -------------------------- | ------------------------------------------------------------ |
-| `workspaces/types`      | `@leyyo/entity-types`      | types shared with front ends; no runtime code                |
+| `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends               |
 | `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories, cache-aside, entity stores |
 | `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract            |
 | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                     |
@@ -48,7 +48,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - `@leyyo/entity-types` holds types and literal lists only, for Node.js and front ends alike: no other runtime code, no
   dependencies, no `packageGuard`, and its tsconfig loads neither Node.js nor DOM types.
-- Every other package registers itself with `packageGuard` of `@leyyo/core` in its `index.ts`.
+- Every other package registers itself with `packageGuard` of `@leyyo/core` in `src/guard.ts`,
+  the first import of its `index.ts`.
 - Document fields written by the repository start with `_` (`_revision`, `_trashId`,
   `_schema`); an exception to the naming rules for document fields only.
 - Relations read their targets through `pairSources` of `@leyyo/entity`: the local repository or
@@ -72,6 +73,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `keep`, the feeder the delete topics of the entities with search fields. Both follow the
   repositories made after `start`, and their `handle(topic, data)` routes by the event of the
   topic, so the outbox relay without a broker calls them as they are.
+- What the adapters share lives once: `storePatcher` of `@leyyo/entity` applies a patch in memory
+  (SQL, ClickHouse, the memory store); `sqlText` of `@leyyo/entity-sql` writes JSON paths and
+  escapes `LIKE` values; a SQL driver's `inTransaction` gives its connection's steps to
+  `SqlEntityStore.stepTransaction`, which runs begin, work, commit, rollback and release in the
+  same order on every database (a connection whose rollback failed is released as broken).
 - Repositories join the reads of a tick and keep the call's memo (`asl.memo`): a test that counts
   store or cache reads awaits each call, or runs them in one tick on purpose.
 
@@ -80,6 +86,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
   (`[1.1.2] ...`).
 - Test runs are quiet: console output shows only for failing tests.
+- `@leyyo/entity/testing` has `repoOf(cls, options)` for a repository without methods of its own
+  and `drainOutbox(relay, between?)`; the helpers only the tests of this repository share
+  (`codeOf`, `rejectedCodeOf`, the `[3.1]` setup suite of the SQL stores) are in the root's
+  `test/` folder.
 - Every workspace is a Vitest project of its own (the root config runs them all), so each has its
   own resolve conditions: the DynamoDB workspace runs without `module`, which the AWS SDK cannot
   load under Node.

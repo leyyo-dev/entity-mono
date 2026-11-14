@@ -4,6 +4,7 @@ import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import type { ExchangePortion } from '@leyyo/entity-types';
+import type { Repo } from '@leyyo/entity';
 import {
   DateParts,
   datePartsTool,
@@ -17,13 +18,13 @@ import {
   InvalidExchangeError,
   OutboxRelay,
   Relation,
-  Repo,
   repositories,
   type EntityDocument,
   entityStores,
   type StoreCollection,
 } from '@leyyo/entity';
 import { openStores } from './stores.ts';
+import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
 @Entity('test.portions.Sale', { isolation: ['tenant'], dateParts: ['createdAt'] })
 class Sale {
@@ -45,11 +46,7 @@ class BasketItem {
 }
 
 const repo = (cls: abstract new () => unknown, collection: string): Repo =>
-  new (class extends Repo {
-    constructor() {
-      super(cls, { collection, cache: 'main', ids: 'given' });
-    }
-  })();
+  repoOf(cls, { collection, cache: 'main', ids: 'given' });
 
 /** What one unit of a currency is worth in TRY, per day. */
 const TRY_RATES: Record<string, Record<string, number>> = {
@@ -67,9 +64,7 @@ let relay: OutboxRelay;
 let closeStores: () => Promise<void>;
 
 async function settle(): Promise<void> {
-  while ((await relay.runOnce()) > 0) {
-    await broker.drain();
-  }
+  await drainOutbox(relay, () => broker.drain());
 }
 
 beforeAll(async () => {

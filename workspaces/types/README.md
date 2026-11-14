@@ -35,8 +35,8 @@
 
 # @leyyo/entity-types
 
-Entity types of the Leyyo platform, for Node.js and front ends alike. Types only: no runtime
-code and no dependencies.
+Entity types of the Leyyo platform, for Node.js and front ends alike. Types and the lists
+of its literals only: no other runtime code and no dependencies.
 
 | Type            | What it is                                                             |
 | --------------- | ---------------------------------------------------------------------- |

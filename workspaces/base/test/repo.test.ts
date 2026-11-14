@@ -17,6 +17,7 @@ import {
   FieldNotWritableError,
   FilterFieldError,
   I18n,
+  InvalidFilterError,
   Immutable,
   InvalidPortionError,
   IsolationMissingError,
@@ -129,7 +130,17 @@ async function inTenant<R>(value: string | undefined, work: () => Promise<R>): P
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['countries', 'brands', 'products', 'notes', 'trashes', 'outbox', 'accounts', 'orders'],
+    [
+      'countries',
+      'brands',
+      'products',
+      'notes',
+      'trashes',
+      'outbox',
+      'accounts',
+      'orders',
+      'snippets',
+    ],
     'test',
   );
   entityContext.use({
@@ -845,5 +856,161 @@ describe('[2.19] internal fields', () => {
     await expect(products.setInternal('missing', '_auth', {})).rejects.toBeInstanceOf(
       RecordNotFoundError,
     );
+  });
+});
+
+@Entity('test.repo.Snippet', { mode: 'current' })
+class Snippet {
+  @Field('text') id!: string;
+  @Field('text') @Filterable() @Sortable() title!: string;
+  @Field('text') @Filterable({ isRegex: true }) body!: string;
+}
+
+class SnippetRepo extends Repo {
+  constructor() {
+    super(Snippet, { collection: 'snippets', ids: 'given' });
+  }
+}
+
+describe('[2.20] filters from callers', () => {
+  const snippets = (): Repo => repositories.find(Snippet) ?? new SnippetRepo();
+  const ids = async (where: unknown): Promise<unknown[]> =>
+    (await snippets().list({ where } as never, { isConsistent: true })).items
+      .map((d) => d['id'])
+      .sort();
+
+  beforeAll(async () => {
+    await snippets().insert({ id: 's1', title: 'a%b', body: 'alpha' });
+    await snippets().insert({ id: 's2', title: 'axxb', body: 'beta' });
+    await snippets().insert({ id: 's3', title: 'a_b', body: 'gamma' });
+  });
+
+  it('[2.20.1] a filter of the wrong shape, operator, values, name or direction is InvalidFilterError', async () => {
+    const refused = async (request: unknown): Promise<void> => {
+      await expect(snippets().list(request as never), JSON.stringify(request)).rejects.toThrow(
+        InvalidFilterError,
+      );
+    };
+    await refused({ where: 'title' });
+    await refused({ where: [null] });
+    await refused({ where: [{ name: 'title', op: 'like', values: ['a'] }] });
+    await refused({ where: [{ name: 'title', op: 'eq' }] });
+    await refused({ where: [{ name: 'title', op: 'eq', values: ['a', 'b'] }] });
+    await refused({ where: [{ name: 'title', op: 'in', values: [] }] });
+    await refused({ where: [{ name: 'title', op: 'eq', values: [{ a: 1 }] }] });
+    await refused({ where: [{ name: 'title', op: 'gt', values: [Number.NaN] }] });
+    await refused({ where: [{ name: 'title', op: 'gt', values: [1, 'x'] }] });
+    await refused({ where: [{ name: 'title', op: 'starts', values: [1] }] });
+    await refused({ where: [{ name: 42, op: 'null' }] });
+    await refused({ where: [{ name: 'title.__proto__', op: 'null' }] });
+    await refused({ where: [{ name: 'a b', op: 'null' }] });
+    await refused({ where: Array.from({ length: 51 }, () => ({ name: 'title', op: 'null' })) });
+    await refused({ where: [{ name: 'title', op: 'in', values: Array(1001).fill('x') }] });
+    await refused({ orderBy: [{ name: 'title', direction: 'sideways' }] });
+    await refused({ orderBy: [{ direction: 'asc' }] });
+    await refused({ query: 7 });
+    await refused('title');
+  });
+
+  it('[2.20.2] matches takes a short * ? pattern; a regular expression only on a field that allows it', async () => {
+    // The wildcards of LIKE in a pattern match only themselves.
+    expect(await ids([{ name: 'title', op: 'matches', values: ['a%b'] }])).toEqual(['s1']);
+    expect(await ids([{ name: 'title', op: 'matches', values: ['a_b'] }])).toEqual(['s3']);
+    expect(await ids([{ name: 'title', op: 'matches', values: ['a?b'] }])).toEqual(['s1', 's3']);
+    expect(await ids([{ name: 'title', op: 'matches', values: ['a*b'] }])).toEqual([
+      's1',
+      's2',
+      's3',
+    ]);
+    expect(await ids([{ name: 'body', op: 'matches', values: ['/^(al|ga)/'] }])).toEqual([
+      's1',
+      's3',
+    ]);
+    await expect(ids([{ name: 'title', op: 'matches', values: ['/^a/'] }])).rejects.toThrow(
+      InvalidFilterError,
+    );
+    await expect(ids([{ name: 'body', op: 'matches', values: ['/(/'] }])).rejects.toThrow(
+      InvalidFilterError,
+    );
+    await expect(
+      ids([{ name: 'title', op: 'matches', values: [`${'*a'.repeat(50)}b`] }]),
+    ).rejects.toThrow(InvalidFilterError);
+  });
+
+  it('[2.20.3] the window is corrected into range, never refused', async () => {
+    const page = async (limit: number, offset: number): Promise<unknown> =>
+      (await snippets().list({}, { limit, offset })).pagination;
+    expect(await page(0, -5)).toMatchObject({ limit: 1, offset: 0 });
+    expect(await page(1000, 1e9)).toMatchObject({ limit: 100, offset: 10_000 });
+    expect(await page(Number.NaN, Number.NaN)).toMatchObject({ limit: 20, offset: 0 });
+  });
+
+  it('[2.20.4] an id no record can have is a missing record, not a developer error', async () => {
+    for (const id of ['a::b', '']) {
+      expect(await snippets().find(id)).toBeUndefined();
+      await expect(snippets().get(id)).rejects.toThrow(RecordNotFoundError);
+      await expect(snippets().update(id, { title: 'x' })).rejects.toThrow(RecordNotFoundError);
+      await expect(snippets().remove(id)).rejects.toThrow(RecordNotFoundError);
+    }
+    expect(await snippets().getMany(['a::b', 's1', ''])).toEqual([
+      undefined,
+      expect.objectContaining({ id: 's1' }),
+      undefined,
+    ]);
+  });
+});
+
+describe('[2.21] reads that race', () => {
+  it('[2.21.1] a read that fails while it waits for another read leaves no rejection unhandled', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown): void => {
+      unhandled.push(e);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    let failSlow: (e: unknown) => void = () => undefined;
+    const gets = vi.spyOn(StoreCollection.prototype, 'get').mockImplementation((key: string) =>
+      key.endsWith('race-slow')
+        ? new Promise((_resolve, reject) => {
+            failSlow = reject;
+          })
+        : Promise.reject(new ServiceUnavailableError()),
+    );
+    try {
+      // The first call reads race-slow; the second joins that read and reads race-fast itself,
+      // which fails first.
+      const first = products.find('race-slow').then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      await vi.waitFor(() => {
+        expect(gets).toHaveBeenCalledTimes(1);
+      });
+      const second = products.getMany(['race-slow', 'race-fast']).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      await vi.waitFor(() => {
+        expect(gets).toHaveBeenCalledTimes(2);
+      });
+      // The own read of race-fast has failed; the joined one fails after it.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      failSlow(new ServiceUnavailableError());
+      expect(await second).toBeInstanceOf(ServiceUnavailableError);
+      expect(await first).toBeInstanceOf(ServiceUnavailableError);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('[2.21.2] a "not found" read before an insert never hides the inserted record', async () => {
+    // The read finds nothing; another pod inserts the record before the read caches that.
+    vi.spyOn(StoreCollection.prototype, 'get').mockImplementationOnce(async () => {
+      await countries.insert({ id: 'QQ', name: { en: 'Late' } });
+      return undefined;
+    });
+    expect(await countries.find('QQ')).toBeUndefined();
+    expect(await countries.find('QQ')).toMatchObject({ id: 'QQ' });
   });
 });

@@ -181,7 +181,7 @@ export function searchIndexHook(
           offset: ids.length,
         });
         total = page.total;
-        ids.push(...page.items.map((d) => String(d['rid'])));
+        ids.push(...page.items.map((d) => String(d['rid'] as string | number)));
         if (page.items.length === 0 || ids.length >= total) {
           break;
         }

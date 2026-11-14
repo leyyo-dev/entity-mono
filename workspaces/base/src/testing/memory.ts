@@ -17,6 +17,7 @@ import {
   type StoreValue,
   type StoreWhere,
   type StoreWriteOptions,
+  storePatcher,
 } from '../index.ts';
 
 interface Stored {
@@ -46,12 +47,6 @@ function uniqueTuple(value: StoreValue, fields: readonly string[]): string | und
     values.push(current);
   }
   return JSON.stringify(values);
-}
-
-/** The parent segments of a checked path and its last segment. */
-function splitPath(path: string): [string[], string] {
-  const at = path.lastIndexOf('.');
-  return at === -1 ? [[], path] : [path.slice(0, at).split('.'), path.slice(at + 1)];
 }
 
 const copy = (value: StoreValue): StoreValue => structuredClone(value);
@@ -326,26 +321,7 @@ export class MemoryStoreCollection extends StoreCollection<Map<string, Stored>> 
     patch: StorePatch,
     options: StoreWriteOptions,
   ): Promise<string | undefined> {
-    const value = copy(this._existing(key, options).value);
-    for (const [path, v] of Object.entries(patch.set ?? {})) {
-      const [parents, last] = splitPath(path);
-      let target: Record<string, unknown> = value;
-      for (const segment of parents) {
-        const next = target[segment];
-        target = isObject(next) ? next : (target[segment] = {});
-      }
-      target[last] = structuredClone(v);
-    }
-    for (const path of patch.unset ?? []) {
-      const [parents, last] = splitPath(path);
-      let parent: unknown = value;
-      for (const segment of parents) {
-        parent = isObject(parent) ? parent[segment] : undefined;
-      }
-      if (isObject(parent)) {
-        Reflect.deleteProperty(parent, last);
-      }
-    }
+    const value = storePatcher.apply(this._existing(key, options).value, patch);
     return Promise.resolve(this._write(key, value));
   }
 

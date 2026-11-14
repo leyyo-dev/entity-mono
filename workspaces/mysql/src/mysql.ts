@@ -13,6 +13,7 @@ import {
   type SqlEntityStoreOptions,
   type SqlSelectNode,
   type SqlSession,
+  sqlText,
 } from '@leyyo/entity-sql';
 import { SqlMysql } from '@leyyo/sql-mysql';
 
@@ -26,18 +27,13 @@ const DUP_KEYNAME = 1061;
 // The longest text of a field in an index, in characters.
 const INDEX_CHARS = 255;
 
-/** The JSON path of checked segments: `$."a"."b"`. */
-function jsonPath(segments: readonly string[]): string {
-  return `$${segments.map((s) => `."${s}"`).join('')}`;
-}
-
 /**
  * Conditions over a `JSON` column. Paths are `JSON_EXTRACT` paths, which never step into arrays;
  * strings compare by code point (`utf8mb4_bin`).
  */
 class MysqlBuilder extends SqlBuilder {
   path(path: string): string {
-    return `JSON_EXTRACT(${this.root}, '${jsonPath(this.segments(path))}')`;
+    return `JSON_EXTRACT(${this.root}, '${sqlText.jsonPath(this.segments(path))}')`;
   }
 
   /** `JSON_MERGE_PRESERVE` of one `JSON_OBJECT` per present key, nested for an object. */
@@ -117,7 +113,12 @@ class MysqlBuilder extends SqlBuilder {
     const starts = (): string => `LEFT(${scalar}, CHAR_LENGTH(${text(first)})) = ${text(first)}`;
     const ends = (): string => `RIGHT(${scalar}, CHAR_LENGTH(${text(first)})) = ${text(first)}`;
     const contains = (): string => `LOCATE(${text(first)}, ${scalar}) > 0`;
-    const regex = (): string => `REGEXP_LIKE(${scalar}, ${text(this.pattern(first))}, 'c')`;
+    // A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped
+    // with `!` (no backslash: its meaning in literals depends on the SQL mode).
+    const regex = (): string =>
+      this.isRegex(first)
+        ? `REGEXP_LIKE(${scalar}, ${text(this.pattern(first))}, 'c')`
+        : `${scalar} LIKE ${text(this.like(first, (v: string) => sqlText.likeEscaped(v, '!')))} ESCAPE '!'`;
     const oneOf = (): string => `(${values.map((v) => `${x} = ${json(v)}`).join(' OR ')})`;
     const all = (): string => `JSON_CONTAINS(${x}, ${json(values)})`;
     const some = (): string => `JSON_OVERLAPS(${x}, ${json(values)})`;
@@ -338,31 +339,29 @@ export class MysqlEntityStore extends SqlEntityStore<SqlMysql> {
 
   /** Runs the work on one connection of the pool in a transaction, rolled back when it throws. */
   async inTransaction<T>(work: (session: SqlSession) => Promise<T>): Promise<T> {
-    const database = this.native;
-    const pool: MysqlPool = database.native;
+    const pool: MysqlPool = this.native.native;
     const connection = await pool.getConnection();
-    const session: SqlSession = {
-      run: async (sql, params) => {
-        try {
-          const [result] = await connection.query(sql, params === undefined ? [] : [...params]);
+    return this.stepTransaction(
+      {
+        run: async (sql, params) => {
+          const [result] = await connection.query(sql, [...params]);
           return Array.isArray(result)
             ? { rows: result as Record<string, unknown>[], affected: 0 }
             : { rows: [], affected: result.affectedRows };
-        } catch (e) {
-          throw database.mapError(e);
-        }
+        },
+        begin: () => connection.beginTransaction(),
+        commit: () => connection.commit(),
+        rollback: () => connection.rollback(),
+        // A connection that cannot roll back is closed, never given back to the pool.
+        release: (isBroken) => {
+          if (isBroken) {
+            connection.destroy();
+          } else {
+            connection.release();
+          }
+        },
       },
-    };
-    try {
-      await connection.beginTransaction();
-      const result = await work(session);
-      await connection.commit();
-      return result;
-    } catch (e) {
-      await connection.rollback().catch(() => undefined);
-      throw e;
-    } finally {
-      connection.release();
-    }
+      work,
+    );
   }
 }

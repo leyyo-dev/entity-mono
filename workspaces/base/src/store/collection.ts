@@ -323,13 +323,13 @@ export abstract class StoreCollection<N = unknown> {
   protected abstract writeRemove(key: string, options: StoreWriteOptions): Promise<void>;
   /** Increments a counter. */
   protected abstract writeIncrement(key: string, delta: number, initial: number): Promise<number>;
-  /** Runs a checked query. */
   /**
    * Whether `readQuery` applies `StoreQuery.select` itself (in the database); else the base
    * leaves the other paths out after reading. `false` by default.
    */
   protected readonly selectsNatively: boolean = false;
 
+  /** Runs a checked query. */
   protected abstract readQuery(query: StoreQuery): Promise<StoreRecord[]>;
   /** Counts with checked conditions. */
   protected abstract readCount(

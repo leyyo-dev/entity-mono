@@ -1,4 +1,5 @@
 import { hub, logger, settings, systemInfo } from '@leyyo/core';
+import { entityNames } from './entity-names.ts';
 import { EntityCacheSettings } from './entity-cache.settings.ts';
 import { pairCache, sharedPairCache } from './relations.ts';
 import { repositories } from './repositories.ts';
@@ -52,7 +53,7 @@ class EntityCacheClearerImpl implements EntityCacheClearer {
     const iso =
       clear.isolation === undefined || names === undefined
         ? undefined
-        : names.map((n) => clear.isolation?.[n] ?? '').join('::');
+        : entityNames.isolationKey(names.map((n) => clear.isolation?.[n] ?? ''));
     if (!isShared) {
       if (clear.ids === undefined || iso === undefined) {
         pairCache.clearEntity(clear.entity, iso);

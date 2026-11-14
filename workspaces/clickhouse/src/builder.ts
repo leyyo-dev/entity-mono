@@ -204,9 +204,9 @@ export class ClickhouseBuilder {
       case 'not-contains':
         return `${isString} AND position(${text}, ${this._param(String(first), 'String')}) = 0`;
       case 'matches':
-        return `${isString} AND match(${text}, ${this._param(this._pattern(first), 'String')})`;
+        return `${isString} AND ${this._matches(text, first)}`;
       case 'not-matches':
-        return `${isString} AND NOT match(${text}, ${this._param(this._pattern(first), 'String')})`;
+        return `${isString} AND NOT ${this._matches(text, first)}`;
       case 'in':
         return values.map((v) => `(${this._equal(args, v)})`).join(' OR ');
       case 'not-in':
@@ -266,9 +266,17 @@ export class ClickhouseBuilder {
     return `(JSONHas(${args}) AND JSONType(${args}) != 'Null')`;
   }
 
-  /** The regular expression of a `matches` value, for `match` (RE2). */
-  private _pattern(value: StoreScalar | undefined): string {
-    return storeCheck.pattern(String(value)).source;
+  /**
+   * A `matches` value: a `/.../` value is a regular expression (`match`, RE2); a `*` `?` pattern
+   * is a `LIKE`, its wildcards and the backslash escaped with a backslash.
+   */
+  private _matches(text: string, value: StoreScalar | undefined): string {
+    const given = String(value);
+    if (storeCheck.isRegex(given)) {
+      return `match(${text}, ${this._param(storeCheck.pattern(given).source, 'String')})`;
+    }
+    const pattern = storeCheck.like(given, (c) => (/[\\%_]/.test(c) ? `\\${c}` : c));
+    return `like(${text}, ${this._param(pattern, 'String')})`;
   }
 
   private _args(path: string): string {

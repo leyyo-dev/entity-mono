@@ -1,17 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DeveloperError, Field } from '@leyyo/core';
+import { Field } from '@leyyo/core';
 import { Entity, entityMeta, Relation } from '@leyyo/entity';
+import { codeOf } from '../../../test/support.ts';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
-function codeOf(call: () => unknown): string | undefined {
-  try {
-    call();
-  } catch (e) {
-    return e instanceof DeveloperError ? e.code : undefined;
-  }
-  return undefined;
-}
-
 @Entity('test.graph.Country', { mode: 'current' })
 class Country {
   @Field('text') id!: string;

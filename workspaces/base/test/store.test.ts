@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DeveloperError, Field } from '@leyyo/core';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
-import { Entity, entityContext, Filterable, Repo, repositories, entityStores } from '@leyyo/entity';
+import {
+  Entity,
+  entityContext,
+  entityStores,
+  Filterable,
+  Repo,
+  repositories,
+  storePatcher,
+} from '@leyyo/entity';
 
 @Entity('test.store.Note', { mode: 'current' })
 class Note {
@@ -40,5 +48,28 @@ describe('[13.1] a store without transactions', () => {
     });
     expect(store.docs('notes').size).toBe(0);
     await expect(notes.list({})).rejects.toThrow(DeveloperError);
+  });
+});
+
+describe('[13.2] patches applied in memory', () => {
+  it('[13.2.1] set creates paths and replaces a parent that is no object; unset removes', () => {
+    const value = { a: 1, b: { c: 2, d: 3 }, e: 'text' };
+    const next = storePatcher.apply(value, {
+      set: { 'b.c': 5, 'e.f': true, 'g.h': 'new' },
+      unset: ['b.d', 'x.y'],
+    });
+    expect(next).toEqual({ a: 1, b: { c: 5 }, e: { f: true }, g: { h: 'new' } });
+    // A copy: the record itself stays as it was.
+    expect(value).toEqual({ a: 1, b: { c: 2, d: 3 }, e: 'text' });
+  });
+
+  it('[13.2.2] a path into a prototype is refused, never walked', () => {
+    for (const patch of [
+      { set: { '__proto__.polluted': true } },
+      { unset: ['constructor.prototype'] },
+    ]) {
+      expect(() => storePatcher.apply({}, patch)).toThrow(DeveloperError);
+    }
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
   });
 });
