@@ -4,6 +4,7 @@ import {
   asl,
   connections,
   DeveloperError,
+  fieldGuard,
   fieldsOf,
   getFqn,
   logger,
@@ -795,12 +796,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * fields and unique keys. Returns the stored record.
    * @throws {UniqueConflictError} When the id or a unique value is taken.
    * @throws {UnknownFieldError}, {InvalidPortionError}, {RelationNotFoundError};
-   * {ValidationError} when a value breaks the type or a rule of its `@Field`.
+   * {ValidationError} when a value breaks the type or a rule of its `@Field`; the error of the
+   * field rules (`FieldAccessDeniedError` of `@leyyo/security`, 403) when the caller may not set a
+   * field (`fieldGuard.authorizeWrite` of `@leyyo/core`).
    */
   async insert(input: Partial<T>): Promise<T> {
     const def = this.definition;
     const iso = this._iso();
     const doc = this._clean(input);
+    // The field rules of the caller (`@CanSet` and the like), before anything is written.
+    fieldGuard.authorizeWrite(this.cls, undefined, doc);
     doc['id'] = await this._newId(iso, (input as EntityDocument)['id']);
     def.isolation.forEach((name, i) => (doc[name] = { id: iso[i] }));
     this._derive(doc, undefined, Object.keys(doc));
@@ -856,7 +861,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * Changes fields of a live record; derived fields, portions and unique keys follow. Returns the
    * stored record.
    * @throws {RecordNotFoundError}, {RevisionConflictError}, {UniqueConflictError}, {UnknownFieldError},
-   * {InvalidPortionError}, {RelationNotFoundError}.
+   * {InvalidPortionError}, {RelationNotFoundError}; the error of the field rules when the caller may
+   * not set, change or clear a field (`fieldGuard.authorizeWrite` of `@leyyo/core`).
    */
   async update(id: string | number, changes: Partial<T>, options: UpdateOptions = {}): Promise<T> {
     this._checkId(id);
@@ -872,8 +878,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     this._guard(id, current, changes, options.unset ?? []);
     const patch = this._clean(changes);
-    const next: EntityDocument = { ...current, ...patch };
     const unset = (options.unset ?? []).filter((n) => !this._isProtected(n));
+    // The field rules of the caller: a field set, changed or cleared (`unset`) by this write.
+    fieldGuard.authorizeWrite(this.cls, current, {
+      ...patch,
+      ...Object.fromEntries(unset.map((n) => [n, undefined])),
+    });
+    const next: EntityDocument = { ...current, ...patch };
     unset.forEach((n) => Reflect.deleteProperty(next, n));
     const changed = [...Object.keys(patch), ...unset];
     this._derive(next, current, changed);

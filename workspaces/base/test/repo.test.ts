@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  asl,
   connections,
   DeveloperError,
   Field,
+  fieldGuard,
+  ForbiddenError,
   permissionCheck,
   ServiceUnavailableError,
   ValidationError,
@@ -1007,5 +1010,56 @@ describe('[2.21] reads that race', () => {
     });
     expect(await countries.find('QQ')).toBeUndefined();
     expect(await countries.find('QQ')).toMatchObject({ id: 'QQ' });
+  });
+});
+
+describe('[2.22] field rules of the caller', () => {
+  const snippets = (): Repo => repositories.find(Snippet) ?? new SnippetRepo();
+  const asked: { previous: unknown; input: unknown }[] = [];
+
+  beforeAll(() => {
+    fieldGuard.use({
+      viewerOf: () => () => true,
+      mayHide: () => false,
+      authorize: (_cls, previous, input) => {
+        asked.push({ previous, input: { ...input } });
+        if (Object.hasOwn(input, 'body') && previous !== undefined) {
+          throw new ForbiddenError({ fields: ['body'] });
+        }
+      },
+    });
+  });
+
+  afterAll(() => {
+    fieldGuard.$testReset();
+  });
+
+  it('[2.22.1] a write of a caller asks the rules with the record as it was', async () => {
+    await asl.run('http', async () => {
+      await snippets().insert({ id: 'rule-1', title: 'one', body: 'first' });
+      await snippets().update('rule-1', { title: 'uno' });
+      await expect(snippets().update('rule-1', { body: 'second' })).rejects.toBeInstanceOf(
+        ForbiddenError,
+      );
+      await expect(snippets().replace('rule-1', { title: 'uno' })).rejects.toBeInstanceOf(
+        ForbiddenError,
+      );
+    });
+    expect(asked[0]).toEqual({
+      previous: undefined,
+      input: { title: 'one', body: 'first' },
+    });
+    expect(asked[1]?.input).toEqual({ title: 'uno' });
+    expect(asked[1]?.previous).toMatchObject({ title: 'one', body: 'first' });
+    // A replace that leaves a field out clears it.
+    expect(asked[3]?.input).toEqual({ title: 'uno', body: undefined });
+    expect((await snippets().get('rule-1'))['body']).toBe('first');
+  });
+
+  it('[2.22.2] work of the system writes without the rules', async () => {
+    asked.length = 0;
+    await snippets().update('rule-1', { body: 'by the system' });
+    expect(asked).toEqual([]);
+    expect((await snippets().get('rule-1'))['body']).toBe('by the system');
   });
 });
