@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { entityStores } from '@leyyo/entity';
+import { entityStores, StoreExistsError } from '@leyyo/entity';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
   type EntityStoreSuiteFactory,
 } from '@leyyo/entity/testing';
 import { PostgresEntityStore } from '@leyyo/entity-postgres';
-import { SqlDatabaseError, sqls, type SqlServerOptions } from '@leyyo/sql';
+import {
+  SqlDatabaseError,
+  SqlDuplicateError,
+  SqlIntegrityError,
+  sqls,
+  type SqlServerOptions,
+} from '@leyyo/sql';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import { sqlSetupSuite } from '../../../test/sql-setup.ts';
 
@@ -55,6 +61,41 @@ sqlSetupSuite({
   resetDatabases: () => {
     sqls.$testReset();
   },
+});
+
+describe('[3.2] error mapping', () => {
+  afterEach(() => {
+    entityStores.$testReset();
+    sqls.$testReset();
+  });
+
+  it('[3.2.1] only a duplicate is StoreExistsError; a failed integrity rule passes through as it is', () => {
+    const store = PostgresEntityStore.create('mapped').attach();
+    const params = { collection: 'items', key: 'a' };
+    const taken = store.mapError(
+      new SqlDuplicateError({ database: 'db', op: 'execute', constraint: 'ux_items_email' }),
+      params,
+    );
+    expect(taken).toBeInstanceOf(StoreExistsError);
+    expect((taken as StoreExistsError).params).toMatchObject({
+      store: 'mapped',
+      index: 'ux_items_email',
+    });
+    // The primary key names no index.
+    const key = store.mapError(
+      new SqlDuplicateError({ database: 'db', op: 'execute', constraint: 'items_pkey' }),
+      params,
+    );
+    expect(key).toBeInstanceOf(StoreExistsError);
+    expect((key as StoreExistsError).params).not.toHaveProperty('index');
+    // A foreign key, check or not-null failure is no clash with another record.
+    const integrity = new SqlIntegrityError({
+      database: 'db',
+      op: 'execute',
+      constraint: 'fk_items_owner',
+    });
+    expect(store.mapError(integrity, params)).toBe(integrity);
+  });
 });
 
 describe.skipIf(!isSet)('[4.1] transactions on a server', () => {

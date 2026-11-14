@@ -18,6 +18,12 @@ export { EntityStoreHost } from './host.ts';
 export { entityStores, type EntityStores } from './pool.ts';
 export { storePatcher, type StorePatcher } from './patcher.ts';
 export {
+  PooledEntityStore,
+  type PooledConnection,
+  type PooledConnectionClass,
+  type PooledConnectionRef,
+} from './pooled.ts';
+export {
   StoreCheck,
   storeCheck,
   type StoreAny,

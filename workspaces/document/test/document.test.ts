@@ -67,6 +67,6 @@ describe('[3.1] setup', () => {
     container.provide(key, { useValue: {} as DocumentBase as DocumentMemory });
     expect(
       await rejectedCodeOf(() => MemoryAdapter.create('wrong').store(key).attach().connect()),
-    ).toBe('leyyo.entity.document.wrong-store');
+    ).toBe('leyyo.entity.store.wrong-connection');
   });
 });

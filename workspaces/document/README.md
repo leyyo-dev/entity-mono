@@ -47,5 +47,5 @@ the adapter of their database, not this package:
 - Every call goes to the document store, whose queries, transactions and indexes mean the same; its
   errors come out as the errors of `@leyyo/entity` (`StoreExistsError`, `StoreChangedError`, ...).
 - `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.
-  A store of another kind stops the start (`leyyo.entity.document.wrong-store`).
+  A store of another kind stops the start (`leyyo.entity.store.wrong-connection`).
 - The adapter connects the document store when it is not connected and never closes it.

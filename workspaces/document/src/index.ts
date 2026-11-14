@@ -5,6 +5,4 @@ export {
   DocumentEntityStoreSetup,
   DocumentStoreCollection,
   type DocumentEntityStoreOptions,
-  type DocumentStoreClass,
-  type DocumentStoreRef,
 } from './document-store.ts';

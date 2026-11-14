@@ -216,8 +216,189 @@ export abstract class SqlBuilder {
   /** The JSON at a path: SQL NULL when it is missing. */
   abstract path(path: string): string;
 
-  /** A condition on the JSON expression `x`, the semantics of `StoreCondition`. */
-  abstract compare(x: string, condition: Pick<StoreCondition, 'op' | 'values'>): string;
+  /**
+   * A condition on the JSON expression `x`, the semantics of `StoreCondition`. One operator switch
+   * for every database (a template method): what an operator means, its type guard and its
+   * negation are here; the JSON expressions come from the database's hooks (`isType`, `equals`,
+   * `starts`, `containsAll`, ...). A negated operator matches only a value of the type its operator
+   * reads (`not-starts` only strings, `not-in` only a value that is there and not null).
+   */
+  compare(x: string, condition: Pick<StoreCondition, 'op' | 'values'>): string {
+    const values = condition.values ?? [];
+    const [first, second] = values as [StoreScalar, StoreScalar];
+    const not = (test: string): string => `NOT (${test})`;
+    const keys = (): string[] => [...new Set(values.map(String))];
+    switch (condition.op) {
+      case 'null':
+        return this.isNull(x);
+      case 'not-null':
+        return `(${this.isValued(x)})`;
+      case 'undefined':
+        return `${this.presence(x)} IS NULL`;
+      case 'not-undefined':
+        return `${this.presence(x)} IS NOT NULL`;
+      case 'true':
+        return this.isBoolean(x, true);
+      case 'false':
+        return this.isBoolean(x, false);
+      case 'empty-array':
+        return this.guard(this.isType(x, 'array'), not(this.hasElements(x)));
+      case 'not-empty-array':
+        return this.guard(this.isType(x, 'array'), this.hasElements(x));
+      case 'eq':
+        return this.equals(x, first);
+      case 'not-eq':
+        return this.guard(this.isValued(x), not(this.equals(x, first)));
+      case 'gt':
+        return this.ordered(x, '>', first);
+      case 'gte':
+        return this.ordered(x, '>=', first);
+      case 'lt':
+        return this.ordered(x, '<', first);
+      case 'lte':
+        return this.ordered(x, '<=', first);
+      case 'between':
+        return this.between(x, '', first, second);
+      case 'not-between':
+        return this.between(x, 'NOT ', first, second);
+      case 'starts':
+        return this.guard(this.isType(x, 'string'), this.starts(x, first));
+      case 'not-starts':
+        return this.guard(this.isType(x, 'string'), not(this.starts(x, first)));
+      case 'ends':
+        return this.guard(this.isType(x, 'string'), this.ends(x, first));
+      case 'not-ends':
+        return this.guard(this.isType(x, 'string'), not(this.ends(x, first)));
+      case 'contains':
+        return this.guard(this.isType(x, 'string'), this.contains(x, first));
+      case 'not-contains':
+        return this.guard(this.isType(x, 'string'), not(this.contains(x, first)));
+      case 'matches':
+        return this.guard(this.isType(x, 'string'), this.matches(x, first));
+      case 'not-matches':
+        return this.guard(this.isType(x, 'string'), not(this.matches(x, first)));
+      case 'in':
+        return this.oneOf(x, values);
+      case 'not-in':
+        return this.guard(this.isValued(x), not(this.oneOf(x, values)));
+      case 'includes':
+        return this.includes(x, values);
+      case 'not-includes':
+        return this.guard(this.isType(x, 'array'), not(this.containsAll(x, values)));
+      case 'intersects':
+        return this.intersects(x, values);
+      case 'not-intersects':
+        return this.guard(this.isType(x, 'array'), not(this.containsAny(x, values)));
+      case 'exists':
+        return this.guard(this.isType(x, 'object'), this.hasKeys(x, keys()));
+      case 'not-exists':
+        return this.guard(this.isType(x, 'object'), not(this.hasKeys(x, keys())));
+    }
+  }
+
+  /**
+   * `then` where `test` holds, else false; `CASE WHEN` by default (`when`), which keeps the
+   * database from evaluating `then` on a value of another type.
+   */
+  protected guard(test: string, then: string): string {
+    return this.when(test, then);
+  }
+
+  /** An ordered comparison: numbers as numbers, strings by code point; other types never match. */
+  protected ordered(x: string, op: string, value: StoreScalar | undefined): string {
+    return typeof value === 'number'
+      ? this.guard(this.isType(x, 'number'), `${this.numberOf(x)} ${op} ${this.numberValue(value)}`)
+      : this.guard(this.isType(x, 'string'), `${this.textOf(x)} ${op} ${this.textValue(value)}`);
+  }
+
+  /** `BETWEEN` (or `NOT BETWEEN` with `not`), typed as `ordered`. */
+  protected between(
+    x: string,
+    not: '' | 'NOT ',
+    low: StoreScalar | undefined,
+    high: StoreScalar | undefined,
+  ): string {
+    return typeof low === 'number'
+      ? this.guard(
+          this.isType(x, 'number'),
+          `${this.numberOf(x)} ${not}BETWEEN ${this.numberValue(low)} AND ${this.numberValue(high as number)}`,
+        )
+      : this.guard(
+          this.isType(x, 'string'),
+          `${this.textOf(x)} ${not}BETWEEN ${this.textValue(low)} AND ${this.textValue(high)}`,
+        );
+  }
+
+  /** A number to compare a path with; a parameter of the dialect by default (`number`). */
+  protected numberValue(value: number): string {
+    return this.number(value);
+  }
+
+  /** The value equals one of the scalars; an OR of `equals` by default. */
+  protected oneOf(x: string, values: readonly StoreScalar[]): string {
+    return `(${values.map((v) => this.equals(x, v)).join(' OR ')})`;
+  }
+
+  /** `includes`: an array holding every value; guarded by its type by default. */
+  protected includes(x: string, values: readonly StoreScalar[]): string {
+    return this.guard(this.isType(x, 'array'), this.containsAll(x, values));
+  }
+
+  /** `intersects`: an array holding at least one of the values; guarded by its type by default. */
+  protected intersects(x: string, values: readonly StoreScalar[]): string {
+    return this.guard(this.isType(x, 'array'), this.containsAny(x, values));
+  }
+
+  /** The value at `x` is of the JSON type. */
+  protected abstract isType(x: string, type: 'string' | 'number' | 'array' | 'object'): string;
+
+  /** The value at `x` is there and not JSON null. */
+  protected abstract isValued(x: string): string;
+
+  /** The value at `x` is JSON null. */
+  protected abstract isNull(x: string): string;
+
+  /** The value at `x` is the boolean. */
+  protected abstract isBoolean(x: string, value: boolean): string;
+
+  /** The expression that is SQL NULL when the path is missing. */
+  protected abstract presence(x: string): string;
+
+  /** The array at `x` has elements (`x` is known to be an array). */
+  protected abstract hasElements(x: string): string;
+
+  /** The value at `x` equals the scalar, of the same type. */
+  protected abstract equals(x: string, value: StoreScalar | undefined): string;
+
+  /** The number at `x`, for ordered comparisons (`x` is known to be a number). */
+  protected abstract numberOf(x: string): string;
+
+  /** The string at `x`, compared by code point (`x` is known to be a string). */
+  protected abstract textOf(x: string): string;
+
+  /** A string to compare `textOf` with. */
+  protected abstract textValue(value: unknown): string;
+
+  /** The string at `x` starts with the value. */
+  protected abstract starts(x: string, value: StoreScalar | undefined): string;
+
+  /** The string at `x` ends with the value. */
+  protected abstract ends(x: string, value: StoreScalar | undefined): string;
+
+  /** The string at `x` contains the value. */
+  protected abstract contains(x: string, value: StoreScalar | undefined): string;
+
+  /** The string at `x` matches the value: a regular expression (`isRegex`) or a `LIKE` (`like`). */
+  protected abstract matches(x: string, value: StoreScalar | undefined): string;
+
+  /** The array at `x` holds every value. */
+  protected abstract containsAll(x: string, values: readonly StoreScalar[]): string;
+
+  /** The array at `x` holds at least one of the values. */
+  protected abstract containsAny(x: string, values: readonly StoreScalar[]): string;
+
+  /** The object at `x` has every key (`x` is known to be an object). */
+  protected abstract hasKeys(x: string, keys: readonly string[]): string;
 
   /** One element of the list matches every condition; elements that are not objects never do. */
   abstract any(part: StoreAny): string;

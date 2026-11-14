@@ -1,10 +1,4 @@
-import type {
-  StoreAny,
-  StoreCondition,
-  StoreGroupValue,
-  StoreIndex,
-  StoreScalar,
-} from '@leyyo/entity';
+import type { StoreAny, StoreGroupValue, StoreIndex, StoreScalar } from '@leyyo/entity';
 import {
   SqlBuilder,
   SqlDialect,
@@ -127,123 +121,113 @@ class MssqlBuilder extends SqlBuilder {
     return [rank, number, text].join(ORDER_SEPARATOR);
   }
 
-  compare(x: string, condition: Pick<StoreCondition, 'op' | 'values'>): string {
-    const values = condition.values ?? [];
-    const [first, second] = values as [StoreScalar, StoreScalar];
-    const t = `${x}.t`;
-    const v = `${x}.v`;
-    const text = `${v} COLLATE ${BINARY}`;
-    const isValued = `${t} IS NOT NULL AND ${t} <> ${String(TYPE.null)}`;
-    const isString = `${t} = ${String(TYPE.string)}`;
-    const isNumber = `${t} = ${String(TYPE.number)}`;
-    const isArray = `${t} = ${String(TYPE.array)}`;
-    const isObject = `${t} = ${String(TYPE.object)}`;
-    const str = (value: unknown): string =>
-      this.param(String(value), (p) => `CAST(${p} AS nvarchar(max))`);
-    const num = (value: number): string => this.param(value, (p) => `CAST(${p} AS float)`);
-    // A scalar at the column of type `type` and value `value` (`e.[type]`, `e.[value]`).
-    const equals = (type: string, value: string, scalar: StoreScalar): string => {
-      if (typeof scalar === 'number') {
-        return `(${type} = ${String(TYPE.number)} AND TRY_CAST(${value} AS float) = ${num(scalar)})`;
-      }
-      if (typeof scalar === 'boolean') {
-        return `(${type} = ${String(TYPE.boolean)} AND ${value} = '${String(scalar)}')`;
-      }
-      return `(${type} = ${String(TYPE.string)} AND ${value} COLLATE ${BINARY} = ${str(scalar)})`;
-    };
-    const oneOf = (): string => `(${values.map((s) => equals(t, v, s)).join(' OR ')})`;
-    const element = (scalar: StoreScalar): string =>
-      `EXISTS (SELECT 1 FROM OPENJSON(${v}) e WHERE ${equals('e.[type]', 'e.[value]', scalar)})`;
-    const all = (): string => `(${values.map((s) => element(s)).join(' AND ')})`;
-    const some = (): string => `(${values.map((s) => element(s)).join(' OR ')})`;
-    const keys = (): string =>
-      `(${[...new Set(values.map(String))]
-        .map((k) => `EXISTS (SELECT 1 FROM OPENJSON(${v}) e WHERE e.[key] = ${str(k)})`)
-        .join(' AND ')})`;
-    const like = (pattern: string): string => `${text} LIKE ${str(pattern)} ESCAPE '\\'`;
-    const ordered = (op: string): string =>
-      typeof first === 'number'
-        ? `(${isNumber} AND TRY_CAST(${v} AS float) ${op} ${num(first)})`
-        : `(${isString} AND ${text} ${op} ${str(first)})`;
-    const between = (not: string): string =>
-      typeof first === 'number'
-        ? `(${isNumber} AND TRY_CAST(${v} AS float) ${not}BETWEEN ${num(first)} AND ${num(second as number)})`
-        : `(${isString} AND ${text} ${not}BETWEEN ${str(first)} AND ${str(second)})`;
-    const starts = (): string => like(`${sqlText.likeEscaped(String(first), '\\', '[')}%`);
-    const ends = (): string => like(`%${sqlText.likeEscaped(String(first), '\\', '[')}`);
-    const contains = (): string => like(`%${sqlText.likeEscaped(String(first), '\\', '[')}%`);
-    // A `/.../` value is a regular expression (REGEXP_LIKE takes no nvarchar(max) pattern); a
-    // `*` `?` pattern is a LIKE, its wildcards escaped.
-    const regex = (): string =>
-      this.isRegex(first)
-        ? `REGEXP_LIKE(${v}, ${this.param(this.pattern(first), (p) => `CAST(${p} AS nvarchar(4000))`)})`
-        : like(this.like(first, (v: string) => sqlText.likeEscaped(v, '\\', '[')));
-    switch (condition.op) {
-      case 'null':
-        return `${t} = ${String(TYPE.null)}`;
-      case 'not-null':
-        return `(${isValued})`;
-      case 'undefined':
-        return `${t} IS NULL`;
-      case 'not-undefined':
-        return `${t} IS NOT NULL`;
-      case 'true':
-        return `(${t} = ${String(TYPE.boolean)} AND ${v} = 'true')`;
-      case 'false':
-        return `(${t} = ${String(TYPE.boolean)} AND ${v} = 'false')`;
-      case 'empty-array':
-        return `(${isArray} AND NOT EXISTS (SELECT 1 FROM OPENJSON(${v})))`;
-      case 'not-empty-array':
-        return `(${isArray} AND EXISTS (SELECT 1 FROM OPENJSON(${v})))`;
-      case 'eq':
-        return equals(t, v, first);
-      case 'not-eq':
-        return `(${isValued} AND NOT ${equals(t, v, first)})`;
-      case 'gt':
-        return ordered('>');
-      case 'gte':
-        return ordered('>=');
-      case 'lt':
-        return ordered('<');
-      case 'lte':
-        return ordered('<=');
-      case 'between':
-        return between('');
-      case 'not-between':
-        return between('NOT ');
-      case 'starts':
-        return `(${isString} AND ${starts()})`;
-      case 'not-starts':
-        return `(${isString} AND NOT (${starts()}))`;
-      case 'ends':
-        return `(${isString} AND ${ends()})`;
-      case 'not-ends':
-        return `(${isString} AND NOT (${ends()}))`;
-      case 'contains':
-        return `(${isString} AND ${contains()})`;
-      case 'not-contains':
-        return `(${isString} AND NOT (${contains()}))`;
-      case 'matches':
-        return `(${isString} AND ${regex()})`;
-      case 'not-matches':
-        return `(${isString} AND NOT ${regex()})`;
-      case 'in':
-        return oneOf();
-      case 'not-in':
-        return `(${isValued} AND NOT ${oneOf()})`;
-      case 'includes':
-        return `(${isArray} AND ${all()})`;
-      case 'not-includes':
-        return `(${isArray} AND NOT ${all()})`;
-      case 'intersects':
-        return `(${isArray} AND ${some()})`;
-      case 'not-intersects':
-        return `(${isArray} AND NOT ${some()})`;
-      case 'exists':
-        return `(${isObject} AND ${keys()})`;
-      case 'not-exists':
-        return `(${isObject} AND NOT ${keys()})`;
+  /** SQL Server has no boolean values, so no `CASE` yields a condition: a guard is an AND. */
+  protected override guard(test: string, then: string): string {
+    return `(${test} AND ${then})`;
+  }
+
+  protected isType(x: string, type: 'string' | 'number' | 'array' | 'object'): string {
+    return `${x}.t = ${String(TYPE[type])}`;
+  }
+
+  protected isValued(x: string): string {
+    return `${x}.t IS NOT NULL AND ${x}.t <> ${String(TYPE.null)}`;
+  }
+
+  protected isNull(x: string): string {
+    return `${x}.t = ${String(TYPE.null)}`;
+  }
+
+  protected isBoolean(x: string, value: boolean): string {
+    return `(${x}.t = ${String(TYPE.boolean)} AND ${x}.v = '${String(value)}')`;
+  }
+
+  protected presence(x: string): string {
+    return `${x}.t`;
+  }
+
+  protected hasElements(x: string): string {
+    return `EXISTS (SELECT 1 FROM OPENJSON(${x}.v))`;
+  }
+
+  protected equals(x: string, value: StoreScalar | undefined): string {
+    return this._equals(`${x}.t`, `${x}.v`, value);
+  }
+
+  protected numberOf(x: string): string {
+    return `TRY_CAST(${x}.v AS float)`;
+  }
+
+  protected override numberValue(value: number): string {
+    return this.param(value, (p) => `CAST(${p} AS float)`);
+  }
+
+  protected textOf(x: string): string {
+    return `${x}.v COLLATE ${BINARY}`;
+  }
+
+  protected textValue(value: unknown): string {
+    return this.param(String(value), (p) => `CAST(${p} AS nvarchar(max))`);
+  }
+
+  protected starts(x: string, value: StoreScalar | undefined): string {
+    return this._like(x, `${sqlText.likeEscaped(String(value), '\\', '[')}%`);
+  }
+
+  protected ends(x: string, value: StoreScalar | undefined): string {
+    return this._like(x, `%${sqlText.likeEscaped(String(value), '\\', '[')}`);
+  }
+
+  protected contains(x: string, value: StoreScalar | undefined): string {
+    return this._like(x, `%${sqlText.likeEscaped(String(value), '\\', '[')}%`);
+  }
+
+  /**
+   * A `/.../` value is a regular expression (REGEXP_LIKE takes no nvarchar(max) pattern); a
+   * `*` `?` pattern is a LIKE, its wildcards escaped.
+   */
+  protected matches(x: string, value: StoreScalar | undefined): string {
+    return this.isRegex(value)
+      ? `REGEXP_LIKE(${x}.v, ${this.param(this.pattern(value), (p) => `CAST(${p} AS nvarchar(4000))`)})`
+      : this._like(
+          x,
+          this.like(value, (v: string) => sqlText.likeEscaped(v, '\\', '[')),
+        );
+  }
+
+  protected containsAll(x: string, values: readonly StoreScalar[]): string {
+    return `(${values.map((s) => this._element(x, s)).join(' AND ')})`;
+  }
+
+  protected containsAny(x: string, values: readonly StoreScalar[]): string {
+    return `(${values.map((s) => this._element(x, s)).join(' OR ')})`;
+  }
+
+  protected hasKeys(x: string, keys: readonly string[]): string {
+    return `(${keys
+      .map((k) => `EXISTS (SELECT 1 FROM OPENJSON(${x}.v) e WHERE e.[key] = ${this.textValue(k)})`)
+      .join(' AND ')})`;
+  }
+
+  /** A scalar at the column of type `type` and value `value` (`e.[type]`, `e.[value]`). */
+  private _equals(type: string, value: string, scalar: StoreScalar | undefined): string {
+    if (typeof scalar === 'number') {
+      return `(${type} = ${String(TYPE.number)} AND TRY_CAST(${value} AS float) = ${this.numberValue(scalar)})`;
     }
+    if (typeof scalar === 'boolean') {
+      return `(${type} = ${String(TYPE.boolean)} AND ${value} = '${String(scalar)}')`;
+    }
+    return `(${type} = ${String(TYPE.string)} AND ${value} COLLATE ${BINARY} = ${this.textValue(scalar)})`;
+  }
+
+  /** An element of the array at `x` equals the scalar, of the same type. */
+  private _element(x: string, scalar: StoreScalar): string {
+    return `EXISTS (SELECT 1 FROM OPENJSON(${x}.v) e WHERE ${this._equals('e.[type]', 'e.[value]', scalar)})`;
+  }
+
+  /** The string at `x` is `LIKE` the pattern, escaped with a backslash. */
+  private _like(x: string, pattern: string): string {
+    return `${this.textOf(x)} LIKE ${this.textValue(pattern)} ESCAPE '\\'`;
   }
 
   protected override when(test: string, then: string): string {

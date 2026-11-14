@@ -1,15 +1,16 @@
-import { container, DeveloperError, Token, type ErrorParams } from '@leyyo/core';
+import { DeveloperError, type ErrorParams } from '@leyyo/core';
 import { ColumnarAuthenticationError, ColumnarUnavailableError, columnars } from '@leyyo/columnar';
 import { ColumnarClickhouse } from '@leyyo/columnar-clickhouse';
 import {
-  EntityStore,
   EntityStoreSetup,
+  PooledEntityStore,
   StoreChangedError,
   StoreCollection,
   StoreExistsError,
   StoreMissingError,
   StoreUnavailableError,
   storeCheck,
+  type PooledConnectionRef,
   type StoreCapabilities,
   type StoreGroupQuery,
   type StoreGroupResult,
@@ -24,12 +25,9 @@ import {
 } from '@leyyo/entity';
 import { ClickhouseBuilder } from './builder.ts';
 
-/** How the ClickHouse database of the store is given: its name, a DI token or itself (`prv.6.3`). */
-export type ClickhouseDatabaseRef = string | Token<ColumnarClickhouse> | ColumnarClickhouse;
-
 /** Options the setup collects, by setup method. */
 export interface ClickhouseEntityStoreOptions {
-  readonly database?: ClickhouseDatabaseRef;
+  readonly database?: PooledConnectionRef<ColumnarClickhouse>;
 }
 
 /**
@@ -54,7 +52,7 @@ export class ClickhouseEntityStoreSetup extends EntityStoreSetup<
    * The ClickHouse database of `@leyyo/columnar-clickhouse` the tables live in (its default
    * database), by its name, a DI token or itself; `main` when left out.
    */
-  database(database: ClickhouseDatabaseRef): this {
+  database(database: PooledConnectionRef<ColumnarClickhouse>): this {
     return this.set('database', database);
   }
 }
@@ -94,10 +92,7 @@ function newCas(): number {
  * `increment` read, check and then write, which is right for one writer per key (the mirror, whose
  * events of a record come in order), not for writers that race.
  */
-export class ClickhouseEntityStore extends EntityStore<ColumnarClickhouse> {
-  private readonly _given: ClickhouseDatabaseRef | undefined;
-  private _resolved: ColumnarClickhouse | undefined;
-
+export class ClickhouseEntityStore extends PooledEntityStore<ColumnarClickhouse> {
   /** The setup of a ClickHouse entity store. */
   static create(name?: string): ClickhouseEntityStoreSetup {
     return new ClickhouseEntityStoreSetup(name, (o, n) => new ClickhouseEntityStore(n, o));
@@ -107,60 +102,12 @@ export class ClickhouseEntityStore extends EntityStore<ColumnarClickhouse> {
     name: string | undefined,
     options: Readonly<Partial<ClickhouseEntityStoreOptions>>,
   ) {
-    super('clickhouse', name);
-    this._given = options.database;
-  }
-
-  /**
-   * The ClickHouse database.
-   * @throws {DeveloperError} `leyyo.entity.clickhouse.not-connected` before `connect`.
-   */
-  get native(): ColumnarClickhouse {
-    if (this._resolved === undefined) {
-      throw new DeveloperError(
-        'leyyo.entity.clickhouse.not-connected',
-        `The ClickHouse database of the entity store ${this.name} is there once the entity store is connected`,
-        {
-          store: this.name,
-          hint: 'The entity store finds its ClickHouse database at connect, which the host runs at bootstrap.',
-          fix: 'Read native after bootstrap (in a handler or an @OnBootstrap step that runs after the stores), not in a constructor.',
-        },
-      );
-    }
-    return this._resolved;
-  }
-
-  /** Whether the store is connected and its database open. */
-  get isConnected(): boolean {
-    return this._resolved?.isConnected === true;
+    super('clickhouse', name, options.database, ColumnarClickhouse);
   }
 
   /** No unique indexes and no transactions. */
   get capabilities(): StoreCapabilities {
     return { hasUniqueIndexes: false, hasTransactions: false };
-  }
-
-  /**
-   * Opens the database when it is not open.
-   * @throws {DeveloperError} `leyyo.columnar.not-found`, `leyyo.columnar.wrong-class` and
-   * `leyyo.entity.clickhouse.wrong-database`.
-   * @throws {StoreUnavailableError} When it cannot be reached.
-   */
-  async connect(): Promise<void> {
-    if (this.isConnected) {
-      return;
-    }
-    const database = this._resolve();
-    if (!database.isConnected) {
-      await this.mapped({ op: 'connect' }, () => database.connect());
-    }
-    this._resolved = database;
-  }
-
-  /** Lets the database go; it stays open for its other users and closes with its own host. */
-  close(): Promise<void> {
-    this._resolved = undefined;
-    return Promise.resolve();
   }
 
   /**
@@ -182,10 +129,6 @@ export class ClickhouseEntityStore extends EntityStore<ColumnarClickhouse> {
     }
   }
 
-  protected async sendPing(): Promise<void> {
-    await this.mapped({ op: 'ping' }, () => this.native.ping());
-  }
-
   /** Never called: the base refuses a transaction of a store without them. */
   protected runTransaction<T>(): Promise<T> {
     throw new DeveloperError(
@@ -199,30 +142,8 @@ export class ClickhouseEntityStore extends EntityStore<ColumnarClickhouse> {
     );
   }
 
-  /**
-   * The database given by its name, a DI token or itself.
-   * @throws {DeveloperError} `leyyo.entity.clickhouse.wrong-database` for a database of another kind.
-   */
-  private _resolve(): ColumnarClickhouse {
-    const given = this._given;
-    const database: unknown =
-      given === undefined || typeof given === 'string'
-        ? columnars.get(given)
-        : given instanceof Token
-          ? container.get(given)
-          : given;
-    if (!(database instanceof ColumnarClickhouse)) {
-      throw new DeveloperError(
-        'leyyo.entity.clickhouse.wrong-database',
-        `The columnar database of the entity store ${this.name} is not a ClickHouse database`,
-        {
-          store: this.name,
-          hint: 'ClickhouseEntityStore works on a connection of @leyyo/columnar-clickhouse only.',
-          fix: "Point .database(...) at a ColumnarClickhouse connection: ColumnarClickhouse.create('main') with ClickhouseEntityStore.create('analytics').database('main').",
-        },
-      );
-    }
-    return database;
+  protected lookup(name: string | undefined): unknown {
+    return columnars.get(name);
   }
 }
 

@@ -7,8 +7,6 @@ export {
   SqlEntityStore,
   SqlEntityStoreSetup,
   SqlStoreCollection,
-  type SqlDatabaseClass,
-  type SqlDatabaseRef,
   type SqlEntityStoreOptions,
   type SqlRun,
   type SqlSession,

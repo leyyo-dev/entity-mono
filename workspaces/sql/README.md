@@ -38,7 +38,9 @@ database, not this package:
 | Oracle     | `@leyyo/entity-oracle`   | `@leyyo/sql-oracle`   | `JSON`, 21c+ |
 
 - Every condition, order and group runs in SQL on the database's JSON functions; nothing is parsed or
-  filtered in the process. A dialect (`SqlDialect`, `SqlBuilder`) writes what differs.
+  filtered in the process. A dialect (`SqlDialect`, `SqlBuilder`) writes what differs: the
+  meaning of each operator (its type guard, its negation) is one switch of `SqlBuilder.compare`;
+  a dialect gives the JSON expressions it is built of.
 - A query with `select` builds the cut record in SQL (`SqlBuilder.select`), so only the selected
   paths cross the network: `jsonb_build_object` on PostgreSQL, `JSON_OBJECT` on MySQL and Oracle,
   JSON text from the `OPENJSON` joins on SQL Server.
@@ -49,6 +51,7 @@ database, not this package:
   of a failed transaction with ROLLBACK: that is a `SqlDatabaseError`, never a success.
 - `matches` runs a `*` `?` pattern as `LIKE`, the wildcards of `LIKE` in it escaped per dialect;
   only a regular expression (`/.../`) goes to the database's regular expressions.
-- `.database(...)` takes the database by its name, a DI token or itself; `.schema(...)` the schema of
-  the tables. Tables (`ensureTable`) and indexes (`ensureIndex`) are created by a command, never on
+- `.database(...)` takes the database by its name, a DI token or itself (`PooledEntityStore` of
+  `@leyyo/entity`; a database of another driver is `leyyo.entity.store.wrong-connection`);
+  `.schema(...)` the schema of the tables. Tables (`ensureTable`) and indexes (`ensureIndex`) are created by a command, never on
   connect.

@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { BaseError, container, DeveloperError, Token, type ErrorParams } from '@leyyo/core';
+import { BaseError, DeveloperError, type ErrorParams } from '@leyyo/core';
 import {
-  EntityStore,
   EntityStoreSetup,
+  PooledEntityStore,
   StoreChangedError,
   StoreCollection,
   StoreExistsError,
   StoreMissingError,
   StoreUnavailableError,
+  type PooledConnectionClass,
+  type PooledConnectionRef,
   type StoreCapabilities,
   type StoreGroupQuery,
   type StoreGroupResult,
@@ -21,13 +23,8 @@ import {
   type StoreWriteOptions,
   storePatcher,
 } from '@leyyo/entity';
-import {
-  SqlAuthenticationError,
-  SqlConstraintError,
-  SqlBase,
-  SqlUnavailableError,
-  sqls,
-} from '@leyyo/sql';
+import type { SqlBase } from '@leyyo/sql';
+import { SqlAuthenticationError, SqlDuplicateError, SqlUnavailableError, sqls } from '@leyyo/sql';
 import type { SqlDialect } from './sql-dialect.ts';
 
 /** Runs statements: on a connection of the pool, or on the connection of a transaction. */
@@ -62,17 +59,9 @@ export interface SqlTransactionSteps {
   release(isBroken: boolean): Promise<void> | void;
 }
 
-/** A class of SQL databases, to check what a name or a token resolves to. */
-export interface SqlDatabaseClass<Db extends SqlBase> {
-  readonly prototype: Db;
-}
-
-/** How the database of an adapter is given: its name, a DI token or itself (`prv.6.3`). */
-export type SqlDatabaseRef<Db extends SqlBase> = string | Token<Db> | Db;
-
 /** Options a SQL adapter's setup collects, by setup method. */
 export interface SqlEntityStoreOptions<Db extends SqlBase> {
-  readonly database?: SqlDatabaseRef<Db>;
+  readonly database?: PooledConnectionRef<Db>;
   readonly schema?: string;
 }
 
@@ -85,7 +74,7 @@ export class SqlEntityStoreSetup<
    * The database of `@leyyo/sql-*` the tables live in, by its name, a DI token or itself;
    * `main` when left out.
    */
-  database(database: SqlDatabaseRef<Db>): this {
+  database(database: PooledConnectionRef<Db>): this {
     return this.set('database', database);
   }
 
@@ -110,14 +99,11 @@ function newCas(): string {
  * store opens the database when it is not open and never closes it: the database belongs to its own
  * host. Tables and indexes are created by a command (`ensureTable`, `ensureIndex`), never on connect.
  */
-export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends EntityStore<Db> {
+export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends PooledEntityStore<Db> {
   /** The schema of the tables, or `undefined` for the connection's default. */
   readonly schema: string | undefined;
   /** What differs on this database. */
   abstract readonly dialect: SqlDialect;
-  private readonly _given: SqlDatabaseRef<Db> | undefined;
-  private readonly _kind: SqlDatabaseClass<Db>;
-  private _resolved: Db | undefined;
 
   /**
    * Takes the database, the name, the options of the setup and the class of the database.
@@ -127,11 +113,9 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
     tech: string,
     name: string | undefined,
     options: Readonly<Partial<SqlEntityStoreOptions<Db>>>,
-    kind: SqlDatabaseClass<Db>,
+    kind: PooledConnectionClass<Db>,
   ) {
-    super(tech, name);
-    this._given = options.database;
-    this._kind = kind;
+    super(tech, name, options.database, kind);
     this.schema = options.schema;
     if (this.schema !== undefined && !IDENTIFIER.test(this.schema)) {
       throw new DeveloperError(
@@ -147,55 +131,9 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
     }
   }
 
-  /**
-   * The database.
-   * @throws {DeveloperError} `leyyo.entity.sql.not-connected` before `connect`.
-   */
-  get native(): Db {
-    if (this._resolved === undefined) {
-      throw new DeveloperError(
-        'leyyo.entity.sql.not-connected',
-        `The SQL database of the entity store ${this.name} is there once the entity store is connected`,
-        {
-          store: this.name,
-          hint: 'The entity store finds its SQL database at connect, which the host runs at bootstrap.',
-          fix: 'Read native after bootstrap (in a handler or an @OnBootstrap step that runs after the stores), not in a constructor.',
-        },
-      );
-    }
-    return this._resolved;
-  }
-
-  /** Whether the store is connected and its database open. */
-  get isConnected(): boolean {
-    return this._resolved?.isConnected === true;
-  }
-
   /** Unique indexes as the dialect has them; transactions always. */
   get capabilities(): StoreCapabilities {
     return { hasUniqueIndexes: this.dialect.hasUniqueIndexes, hasTransactions: true };
-  }
-
-  /**
-   * Opens the database when it is not open.
-   * @throws {DeveloperError} `leyyo.sql.not-found` and `leyyo.entity.sql.wrong-database`.
-   * @throws {StoreUnavailableError} When it cannot be reached.
-   */
-  async connect(): Promise<void> {
-    if (this.isConnected) {
-      return;
-    }
-    const database = this._resolve();
-    if (!database.isConnected) {
-      await this.mapped({ op: 'connect' }, () => database.connect());
-    }
-    this._resolved = database;
-  }
-
-  /** Lets the database go; it stays open for its other users and closes with its own host. */
-  close(): Promise<void> {
-    this._resolved = undefined;
-    return Promise.resolve();
   }
 
   /**
@@ -313,15 +251,19 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
     }
   }
 
-  /** The entity error of a database error: a broken key or index, or an unreachable database. */
+  /**
+   * The entity error of a database error: a taken key or unique index value, or an unreachable
+   * database. A failed integrity rule (`SqlIntegrityError`: not null, foreign key, check) passes
+   * through as it is: it is no clash with another record.
+   */
   mapError(e: unknown, params: ErrorParams): unknown {
     const error =
-      e instanceof BaseError || this._resolved === undefined ? e : this._resolved.mapError(e);
+      e instanceof BaseError || this.current === undefined ? e : this.current.mapError(e);
     if (!(error instanceof BaseError)) {
       return error;
     }
     const own = { store: this.name, ...params };
-    if (error instanceof SqlConstraintError) {
+    if (error instanceof SqlDuplicateError) {
       const constraint = error.params['constraint'];
       const index =
         typeof constraint === 'string' && !this.dialect.isPrimaryKey(constraint)
@@ -335,44 +277,14 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Entit
     return error;
   }
 
-  protected async sendPing(): Promise<void> {
-    await this.mapped({ op: 'ping' }, () => this.native.ping());
-  }
-
   protected async runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
     return this.transact({ op: 'transaction' }, (session) =>
       work(new SqlStoreTransaction(session)),
     );
   }
 
-  /**
-   * The database given by its name, a DI token or itself.
-   * @throws {DeveloperError} `leyyo.entity.sql.wrong-database` for a database of another kind.
-   */
-  private _resolve(): Db {
-    const given = this._given;
-    const database: unknown =
-      given === undefined || typeof given === 'string'
-        ? sqls.get(given)
-        : given instanceof Token
-          ? container.get(given)
-          : given;
-    if (
-      !(database instanceof SqlBase) ||
-      !Object.prototype.isPrototypeOf.call(this._kind.prototype, database)
-    ) {
-      throw new DeveloperError(
-        'leyyo.entity.sql.wrong-database',
-        `The SQL database of the entity store ${this.name} is not of the kind ${this.tech}`,
-        {
-          store: this.name,
-          tech: this.tech,
-          hint: 'Each SQL entity store adapter works on the database of its own driver (PostgresEntityStore on SqlPostgres, ...).',
-          fix: "Point .database(...) at a connection of the same driver: SqlPostgres.create('main') with PostgresEntityStore.create().database('main').",
-        },
-      );
-    }
-    return database as Db;
+  protected lookup(name: string | undefined): unknown {
+    return sqls.get(name);
   }
 }
 

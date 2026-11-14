@@ -1,10 +1,4 @@
-import type {
-  StoreAny,
-  StoreCondition,
-  StoreGroupValue,
-  StoreIndex,
-  StoreScalar,
-} from '@leyyo/entity';
+import type { StoreAny, StoreGroupValue, StoreIndex, StoreScalar } from '@leyyo/entity';
 import {
   SqlBuilder,
   SqlDialect,
@@ -86,114 +80,88 @@ class MysqlBuilder extends SqlBuilder {
     return this.path(path);
   }
 
-  compare(x: string, condition: Pick<StoreCondition, 'op' | 'values'>): string {
-    const values = condition.values ?? [];
-    const [first, second] = values as [StoreScalar, StoreScalar];
-    const type = `JSON_TYPE(${x})`;
-    const scalar = `JSON_UNQUOTE(${x}) COLLATE utf8mb4_bin`;
-    const isNumber = `${type} IN ${NUMBER_TYPES}`;
-    const isValued = `${x} IS NOT NULL AND ${type} <> 'NULL'`;
-    const isString = `${type} = 'STRING'`;
-    const isArray = `${type} = 'ARRAY'`;
-    const text = (value: unknown): string => this.param(String(value));
-    const json = (value: unknown): string =>
-      this.param(JSON.stringify(value), (p) => `CAST(${p} AS JSON)`);
-    // Numbers compare as numbers, strings by code point; a value of another type never matches.
-    const ordered = (op: string): string =>
-      typeof first === 'number'
-        ? this.when(isNumber, `CAST(${x} AS DOUBLE) ${op} ${this.number(first)}`)
-        : this.when(isString, `${scalar} ${op} ${text(first)}`);
-    const between = (not: string): string =>
-      typeof first === 'number'
-        ? this.when(
-            isNumber,
-            `CAST(${x} AS DOUBLE) ${not}BETWEEN ${this.number(first)} AND ${this.number(second as number)}`,
-          )
-        : this.when(isString, `${scalar} ${not}BETWEEN ${text(first)} AND ${text(second)}`);
-    const starts = (): string => `LEFT(${scalar}, CHAR_LENGTH(${text(first)})) = ${text(first)}`;
-    const ends = (): string => `RIGHT(${scalar}, CHAR_LENGTH(${text(first)})) = ${text(first)}`;
-    const contains = (): string => `LOCATE(${text(first)}, ${scalar}) > 0`;
-    // A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped
-    // with `!` (no backslash: its meaning in literals depends on the SQL mode).
-    const regex = (): string =>
-      this.isRegex(first)
-        ? `REGEXP_LIKE(${scalar}, ${text(this.pattern(first))}, 'c')`
-        : `${scalar} LIKE ${text(this.like(first, (v: string) => sqlText.likeEscaped(v, '!')))} ESCAPE '!'`;
-    const oneOf = (): string => `(${values.map((v) => `${x} = ${json(v)}`).join(' OR ')})`;
-    const all = (): string => `JSON_CONTAINS(${x}, ${json(values)})`;
-    const some = (): string => `JSON_OVERLAPS(${x}, ${json(values)})`;
-    const keys = (): string => {
-      const paths = [...new Set(values.map(String))].map((k) =>
-        text(`$."${k.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`),
-      );
-      return `JSON_CONTAINS_PATH(${x}, 'all', ${paths.join(', ')})`;
-    };
-    switch (condition.op) {
-      case 'null':
-        return `${type} = 'NULL'`;
-      case 'not-null':
-        return isValued;
-      case 'undefined':
-        return `${x} IS NULL`;
-      case 'not-undefined':
-        return `${x} IS NOT NULL`;
-      case 'true':
-        return `${x} = CAST('true' AS JSON)`;
-      case 'false':
-        return `${x} = CAST('false' AS JSON)`;
-      case 'empty-array':
-        return this.when(isArray, `JSON_LENGTH(${x}) = 0`);
-      case 'not-empty-array':
-        return this.when(isArray, `JSON_LENGTH(${x}) > 0`);
-      case 'eq':
-        return `${x} = ${json(first)}`;
-      case 'not-eq':
-        return this.when(isValued, `${x} <> ${json(first)}`);
-      case 'gt':
-        return ordered('>');
-      case 'gte':
-        return ordered('>=');
-      case 'lt':
-        return ordered('<');
-      case 'lte':
-        return ordered('<=');
-      case 'between':
-        return between('');
-      case 'not-between':
-        return between('NOT ');
-      case 'starts':
-        return this.when(isString, starts());
-      case 'not-starts':
-        return this.when(isString, `NOT (${starts()})`);
-      case 'ends':
-        return this.when(isString, ends());
-      case 'not-ends':
-        return this.when(isString, `NOT (${ends()})`);
-      case 'contains':
-        return this.when(isString, contains());
-      case 'not-contains':
-        return this.when(isString, `NOT (${contains()})`);
-      case 'matches':
-        return this.when(isString, regex());
-      case 'not-matches':
-        return this.when(isString, `NOT (${regex()})`);
-      case 'in':
-        return oneOf();
-      case 'not-in':
-        return this.when(isValued, `NOT ${oneOf()}`);
-      case 'includes':
-        return this.when(isArray, all());
-      case 'not-includes':
-        return this.when(isArray, `NOT (${all()})`);
-      case 'intersects':
-        return this.when(isArray, some());
-      case 'not-intersects':
-        return this.when(isArray, `NOT (${some()})`);
-      case 'exists':
-        return this.when(`${type} = 'OBJECT'`, keys());
-      case 'not-exists':
-        return this.when(`${type} = 'OBJECT'`, `NOT (${keys()})`);
-    }
+  protected isType(x: string, type: 'string' | 'number' | 'array' | 'object'): string {
+    return type === 'number'
+      ? `JSON_TYPE(${x}) IN ${NUMBER_TYPES}`
+      : `JSON_TYPE(${x}) = '${type.toUpperCase()}'`;
+  }
+
+  protected isValued(x: string): string {
+    return `${x} IS NOT NULL AND JSON_TYPE(${x}) <> 'NULL'`;
+  }
+
+  protected isNull(x: string): string {
+    return `JSON_TYPE(${x}) = 'NULL'`;
+  }
+
+  protected isBoolean(x: string, value: boolean): string {
+    return `${x} = CAST('${String(value)}' AS JSON)`;
+  }
+
+  protected presence(x: string): string {
+    return x;
+  }
+
+  protected hasElements(x: string): string {
+    return `JSON_LENGTH(${x}) > 0`;
+  }
+
+  protected equals(x: string, value: StoreScalar | undefined): string {
+    return `${x} = ${this._json(value)}`;
+  }
+
+  protected numberOf(x: string): string {
+    return `CAST(${x} AS DOUBLE)`;
+  }
+
+  protected textOf(x: string): string {
+    return `JSON_UNQUOTE(${x}) COLLATE utf8mb4_bin`;
+  }
+
+  protected textValue(value: unknown): string {
+    return this.param(String(value));
+  }
+
+  protected starts(x: string, value: StoreScalar | undefined): string {
+    return `LEFT(${this.textOf(x)}, CHAR_LENGTH(${this.textValue(value)})) = ${this.textValue(value)}`;
+  }
+
+  protected ends(x: string, value: StoreScalar | undefined): string {
+    return `RIGHT(${this.textOf(x)}, CHAR_LENGTH(${this.textValue(value)})) = ${this.textValue(value)}`;
+  }
+
+  protected contains(x: string, value: StoreScalar | undefined): string {
+    return `LOCATE(${this.textValue(value)}, ${this.textOf(x)}) > 0`;
+  }
+
+  /**
+   * A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped
+   * with `!` (no backslash: its meaning in literals depends on the SQL mode).
+   */
+  protected matches(x: string, value: StoreScalar | undefined): string {
+    return this.isRegex(value)
+      ? `REGEXP_LIKE(${this.textOf(x)}, ${this.textValue(this.pattern(value))}, 'c')`
+      : `${this.textOf(x)} LIKE ${this.textValue(this.like(value, (v: string) => sqlText.likeEscaped(v, '!')))} ESCAPE '!'`;
+  }
+
+  protected containsAll(x: string, values: readonly StoreScalar[]): string {
+    return `JSON_CONTAINS(${x}, ${this._json(values)})`;
+  }
+
+  protected containsAny(x: string, values: readonly StoreScalar[]): string {
+    return `JSON_OVERLAPS(${x}, ${this._json(values)})`;
+  }
+
+  protected hasKeys(x: string, keys: readonly string[]): string {
+    const paths = keys.map((k) =>
+      this.textValue(`$."${k.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`),
+    );
+    return `JSON_CONTAINS_PATH(${x}, 'all', ${paths.join(', ')})`;
+  }
+
+  /** A value as a JSON parameter. */
+  private _json(value: unknown): string {
+    return this.param(JSON.stringify(value), (p) => `CAST(${p} AS JSON)`);
   }
 
   /** A field of an index: its type and its text, so `1` and `"1"` stay apart; NULL when missing. */

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-graphql",
-  "version": "4.1.100",
+  "version": "4.1.101",
   "description": "The standard GraphQL fields of a Leyyo entity: queries, mutations and batched relations",
   "keywords": [
     "leyyo",
@@ -58,7 +58,7 @@
     "@leyyo/core": "^4.1.219",
     "@leyyo/entity": "^4.1.0",
     "@leyyo/entity-types": "^4.1.0",
-    "@leyyo/graphql": "^4.1.37"
+    "@leyyo/graphql": "^4.1.38"
   },
   "devDependencies": {
     "@leyyo/cache": "^4.1.41",
@@ -66,7 +66,7 @@
     "@leyyo/core": "^4.1.219",
     "@leyyo/entity": "*",
     "@leyyo/entity-types": "*",
-    "@leyyo/graphql": "^4.1.37"
+    "@leyyo/graphql": "^4.1.38"
   },
   "peerDependenciesMeta": {
     "@leyyo/broker": {

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-firestore",
-  "version": "4.1.100",
+  "version": "4.1.101",
   "description": "Entity stores of @leyyo/entity on Firestore, over @leyyo/document-firestore",
   "keywords": [
     "leyyo",

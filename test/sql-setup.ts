@@ -64,7 +64,7 @@ export function sqlSetupSuite(target: SqlSetupTarget): void {
             .attach()
             .connect(),
         ),
-      ).toBe('leyyo.entity.sql.wrong-database');
+      ).toBe('leyyo.entity.store.wrong-connection');
     });
 
     it('[3.1.3] a schema is an identifier', () => {

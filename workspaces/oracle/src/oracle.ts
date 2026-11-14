@@ -1,10 +1,4 @@
-import type {
-  StoreAny,
-  StoreCondition,
-  StoreGroupValue,
-  StoreIndex,
-  StoreScalar,
-} from '@leyyo/entity';
+import type { StoreAny, StoreGroupValue, StoreIndex, StoreScalar } from '@leyyo/entity';
 import {
   SqlBuilder,
   SqlDialect,
@@ -144,129 +138,112 @@ class OracleBuilder extends SqlBuilder {
     return [rank, number, text].join(ORDER_SEPARATOR);
   }
 
-  compare(x: string, condition: Pick<StoreCondition, 'op' | 'values'>): string {
+  /** Oracle (before 23ai) has no boolean values, so no `CASE` yields a condition: a guard is an AND. */
+  protected override guard(test: string, then: string): string {
+    return `(${test} AND ${then})`;
+  }
+
+  protected isType(x: string, type: 'string' | 'number' | 'array' | 'object'): string {
+    const t = this._type(this._at(x));
+    return type === 'number' ? `${t} IN ${NUMBER_TYPES}` : `${t} = '${type}'`;
+  }
+
+  protected isValued(x: string): string {
+    return `${this._type(this._at(x))} <> 'null'`;
+  }
+
+  protected isNull(x: string): string {
+    return `${this._type(this._at(x))} = 'null'`;
+  }
+
+  protected isBoolean(x: string, value: boolean): string {
     const at = this._at(x);
-    const values = condition.values ?? [];
-    const [first, second] = values as [StoreScalar, StoreScalar];
-    const t = this._type(at);
-    const v = this._text(at);
-    const n = this._number(at);
-    const text = `(${MARK} || ${v})`;
-    const isValued = `${t} <> 'null'`;
-    const isString = `${t} = 'string'`;
-    const isNumber = `${t} IN ${NUMBER_TYPES}`;
-    const isArray = `${t} = 'array'`;
-    const isObject = `${t} = 'object'`;
-    const str = (value: unknown): string => `(${MARK} || ${this.param(String(value))})`;
-    const num = (value: number): string => this.param(value);
-    const equals = (scalar: StoreScalar): string => {
-      if (typeof scalar === 'number') {
-        return `(${isNumber} AND ${n} = ${num(scalar)})`;
-      }
-      if (typeof scalar === 'boolean') {
-        return `(${t} = 'boolean' AND ${v} = '${String(scalar)}')`;
-      }
-      return `(${isString} AND ${text} = ${str(scalar)})`;
-    };
-    const oneOf = (): string => `(${values.map((s) => equals(s)).join(' OR ')})`;
-    // An element of the array equals the scalar, of the same type.
-    const element = (scalar: StoreScalar): string => {
-      const path = sqlText.jsonPath(at.segments);
-      if (typeof scalar === 'boolean' || scalar === '') {
-        const literal = typeof scalar === 'boolean' ? String(scalar) : '""';
-        return `JSON_EXISTS(${at.root}, '${path}[*]?(@ == ${literal})')`;
-      }
-      return `JSON_EXISTS(${at.root}, '${path}[*]?(@ == $v)' PASSING ${this.param(scalar)} AS "v")`;
-    };
-    const all = (): string => `(${values.map((s) => element(s)).join(' AND ')})`;
-    const some = (): string => `(${values.map((s) => element(s)).join(' OR ')})`;
-    const keys = (): string =>
-      `(${[...new Set(values.map(String))]
-        .map((k) => `JSON_EXISTS(${at.root}, '${sqlText.jsonPath(at.segments)}.${pathString(k)}')`)
-        .join(' AND ')})`;
-    const like = (pattern: string): string => `${text} LIKE ${str(pattern)} ESCAPE '\\'`;
-    const ordered = (op: string): string =>
-      typeof first === 'number'
-        ? `(${isNumber} AND ${n} ${op} ${num(first)})`
-        : `(${isString} AND ${text} ${op} ${str(first)})`;
-    const between = (not: string): string =>
-      typeof first === 'number'
-        ? `(${isNumber} AND ${n} ${not}BETWEEN ${num(first)} AND ${num(second as number)})`
-        : `(${isString} AND ${text} ${not}BETWEEN ${str(first)} AND ${str(second)})`;
-    const starts = (): string => like(`${sqlText.likeEscaped(String(first))}%`);
-    const ends = (): string => like(`%${sqlText.likeEscaped(String(first))}`);
-    const contains = (): string => like(`%${sqlText.likeEscaped(String(first))}%`);
-    // A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped.
-    const regex = (): string =>
-      this.isRegex(first)
-        ? `REGEXP_LIKE(${v}, ${this.param(this.pattern(first))}, 'c')`
-        : like(this.like(first, (v: string) => sqlText.likeEscaped(v)));
-    switch (condition.op) {
-      case 'null':
-        return `${t} = 'null'`;
-      case 'not-null':
-        return `(${isValued})`;
-      case 'undefined':
-        return `${t} IS NULL`;
-      case 'not-undefined':
-        return `${t} IS NOT NULL`;
-      case 'true':
-        return `(${t} = 'boolean' AND ${v} = 'true')`;
-      case 'false':
-        return `(${t} = 'boolean' AND ${v} = 'false')`;
-      case 'empty-array':
-        return `(${isArray} AND NOT JSON_EXISTS(${at.root}, '${sqlText.jsonPath(at.segments)}[0]'))`;
-      case 'not-empty-array':
-        return `(${isArray} AND JSON_EXISTS(${at.root}, '${sqlText.jsonPath(at.segments)}[0]'))`;
-      case 'eq':
-        return equals(first);
-      case 'not-eq':
-        return `(${isValued} AND NOT ${equals(first)})`;
-      case 'gt':
-        return ordered('>');
-      case 'gte':
-        return ordered('>=');
-      case 'lt':
-        return ordered('<');
-      case 'lte':
-        return ordered('<=');
-      case 'between':
-        return between('');
-      case 'not-between':
-        return between('NOT ');
-      case 'starts':
-        return `(${isString} AND ${starts()})`;
-      case 'not-starts':
-        return `(${isString} AND NOT (${starts()}))`;
-      case 'ends':
-        return `(${isString} AND ${ends()})`;
-      case 'not-ends':
-        return `(${isString} AND NOT (${ends()}))`;
-      case 'contains':
-        return `(${isString} AND ${contains()})`;
-      case 'not-contains':
-        return `(${isString} AND NOT (${contains()}))`;
-      case 'matches':
-        return `(${isString} AND ${regex()})`;
-      case 'not-matches':
-        return `(${isString} AND NOT ${regex()})`;
-      case 'in':
-        return oneOf();
-      case 'not-in':
-        return `(${isValued} AND NOT ${oneOf()})`;
-      case 'includes':
-        return `(${isArray} AND ${all()})`;
-      case 'not-includes':
-        return `(${isArray} AND NOT ${all()})`;
-      case 'intersects':
-        return `(${isArray} AND ${some()})`;
-      case 'not-intersects':
-        return `(${isArray} AND NOT ${some()})`;
-      case 'exists':
-        return `(${isObject} AND ${keys()})`;
-      case 'not-exists':
-        return `(${isObject} AND NOT ${keys()})`;
+    return `(${this._type(at)} = 'boolean' AND ${this._text(at)} = '${String(value)}')`;
+  }
+
+  protected presence(x: string): string {
+    return this._type(this._at(x));
+  }
+
+  protected hasElements(x: string): string {
+    const at = this._at(x);
+    return `JSON_EXISTS(${at.root}, '${sqlText.jsonPath(at.segments)}[0]')`;
+  }
+
+  protected equals(x: string, value: StoreScalar | undefined): string {
+    const at = this._at(x);
+    if (typeof value === 'number') {
+      return `(${this.isType(x, 'number')} AND ${this._number(at)} = ${this.numberValue(value)})`;
     }
+    if (typeof value === 'boolean') {
+      return this.isBoolean(x, value);
+    }
+    return `(${this.isType(x, 'string')} AND ${this.textOf(x)} = ${this.textValue(value)})`;
+  }
+
+  protected numberOf(x: string): string {
+    return this._number(this._at(x));
+  }
+
+  /** Marked, so Oracle's empty string (NULL) still compares as one. */
+  protected textOf(x: string): string {
+    return `(${MARK} || ${this._text(this._at(x))})`;
+  }
+
+  protected textValue(value: unknown): string {
+    return `(${MARK} || ${this.param(String(value))})`;
+  }
+
+  protected starts(x: string, value: StoreScalar | undefined): string {
+    return this._like(x, `${sqlText.likeEscaped(String(value))}%`);
+  }
+
+  protected ends(x: string, value: StoreScalar | undefined): string {
+    return this._like(x, `%${sqlText.likeEscaped(String(value))}`);
+  }
+
+  protected contains(x: string, value: StoreScalar | undefined): string {
+    return this._like(x, `%${sqlText.likeEscaped(String(value))}%`);
+  }
+
+  /** A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped. */
+  protected matches(x: string, value: StoreScalar | undefined): string {
+    return this.isRegex(value)
+      ? `REGEXP_LIKE(${this._text(this._at(x))}, ${this.param(this.pattern(value))}, 'c')`
+      : this._like(
+          x,
+          this.like(value, (v: string) => sqlText.likeEscaped(v)),
+        );
+  }
+
+  protected containsAll(x: string, values: readonly StoreScalar[]): string {
+    return `(${values.map((s) => this._element(this._at(x), s)).join(' AND ')})`;
+  }
+
+  protected containsAny(x: string, values: readonly StoreScalar[]): string {
+    return `(${values.map((s) => this._element(this._at(x), s)).join(' OR ')})`;
+  }
+
+  protected hasKeys(x: string, keys: readonly string[]): string {
+    const at = this._at(x);
+    return `(${keys
+      .map((k) => `JSON_EXISTS(${at.root}, '${sqlText.jsonPath(at.segments)}.${pathString(k)}')`)
+      .join(' AND ')})`;
+  }
+
+  /** An element of the array at the path equals the scalar, of the same type. */
+  private _element(at: At, scalar: StoreScalar): string {
+    const path = sqlText.jsonPath(at.segments);
+    if (typeof scalar === 'boolean' || scalar === '') {
+      const literal = typeof scalar === 'boolean' ? String(scalar) : '""';
+      return `JSON_EXISTS(${at.root}, '${path}[*]?(@ == ${literal})')`;
+    }
+    return `JSON_EXISTS(${at.root}, '${path}[*]?(@ == $v)' PASSING ${this.param(scalar)} AS "v")`;
+  }
+
+  /** The string at `x` is `LIKE` the pattern, escaped with a backslash. */
+  private _like(x: string, pattern: string): string {
+    return `${this.textOf(x)} LIKE ${this.textValue(pattern)} ESCAPE '\\'`;
   }
 
   /**

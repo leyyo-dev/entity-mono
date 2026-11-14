@@ -1,14 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DeveloperError, Field } from '@leyyo/core';
+import { container, DeveloperError, Field, token, type ErrorParams } from '@leyyo/core';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
   entityContext,
   entityStores,
   Filterable,
+  PooledEntityStore,
   Repo,
   repositories,
+  StoreUnavailableError,
   storePatcher,
+  type StoreCapabilities,
+  type StoreCollection,
 } from '@leyyo/entity';
 
 @Entity('test.store.Note', { mode: 'current' })
@@ -71,5 +75,119 @@ describe('[13.2] patches applied in memory', () => {
       expect(() => storePatcher.apply({}, patch)).toThrow(DeveloperError);
     }
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+  });
+});
+
+/** A connection of a pool of another package. */
+class TestConnection {
+  isConnected = false;
+  pings = 0;
+  async connect(): Promise<void> {
+    await Promise.resolve();
+    this.isConnected = true;
+  }
+  async ping(): Promise<void> {
+    await Promise.resolve();
+    this.pings++;
+  }
+}
+
+/** A connection that cannot be reached. */
+class DownConnection extends TestConnection {
+  override async connect(): Promise<void> {
+    await Promise.resolve();
+    throw new Error('refused');
+  }
+}
+
+/** The pool of that package, by name. */
+const pool = new Map<string, unknown>();
+
+class TestPooledStore extends PooledEntityStore<TestConnection> {
+  constructor(given?: string | TestConnection | ReturnType<typeof token<TestConnection>>) {
+    super('test', undefined, given, TestConnection);
+  }
+  get capabilities(): StoreCapabilities {
+    return { hasUniqueIndexes: false, hasTransactions: false };
+  }
+  collection(): StoreCollection {
+    throw new Error('not used');
+  }
+  async mapped<T>(params: ErrorParams, call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (e) {
+      throw StoreUnavailableError.from(e, { store: this.name, ...params });
+    }
+  }
+  protected lookup(name: string | undefined): unknown {
+    return pool.get(name ?? 'main');
+  }
+  protected runTransaction<T>(): Promise<T> {
+    throw new Error('not used');
+  }
+}
+
+/** The key (`code`) of the developer error a call throws. */
+async function keyOf(call: () => unknown): Promise<unknown> {
+  try {
+    await call();
+  } catch (e) {
+    return e instanceof DeveloperError ? (e as { code?: unknown }).code : e;
+  }
+  return undefined;
+}
+
+describe('[13.3] a store over a connection of another pool', () => {
+  afterEach(() => {
+    pool.clear();
+  });
+
+  it('[13.3.1] finds the connection by name (main by default), opens it and never closes it', async () => {
+    const main = new TestConnection();
+    const other = new TestConnection();
+    pool.set('main', main);
+    pool.set('other', other);
+    const store = new TestPooledStore();
+    expect(store.isConnected).toBe(false);
+    await store.connect();
+    expect(store.native).toBe(main);
+    expect(main.isConnected).toBe(true);
+    await store.ping();
+    expect(main.pings).toBe(1);
+    await store.close();
+    expect(store.isConnected).toBe(false);
+    expect(main.isConnected).toBe(true);
+    const named = new TestPooledStore('other');
+    await named.connect();
+    expect(named.native).toBe(other);
+  });
+
+  it('[13.3.2] takes a DI token or the connection itself', async () => {
+    const given = new TestConnection();
+    const key = token<TestConnection>('test.entity.store.PooledConnection');
+    container.provide(key, { useValue: given });
+    const byToken = new TestPooledStore(key);
+    await byToken.connect();
+    expect(byToken.native).toBe(given);
+    const itself = new TestPooledStore(new TestConnection());
+    await itself.connect();
+    expect(itself.isConnected).toBe(true);
+  });
+
+  it('[13.3.3] native before connect and a connection of another class are developer errors', async () => {
+    pool.set('main', {});
+    const store = new TestPooledStore();
+    expect(await keyOf(() => store.native)).toBe('leyyo.entity.store.not-connected');
+    expect(await keyOf(() => store.connect())).toBe('leyyo.entity.store.wrong-connection');
+    pool.set('main', null);
+    expect(await keyOf(() => store.connect())).toBe('leyyo.entity.store.wrong-connection');
+  });
+
+  it("[13.3.4] a connection that cannot open comes out through the adapter's mapping", async () => {
+    pool.set('main', new DownConnection());
+    const store = new TestPooledStore();
+    await expect(store.connect()).rejects.toThrow(StoreUnavailableError);
+    expect(store.isConnected).toBe(false);
   });
 });

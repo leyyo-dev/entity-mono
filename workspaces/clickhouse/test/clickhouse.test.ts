@@ -98,7 +98,7 @@ describe('[3.1] setup without a server', () => {
       await rejectedCodeOf(() =>
         ClickhouseEntityStore.create('wrong').database(key).attach().connect(),
       ),
-    ).toBe('leyyo.entity.clickhouse.wrong-database');
+    ).toBe('leyyo.entity.store.wrong-connection');
   });
 
   it('[3.1.3] a plain column has a snake_case name of its own, a path and one type', async () => {

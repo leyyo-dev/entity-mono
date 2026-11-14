@@ -1,10 +1,4 @@
-import type {
-  StoreAny,
-  StoreCondition,
-  StoreGroupValue,
-  StoreIndex,
-  StoreScalar,
-} from '@leyyo/entity';
+import type { StoreAny, StoreGroupValue, StoreIndex, StoreScalar } from '@leyyo/entity';
 import {
   SqlBuilder,
   SqlDialect,
@@ -85,131 +79,116 @@ class PostgresBuilder extends SqlBuilder {
     return this.path(path);
   }
 
-  compare(x: string, condition: Pick<StoreCondition, 'op' | 'values'>): string {
-    const values = condition.values ?? [];
-    const [first, second] = values as [StoreScalar, StoreScalar];
-    const type = `jsonb_typeof(${x})`;
-    const scalar = `(${x} #>> '{}')`;
-    const isValued = `${x} IS NOT NULL AND ${type} <> 'null'`;
-    const isString = `${type} = 'string'`;
-    const isArray = `${type} = 'array'`;
-    const text = (value: unknown): string => this.param(String(value), (p) => `${p}::text`);
-    const json = (value: unknown): string =>
-      this.param(JSON.stringify(value), (p) => `${p}::jsonb`);
-    const jsons = (list: readonly unknown[]): string =>
-      this.isInline
-        ? `ARRAY[${list.map((v) => json(v)).join(', ')}]::jsonb[]`
-        : this.param(
-            list.map((v) => JSON.stringify(v)),
-            (p) => `${p}::jsonb[]`,
-          );
-    // Numbers compare as numbers, strings by code point; a value of another type never matches.
-    const ordered = (op: string): string =>
-      typeof first === 'number'
-        ? this.when(`${type} = 'number'`, `(${x})::numeric ${op} ${this.number(first)}`)
-        : this.when(isString, `${scalar} COLLATE "C" ${op} ${text(first)}`);
-    const between = (not: string): string =>
-      typeof first === 'number'
-        ? this.when(
-            `${type} = 'number'`,
-            `(${x})::numeric ${not}BETWEEN ${this.number(first)} AND ${this.number(second as number)}`,
-          )
-        : this.when(
-            isString,
-            `${scalar} COLLATE "C" ${not}BETWEEN ${text(first)} AND ${text(second)}`,
-          );
-    const starts = (): string => `starts_with(${scalar}, ${text(first)})`;
-    const ends = (): string => {
-      const value = text(first);
-      return `right(${scalar}, char_length(${value})) = ${value}`;
-    };
-    const contains = (): string => `strpos(${scalar}, ${text(first)}) > 0`;
-    // A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped.
-    const regex = (): string =>
-      this.isRegex(first)
-        ? `${scalar} ~ ${text(this.pattern(first))}`
-        : `${scalar} COLLATE "C" LIKE ${text(this.like(first, (v: string) => sqlText.likeEscaped(v)))} ESCAPE '\\'`;
-    const all = (): string => `${x} @> ${json(values)}`;
-    // One containment per value, joined with OR, so a GIN index of the list serves each.
-    const some = (): string =>
-      values.length === 0 ? 'false' : `(${values.map((v) => `${x} @> ${json([v])}`).join(' OR ')})`;
-    const keys = (): string => {
-      const names = [...new Set(values.map(String))];
-      return this.isInline
-        ? `${x} ?& ARRAY[${names.map((n) => text(n)).join(', ')}]::text[]`
-        : `${x} ?& ${this.param(names, (p) => `${p}::text[]`)}`;
-    };
-    switch (condition.op) {
-      case 'null':
-        return `${x} = 'null'::jsonb`;
-      case 'not-null':
-        return isValued;
-      case 'undefined':
-        return `${x} IS NULL`;
-      case 'not-undefined':
-        return `${x} IS NOT NULL`;
-      case 'true':
-        return `${x} = 'true'::jsonb`;
-      case 'false':
-        return `${x} = 'false'::jsonb`;
-      case 'empty-array':
-        return this.when(isArray, `jsonb_array_length(${x}) = 0`);
-      case 'not-empty-array':
-        return this.when(isArray, `jsonb_array_length(${x}) > 0`);
-      case 'eq':
-        return `${x} = ${json(first)}`;
-      case 'not-eq':
-        return this.when(isValued, `${x} <> ${json(first)}`);
-      case 'gt':
-        return ordered('>');
-      case 'gte':
-        return ordered('>=');
-      case 'lt':
-        return ordered('<');
-      case 'lte':
-        return ordered('<=');
-      case 'between':
-        return between('');
-      case 'not-between':
-        return between('NOT ');
-      case 'starts':
-        return this.when(isString, starts());
-      case 'not-starts':
-        return this.when(isString, `NOT ${starts()}`);
-      case 'ends':
-        return this.when(isString, ends());
-      case 'not-ends':
-        return this.when(isString, `NOT (${ends()})`);
-      case 'contains':
-        return this.when(isString, contains());
-      case 'not-contains':
-        return this.when(isString, `NOT (${contains()})`);
-      case 'matches':
-        return this.when(isString, regex());
-      case 'not-matches':
-        return this.when(isString, `NOT (${regex()})`);
-      case 'in':
-        return `${x} = ANY(${jsons(values)})`;
-      case 'not-in':
-        return this.when(isValued, `NOT (${x} = ANY(${jsons(values)}))`);
-      case 'includes':
-        // Containing an element holds only for an array, so no CASE hides it from a GIN index.
-        return values.length === 0 ? this.when(isArray, all()) : all();
-      case 'not-includes':
-        return this.when(isArray, `NOT (${all()})`);
-      case 'intersects':
-        return some();
-      case 'not-intersects':
-        return this.when(isArray, `NOT (${some()})`);
-      case 'exists':
-        return this.when(`${type} = 'object'`, keys());
-      case 'not-exists':
-        return this.when(`${type} = 'object'`, `NOT (${keys()})`);
-    }
+  protected isType(x: string, type: 'string' | 'number' | 'array' | 'object'): string {
+    return `jsonb_typeof(${x}) = '${type}'`;
+  }
+
+  protected isValued(x: string): string {
+    return `${x} IS NOT NULL AND jsonb_typeof(${x}) <> 'null'`;
+  }
+
+  protected isNull(x: string): string {
+    return `${x} = 'null'::jsonb`;
+  }
+
+  protected isBoolean(x: string, value: boolean): string {
+    return `${x} = '${String(value)}'::jsonb`;
+  }
+
+  protected presence(x: string): string {
+    return x;
+  }
+
+  protected hasElements(x: string): string {
+    return `jsonb_array_length(${x}) > 0`;
+  }
+
+  protected equals(x: string, value: StoreScalar | undefined): string {
+    return `${x} = ${this._json(value)}`;
+  }
+
+  /** `= ANY` of a `jsonb[]`, one parameter for the list. */
+  protected override oneOf(x: string, values: readonly StoreScalar[]): string {
+    const list = this.isInline
+      ? `ARRAY[${values.map((v) => this._json(v)).join(', ')}]::jsonb[]`
+      : this.param(
+          values.map((v) => JSON.stringify(v)),
+          (p) => `${p}::jsonb[]`,
+        );
+    return `${x} = ANY(${list})`;
+  }
+
+  protected numberOf(x: string): string {
+    return `(${x})::numeric`;
+  }
+
+  protected textOf(x: string): string {
+    return `${this._scalar(x)} COLLATE "C"`;
+  }
+
+  protected textValue(value: unknown): string {
+    return this.param(String(value), (p) => `${p}::text`);
+  }
+
+  protected starts(x: string, value: StoreScalar | undefined): string {
+    return `starts_with(${this._scalar(x)}, ${this.textValue(value)})`;
+  }
+
+  protected ends(x: string, value: StoreScalar | undefined): string {
+    const text = this.textValue(value);
+    return `right(${this._scalar(x)}, char_length(${text})) = ${text}`;
+  }
+
+  protected contains(x: string, value: StoreScalar | undefined): string {
+    return `strpos(${this._scalar(x)}, ${this.textValue(value)}) > 0`;
+  }
+
+  /** A `/.../` value is a regular expression; a `*` `?` pattern is a LIKE, its wildcards escaped. */
+  protected matches(x: string, value: StoreScalar | undefined): string {
+    return this.isRegex(value)
+      ? `${this._scalar(x)} ~ ${this.textValue(this.pattern(value))}`
+      : `${this._scalar(x)} COLLATE "C" LIKE ${this.textValue(this.like(value, (v: string) => sqlText.likeEscaped(v)))} ESCAPE '\\'`;
+  }
+
+  protected containsAll(x: string, values: readonly StoreScalar[]): string {
+    return `${x} @> ${this._json(values)}`;
+  }
+
+  /** One containment per value, joined with OR, so a GIN index of the list serves each. */
+  protected containsAny(x: string, values: readonly StoreScalar[]): string {
+    return values.length === 0
+      ? 'false'
+      : `(${values.map((v) => `${x} @> ${this._json([v])}`).join(' OR ')})`;
+  }
+
+  /** Containing an element holds only for an array, so no CASE hides it from a GIN index. */
+  protected override includes(x: string, values: readonly StoreScalar[]): string {
+    return values.length === 0 ? super.includes(x, values) : this.containsAll(x, values);
+  }
+
+  /** Unguarded, as `includes`, so a GIN index of the list serves it. */
+  protected override intersects(x: string, values: readonly StoreScalar[]): string {
+    return this.containsAny(x, values);
+  }
+
+  protected hasKeys(x: string, keys: readonly string[]): string {
+    return this.isInline
+      ? `${x} ?& ARRAY[${keys.map((k) => this.textValue(k)).join(', ')}]::text[]`
+      : `${x} ?& ${this.param(keys, (p) => `${p}::text[]`)}`;
   }
 
   protected override literal(value: unknown): string {
     return `'${String(value).replaceAll("'", "''")}'`;
+  }
+
+  /** The scalar at `x` as text. */
+  private _scalar(x: string): string {
+    return `(${x} #>> '{}')`;
+  }
+
+  /** A value as a `jsonb` parameter. */
+  private _json(value: unknown): string {
+    return this.param(JSON.stringify(value), (p) => `${p}::jsonb`);
   }
 }
 

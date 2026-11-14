@@ -1,22 +1,23 @@
-import { BaseError, container, DeveloperError, Token, type ErrorParams } from '@leyyo/core';
-import type { DocumentCollection } from '@leyyo/document';
+import { BaseError, type ErrorParams } from '@leyyo/core';
+import type { DocumentCollection, DocumentBase } from '@leyyo/document';
 import {
   DocumentChangedError,
   DocumentExistsError,
   DocumentMissingError,
-  DocumentBase,
   DocumentUnavailableError,
   documents,
   type DocumentTransaction,
 } from '@leyyo/document';
 import {
-  EntityStore,
   EntityStoreSetup,
+  PooledEntityStore,
   StoreChangedError,
   StoreCollection,
   StoreExistsError,
   StoreMissingError,
   StoreUnavailableError,
+  type PooledConnectionClass,
+  type PooledConnectionRef,
   type StoreCapabilities,
   type StoreGroupQuery,
   type StoreGroupResult,
@@ -30,20 +31,9 @@ import {
   type StoreWriteOptions,
 } from '@leyyo/entity';
 
-/**
- * A class of document stores, to check what a name or a token resolves to; its constructor may be
- * protected, as the constructors of stores are.
- */
-export interface DocumentStoreClass<D extends DocumentBase> {
-  readonly prototype: D;
-}
-
-/** How the document store of an adapter is given: its name, a DI token or itself (`prv.6.3`). */
-export type DocumentStoreRef<D extends DocumentBase> = string | Token<D> | D;
-
 /** Options a document adapter's setup collects, by setup method. */
 export interface DocumentEntityStoreOptions<D extends DocumentBase> {
-  readonly store?: DocumentStoreRef<D>;
+  readonly store?: PooledConnectionRef<D>;
   readonly hasIsolationKeys?: boolean;
 }
 
@@ -56,7 +46,7 @@ export class DocumentEntityStoreSetup<
    * The document store of `@leyyo/document-*` the records live in, by its name, a DI token or
    * itself; `main` when left out.
    */
-  store(store: DocumentStoreRef<D>): this {
+  store(store: PooledConnectionRef<D>): this {
     return this.set('store', store);
   }
 
@@ -80,11 +70,7 @@ export class DocumentEntityStoreSetup<
  */
 export abstract class DocumentEntityStore<
   D extends DocumentBase = DocumentBase,
-> extends EntityStore<D> {
-  private readonly _given: DocumentStoreRef<D> | undefined;
-  private readonly _kind: DocumentStoreClass<D>;
-  private _resolved: D | undefined;
-
+> extends PooledEntityStore<D> {
   /**
    * Takes the database, the name, the document store given to the setup, its class and whether
    * keys start with the isolation.
@@ -92,65 +78,17 @@ export abstract class DocumentEntityStore<
   protected constructor(
     tech: string,
     name: string | undefined,
-    given: DocumentStoreRef<D> | undefined,
-    kind: DocumentStoreClass<D>,
+    given: PooledConnectionRef<D> | undefined,
+    kind: PooledConnectionClass<D>,
     hasIsolationKeys = false,
   ) {
-    super(tech, name, hasIsolationKeys);
-    this._given = given;
-    this._kind = kind;
-  }
-
-  /**
-   * The document store.
-   * @throws {DeveloperError} `leyyo.entity.document.not-connected` before `connect`.
-   */
-  get native(): D {
-    if (this._resolved === undefined) {
-      throw new DeveloperError(
-        'leyyo.entity.document.not-connected',
-        `The document store of the entity store ${this.name} is there once the entity store is connected`,
-        {
-          store: this.name,
-          hint: 'The entity store finds its document store at connect, which the host runs at bootstrap.',
-          fix: 'Read native after bootstrap (in a handler or an @OnBootstrap step that runs after the stores), not in a constructor.',
-        },
-      );
-    }
-    return this._resolved;
-  }
-
-  /** Whether the entity store is connected and its document store open. */
-  get isConnected(): boolean {
-    return this._resolved?.isConnected === true;
+    super(tech, name, given, kind, hasIsolationKeys);
   }
 
   /** What the document store supports. */
   get capabilities(): StoreCapabilities {
-    const { hasUniqueIndexes, hasTransactions } = (this._resolved ?? this._resolve()).capabilities;
+    const { hasUniqueIndexes, hasTransactions } = this.connection.capabilities;
     return { hasUniqueIndexes, hasTransactions };
-  }
-
-  /**
-   * Connects the document store when it is not connected.
-   * @throws {DeveloperError} `leyyo.document.not-found` and `leyyo.entity.document.wrong-store`.
-   * @throws {StoreUnavailableError} When it cannot be reached.
-   */
-  async connect(): Promise<void> {
-    if (this.isConnected) {
-      return;
-    }
-    const store = this._resolve();
-    if (!store.isConnected) {
-      await this._mapped({ op: 'connect' }, () => store.connect());
-    }
-    this._resolved = store;
-  }
-
-  /** Lets the document store go; it stays open for its other users and closes with its host. */
-  close(): Promise<void> {
-    this._resolved = undefined;
-    return Promise.resolve();
   }
 
   /**
@@ -162,11 +100,11 @@ export abstract class DocumentEntityStore<
 
   /** Runs a call of the document store; its errors come out as errors of `@leyyo/entity`. */
   async mapped<T>(params: ErrorParams, call: () => Promise<T>): Promise<T> {
-    return this._mapped(params, call);
-  }
-
-  protected async sendPing(): Promise<void> {
-    await this._mapped({ op: 'ping' }, () => this.native.ping());
+    try {
+      return await call();
+    } catch (e) {
+      throw documentErrors.map(e, { store: this.name, ...params });
+    }
   }
 
   /**
@@ -177,7 +115,7 @@ export abstract class DocumentEntityStore<
   protected async runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
     let own: { readonly error: unknown } | undefined;
     try {
-      return await this._mapped({ op: 'transaction' }, () =>
+      return await this.mapped({ op: 'transaction' }, () =>
         this.native.transaction(async (tx) => {
           try {
             return await work(new DocumentStoreTransaction(tx));
@@ -201,42 +139,8 @@ export abstract class DocumentEntityStore<
     }
   }
 
-  /**
-   * The document store given by its name, a DI token or itself.
-   * @throws {DeveloperError} `leyyo.entity.document.wrong-store` for a store of another kind.
-   */
-  private _resolve(): D {
-    const given = this._given;
-    const store: unknown =
-      given === undefined || typeof given === 'string'
-        ? documents.get(given)
-        : given instanceof Token
-          ? container.get(given)
-          : given;
-    if (
-      !(store instanceof DocumentBase) ||
-      !Object.prototype.isPrototypeOf.call(this._kind.prototype, store)
-    ) {
-      throw new DeveloperError(
-        'leyyo.entity.document.wrong-store',
-        `The document store of the entity store ${this.name} is not of the kind ${this.tech}`,
-        {
-          store: this.name,
-          tech: this.tech,
-          hint: 'Each entity store adapter works on the document store of its own driver (MongoEntityStore on DocumentMongodb, ...).',
-          fix: "Point .store(...) at a document connection of the same driver: DocumentMongodb.create('main') with MongoEntityStore.create().store('main').",
-        },
-      );
-    }
-    return store as D;
-  }
-
-  private async _mapped<T>(params: ErrorParams, call: () => Promise<T>): Promise<T> {
-    try {
-      return await call();
-    } catch (e) {
-      throw documentErrors.map(e, { store: this.name, ...params });
-    }
+  protected lookup(name: string | undefined): unknown {
+    return documents.get(name);
   }
 }
 
