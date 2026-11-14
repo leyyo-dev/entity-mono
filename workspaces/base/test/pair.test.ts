@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
@@ -11,7 +12,6 @@ import {
   repositories,
   entityStores,
 } from '@leyyo/entity';
-import { codeOf } from '../../../test/support.ts';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 @Entity('test.pair.Status', {
@@ -83,7 +83,7 @@ describe('[4.1] pair spec', () => {
 
   it('[4.1.2] refuses a key given twice, an unknown key and a field that is not a text', () => {
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         @Entity('test.pair.Twice', { pair: { icon: () => 'x' } })
         class Twice {
           @Field('text') @InPair('icon') icon!: string;
@@ -91,13 +91,13 @@ describe('[4.1] pair spec', () => {
         return entityMeta.of(Twice);
       }),
     ).toBe('leyyo.entity.invalid-pair');
-    expect(codeOf(() => InPair('badge' as 'icon'))).toBe('leyyo.entity.invalid-pair');
+    expect(testTool.codeOf(() => InPair('badge' as 'icon'))).toBe('leyyo.entity.invalid-pair');
     @Entity('test.pair.NotText')
     class NotText {
       @Field('integer') @InPair('color') color!: number;
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([NotText]);
       }),
     ).toBe('leyyo.entity.invalid-pair-field');

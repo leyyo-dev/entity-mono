@@ -1,4 +1,5 @@
 import { describe } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
@@ -12,16 +13,16 @@ import { sqlSetupSuite } from '../../../test/sql-setup.ts';
 // Runs against a real server when SQL_MSSQL_HOST is set, with the other SQL_MSSQL_* keys of the
 // driver's config (SQL Server 2025 or Azure SQL); skipped otherwise. Each run creates a schema of
 // its own and drops it at the end.
-const env = process.env;
-const isSet = env['SQL_MSSQL_HOST'] !== undefined;
+const env = testTool.envOf('SQL_MSSQL');
+const isSet = env['host'] !== undefined;
 
 /** The options of the server, from the SQL_MSSQL_* keys of the driver's config. */
 const server = (): SqlServerOptions => ({
-  host: env['SQL_MSSQL_HOST'] ?? '',
-  port: env['SQL_MSSQL_PORT'] === undefined ? undefined : Number(env['SQL_MSSQL_PORT']),
-  database: env['SQL_MSSQL_DATABASE'] ?? '',
-  user: env['SQL_MSSQL_USER'] ?? '',
-  password: env['SQL_MSSQL_PASSWORD'],
+  host: env['host'] ?? '',
+  port: env['port'] === undefined ? undefined : Number(env['port']),
+  database: env['database'] ?? '',
+  user: env['user'] ?? '',
+  password: env['password'],
 });
 
 const create: EntityStoreSuiteFactory = async (name) => {

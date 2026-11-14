@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import type { Repo } from '@leyyo/entity';
 import {
   Entity,
@@ -47,10 +48,7 @@ async function inTenant<R>(value: string, work: () => Promise<R>): Promise<R> {
 
 /** The field of the unique conflict a call fails with. */
 async function conflict(call: Promise<unknown>): Promise<unknown> {
-  const error = await call.then(
-    () => undefined,
-    (e: unknown) => e,
-  );
+  const error = await testTool.rejectionOf(call);
   expect(error).toBeInstanceOf(UniqueConflictError);
   return (error as UniqueConflictError).params['field'];
 }

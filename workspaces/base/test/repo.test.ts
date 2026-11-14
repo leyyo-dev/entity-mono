@@ -7,6 +7,7 @@ import {
   ServiceUnavailableError,
   ValidationError,
 } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import {
   Derived,
@@ -514,7 +515,7 @@ describe('[2.12] fields a write may not change', () => {
     );
     const same = await accounts.update('A1', { ...a, holder: 'Ada L.' });
     expect(same).toMatchObject({ number: 'N-1', holder: 'Ada L.' });
-    const error = await accounts.update('A1', { number: 'N-3', id: 'A9' }).catch((e: unknown) => e);
+    const error = await testTool.rejectionOf(accounts.update('A1', { number: 'N-3', id: 'A9' }));
     expect([...((error as FieldNotWritableError).params['fields'] as string[])].sort()).toEqual([
       'id',
       'number',
@@ -706,7 +707,7 @@ describe('[2.16] values checked by their @Field', () => {
     const memos = repositories.find(Memo) ?? new MemoRepo();
     await memos.insert({ id: 'v2', text: 42 });
     expect((await memos.get('v2'))['text']).toBe('42');
-    const error = await memos.update('v2', { text: { a: 1 } }).catch((e: unknown) => e);
+    const error = await testTool.rejectionOf(memos.update('v2', { text: { a: 1 } }));
     expect(error).toBeInstanceOf(ValidationError);
     expect(JSON.stringify(error)).toContain('$.text');
     const cleared = await memos.update('v2', { text: null });
@@ -978,26 +979,20 @@ describe('[2.21] reads that race', () => {
     try {
       // The first call reads race-slow; the second joins that read and reads race-fast itself,
       // which fails first.
-      const first = products.find('race-slow').then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+      const first = testTool.rejectionOf(products.find('race-slow'));
       await vi.waitFor(() => {
         expect(gets).toHaveBeenCalledTimes(1);
       });
-      const second = products.getMany(['race-slow', 'race-fast']).then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+      const second = testTool.rejectionOf(products.getMany(['race-slow', 'race-fast']));
       await vi.waitFor(() => {
         expect(gets).toHaveBeenCalledTimes(2);
       });
       // The own read of race-fast has failed; the joined one fails after it.
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await testTool.settle(10);
       failSlow(new ServiceUnavailableError());
       expect(await second).toBeInstanceOf(ServiceUnavailableError);
       expect(await first).toBeInstanceOf(ServiceUnavailableError);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await testTool.settle(20);
       expect(unhandled).toEqual([]);
     } finally {
       process.off('unhandledRejection', onUnhandled);

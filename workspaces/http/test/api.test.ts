@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AUTH_CLAIMS, CALL_REQUEST, DeveloperError, Field, provider } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { HttpApi, routesOf } from '@leyyo/common-http';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
@@ -19,7 +20,6 @@ import {
 import { EntityApi, EntityController } from '@leyyo/entity-http';
 import { Authenticate, authSchemes } from '@leyyo/security';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
-import { codeOf } from '../../../test/support.ts';
 
 @Entity('test.http.Country', { mode: 'current' })
 class Country {
@@ -371,10 +371,10 @@ describe('[1.5] route subsets', () => {
   });
 
   it('[1.5.4] unknown routes, or routes and except together, are a developer error', () => {
-    expect(codeOf(() => EntityApi(Country, { routes: ['list', 'search' as 'list'] }))).toBe(
-      'leyyo.entity.http.invalid-routes',
-    );
-    expect(codeOf(() => EntityApi(Country, { routes: ['list'], except: ['one'] }))).toBe(
+    expect(
+      testTool.codeOf(() => EntityApi(Country, { routes: ['list', 'search' as 'list'] })),
+    ).toBe('leyyo.entity.http.invalid-routes');
+    expect(testTool.codeOf(() => EntityApi(Country, { routes: ['list'], except: ['one'] }))).toBe(
       'leyyo.entity.http.invalid-routes',
     );
   });

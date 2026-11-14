@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import { DocumentCosmos } from '@leyyo/document-cosmos';
 import {
   entityStoreSuite,
@@ -12,16 +13,16 @@ import { cosmosEntityPartitions, CosmosEntityStore } from '@leyyo/entity-cosmos'
 // DOCUMENT_COSMOS_KEY and DOCUMENT_COSMOS_DATABASE (`leyyo_test` by default); skipped otherwise.
 // Each run uses a container of its own and deletes it at the end. The Linux emulator (vnext-preview) runs it locally:
 // DOCUMENT_COSMOS_ENDPOINT=http://localhost:8081 and its well-known key.
-const env = process.env;
-const endpoint = env['DOCUMENT_COSMOS_ENDPOINT'];
+const env = testTool.envOf('DOCUMENT_COSMOS');
+const endpoint = env['endpoint'];
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
   const store = DocumentCosmos.create(`${prefix}-doc`)
     .configure({
       endpoint: endpoint ?? '',
-      key: env['DOCUMENT_COSMOS_KEY'] ?? '',
-      database: env['DOCUMENT_COSMOS_DATABASE'] ?? 'leyyo_test',
+      key: env['key'] ?? '',
+      database: env['database'] ?? 'leyyo_test',
       container: name,
     })
     .attach();

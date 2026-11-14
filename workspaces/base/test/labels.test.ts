@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { defineLiteral, Field, Injectable, packageAssets, stereotypes } from '@leyyo/core';
+import { testKit, type TestFolder } from '@leyyo/test';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { texts } from '@leyyo/common-i18n';
@@ -51,17 +49,14 @@ class ProductRepo extends Repo {
   }
 }
 
-let root = '';
+let root: TestFolder;
 let language = 'tr';
 let products: ProductRepo;
 let product: EntityDocument;
 
 beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), 'leyyo-labels-'));
-  mkdirSync(join(root, 'i18n'));
-  writeFileSync(
-    join(root, 'i18n', 'tr.json'),
-    JSON.stringify({
+  root = testKit.tempFolder({
+    'i18n/tr.json': JSON.stringify({
       'test.labels.Region': { europe: 'Avrupa', asia: 'Asya' },
       'test.labels.Product': {
         meta: { title: 'Ürün', 'title#plural': 'Ürünler' },
@@ -70,8 +65,8 @@ beforeAll(async () => {
         other: { x: 'not a group' },
       },
     }),
-  );
-  packageAssets.useAppDir(root);
+  });
+  packageAssets.useAppDir(root.path);
   texts.load();
   await MemoryEntityStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'labels' }).attach().connect();
@@ -93,7 +88,7 @@ afterAll(() => {
   entityContext.$testReset();
   texts.$testReset();
   packageAssets.$testReset();
-  rmSync(root, { recursive: true, force: true });
+  root.remove();
 });
 
 describe('[9.1] stereotypes', () => {

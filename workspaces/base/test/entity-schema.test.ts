@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Container, DeveloperError, Field, Lifecycle, Registry, tasks } from '@leyyo/core';
+import { DeveloperError, Field, type Lifecycle, tasks } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import type { Repo } from '@leyyo/entity';
 import {
   Entity,
@@ -71,11 +72,7 @@ const planned = (
   plan.find((c) => c.store === store && c.collection === collection);
 
 /** A lifecycle that opens the entity stores, for a run of the task. */
-const lifecycle = (): Lifecycle =>
-  new Lifecycle({
-    container: new Container({ classes: [EntityStoreHost] }),
-    registry: new Registry(),
-  });
+const lifecycle = (): Lifecycle => testTool.lifecycle([EntityStoreHost]);
 
 beforeAll(async () => {
   main = MemoryEntityStore.create().attach();
@@ -242,19 +239,13 @@ describe('[17.2] the task', () => {
 
   it('[17.2.3] an unknown argument fails the run with a developer error', async () => {
     tasks.$testRequest('entity.schema', ['--force']);
-    const error = await lifecycle()
-      .start()
-      .catch((e: unknown) => e);
+    const error = await testTool.rejectionOf(lifecycle().start());
     expect(error).toBeInstanceOf(DeveloperError);
     expect((error as DeveloperError).code).toBe('leyyo.entity.schema.invalid-argument');
     tasks.$testRequest('entity.schema', ['--store']);
-    expect(
-      (
-        (await lifecycle()
-          .start()
-          .catch((e: unknown) => e)) as DeveloperError
-      ).code,
-    ).toBe('leyyo.entity.schema.invalid-argument');
+    expect(((await testTool.rejectionOf(lifecycle().start())) as DeveloperError).code).toBe(
+      'leyyo.entity.schema.invalid-argument',
+    );
   });
 });
 
@@ -269,7 +260,7 @@ describe('[17.3] apply', () => {
     expect(applied).toEqual(entitySchema.plan());
     expect(archive.native.has('notes')).toBe(true);
     await brands.insert({ code: 'B1' });
-    const error = await brands.insert({ code: 'B1' }).catch((e: unknown) => e);
+    const error = await testTool.rejectionOf(brands.insert({ code: 'B1' }));
     expect(error).toBeInstanceOf(UniqueConflictError);
     expect((error as UniqueConflictError).params).toMatchObject({
       entity: 'test.schema.Brand',
@@ -293,7 +284,7 @@ describe('[17.3] apply', () => {
     const col = legacy.collection('codes');
     await col.insert('x1', { id: 'x1', value: 'same', _revision: 1 });
     await col.insert('x2', { id: 'x2', value: 'same', _revision: 1 });
-    const error = await entitySchema.apply({ stores: ['legacy'] }).catch((e: unknown) => e);
+    const error = await testTool.rejectionOf(entitySchema.apply({ stores: ['legacy'] }));
     expect(error).toBeInstanceOf(StoreExistsError);
     expect((error as StoreExistsError).params['index']).toBe('ux_codes_value');
     expect(legacy.uniques('codes').size).toBe(0);

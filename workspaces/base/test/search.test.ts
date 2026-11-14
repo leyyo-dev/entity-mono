@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Field, hub, type DeveloperError } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
@@ -25,7 +26,6 @@ import { SearchMemory, searches, type SearchBase } from '@leyyo/search';
 import { SearchMeili } from '@leyyo/search-meili';
 import { openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
-import { codeOf } from '../../../test/support.ts';
 
 @Entity('test.search.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
@@ -278,12 +278,12 @@ describe('[14.3] documents', () => {
 
 // Runs against Meilisearch when SEARCH_MEILI_URL is set (with SEARCH_MEILI_API_KEY); skipped
 // otherwise.
-const meiliUrl = process.env['SEARCH_MEILI_URL'];
+const meili = testTool.envOf('SEARCH_MEILI');
 
-describe.skipIf(meiliUrl === undefined)('[14.4] Meilisearch', () => {
+describe.skipIf(meili['url'] === undefined)('[14.4] Meilisearch', () => {
   searchFlow('14.4', () =>
     SearchMeili.create()
-      .configure({ url: meiliUrl ?? '', apiKey: process.env['SEARCH_MEILI_API_KEY'] })
+      .configure({ url: meili['url'] ?? '', apiKey: meili['apiKey'] })
       .attach(),
   );
 });
@@ -359,18 +359,18 @@ describe('[14.5] hook levels', () => {
   it('[14.5.4] override is for the defaults, and a model has one answering hook', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entities.hook({}, { models: [Product], override: true });
       }),
     ).toBe('leyyo.entity.invalid-hook');
     entities.hook(searchIndexHook(engine, { index: 'a' }), { models: [Product] });
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entities.hook(searchIndexHook(engine, { index: 'b' }), { models: [Product] });
       }),
     ).toBe('leyyo.entity.search-answered-twice');
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entities.hook(searchIndexHook(engine, { index: 'c' }));
       }),
     ).toBeUndefined();

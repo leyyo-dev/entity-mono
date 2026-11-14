@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Field, hub, settings } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
@@ -340,14 +341,11 @@ describe('[8.6] stale events, stalls and stops', () => {
     vi.spyOn(StoreCollection.prototype, 'patch').mockRejectedValue(
       new StoreChangedError({ key: 'k', collection: 'products' }),
     );
-    const error = await products
-      .markOwners('brand', brand['id'] as string, { tenant: 't1' }, 'trash-x', true, {
+    const error = await testTool.rejectionOf(
+      products.markOwners('brand', brand['id'] as string, { tenant: 't1' }, 'trash-x', true, {
         batchSize: 1,
-      })
-      .then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+      }),
+    );
     expect(error).toBeInstanceOf(BulkStalledError);
     const params = JSON.stringify((error as BulkStalledError).params);
     expect(params).toContain('test.worker.Product');
@@ -365,7 +363,7 @@ describe('[8.6] stale events, stalls and stops', () => {
     const before = await waiting();
     settings.$testSet(TrashSettings, { retentionDays: 0 });
     // The cutoff is `createdAt < now`: let the clock pass the last trash record.
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await testTool.settle(5);
     const stopping = new EntityWorker({ purgesTrash: false, batchSize: 1 });
     let stopped: Promise<void> | undefined;
     // The worker stops at its first removal (in a store that removes through the collection, the

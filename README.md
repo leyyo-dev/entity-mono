@@ -32,7 +32,7 @@
 Entities of the Leyyo platform for Node.js. One entity definition, with metadata per field,
 drives the shapes that leave a service (view, pair, portion), reads without joins, cache-aside,
 isolation, soft delete, system fields and schema versions. The store and cache drivers live in
-leyyo/document-mono and leyyo/cache-mono. All workspaces share one version.
+leyyo/document-mono and leyyo/cache-mono. Each workspace versions on its own.
 
 The design is in [`docs/design.md`](docs/design.md), the later phases in
 [`docs/todo.md`](docs/todo.md).

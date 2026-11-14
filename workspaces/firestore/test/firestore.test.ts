@@ -1,11 +1,12 @@
 import { describe } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import { DocumentFirestore } from '@leyyo/document-firestore';
 import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing';
 import { FirestoreEntityStore } from '@leyyo/entity-firestore';
 
 // Runs against the emulator when FIRESTORE_EMULATOR_HOST is set; skipped otherwise. Each run uses a
 // project id of its own.
-const host = process.env['FIRESTORE_EMULATOR_HOST'];
+const host = testTool.envOf('FIRESTORE_EMULATOR')['host'];
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Field } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { Entity, entityMeta, Relation } from '@leyyo/entity';
-import { codeOf } from '../../../test/support.ts';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 @Entity('test.graph.Country', { mode: 'current' })
@@ -57,7 +57,7 @@ describe('[3.1] edges', () => {
 
   it('[3.1.2] mark needs a portion that follows its source', () => {
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         @Entity('test.graph.BadMark', { mode: 'historical' })
         class BadMark {
           @Relation(() => Country, { onDelete: 'mark' }) country!: unknown;
@@ -65,7 +65,7 @@ describe('[3.1] edges', () => {
         return entityMeta.of(BadMark);
       }),
     ).toBe('leyyo.entity.mark-needs-current');
-    expect(codeOf(() => Relation(() => Country, { onDelete: 'drop' as 'keep' }))).toBe(
+    expect(testTool.codeOf(() => Relation(() => Country, { onDelete: 'drop' as 'keep' }))).toBe(
       'leyyo.entity.invalid-on-delete',
     );
   });

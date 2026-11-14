@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Field, getFqn, logger } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   Clonable,
   Derived,
@@ -13,7 +14,6 @@ import {
   Sortable,
   Unique,
 } from '@leyyo/entity';
-import { codeOf } from '../../../test/support.ts';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 afterEach(() => {
@@ -100,7 +100,7 @@ describe('[1.1] definitions', () => {
   });
 
   it('[1.1.4] a class without @Entity has no definition', () => {
-    expect(codeOf(() => entityMeta.of(Date))).toBe('leyyo.entity.not-entity');
+    expect(testTool.codeOf(() => entityMeta.of(Date))).toBe('leyyo.entity.not-entity');
   });
 });
 
@@ -147,14 +147,18 @@ describe('[1.3] rules', () => {
         class Bad {}
         return Bad;
       };
-    expect(codeOf(define({ isolation: ['Tenant'] }))).toBe('leyyo.entity.invalid-isolation');
-    expect(codeOf(define({ mode: 'live' }))).toBe('leyyo.entity.invalid-mode');
-    expect(codeOf(define({ unknownFields: 'keep' }))).toBe('leyyo.entity.invalid-unknown-fields');
-    expect(codeOf(define({ schema: 0 }))).toBe('leyyo.entity.invalid-schema');
-    expect(codeOf(define({ schema: 3, upgrades: { 2: () => undefined } }))).toBe(
+    expect(testTool.codeOf(define({ isolation: ['Tenant'] }))).toBe(
+      'leyyo.entity.invalid-isolation',
+    );
+    expect(testTool.codeOf(define({ mode: 'live' }))).toBe('leyyo.entity.invalid-mode');
+    expect(testTool.codeOf(define({ unknownFields: 'keep' }))).toBe(
+      'leyyo.entity.invalid-unknown-fields',
+    );
+    expect(testTool.codeOf(define({ schema: 0 }))).toBe('leyyo.entity.invalid-schema');
+    expect(testTool.codeOf(define({ schema: 3, upgrades: { 2: () => undefined } }))).toBe(
       'leyyo.entity.invalid-upgrades',
     );
-    expect(codeOf(define({ upgrades: { 2: () => undefined } }))).toBe(
+    expect(testTool.codeOf(define({ upgrades: { 2: () => undefined } }))).toBe(
       'leyyo.entity.invalid-upgrades',
     );
   });
@@ -164,7 +168,7 @@ describe('[1.3] rules', () => {
     class NoMode {
       @Enum(['a']) kind!: unknown;
     }
-    expect(codeOf(() => entityMeta.of(NoMode))).toBe('leyyo.entity.missing-mode');
+    expect(testTool.codeOf(() => entityMeta.of(NoMode))).toBe('leyyo.entity.missing-mode');
   });
 
   it('[1.3.3] a relation targets an entity', () => {
@@ -173,7 +177,7 @@ describe('[1.3] rules', () => {
       @Relation(() => Date) when!: unknown;
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([ToDate]);
       }),
     ).toBe('leyyo.entity.invalid-relation');
@@ -194,17 +198,17 @@ describe('[1.3] rules', () => {
       @Relation(() => Country) country!: unknown;
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([Global]);
       }),
     ).toBe('leyyo.entity.isolation-mismatch');
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([OtherIsolation]);
       }),
     ).toBe('leyyo.entity.isolation-mismatch');
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([SameIsolation]);
       }),
     ).toBeUndefined();
@@ -216,7 +220,7 @@ describe('[1.3] rules', () => {
       @Field('integer') _revision!: number;
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([Reserved]);
       }),
     ).toBe('leyyo.entity.reserved-field');
@@ -236,28 +240,30 @@ describe('[1.3] rules', () => {
       @Field('text') @Unique({ with: ['tenant'] }) code!: string;
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([BadDerived]);
       }),
     ).toBe('leyyo.entity.invalid-derived');
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([BadUnique]);
       }),
     ).toBe('leyyo.entity.invalid-unique');
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([GoodUnique]);
       }),
     ).toBeUndefined();
   });
 
   it('[1.3.7] field decorators check their options', () => {
-    expect(codeOf(() => Relation(() => Country, { cycleDepth: -1 }))).toBe(
+    expect(testTool.codeOf(() => Relation(() => Country, { cycleDepth: -1 }))).toBe(
       'leyyo.entity.invalid-cycle-depth',
     );
-    expect(codeOf(() => Enum([]))).toBe('leyyo.entity.invalid-enum');
-    expect(codeOf(() => Derived(() => 1, { from: [] }))).toBe('leyyo.entity.invalid-derived');
+    expect(testTool.codeOf(() => Enum([]))).toBe('leyyo.entity.invalid-enum');
+    expect(testTool.codeOf(() => Derived(() => 1, { from: [] }))).toBe(
+      'leyyo.entity.invalid-derived',
+    );
   });
 
   it('[1.3.8] warns about a plain text field whose name ends with Id', () => {
@@ -282,12 +288,12 @@ describe('[1.3] rules', () => {
       @Relation(() => Country) tenant!: unknown;
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([SystemRelation]);
       }),
     ).toBe('leyyo.entity.system-portion');
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([IsolationRelation]);
       }),
     ).toBe('leyyo.entity.system-portion');
@@ -314,7 +320,7 @@ describe('[1.3] rules', () => {
       entityMeta.verify([MarkMany]);
     }).not.toThrow();
     const codes = [MarkHistorical, CascadeMany, CascadeNoTrash].map((cls) =>
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([cls]);
       }),
     );

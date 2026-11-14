@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { config, Container, DeveloperError, Field, PipelineSettings } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Clonable,
@@ -61,7 +62,7 @@ async function run(
 }
 
 beforeAll(async () => {
-  config.load({ sources: [{ name: 'test', keys: () => [], get: () => undefined }] });
+  config.load({ sources: [testTool.source()] });
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({ user: () => 'u1' });
   const countries = new CountryRepo();

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { asl, DeveloperError, Field, hub, settings } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache, type CacheBase } from '@leyyo/cache';
@@ -32,7 +33,6 @@ import {
 } from '@leyyo/entity';
 import { openCache, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
-import { codeOf } from '../../../test/support.ts';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 // The read of records without the query filter, which every read of targets goes through.
@@ -313,7 +313,7 @@ describe('[15.2] related values going in', () => {
 
   it('[15.2.5] a code is a text unique on its own, one per entity, of an entity whose ids have a form', () => {
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         @Entity('test.relations.BadWith')
         class BadWith {
           @Field('text') a!: string;
@@ -328,7 +328,7 @@ describe('[15.2] related values going in', () => {
       @Field('text') @Unique({ isCode: true }) b!: string;
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([TwoCodes]);
       }),
     ).toBe('leyyo.entity.invalid-code');
@@ -337,7 +337,7 @@ describe('[15.2] related values going in', () => {
       @Field('integer') @Unique({ isCode: true }) code!: number;
     }
     expect(
-      codeOf(() => {
+      testTool.codeOf(() => {
         entityMeta.verify([NumberCode]);
       }),
     ).toBe('leyyo.entity.invalid-code');
@@ -345,7 +345,7 @@ describe('[15.2] related values going in', () => {
     class GivenCode {
       @Field('text') @Unique({ isCode: true }) code!: string;
     }
-    expect(codeOf(() => repo(GivenCode, 'given_codes', 'given'))).toBe(
+    expect(testTool.codeOf(() => repo(GivenCode, 'given_codes', 'given'))).toBe(
       'leyyo.entity.code-needs-id-form',
     );
   });

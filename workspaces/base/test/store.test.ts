@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { container, DeveloperError, Field, token, type ErrorParams } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
@@ -42,7 +43,7 @@ describe('[13.1] a store without transactions', () => {
     });
     entityContext.use({ user: () => 'u1', language: () => 'en', isolation: {} });
     const notes = new NoteRepo();
-    const error = await notes.insert({ title: 'a' }).catch((e: unknown) => e);
+    const error = await testTool.rejectionOf(notes.insert({ title: 'a' }));
     expect(error).toBeInstanceOf(DeveloperError);
     expect((error as DeveloperError).code).toBe('leyyo.entity.no-transactions');
     expect((error as DeveloperError).params).toMatchObject({

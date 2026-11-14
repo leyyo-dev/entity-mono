@@ -1,4 +1,5 @@
 import { describe } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import { DocumentMongodb } from '@leyyo/document-mongodb';
 import {
   entityStoreSuite,
@@ -9,15 +10,15 @@ import { MongoEntityStore } from '@leyyo/entity-mongodb';
 
 // Runs against a real replica set when DOCUMENT_MONGODB_URL is set (with DOCUMENT_MONGODB_DATABASE,
 // `leyyo_test`); skipped otherwise. Each run creates a database of its own and drops it at the end.
-const env = process.env;
-const url = env['DOCUMENT_MONGODB_URL'];
+const env = testTool.envOf('DOCUMENT_MONGODB');
+const url = env['url'];
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
   const store = DocumentMongodb.create(`${prefix}-doc`)
     .configure({
       url: url ?? '',
-      database: `${env['DOCUMENT_MONGODB_DATABASE'] ?? 'leyyo_test'}_${name}`,
+      database: `${env['database'] ?? 'leyyo_test'}_${name}`,
     })
     .attach();
   await store.connect();

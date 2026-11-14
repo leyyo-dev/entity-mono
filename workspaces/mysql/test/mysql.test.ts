@@ -1,4 +1,5 @@
 import { describe } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
@@ -12,16 +13,16 @@ import { sqlSetupSuite } from '../../../test/sql-setup.ts';
 // Runs against a real server when SQL_MYSQL_HOST is set, with the other SQL_MYSQL_* keys of the
 // driver's config (a user that may create databases, e.g. root); skipped otherwise. Each run creates
 // a database of its own and drops it at the end.
-const env = process.env;
-const isSet = env['SQL_MYSQL_HOST'] !== undefined;
+const env = testTool.envOf('SQL_MYSQL');
+const isSet = env['host'] !== undefined;
 
 /** The options of the server, from the SQL_MYSQL_* keys of the driver's config. */
 const server = (): SqlServerOptions => ({
-  host: env['SQL_MYSQL_HOST'] ?? '',
-  port: env['SQL_MYSQL_PORT'] === undefined ? undefined : Number(env['SQL_MYSQL_PORT']),
-  database: env['SQL_MYSQL_DATABASE'] ?? '',
-  user: env['SQL_MYSQL_USER'] ?? '',
-  password: env['SQL_MYSQL_PASSWORD'],
+  host: env['host'] ?? '',
+  port: env['port'] === undefined ? undefined : Number(env['port']),
+  database: env['database'] ?? '',
+  user: env['user'] ?? '',
+  password: env['password'],
 });
 
 const create: EntityStoreSuiteFactory = async (name) => {

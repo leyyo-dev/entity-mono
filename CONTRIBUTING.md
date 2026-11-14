@@ -87,9 +87,12 @@ standard TC39 decorators, `@leyyo/core` imported first.
   (`[1.1.2] ...`).
 - Test runs are quiet: console output shows only for failing tests.
 - `@leyyo/entity/testing` has `repoOf(cls, options)` for a repository without methods of its own
-  and `drainOutbox(relay, between?)`; the helpers only the tests of this repository share
-  (`codeOf`, `rejectedCodeOf`, the `[3.1]` setup suite of the SQL stores) are in the root's
-  `test/` folder.
+  and `drainOutbox(relay, between?)`; the `[3.1]` setup suite of the SQL stores, which only the
+  tests of this repository share, is in the root's `test/` folder.
+- The shared test helpers come from the registry: `testTool` of `@leyyo/core/testing` (config
+  sources, `codeOf` / `rejectionOf`, `settle`, `lifecycle`, `envOf` for the server keys),
+  `guardSuite` of `@leyyo/test/vitest` for every `guard.test.ts` and `testKit.tempFolder` of
+  `@leyyo/test`.
 - Every workspace is a Vitest project of its own (the root config runs them all), so each has its
   own resolve conditions: the DynamoDB workspace runs without `module`, which the AWS SDK cannot
   load under Node.
@@ -129,7 +132,4 @@ silicon, so the repository tests of `workspaces/base` need `--no-file-parallelis
 
 ## Before committing
 
-`npm run check` must pass. Every commit raises the version, the same in every workspace:
-`leyyo commit "<message>"` raises the build number when needed (`leyyo bump minor` and the like for
-a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit whose version is not greater
-than the one in `HEAD`.
+`npm run check` must pass. Packages version on their own: every commit raises the version of each package it changes and leaves the others as they are. Stage the files (`git add`), then `leyyo commit "<message>"` raises the build number of the changed packages when needed (`leyyo bump minor -w <workspace>` and the like for a bigger step). The pre-commit hook (`leyyo guard`) refuses a commit that leaves a changed package at its version in `HEAD` or moves the version of a package that did not change.

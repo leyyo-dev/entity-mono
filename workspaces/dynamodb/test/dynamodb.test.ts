@@ -1,11 +1,12 @@
 import { describe } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import { DocumentDynamodb, dynamodb } from '@leyyo/document-dynamodb';
 import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing';
 import { DynamoEntityStore } from '@leyyo/entity-dynamodb';
 
 // Runs against DynamoDB Local when DOCUMENT_DYNAMODB_ENDPOINT is set; skipped otherwise. Each run
 // uses a table prefix of its own and deletes its table at the end.
-const endpoint = process.env['DOCUMENT_DYNAMODB_ENDPOINT'];
+const endpoint = testTool.envOf('DOCUMENT_DYNAMODB')['endpoint'];
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');

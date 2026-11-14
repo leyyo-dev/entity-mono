@@ -1,9 +1,9 @@
 // The setup tests every SQL entity store runs without a server.
 import { afterEach, describe, expect, it } from 'vitest';
 import { container, DeveloperError, token } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { entityStores } from '@leyyo/entity';
 import type { SqlEntityStore } from '@leyyo/entity-sql';
-import { rejectedCodeOf } from './support.ts';
 
 /** The setup of a SQL entity store, as the suite drives it. */
 interface SqlStoreSetupLike {
@@ -48,7 +48,7 @@ export function sqlSetupSuite(target: SqlSetupTarget): void {
 
     it('[3.1.2] a missing name or a token of something else is a developer error', async () => {
       expect(
-        await rejectedCodeOf(() =>
+        await testTool.rejectionCodeOf(() =>
           create('none')
             .database('missing' as never)
             .attach()
@@ -58,7 +58,7 @@ export function sqlSetupSuite(target: SqlSetupTarget): void {
       const key = token<object>(`test.entity.${target.role}.NotADatabase`);
       container.provide(key, { useValue: {} });
       expect(
-        await rejectedCodeOf(() =>
+        await testTool.rejectionCodeOf(() =>
           create('wrong')
             .database(key as never)
             .attach()

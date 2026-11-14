@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { container, DeveloperError, token } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { documents, type DocumentBase } from '@leyyo/document';
 import { DocumentMemory } from '@leyyo/document/testing';
 import { entityStores, StoreUnavailableError } from '@leyyo/entity';
@@ -9,7 +10,6 @@ import {
   DocumentEntityStoreSetup,
   type DocumentEntityStoreOptions,
 } from '@leyyo/entity-document';
-import { rejectedCodeOf } from '../../../test/support.ts';
 
 /** The adapter on the memory document store, as the database adapters are on theirs. */
 class MemoryAdapter extends DocumentEntityStore<DocumentMemory> {
@@ -61,12 +61,16 @@ describe('[3.1] setup', () => {
 
   it('[3.1.2] a missing name or a store of another kind is a developer error', async () => {
     expect(
-      await rejectedCodeOf(() => MemoryAdapter.create('none').store('missing').attach().connect()),
+      await testTool.rejectionCodeOf(() =>
+        MemoryAdapter.create('none').store('missing').attach().connect(),
+      ),
     ).toBe('leyyo.document.not-found');
     const key = token<DocumentMemory>('test.entity.document.NotAStore');
     container.provide(key, { useValue: {} as DocumentBase as DocumentMemory });
     expect(
-      await rejectedCodeOf(() => MemoryAdapter.create('wrong').store(key).attach().connect()),
+      await testTool.rejectionCodeOf(() =>
+        MemoryAdapter.create('wrong').store(key).attach().connect(),
+      ),
     ).toBe('leyyo.entity.store.wrong-connection');
   });
 });

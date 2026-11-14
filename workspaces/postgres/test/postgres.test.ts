@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import { entityStores, StoreExistsError } from '@leyyo/entity';
 import {
   entityStoreSuite,
@@ -18,16 +19,16 @@ import { sqlSetupSuite } from '../../../test/sql-setup.ts';
 
 // Runs against a real server when SQL_POSTGRES_HOST is set, with the other SQL_POSTGRES_* keys of the
 // driver's config; skipped otherwise. Each run creates a schema of its own and drops it at the end.
-const env = process.env;
-const isSet = env['SQL_POSTGRES_HOST'] !== undefined;
+const env = testTool.envOf('SQL_POSTGRES');
+const isSet = env['host'] !== undefined;
 
 /** The options of the server, from the SQL_POSTGRES_* keys of the driver's config. */
 const server = (): SqlServerOptions => ({
-  host: env['SQL_POSTGRES_HOST'] ?? '',
-  port: env['SQL_POSTGRES_PORT'] === undefined ? undefined : Number(env['SQL_POSTGRES_PORT']),
-  database: env['SQL_POSTGRES_DATABASE'] ?? '',
-  user: env['SQL_POSTGRES_USER'] ?? '',
-  password: env['SQL_POSTGRES_PASSWORD'],
+  host: env['host'] ?? '',
+  port: env['port'] === undefined ? undefined : Number(env['port']),
+  database: env['database'] ?? '',
+  user: env['user'] ?? '',
+  password: env['password'],
 });
 
 const create: EntityStoreSuiteFactory = async (name) => {
@@ -115,16 +116,13 @@ describe.skipIf(!isSet)('[4.1] transactions on a server', () => {
 
   it('[4.1.1] a COMMIT that the server answers with ROLLBACK is an error, never a success', async () => {
     const store = await open();
-    const error = await store
-      .inTransaction(async (session) => {
+    const error = await testTool.rejectionOf(
+      store.inTransaction(async (session) => {
         // The failed statement aborts the transaction; the work catches it and goes on.
         await session.run('SELECT 1 / 0').catch(() => undefined);
         return 'done';
-      })
-      .then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+      }),
+    );
     expect(error).toBeInstanceOf(SqlDatabaseError);
   });
 

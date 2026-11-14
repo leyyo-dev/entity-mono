@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { container, DeveloperError, Field, token } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import { columnars } from '@leyyo/columnar';
 import { ColumnarClickhouse, type ColumnarClickhouseOptions } from '@leyyo/columnar-clickhouse';
 import type { ExchangePortion } from '@leyyo/entity-types';
@@ -27,18 +28,17 @@ import {
   ClickhouseEntityStore,
   clickhouseColumns,
 } from '@leyyo/entity-clickhouse';
-import { rejectedCodeOf } from '../../../test/support.ts';
 
 // Runs against a real server when COLUMNAR_CLICKHOUSE_URL is set, with the other
 // COLUMNAR_CLICKHOUSE_* keys of @leyyo/columnar-clickhouse's config (my-clickhouse); skipped
 // otherwise. Each run makes tables of its own in the connection's database and drops them.
-const env = (key: string): string | undefined => process.env[`COLUMNAR_CLICKHOUSE_${key}`];
-const isSet = env('URL') !== undefined;
+const env = testTool.envOf('COLUMNAR_CLICKHOUSE');
+const isSet = env['url'] !== undefined;
 const options = (): ColumnarClickhouseOptions => ({
-  url: env('URL') ?? '',
-  user: env('USER'),
-  password: env('PASSWORD'),
-  database: env('DATABASE'),
+  url: env['url'] ?? '',
+  user: env['user'],
+  password: env['password'],
+  database: env['database'],
 });
 
 const create: EntityStoreSuiteFactory = async (name) => {
@@ -88,14 +88,14 @@ describe('[3.1] setup without a server', () => {
 
   it('[3.1.2] a missing name or a token of something else is a developer error', async () => {
     expect(
-      await rejectedCodeOf(() =>
+      await testTool.rejectionCodeOf(() =>
         ClickhouseEntityStore.create('none').database('missing').attach().connect(),
       ),
     ).toBe('leyyo.columnar.not-found');
     const key = token<ColumnarClickhouse>('test.entity.clickhouse.NotADatabase');
     container.provide(key, { useValue: {} as ColumnarClickhouse });
     expect(
-      await rejectedCodeOf(() =>
+      await testTool.rejectionCodeOf(() =>
         ClickhouseEntityStore.create('wrong').database(key).attach().connect(),
       ),
     ).toBe('leyyo.entity.store.wrong-connection');
@@ -115,7 +115,7 @@ describe('[3.1] setup without a server', () => {
 
   it('[3.1.4] a transaction is refused', async () => {
     const store = ClickhouseEntityStore.create('tx').attach();
-    expect(await rejectedCodeOf(() => store.transaction(() => Promise.resolve()))).toBe(
+    expect(await testTool.rejectionCodeOf(() => store.transaction(() => Promise.resolve()))).toBe(
       'leyyo.entity.store.no-transactions',
     );
   });
@@ -264,7 +264,7 @@ describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', 
     const wrong = new ClickhouseEntityMirror({ store: 'other', entities: [Sale] });
     expect(wrong.repositories).toEqual([sales]);
     expect(
-      await rejectedCodeOf(() =>
+      await testTool.rejectionCodeOf(() =>
         wrong.handle('entity.record-written', {
           entity: 'test.clickhouse.Sale',
           id: 's1',

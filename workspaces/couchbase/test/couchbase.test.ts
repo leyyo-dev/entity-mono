@@ -1,4 +1,5 @@
 import { describe } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import { DocumentCouchbase } from '@leyyo/document-couchbase';
 import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing';
 import { CouchbaseEntityStore } from '@leyyo/entity-couchbase';
@@ -6,17 +7,17 @@ import { CouchbaseEntityStore } from '@leyyo/entity-couchbase';
 // Runs against a real server when DOCUMENT_COUCHBASE_URL is set (with DOCUMENT_COUCHBASE_USERNAME,
 // DOCUMENT_COUCHBASE_PASSWORD and DOCUMENT_COUCHBASE_BUCKET, `leyyo_test`); skipped otherwise.
 // Each run creates a scope of its own and drops it at the end.
-const env = process.env;
-const url = env['DOCUMENT_COUCHBASE_URL'];
+const env = testTool.envOf('DOCUMENT_COUCHBASE');
+const url = env['url'];
 
 const create: EntityStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
   const store = DocumentCouchbase.create(`${prefix}-doc`)
     .configure({
       url: url ?? '',
-      username: env['DOCUMENT_COUCHBASE_USERNAME'] ?? '',
-      password: env['DOCUMENT_COUCHBASE_PASSWORD'] ?? '',
-      bucket: env['DOCUMENT_COUCHBASE_BUCKET'] ?? 'leyyo_test',
+      username: env['username'] ?? '',
+      password: env['password'] ?? '',
+      bucket: env['bucket'] ?? 'leyyo_test',
       scope: name,
     })
     .attach();

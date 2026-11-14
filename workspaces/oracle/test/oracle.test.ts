@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { testTool } from '@leyyo/core/testing';
 import type { StoreWhere } from '@leyyo/entity';
 import {
   entityStoreSuite,
@@ -14,16 +15,16 @@ import { sqlSetupSuite } from '../../../test/sql-setup.ts';
 // driver's config (Oracle 21c or later, SQL_ORACLE_DATABASE the service name, a user that may create
 // users and tables in them, e.g. SYSTEM); skipped otherwise. Each run creates a schema of its own (a
 // user without a password) and drops it at the end.
-const env = process.env;
-const isSet = env['SQL_ORACLE_HOST'] !== undefined;
+const env = testTool.envOf('SQL_ORACLE');
+const isSet = env['host'] !== undefined;
 
 /** The options of the server, from the SQL_ORACLE_* keys of the driver's config. */
 const server = (): SqlServerOptions => ({
-  host: env['SQL_ORACLE_HOST'] ?? '',
-  port: env['SQL_ORACLE_PORT'] === undefined ? undefined : Number(env['SQL_ORACLE_PORT']),
-  database: env['SQL_ORACLE_DATABASE'] ?? '',
-  user: env['SQL_ORACLE_USER'] ?? '',
-  password: env['SQL_ORACLE_PASSWORD'],
+  host: env['host'] ?? '',
+  port: env['port'] === undefined ? undefined : Number(env['port']),
+  database: env['database'] ?? '',
+  user: env['user'] ?? '',
+  password: env['password'],
 });
 
 const create: EntityStoreSuiteFactory = async (name) => {

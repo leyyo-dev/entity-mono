@@ -12,6 +12,7 @@
  * when CACHE_REDIS_URL is set, with a key prefix of its own; otherwise it lives in memory. Only the
  * driver of the chosen store is loaded.
  */
+import { testTool } from '@leyyo/core/testing';
 import type { SqlServerOptions } from '@leyyo/sql';
 import { cache, type CacheBase } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -19,16 +20,24 @@ import { CacheRedis } from '@leyyo/cache-redis';
 import { entitySchema, entityStores } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 
-const env = process.env;
+const couchbase = testTool.envOf('DOCUMENT_COUCHBASE');
+const mongo = testTool.envOf('DOCUMENT_MONGODB');
+const firestore = testTool.envOf('FIRESTORE_EMULATOR');
+const dynamo = testTool.envOf('DOCUMENT_DYNAMODB');
+const cosmos = testTool.envOf('DOCUMENT_COSMOS');
+const redis = testTool.envOf('CACHE_REDIS');
 
 /** The options of a SQL server, from the `{prefix}_*` keys of its driver's config. */
-const server = (prefix: string): SqlServerOptions => ({
-  host: env[`${prefix}_HOST`] ?? '',
-  port: env[`${prefix}_PORT`] === undefined ? undefined : Number(env[`${prefix}_PORT`]),
-  database: env[`${prefix}_DATABASE`] ?? '',
-  user: env[`${prefix}_USER`] ?? '',
-  password: env[`${prefix}_PASSWORD`],
-});
+const server = (prefix: string): SqlServerOptions => {
+  const env = testTool.envOf(prefix);
+  return {
+    host: env['host'] ?? '',
+    port: env['port'] === undefined ? undefined : Number(env['port']),
+    database: env['database'] ?? '',
+    user: env['user'] ?? '',
+    password: env['password'],
+  };
+};
 
 /** Opens the store `main` with the collections of a run; returns what removes and closes it. */
 type StoreOpener = (collections: readonly string[], run: string) => Promise<() => Promise<void>>;
@@ -38,10 +47,10 @@ const openCouchbase: StoreOpener = async (collections, run) => {
   const { CouchbaseEntityStore } = await import('@leyyo/entity-couchbase');
   const store = DocumentCouchbase.create('test')
     .configure({
-      url: env['DOCUMENT_COUCHBASE_URL'] ?? '',
-      username: env['DOCUMENT_COUCHBASE_USERNAME'] ?? '',
-      password: env['DOCUMENT_COUCHBASE_PASSWORD'] ?? '',
-      bucket: env['DOCUMENT_COUCHBASE_BUCKET'] ?? 'leyyo_test',
+      url: couchbase['url'] ?? '',
+      username: couchbase['username'] ?? '',
+      password: couchbase['password'] ?? '',
+      bucket: couchbase['bucket'] ?? 'leyyo_test',
       scope: run,
     })
     .attach();
@@ -73,8 +82,8 @@ const openMongo: StoreOpener = async (collections, run) => {
   const { MongoEntityStore } = await import('@leyyo/entity-mongodb');
   const store = DocumentMongodb.create('test')
     .configure({
-      url: env['DOCUMENT_MONGODB_URL'] ?? '',
-      database: `${env['DOCUMENT_MONGODB_DATABASE'] ?? 'leyyo_test'}_${run}`,
+      url: mongo['url'] ?? '',
+      database: `${mongo['database'] ?? 'leyyo_test'}_${run}`,
     })
     .attach();
   await store.connect();
@@ -203,7 +212,7 @@ const openFirestore: StoreOpener = async (collections, run) => {
   const store = DocumentFirestore.create('test')
     .configure({
       projectId: `leyyo-test-${run.replaceAll('_', '-')}`,
-      emulatorHost: env['FIRESTORE_EMULATOR_HOST'] ?? '',
+      emulatorHost: firestore['host'] ?? '',
     })
     .attach();
   await store.connect();
@@ -221,7 +230,7 @@ const openDynamo: StoreOpener = async (collections, run) => {
   const { DynamoEntityStore } = await import('@leyyo/entity-dynamodb');
   const store = DocumentDynamodb.create('test')
     .configure({
-      endpoint: env['DOCUMENT_DYNAMODB_ENDPOINT'] ?? '',
+      endpoint: dynamo['endpoint'] ?? '',
       region: 'local',
       tablePrefix: `leyyo_test_${run}_`,
     })
@@ -260,9 +269,9 @@ const openCosmos: StoreOpener = async (collections, run) => {
   const { CosmosEntityStore } = await import('@leyyo/entity-cosmos');
   const store = DocumentCosmos.create('test')
     .configure({
-      endpoint: env['DOCUMENT_COSMOS_ENDPOINT'] ?? '',
-      key: env['DOCUMENT_COSMOS_KEY'] ?? '',
-      database: env['DOCUMENT_COSMOS_DATABASE'] ?? 'leyyo_test',
+      endpoint: cosmos['endpoint'] ?? '',
+      key: cosmos['key'] ?? '',
+      database: cosmos['database'] ?? 'leyyo_test',
       container: run,
     })
     .attach();
@@ -285,23 +294,23 @@ const openCosmos: StoreOpener = async (collections, run) => {
 
 // The store of the tests: the first whose variable is set.
 const opener: StoreOpener =
-  env['DOCUMENT_COUCHBASE_URL'] !== undefined
+  couchbase['url'] !== undefined
     ? openCouchbase
-    : env['DOCUMENT_MONGODB_URL'] !== undefined
+    : mongo['url'] !== undefined
       ? openMongo
-      : env['SQL_POSTGRES_HOST'] !== undefined
+      : testTool.envOf('SQL_POSTGRES')['host'] !== undefined
         ? openPostgres
-        : env['SQL_MYSQL_HOST'] !== undefined
+        : testTool.envOf('SQL_MYSQL')['host'] !== undefined
           ? openMysql
-          : env['SQL_MSSQL_HOST'] !== undefined
+          : testTool.envOf('SQL_MSSQL')['host'] !== undefined
             ? openMssql
-            : env['SQL_ORACLE_HOST'] !== undefined
+            : testTool.envOf('SQL_ORACLE')['host'] !== undefined
               ? openOracle
-              : env['FIRESTORE_EMULATOR_HOST'] !== undefined
+              : firestore['host'] !== undefined
                 ? openFirestore
-                : env['DOCUMENT_DYNAMODB_ENDPOINT'] !== undefined
+                : dynamo['endpoint'] !== undefined
                   ? openDynamo
-                  : env['DOCUMENT_COSMOS_ENDPOINT'] !== undefined
+                  : cosmos['endpoint'] !== undefined
                     ? openCosmos
                     : openMemory;
 
@@ -311,10 +320,10 @@ const opener: StoreOpener =
  */
 export async function openCache(name: string, prefix: string, run: string): Promise<CacheBase> {
   const setup =
-    env['CACHE_REDIS_URL'] === undefined
+    redis['url'] === undefined
       ? CacheMemory.create(name).configure({ prefix })
       : CacheRedis.create(name).configure({
-          url: env['CACHE_REDIS_URL'],
+          url: redis['url'],
           prefix: `${prefix}-${run}`,
         });
   const conn = setup.attach();
