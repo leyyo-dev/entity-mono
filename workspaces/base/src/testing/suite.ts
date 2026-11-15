@@ -182,7 +182,11 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
     test(`[${n}.2.5] patterns: wildcards over the whole string, or a regular expression`, async () => {
       testMatch.same(await keys(q, { path: 's', op: 'matches', values: ['b*a'] }), ['q:b']);
       testMatch.same(await keys(q, { path: 's', op: 'matches', values: ['?pple'] }), ['q:a']);
-      testMatch.same(await keys(q, { path: 's', op: 'matches', values: ['/err/'] }), ['q:c']);
+      // A regular expression only where the repository allows it (`@Filterable({ isRegex: true })`).
+      testMatch.same(
+        await keys(q, { path: 's', op: 'matches', values: ['/err/'], isRegexAllowed: true }),
+        ['q:c'],
+      );
       testMatch.same(await keys(q, { path: 's', op: 'not-matches', values: ['*a*'] }), ['q:c']);
     });
 
