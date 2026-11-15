@@ -7,13 +7,11 @@ export {
   type StoreValue,
   type StoreWriteOptions,
 } from './collection.ts';
-export {
-  StoreChangedError,
-  StoreExistsError,
-  StoreFailedError,
-  StoreMissingError,
-  StoreUnavailableError,
-} from './errors.ts';
+export { StoreChangedError } from './errors/store-changed.error.ts';
+export { StoreExistsError } from './errors/store-exists.error.ts';
+export { StoreFailedError } from './errors/store-failed.error.ts';
+export { StoreMissingError } from './errors/store-missing.error.ts';
+export { StoreUnavailableError } from './errors/store-unavailable.error.ts';
 export { EntityStoreHost } from './host.ts';
 export { entityStores, type EntityStores } from './pool.ts';
 export { storePatcher, type StorePatcher } from './patcher.ts';

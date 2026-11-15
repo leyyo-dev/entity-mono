@@ -1,6 +1,7 @@
 import { BaseError, DeveloperError } from '@leyyo/core';
 import type { StoreCollection, StoreRecord, StoreValue } from './collection.ts';
-import { StoreFailedError, StoreUnavailableError } from './errors.ts';
+import { StoreFailedError } from './errors/store-failed.error.ts';
+import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
 
 /** The name of an entity store created without one, the same as every leyyo connection's. */
 export const ENTITY_DEFAULT_NAME = 'main';

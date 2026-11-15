@@ -3,7 +3,7 @@ import { Field, hub, settings } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
-import { cache } from '@leyyo/cache';
+import { cache, CacheUnavailableError } from '@leyyo/cache';
 import type { Repo } from '@leyyo/entity';
 import {
   Entity,
@@ -12,6 +12,7 @@ import {
   EntityWorker,
   Enum,
   OutboxRelay,
+  RecordBehindError,
   Relation,
   repositories,
   Unique,
@@ -271,6 +272,20 @@ describe('[8.4] lists', () => {
       { id: 'DE', region: { id: 'asia' } },
     ]);
   });
+
+  it('[8.4.3] an owner of a list portion written meanwhile is read again and refreshed', async () => {
+    tenant = 't1';
+    const shop = await shops.insert({ countries: [{ id: 'FR' }] });
+    const mall = await malls.insert({ shops: [{ id: shop['id'] }] });
+    // A concurrent write of the mall: its first patch finds another CAS.
+    vi.spyOn(StoreCollection.prototype, 'patch').mockRejectedValueOnce(
+      new StoreChangedError({ key: 'k', collection: 'malls' }),
+    );
+    await shops.update(shop['id'] as string, { countries: [{ id: 'FR' }, { id: 'DE' }] });
+    await settle(broker);
+    const [first] = (await malls.get(mall['id'] as string))['shops'] as EntityDocument[];
+    expect((first?.['countries'] as EntityDocument[]).map((c) => c['id'])).toEqual(['FR', 'DE']);
+  });
 });
 
 describe('[8.5] topics', () => {
@@ -380,5 +395,30 @@ describe('[8.6] stale events, stalls and stops', () => {
     } finally {
       settings.$testReset();
     }
+  });
+
+  it('[8.6.4] a portion event reads its source from the store, never an older cached copy', async () => {
+    tenant = 't1';
+    await countries.insert({ id: 'NL', region: { id: 'europe' } });
+    const brand = await brands.insert({ country: { id: 'NL' } });
+    await settle(broker);
+    await countries.get('NL');
+    // A blip of the cache: the update's retire is lost, the cache keeps revision 1.
+    vi.spyOn(cache.get('main'), 'retire').mockRejectedValueOnce(new CacheUnavailableError());
+    await countries.update('NL', { region: { id: 'asia' } });
+    await settle(broker);
+    expect((await brands.get(brand['id'] as string))['country']).toEqual({
+      id: 'NL',
+      region: { id: 'asia' },
+    });
+    // An event newer than what the store gives is rejected, so it is delivered again.
+    await expect(
+      worker.handle('test.worker.country.portion-changed', {
+        entity: 'test.worker.Country',
+        id: 'NL',
+        revision: 9,
+        fields: ['region'],
+      }),
+    ).rejects.toBeInstanceOf(RecordBehindError);
   });
 });

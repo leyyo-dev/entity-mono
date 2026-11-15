@@ -281,7 +281,12 @@ export interface FilterableOptions {
    * `matches` takes a regular expression (`/.../`) on the field too, not only a `*` `?` pattern.
    * Off by default: an expression from a caller runs in the database (PostgreSQL `~`,
    * `REGEXP_LIKE`), where a bad one costs time; turn it on only for fields whose callers are
-   * trusted or whose values are short.
+   * trusted or whose values are short. A caller's expression has at most 100 characters and never
+   * repeats a group that repeats or has alternatives (`(a+)+`, `(a|aa)*`: `InvalidFilterError`);
+   * that check is cheap, not a proof, so the real bound is the statement timeout of the store
+   * (`statement_timeout` of PostgreSQL, `max_execution_time` of MySQL, the resource limits of
+   * Oracle and SQL Server). The document stores take it because the repository allows it on the
+   * condition (`isRegexAllowed`).
    */
   readonly isRegex?: boolean;
 }

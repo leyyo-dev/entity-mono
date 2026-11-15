@@ -1,5 +1,5 @@
 import { BaseError, logger, settings } from '@leyyo/core';
-import { RecordNotFoundError } from './errors.ts';
+import { RecordNotFoundError } from './errors/record-not-found.error.ts';
 import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { TextSettings } from './text.settings.ts';

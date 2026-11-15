@@ -1,5 +1,6 @@
 import { BaseError, DeveloperError } from '@leyyo/core';
-import { StoreFailedError, StoreUnavailableError } from './errors.ts';
+import { StoreFailedError } from './errors/store-failed.error.ts';
+import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
 import { storeMatcher } from './matcher.ts';
 import {
   storeCheck,
@@ -207,13 +208,13 @@ export abstract class StoreCollection<N = unknown> {
 
   /**
    * The records that match the query; with `select`, only those paths of each record (pushed
-   * down where the driver can, `selectsNatively`, else left out here after reading).
+   * down where the driver can, `canSelectNatively`, else left out here after reading).
    */
   async find(query: StoreQuery = {}): Promise<StoreRecord[]> {
     storeCheck.query(query);
     const records = await this._guarded('find', () => this.readQuery(query));
     const select = query.select;
-    return select === undefined || this.selectsNatively
+    return select === undefined || this.canSelectNatively
       ? records
       : records.map((r) => ({ ...r, value: storeMatcher.project(r.value, select) }));
   }
@@ -327,7 +328,7 @@ export abstract class StoreCollection<N = unknown> {
    * Whether `readQuery` applies `StoreQuery.select` itself (in the database); else the base
    * leaves the other paths out after reading. `false` by default.
    */
-  protected readonly selectsNatively: boolean = false;
+  protected readonly canSelectNatively: boolean = false;
 
   /** Runs a checked query. */
   protected abstract readQuery(query: StoreQuery): Promise<StoreRecord[]>;

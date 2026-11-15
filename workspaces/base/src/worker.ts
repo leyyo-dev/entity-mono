@@ -12,7 +12,7 @@ import {
   type OutboxHandler,
   type SchemaEventData,
 } from './outbox.ts';
-import { WorkerStoppedError } from './errors.ts';
+import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 import type { BulkOptions } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
@@ -276,7 +276,9 @@ export class EntityWorker implements OutboxHandler {
       return;
     }
     const isolation = data.isolation ?? {};
-    const current = await sourceRepo.readIn(isolation, data.id);
+    // From the store, never the cache, and not behind the event (`RecordBehindError` rejects it, so
+    // it comes again): an older portion written into the owners would stay there for good.
+    const current = await sourceRepo.readIn(isolation, data.id, { revision: data.revision });
     if (current === undefined) {
       // Deleted meanwhile; its delete event does what is left.
       return;

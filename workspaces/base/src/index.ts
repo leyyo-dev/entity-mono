@@ -49,24 +49,24 @@ export {
   type QueryUse,
 } from './query-filter.ts';
 export { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
-export {
-  ExchangeRateMissingError,
-  FilterFieldError,
-  InvalidCodeError,
-  InvalidExchangeError,
-  InvalidFilterError,
-  ReportSyntaxError,
-  InvalidPortionError,
-  IsolationMissingError,
-  RecordNotFoundError,
-  RelationNotFoundError,
-  RevisionConflictError,
-  UniqueConflictError,
-  BulkStalledError,
-  WorkerStoppedError,
-  FieldNotWritableError,
-  UnknownFieldError,
-} from './errors.ts';
+export { ExchangeRateMissingError } from './errors/exchange-rate-missing.error.ts';
+export { FilterFieldError } from './errors/filter-field.error.ts';
+export { InvalidCodeError } from './errors/invalid-code.error.ts';
+export { InvalidExchangeError } from './errors/invalid-exchange.error.ts';
+export { InvalidFilterError } from './errors/invalid-filter.error.ts';
+export { ReportSyntaxError } from './errors/report-syntax.error.ts';
+export { InvalidPortionError } from './errors/invalid-portion.error.ts';
+export { IsolationMissingError } from './errors/isolation-missing.error.ts';
+export { RecordNotFoundError } from './errors/record-not-found.error.ts';
+export { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
+export { RelationNotFoundError } from './errors/relation-not-found.error.ts';
+export { RevisionConflictError } from './errors/revision-conflict.error.ts';
+export { UniqueConflictError } from './errors/unique-conflict.error.ts';
+export { BulkStalledError } from './errors/bulk-stalled.error.ts';
+export { RecordBehindError } from './errors/record-behind.error.ts';
+export { WorkerStoppedError } from './errors/worker-stopped.error.ts';
+export { FieldNotWritableError } from './errors/field-not-writable.error.ts';
+export { UnknownFieldError } from './errors/unknown-field.error.ts';
 export { EntityGraph, type GraphEdge, type GraphPath } from './graph.ts';
 export {
   EntityMeta,

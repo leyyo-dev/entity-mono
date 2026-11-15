@@ -1,4 +1,12 @@
-import { DeveloperError, getFqn, logger, settings, testResets, type AnyClass } from '@leyyo/core';
+import {
+  DeveloperError,
+  GatewayTimeoutError,
+  getFqn,
+  logger,
+  settings,
+  testResets,
+  type AnyClass,
+} from '@leyyo/core';
 import { cache, CacheUnavailableError, type CacheBase } from '@leyyo/cache';
 import type { Pair } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
@@ -363,13 +371,19 @@ class SharedPairCache {
 
   /**
    * After a write of the record, or its pair event: the key of this service goes, closed to readers
-   * for a moment.
+   * for a moment. Returns whether it is done (also without a shared pair cache); `false` when the
+   * cache was unavailable, so the writer can do it again later.
    */
-  async retire(entity: string, iso: string, id: string): Promise<void> {
+  async retire(entity: string, iso: string, id: string): Promise<boolean> {
     const conn = this.connection();
-    if (conn !== undefined) {
-      await this._call(entity, () => conn.retire(this.key(entity, iso, id), 1, PAIR_GUARD_SECONDS));
+    if (conn === undefined) {
+      return true;
     }
+    const done = await this._call(entity, async () => {
+      await conn.retire(this.key(entity, iso, id), 1, PAIR_GUARD_SECONDS);
+      return true;
+    });
+    return done === true;
   }
 
   /**
@@ -403,7 +417,8 @@ class SharedPairCache {
     try {
       return await call();
     } catch (e) {
-      if (e instanceof CacheUnavailableError) {
+      // A cache that is down or timed out (504, CacheTimeoutError) is skipped alike.
+      if (e instanceof CacheUnavailableError || e instanceof GatewayTimeoutError) {
         log.warn('the shared pair cache is unavailable, reading the source', e, { entity });
         return undefined;
       }

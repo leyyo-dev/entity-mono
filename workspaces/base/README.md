@@ -74,8 +74,10 @@ npm install @leyyo/core @leyyo/entity
   `@leyyo/core` in its `shared` mode (one pod of the service takes each event; a failed job is
   tried again by the broker), only for the entities its graph needs them for; `EntitySearchFeeder`
   does the same for the searched entities. Without a broker both are handlers of the outbox relay
-  (`new OutboxRelay({ handlers: [feeder, worker] })`). Both read the source from the store first
-  and skip an event a later write made stale (a trash that comes after the recover). `stop()` ends
+  (`new OutboxRelay({ handlers: [feeder, worker] })`). Both read the source from the store, never
+  from the cache (`repo.readIn`), and skip an event a later write made stale (a trash that comes
+  after the recover); a store behind the event fails it with `RecordBehindError`, so it comes
+  again. `stop()` ends
   a running job between two records with `WorkerStoppedError`, so its event is tried again; a job
   that cannot go on fails with `BulkStalledError`.
 - The outbox relay sends the events oldest first. An unavailable broker or handler stops the
@@ -142,17 +144,42 @@ leyyo run entity.schema --store main  # only that entity store (repeatable)
 
 ## Query filter
 
-A security package restricts which records a call may read with one filter, set at startup:
-`queryFilters.use((q) => ...)`. It is asked with the record class, the entity's FQN and the read
-(`list`, `report`, `read`) and answers conditions (`StoreWhere`, with `{ or: [[...], [...]] }`
-for OR), `'none'` when the call may read nothing, or `undefined` when it does not restrict the read.
+A security package restricts which records a call may read and write with one filter, set at
+startup: `queryFilters.use((q) => ...)`. It is asked with the record class, the entity's FQN and
+the use (`list`, `report`, `read`, `write`) and answers conditions (`StoreWhere`, with
+`{ or: [[...], [...]] }` for OR), `'none'` when the call may act on nothing, or `undefined` when
+it does not restrict the call.
 
 - `list` and `report` add the conditions to their query, so `limit`, `offset` and `total` stay
   right; each store runs them natively.
 - `find`, `get`, `getMany`, `findBy`, `getBy` and `exists` leave out a record that does not match
   (`get` fails with `RecordNotFoundError`, so a hidden record looks like a missing one).
+- Writes ask with `write`. `update`, `replace`, `upsert`, `setInternal`, `trash`, `recover` and
+  `remove` treat a record that does not match as missing (`RecordNotFoundError`, before the
+  revision is compared), so a hidden record is never changed and looks like a missing one;
+  `insert` and `update` refuse a record that would not match as it is stored
+  (`RecordOutOfReachError`, 403): a record planted outside the caller's boundaries or
+  classifications, or moved out of them. The bulk jobs of the workers (portions, cascades,
+  upgrades, exchange amounts, trash purges) are the system's and never ask.
 - What records show of their targets is not filtered: the relations of writes, views, pairs,
   portions and report columns.
+
+## Record markers
+
+The fields of the record markers of `@leyyo/security` (`@Owner`, `@Parent`, `@Classification`,
+`@Boundary`), read through the registry of `@leyyo/core`, are guarded on the writes of a caller
+(an HTTP, GraphQL, WebSocket or gRPC call, or an authenticated one, as `fieldGuard.authorizeWrite`
+decides it); jobs and events without a token write them as the system.
+
+- `update`, `replace` and `upsert` refuse another value of a marked field without the permission
+  `set-marker` (`glo:` or the entity's FQN) with `FieldNotWritableError`; a permitted change is
+  logged (`warn`). Otherwise a caller who may update a shared record could make themselves its
+  owner, lower its classification or move its boundaries.
+- `insert` fills an empty `@Owner` with the caller's user (`entityContext.user()`); another owner
+  needs `set-marker`.
+- A `@Parent` a caller sets or changes must be a record the caller may see: one of the relation's
+  target, else of an entity that `@Contains` this one, read with the query filter of the call
+  (a hidden parent is `RelationNotFoundError`, like a missing one).
 
 ## Search
 

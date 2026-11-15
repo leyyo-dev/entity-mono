@@ -19,6 +19,13 @@ export interface StoreCondition {
   readonly path: string;
   readonly op: FilterOp;
   readonly values?: readonly StoreScalar[];
+  /**
+   * Whether a `matches` value may be a regular expression (`/.../`): set by the repository for a
+   * caller's condition on a field of `@Filterable({ isRegex: true })`, never from what a caller
+   * sent. The document stores refuse a regular expression without it (`isRegexAllowed` of
+   * `@leyyo/document`); the other stores match it as given.
+   */
+  readonly isRegexAllowed?: boolean;
 }
 
 /**

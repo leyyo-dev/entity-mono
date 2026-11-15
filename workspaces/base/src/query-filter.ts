@@ -1,8 +1,12 @@
 import { DeveloperError, testResets, type AnyClass } from '@leyyo/core';
 import type { StoreWhere } from './store/query.ts';
 
-/** Which read of a repository asks: a list (`list`), a report (`report`) or a read by id or key. */
-export type QueryUse = 'list' | 'report' | 'read';
+/**
+ * Which call of a repository asks: a list (`list`), a report (`report`), a read by id or key
+ * (`read`), or a write (`write`): the record a write changes, trashes, recovers or removes, and the
+ * record as it is stored after an insert or an update.
+ */
+export type QueryUse = 'list' | 'report' | 'read' | 'write';
 
 /** What a query filter is asked: the record class and the read, for the active call. */
 export interface QueryFilterQuestion {
@@ -32,7 +36,11 @@ export interface QueryFilters {
   /**
    * Sets the filter, once at startup. Lists and reports add its conditions to their query (so
    * `limit`, `offset` and `total` stay right); reads by id or key (`find`, `get`, `getMany`,
-   * `findBy`, `getBy`, `exists`) leave out a record that does not match them.
+   * `findBy`, `getBy`, `exists`) leave out a record that does not match them. Writes ask it with
+   * `write`: `update`, `replace`, `upsert`, `setInternal`, `trash`, `recover` and `remove` treat a
+   * record that does not match as missing (`RecordNotFoundError`), and `insert` and `update` refuse
+   * a record that would not match as it is stored (`RecordOutOfReachError`). The bulk jobs of the
+   * workers (portions, cascades, upgrades, trash purges) never ask it.
    * @throws {DeveloperError} `leyyo.entity.query-filter-set` when one is set.
    */
   use(filter: QueryFilter): void;

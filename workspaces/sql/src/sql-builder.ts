@@ -358,8 +358,8 @@ export abstract class SqlBuilder {
   /** The value at `x` is JSON null. */
   protected abstract isNull(x: string): string;
 
-  /** The value at `x` is the boolean. */
-  protected abstract isBoolean(x: string, value: boolean): string;
+  /** The value at `x` is the boolean `isTrue`. */
+  protected abstract isBoolean(x: string, isTrue: boolean): string;
 
   /** The expression that is SQL NULL when the path is missing. */
   protected abstract presence(x: string): string;

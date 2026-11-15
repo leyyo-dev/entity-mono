@@ -6,7 +6,7 @@ import {
   packageGuard,
   type Connection,
 } from '@leyyo/core';
-import { StoreUnavailableError } from './errors.ts';
+import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
 import { entityStores, type EntityStoresImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.

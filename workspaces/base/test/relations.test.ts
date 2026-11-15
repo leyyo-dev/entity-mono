@@ -821,6 +821,32 @@ describe('[15.7] the shared pair cache and pair events', () => {
       brokers.$testReset();
     }
   });
+
+  it('[15.7.9] an event retires the shared key before it clears the local one, so a read between them brings nothing old back', async () => {
+    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
+    const late = await brands.insert({ name: 'Late' });
+    const owner = await products.insert({ name: 'L', brand: { id: late['id'] } });
+    const lateKey = `test.relations.brand:t1:pair:${String(late['id'])}`;
+    await brands.update(late['id'] as string, { name: 'Late 2' });
+    // Another service has not heard of the rename yet: its shared key holds the old pair.
+    await pairs.set(lateKey, JSON.stringify({ en: { id: late['id'], name: 'Late' } }), 60);
+    const name = async (): Promise<unknown> =>
+      ((await products.views([owner]))[0]?.['brand'] as EntityDocument)['name'];
+    expect(await name()).toBe('Late');
+    // A read of this pod runs while the event is handled.
+    const retire = pairs.retire.bind(pairs);
+    vi.spyOn(pairs, 'retire').mockImplementationOnce(async (...args) => {
+      await name();
+      return retire(...args);
+    });
+    await listener.handle(entityNames.pairTopic('test.relations.Brand'), {
+      entity: 'test.relations.Brand',
+      id: late['id'] as string,
+      revision: 2,
+      isolation: { tenant: 't1' },
+    });
+    expect(await name()).toBe('Late 2');
+  });
 });
 
 describe('[15.8] codes of a remote target', () => {

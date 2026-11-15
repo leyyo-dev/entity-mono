@@ -156,9 +156,9 @@ class OracleBuilder extends SqlBuilder {
     return `${this._type(this._at(x))} = 'null'`;
   }
 
-  protected isBoolean(x: string, value: boolean): string {
+  protected isBoolean(x: string, isTrue: boolean): string {
     const at = this._at(x);
-    return `(${this._type(at)} = 'boolean' AND ${this._text(at)} = '${String(value)}')`;
+    return `(${this._type(at)} = 'boolean' AND ${this._text(at)} = '${String(isTrue)}')`;
   }
 
   protected presence(x: string): string {

@@ -358,7 +358,7 @@ class SqlStoreTransaction implements StoreTransaction {
 /** A collection of a SQL entity store: a table of its schema. */
 export class SqlStoreCollection extends StoreCollection<string> {
   /** `select` is built in the query (`SqlBuilder.select`), so only the paths cross the network. */
-  protected override readonly selectsNatively: boolean = true;
+  protected override readonly canSelectNatively: boolean = true;
   private readonly _store: SqlEntityStore;
 
   /**

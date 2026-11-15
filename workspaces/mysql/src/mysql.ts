@@ -94,8 +94,8 @@ class MysqlBuilder extends SqlBuilder {
     return `JSON_TYPE(${x}) = 'NULL'`;
   }
 
-  protected isBoolean(x: string, value: boolean): string {
-    return `${x} = CAST('${String(value)}' AS JSON)`;
+  protected isBoolean(x: string, isTrue: boolean): string {
+    return `${x} = CAST('${String(isTrue)}' AS JSON)`;
   }
 
   protected presence(x: string): string {

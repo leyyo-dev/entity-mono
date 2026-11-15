@@ -340,4 +340,44 @@ describe('[6.4] relay without a broker', () => {
     expect(await relay.runOnce()).toBe(0);
     expect(await waiting()).toHaveLength(1);
   });
+
+  it('[6.4.6] with more failed records than it holds, a round sends no event that may pass a failed one', async () => {
+    await clear();
+    const col = entityStores.get().collection('outbox');
+    const now = Date.now();
+    const later = new Date(now + 600_000).toISOString();
+    const event = (id: string, key: string, at: number, failed: boolean): OutboxEvent => ({
+      id,
+      topic: 'test.outbox.brand.record-trashed',
+      key,
+      data: { entity: 'test.outbox.Brand', id: key, revision: failed ? 1 : 2 },
+      dataVersion: 1,
+      createdAt: new Date(at).toISOString(),
+      ...(failed ? { attempts: 1, failure: 'TypeError', retryAt: later } : {}),
+    });
+    // 1001 records, each with a failed event that waits and a later one behind it.
+    for (let i = 0; i <= 1000; i++) {
+      const key = `urn:held:${String(i)}`;
+      const failed = event(`held-${String(i)}`, key, now - 2000, true);
+      const next = event(`next-${String(i)}`, key, now - 1000, false);
+      await col.insert(failed.id, failed as unknown as Record<string, unknown>);
+      await col.insert(next.id, next as unknown as Record<string, unknown>);
+    }
+    const got: string[] = [];
+    const relay = new OutboxRelay({
+      handlers: [
+        {
+          handle: (_topic, data) => {
+            got.push((data as EntityEventData).id);
+            return Promise.resolve();
+          },
+        },
+      ],
+    });
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(await relay.runOnce()).toBe(0);
+    expect(got).toEqual([]);
+    expect(warned.mock.calls.map((c) => String(c[0])).join('')).toContain('held');
+    await clear();
+  }, 60_000);
 });

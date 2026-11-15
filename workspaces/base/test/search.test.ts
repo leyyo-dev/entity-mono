@@ -3,7 +3,7 @@ import { Field, hub, type DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
-import { cache } from '@leyyo/cache';
+import { cache, CacheUnavailableError } from '@leyyo/cache';
 import type { Repo } from '@leyyo/entity';
 import {
   entities,
@@ -14,6 +14,7 @@ import {
   entityStores,
   FilterFieldError,
   OutboxRelay,
+  RecordBehindError,
   Relation,
   repositories,
   Search,
@@ -454,5 +455,70 @@ describe('[14.8] late events', () => {
     await products.remove(id);
     await settle();
     expect(await found('anvil')).toEqual([]);
+  });
+
+  it('[14.8.2] a cache that missed the retire of a write never feeds the older copy', async () => {
+    const got: EntitySearchDocument[] = [];
+    entities.hook({
+      documentUpserted: (d) => {
+        got.push(d);
+        return Promise.resolve();
+      },
+      documentDeleted: () => Promise.resolve(),
+    });
+    const product = await products.insert({ name: 'Old hammer' });
+    const id = product['id'] as string;
+    await settle();
+    await products.get(id);
+    // A blip of the cache: the update's retire is lost, the cache keeps revision 1.
+    vi.spyOn(cache.get('main'), 'retire').mockRejectedValueOnce(new CacheUnavailableError());
+    await products.update(id, { name: 'New hammer' });
+    got.length = 0;
+    await feeder.handle('entity.record-written', {
+      entity: 'test.search.Product',
+      id,
+      revision: 2,
+      isolation: { tenant: 't1' },
+    });
+    expect(got.map((d) => [d.revision, d.data['name']])).toEqual([[2, 'New hammer']]);
+    await products.remove(id);
+    await settle();
+  });
+
+  it('[14.8.3] an insert whose "not found" stayed in the cache is fed; a store behind the event is tried again', async () => {
+    const got: EntitySearchDocument[] = [];
+    entities.hook({
+      documentUpserted: (d) => {
+        got.push(d);
+        return Promise.resolve();
+      },
+      documentDeleted: () => Promise.resolve(),
+    });
+    const product = await products.insert({ name: 'Ghost chisel' });
+    const id = product['id'] as string;
+    await settle();
+    // The cache says "not found" for a record the store has (a lost retire of its insert).
+    const conn = cache.get('main');
+    const getMany = conn.getMany.bind(conn);
+    const get = conn.get.bind(conn);
+    const mark = `:@:{${encodeURIComponent(id)}}`;
+    vi.spyOn(conn, 'get').mockImplementation(async (key: string) =>
+      key.endsWith(mark) ? '!' : get(key),
+    );
+    vi.spyOn(conn, 'getMany').mockImplementation(async (keys: readonly string[]) => {
+      const values = await getMany(keys);
+      return keys.map((k, at) => (k.endsWith(mark) ? '!' : values[at]));
+    });
+    got.length = 0;
+    const event = { entity: 'test.search.Product', id, isolation: { tenant: 't1' } };
+    await feeder.handle('entity.record-written', { ...event, revision: 1 });
+    expect(got.map((d) => d.id)).toEqual([id]);
+    // An event newer than what the store gives: rejected, so it is delivered again.
+    await expect(
+      feeder.handle('entity.record-written', { ...event, revision: 5 }),
+    ).rejects.toBeInstanceOf(RecordBehindError);
+    vi.restoreAllMocks();
+    await products.remove(id);
+    await settle();
   });
 });

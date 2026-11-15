@@ -84,8 +84,10 @@ export class EntityPairListener implements OutboxHandler {
       return;
     }
     const iso = entityNames.isolationKey(names.map((n) => isolation?.[n] ?? ''));
-    pairCache.clear(entity, iso, id);
+    // The shared key first: a read of this pod between the two would otherwise put the old pair
+    // of the shared cache back into the local one.
     await sharedPairCache.retire(entity, iso, id);
+    pairCache.clear(entity, iso, id);
   }
 
   /** Needs the topic of every pair source not needed yet. */

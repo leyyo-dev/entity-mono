@@ -72,8 +72,8 @@ class HookBuilder extends SqlBuilder {
   protected isNull(x: string): string {
     return `null(${x})`;
   }
-  protected isBoolean(x: string, value: boolean): string {
-    return `${String(value)}(${x})`;
+  protected isBoolean(x: string, isTrue: boolean): string {
+    return `${String(isTrue)}(${x})`;
   }
   protected presence(x: string): string {
     return `t(${x})`;

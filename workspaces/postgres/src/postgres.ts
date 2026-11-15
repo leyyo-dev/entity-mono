@@ -91,8 +91,8 @@ class PostgresBuilder extends SqlBuilder {
     return `${x} = 'null'::jsonb`;
   }
 
-  protected isBoolean(x: string, value: boolean): string {
-    return `${x} = '${String(value)}'::jsonb`;
+  protected isBoolean(x: string, isTrue: boolean): string {
+    return `${x} = '${String(isTrue)}'::jsonb`;
   }
 
   protected presence(x: string): string {

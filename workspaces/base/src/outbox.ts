@@ -149,6 +149,8 @@ export class OutboxRelay {
   private readonly _options: OutboxRelayOptions;
   private _running: Promise<void> | undefined;
   private _isStopping = false;
+  /** Whether more records wait after a failure than a round keeps held (`HELD_MAX`). */
+  private _isOverHeld = false;
   /** The topics created already. */
   private readonly _topics = new Set<string>();
 
@@ -181,28 +183,45 @@ export class OutboxRelay {
     const col = this._collection();
     const now = new Date().toISOString();
     // The keys of events that wait after a failure: their later events wait too.
-    const held = new Set(
-      (
-        await col.find({
-          where: [
-            { path: 'parkedAt', op: 'undefined' },
-            { path: 'retryAt', op: 'gt', values: [now] },
-          ],
-          select: ['key'],
-          limit: HELD_MAX,
-          isConsistent: true,
-        })
-      ).map((r) => String(r.value['key'])),
-    );
+    const waits = await col.find({
+      where: [
+        { path: 'parkedAt', op: 'undefined' },
+        { path: 'retryAt', op: 'gt', values: [now] },
+      ],
+      select: ['key'],
+      limit: HELD_MAX + 1,
+      isConsistent: true,
+    });
+    const held = new Set(waits.slice(0, HELD_MAX).map((r) => String(r.value['key'])));
+    // More records wait than the round can hold apart: an event of one left out could pass its
+    // failed one. The round sends only failed events whose wait is over (each the first of its
+    // record), until fewer wait.
+    const isOverHeld = waits.length > HELD_MAX;
+    if (isOverHeld !== this._isOverHeld) {
+      // Once when it starts and once when it ends, never every round.
+      this._isOverHeld = isOverHeld;
+      if (isOverHeld) {
+        log.warn(
+          'more records wait after a failure than a round keeps held; only retries are sent',
+          {
+            held: HELD_MAX,
+          },
+        );
+      } else {
+        log.info('fewer records wait after a failure; new events are sent again');
+      }
+    }
     const records = await col.find({
       where: [
         { path: 'parkedAt', op: 'undefined' },
-        {
-          or: [
-            [{ path: 'retryAt', op: 'undefined' }],
-            [{ path: 'retryAt', op: 'lte', values: [now] }],
-          ],
-        },
+        isOverHeld
+          ? { path: 'retryAt', op: 'lte', values: [now] }
+          : {
+              or: [
+                [{ path: 'retryAt', op: 'undefined' }],
+                [{ path: 'retryAt', op: 'lte', values: [now] }],
+              ],
+            },
         ...(held.size === 0 ? [] : [{ path: 'key', op: 'not-in' as const, values: [...held] }]),
       ],
       // Events of one record written in the same millisecond keep their order by revision.

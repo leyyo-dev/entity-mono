@@ -2,16 +2,19 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   asl,
   connections,
+  definePipe,
   DeveloperError,
   Field,
   fieldGuard,
   ForbiddenError,
+  GatewayTimeoutError,
   permissionCheck,
   ServiceUnavailableError,
+  settings,
   ValidationError,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { cache } from '@leyyo/cache';
+import { cache, CacheUnavailableError } from '@leyyo/cache';
 import {
   Derived,
   Entity,
@@ -39,6 +42,7 @@ import {
   entityStores,
   StoreCollection,
   entityCacheClearer,
+  EntityCacheSettings,
   pairSources,
 } from '@leyyo/entity';
 import { applySchema, openStores } from './stores.ts';
@@ -88,6 +92,59 @@ class Account {
   @Field('text') id!: string;
   @Field('text') @Immutable() number!: string;
   @Field('text') holder!: string;
+}
+
+const Trim = definePipe({
+  fqn: 'test.repo.Trim',
+  mode: 'beforeValidate',
+  transform: (value) => (typeof value === 'string' ? value.trim() : value),
+});
+
+@Entity('test.repo.Ledger', { mode: 'current' })
+class Ledger {
+  @Field('text') id!: string;
+  @Field('text') @Trim() @Immutable() number!: string;
+  @Field('text | undefined') holder?: string;
+}
+
+class LedgerRepo extends Repo {
+  constructor() {
+    super(Ledger, { collection: 'ledgers', cache: 'main', ids: 'given' });
+  }
+}
+
+// Two deploys of one entity during a rolling deploy: the same name, store and cache.
+@Entity('test.repo.ShapeOld', { mode: 'current', schema: 1 })
+class ShapeOld {
+  @Field('text') id!: string;
+  @Field('text | undefined') title?: string;
+}
+
+@Entity('test.repo.ShapeNew', {
+  mode: 'current',
+  schema: 2,
+  upgrades: {
+    2: (d) => {
+      d['label'] = d['title'];
+      delete d['title'];
+    },
+  },
+})
+class ShapeNew {
+  @Field('text') id!: string;
+  @Field('text | undefined') label?: string;
+}
+
+class ShapeOldRepo extends Repo {
+  constructor() {
+    super(ShapeOld, { name: 'shape', collection: 'shapes', cache: 'main', ids: 'given' });
+  }
+}
+
+class ShapeNewRepo extends Repo {
+  constructor() {
+    super(ShapeNew, { name: 'shape', collection: 'shapes', cache: 'main', ids: 'given' });
+  }
 }
 
 class AccountRepo extends Repo {
@@ -144,6 +201,8 @@ beforeAll(async () => {
       'accounts',
       'orders',
       'snippets',
+      'ledgers',
+      'shapes',
     ],
     'test',
   );
@@ -546,6 +605,25 @@ describe('[2.12] fields a write may not change', () => {
     expect((await accounts.upsert('A3', { holder: 'Cem C.' }))['holder']).toBe('Cem C.');
     await expect(accounts.upsert('A3', { number: 'N-2' })).rejects.toThrow(FieldNotWritableError);
     await expect(products.upsert('x', { name: 'X' })).rejects.toThrow(DeveloperError);
+  });
+
+  it('[2.12.4] an immutable value a pipe changes is refused, also when it was sent as stored', async () => {
+    const ledgers = new LedgerRepo();
+    await ledgers.insert({ id: 'L1', number: 'N-1' });
+    // Stored before the trimming pipe existed.
+    const col = entityStores.get().collection('ledgers');
+    const [stored] = await col.find({
+      where: [{ path: 'id', op: 'eq', values: ['L1'] }],
+      isConsistent: true,
+    });
+    await col.patch(stored?.key ?? '', { set: { number: ' N-1 ' } });
+    // The client sends the record back as it read it: the pipe would trim the stored value.
+    await expect(ledgers.update('L1', { number: ' N-1 ' })).rejects.toThrow(FieldNotWritableError);
+    expect((await ledgers.get('L1'))['number']).toBe(' N-1 ');
+    // A value the pipe makes equal to the stored one is no change.
+    await col.patch(stored?.key ?? '', { set: { number: 'N-1' } });
+    await ledgers.clearCache({ ids: ['L1'] });
+    expect((await ledgers.update('L1', { number: ' N-1 ', holder: 'Eda' }))['holder']).toBe('Eda');
   });
 });
 
@@ -962,6 +1040,22 @@ describe('[2.20] filters from callers', () => {
       undefined,
     ]);
   });
+
+  it('[2.20.5] a regular expression that repeats a repeated or alternated group is refused', async () => {
+    for (const pattern of ['/(a+)+$/', '/(a*)*b/', '/(a|aa)+/', '/((ab)+)*/', '/(?:x+){2,}/']) {
+      await expect(
+        ids([{ name: 'body', op: 'matches', values: [pattern] }]),
+        pattern,
+      ).rejects.toThrow(InvalidFilterError);
+    }
+    // Repeats side by side, in a class or escaped, and a group repeated once at most, pass.
+    for (const pattern of ['/^a+b*$/', '/([a+]+)/', '/\\(a+\\)+/', '/(al|ga)?ph/', '/(a+)?/']) {
+      await expect(
+        ids([{ name: 'body', op: 'matches', values: [pattern] }]),
+        pattern,
+      ).resolves.toBeDefined();
+    }
+  });
 });
 
 describe('[2.21] reads that race', () => {
@@ -1010,6 +1104,115 @@ describe('[2.21] reads that race', () => {
     });
     expect(await countries.find('QQ')).toBeUndefined();
     expect(await countries.find('QQ')).toMatchObject({ id: 'QQ' });
+  });
+
+  /** Makes the cache answer `text` for the record keys of `id`, in a single and a batched read. */
+  const corruptCache = (id: string, text: string): void => {
+    const conn = cache.get('main');
+    const mark = `:@:{${encodeURIComponent(id)}}`;
+    const get = conn.get.bind(conn);
+    const getMany = conn.getMany.bind(conn);
+    vi.spyOn(conn, 'get').mockImplementation(async (key: string) =>
+      key.endsWith(mark) ? text : get(key),
+    );
+    vi.spyOn(conn, 'getMany').mockImplementation(async (keys: readonly string[]) => {
+      const found = await getMany(keys);
+      return keys.map((k, at) => (k.endsWith(mark) ? text : found[at]));
+    });
+  };
+
+  /** The lines the logger writes while the test runs. */
+  const linesOf = (): (() => string) => {
+    // Without a writer the logger of leyyo/core writes to the console: a warning to console.warn.
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    return () => warned.mock.calls.map((c) => String(c[0])).join('');
+  };
+
+  it('[2.21.3] a cached record or link target that cannot be read is a miss, with a warning', async () => {
+    const lines = linesOf();
+    const id = bike['id'] as string;
+    // Earlier tests change the record; it is taken as it is now.
+    const current = await products.get(id);
+    corruptCache(id, '{not json');
+    const reads = vi.spyOn(StoreCollection.prototype, 'get');
+    expect(await products.find(id)).toEqual(current);
+    expect(reads).toHaveBeenCalledTimes(1);
+    vi.spyOn(cache.get('main'), 'follow').mockResolvedValueOnce('[1, 2]');
+    expect((await products.findBy('code', current['code']))?.['id']).toBe(id);
+    expect(lines().split('a cached record cannot be read').length).toBe(4);
+  });
+
+  it('[2.21.4] a record that cannot be read next to a joined read that fails leaves no rejection unhandled', async () => {
+    linesOf();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown): void => {
+      unhandled.push(e);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    corruptCache('race-bad', '{not json');
+    let failSlow: (e: unknown) => void = () => undefined;
+    // race-slow2 waits until it fails; race-bad is not in the store.
+    const gets = vi.spyOn(StoreCollection.prototype, 'get').mockImplementation((key: string) =>
+      key.endsWith('race-slow2')
+        ? new Promise((_resolve, reject) => {
+            failSlow = reject;
+          })
+        : Promise.resolve(undefined),
+    );
+    try {
+      const first = testTool.rejectionOf(products.find('race-slow2'));
+      await vi.waitFor(() => {
+        expect(gets).toHaveBeenCalledTimes(1);
+      });
+      // The second call joins the read of race-slow2; the cached race-bad cannot be read.
+      const second = testTool.rejectionOf(products.getMany(['race-slow2', 'race-bad']));
+      await testTool.settle(10);
+      failSlow(new ServiceUnavailableError());
+      expect(await second).toBeInstanceOf(ServiceUnavailableError);
+      expect(await first).toBeInstanceOf(ServiceUnavailableError);
+      await testTool.settle(20);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('[2.21.5] a read after a write never joins a store read that started before it', async () => {
+    const made = await products.insert({
+      name: 'Flight',
+      code: 'FL1',
+      brand: { id: acme['id'] },
+      status: { id: 'active' },
+    });
+    const id = made['id'] as string;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { get } = Object.getOwnPropertyDescriptors(StoreCollection.prototype);
+    const read = get.value as (
+      this: StoreCollection,
+      key: string,
+    ) => ReturnType<StoreCollection['get']>;
+    const gets = vi.spyOn(StoreCollection.prototype, 'get').mockImplementationOnce(async function (
+      this: StoreCollection,
+      key: string,
+    ) {
+      const found = await read.call(this, key);
+      await gate;
+      return found;
+    });
+    const before = products.find(id);
+    await vi.waitFor(() => {
+      expect(gets).toHaveBeenCalledTimes(1);
+    });
+    await products.update(id, { name: 'Flight 2' });
+    const after = products.find(id);
+    await testTool.settle(10);
+    release();
+    expect((await after)?.['name']).toBe('Flight 2');
+    expect((await before)?.['name']).toBe('Flight');
+    expect((await products.get(id))['name']).toBe('Flight 2');
   });
 });
 
@@ -1061,5 +1264,101 @@ describe('[2.22] field rules of the caller', () => {
     await snippets().update('rule-1', { body: 'by the system' });
     expect(asked).toEqual([]);
     expect((await snippets().get('rule-1'))['body']).toBe('by the system');
+  });
+});
+
+describe('[2.23] schema versions in a rolling deploy', () => {
+  let olds: ShapeOldRepo;
+  let news: ShapeNewRepo;
+
+  beforeAll(() => {
+    olds = new ShapeOldRepo();
+    news = new ShapeNewRepo();
+  });
+
+  it('[2.23.1] a write of a pod on the old schema clears the copy a pod on the new schema reads', async () => {
+    await olds.insert({ id: 'S1', title: 'A' });
+    expect(await news.get('S1')).toMatchObject({ label: 'A' });
+    expect(await olds.get('S1')).toMatchObject({ title: 'A' });
+    await olds.update('S1', { title: 'B' });
+    expect(await news.get('S1')).toMatchObject({ label: 'B' });
+  });
+
+  it('[2.23.2] an older cached shape is upgraded; a newer one is a miss, read from the store', async () => {
+    await olds.insert({ id: 'S2', title: 'C' });
+    expect(await olds.get('S2')).toMatchObject({ title: 'C' });
+    const reads = vi.spyOn(StoreCollection.prototype, 'get');
+    expect(await news.get('S2')).toMatchObject({ label: 'C', _schema: 2 });
+    expect(reads).not.toHaveBeenCalled();
+    await news.clearCache({ ids: ['S2'] });
+    expect(await news.get('S2')).toMatchObject({ label: 'C' });
+    reads.mockClear();
+    const old = await olds.get('S2');
+    expect(old).toMatchObject({ title: 'C' });
+    expect(old['label']).toBeUndefined();
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('[2.24] invalidations lost while the cache is down', () => {
+  afterAll(() => {
+    settings.$testReset();
+  });
+
+  /** A product read once, so the cache holds it. */
+  const cached = async (code: string): Promise<string> => {
+    const made = await products.insert({
+      name: code,
+      code,
+      brand: { id: acme['id'] },
+      status: { id: 'active' },
+    });
+    const id = made['id'] as string;
+    await products.get(id);
+    return id;
+  };
+
+  it('[2.24.1] a write whose retire failed is retired again once the cache answers', async () => {
+    settings.$testSet(EntityCacheSettings, { replayIntervalMs: 0 });
+    const id = await cached('LI1');
+    vi.spyOn(cache.get('main'), 'retire').mockRejectedValueOnce(new CacheUnavailableError());
+    await products.update(id, { name: 'LI1 changed' });
+    await vi.waitFor(async () => {
+      expect((await products.get(id))['name']).toBe('LI1 changed');
+    });
+  });
+
+  it('[2.24.2] at most lostMax keys wait; the oldest are dropped and counted', async () => {
+    settings.$testSet(EntityCacheSettings, { replayIntervalMs: 0, lostMax: 1 });
+    const first = await cached('LI2');
+    const second = await cached('LI3');
+    const conn = cache.get('main');
+    const retire = vi.spyOn(conn, 'retire').mockRejectedValue(new CacheUnavailableError());
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await products.update(first, { name: 'LI2 changed' });
+    await products.update(second, { name: 'LI3 changed' });
+    retire.mockRestore();
+    await vi.waitFor(async () => {
+      expect((await products.get(second))['name']).toBe('LI3 changed');
+    });
+    // The first one was dropped: its old copy stays until its TTL.
+    expect((await products.get(first))['name']).toBe('LI2');
+    await vi.waitFor(() => {
+      expect(warned.mock.calls.map((c) => String(c[0])).join('')).toContain('dropped');
+    });
+  });
+
+  it('[2.24.3] a cache that times out (504) is skipped like one that is down; the write goes on', async () => {
+    settings.$testSet(EntityCacheSettings, { replayIntervalMs: 0 });
+    const id = await cached('LI4');
+    // A timeout of a command (CacheTimeoutError of newer @leyyo/cache) is a GatewayTimeoutError.
+    class TimedOut extends GatewayTimeoutError {}
+    const conn = cache.get('main');
+    vi.spyOn(conn, 'retire').mockRejectedValueOnce(new TimedOut());
+    await products.update(id, { name: 'LI4 changed' });
+    vi.spyOn(conn, 'get').mockRejectedValueOnce(new TimedOut());
+    await vi.waitFor(async () => {
+      expect((await products.get(id))['name']).toBe('LI4 changed');
+    });
   });
 });

@@ -10,6 +10,7 @@ import {
   Filterable,
   queryFilters,
   RecordNotFoundError,
+  RecordOutOfReachError,
   Sortable,
   Repo,
   repositories,
@@ -123,5 +124,84 @@ describe('[18.1] query filters', () => {
     }).toThrow(
       expect.objectContaining({ code: 'leyyo.entity.query-filter-set' }) as DeveloperError,
     );
+  });
+});
+
+describe('[18.2] query filters on writes', () => {
+  it('[18.2.1] update, replace and setInternal do not find a record the call may not write', async () => {
+    answer = mine;
+    await expect(notes.update('n3', { size: 30 })).rejects.toBeInstanceOf(RecordNotFoundError);
+    await expect(
+      notes.replace('n3', { owner: 'u2', shared: false, size: 30 }),
+    ).rejects.toBeInstanceOf(RecordNotFoundError);
+    await expect(notes.setInternal('n3', '_auth', { denyTokens: [] })).rejects.toBeInstanceOf(
+      RecordNotFoundError,
+    );
+    // Not found before the revision is compared: a hidden record is not told apart from a missing one.
+    await expect(notes.update('n3', { size: 30 }, { revision: 99 })).rejects.toBeInstanceOf(
+      RecordNotFoundError,
+    );
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((q) => q.use === 'write')).toBe(true);
+    answer = undefined;
+    expect(await notes.find('n3')).toMatchObject({ size: 3, _revision: 1 });
+    expect((await notes.find('n3'))?.['_auth']).toBeUndefined();
+  });
+
+  it('[18.2.2] trash and remove do not find a record the call may not write', async () => {
+    answer = mine;
+    await expect(notes.trash('n3')).rejects.toBeInstanceOf(RecordNotFoundError);
+    await expect(notes.remove('n3')).rejects.toBeInstanceOf(RecordNotFoundError);
+    answer = undefined;
+    expect(await notes.find('n3')).toMatchObject({ id: 'n3' });
+  });
+
+  it('[18.2.3] upsert of a record the call may not write is not found', async () => {
+    answer = mine;
+    await expect(notes.upsert('n3', { size: 30 })).rejects.toBeInstanceOf(RecordNotFoundError);
+    answer = undefined;
+    expect(await notes.find('n3')).toMatchObject({ size: 3 });
+  });
+
+  it('[18.2.4] an insert the call could not see is refused, as it would be stored', async () => {
+    answer = mine;
+    await expect(
+      notes.insert({ id: 'n4', owner: 'u3', shared: false, size: 4 }),
+    ).rejects.toBeInstanceOf(RecordOutOfReachError);
+    expect(await notes.insert({ id: 'n5', owner: 'u1', shared: false, size: 5 })).toMatchObject({
+      id: 'n5',
+    });
+    expect(asked.every((q) => q.use === 'write')).toBe(true);
+    answer = undefined;
+    expect(await notes.find('n4')).toBeUndefined();
+    await notes.remove('n5');
+  });
+
+  it('[18.2.5] an update that moves a record out of the reach of the call is refused', async () => {
+    answer = mine;
+    await expect(notes.update('n1', { owner: 'u3' })).rejects.toBeInstanceOf(RecordOutOfReachError);
+    expect(await notes.update('n1', { size: 10 })).toMatchObject({ size: 10 });
+    answer = undefined;
+    expect(await notes.find('n1')).toMatchObject({ owner: 'u1', size: 10 });
+  });
+
+  it('[18.2.6] recover of a trash whose record the call may not write is not found', async () => {
+    const trashId = await notes.trash('n2');
+    answer = [{ path: 'owner', op: 'eq', values: ['u1'] }];
+    await expect(notes.recover(trashId)).rejects.toBeInstanceOf(RecordNotFoundError);
+    answer = undefined;
+    expect(await notes.find('n2')).toBeUndefined();
+    expect(await notes.recover(trashId)).toBe(1);
+    expect(await notes.find('n2')).toMatchObject({ id: 'n2' });
+  });
+
+  it('[18.2.7] none writes nothing; no answer restricts nothing', async () => {
+    answer = 'none';
+    await expect(notes.update('n1', { size: 11 })).rejects.toBeInstanceOf(RecordNotFoundError);
+    await expect(
+      notes.insert({ id: 'n6', owner: 'u1', shared: false, size: 6 }),
+    ).rejects.toBeInstanceOf(RecordOutOfReachError);
+    answer = undefined;
+    expect(await notes.update('n3', { size: 3 })).toMatchObject({ size: 3 });
   });
 });

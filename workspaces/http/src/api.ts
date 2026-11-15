@@ -275,7 +275,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   const inputs = inputsOf(entity);
   const served = routesOn(getFqn(entity) ?? entity.name, options);
   /** The decorators of a route, applied only when the entity serves it. */
-  const on =
+  const On =
     (name: EntityRoute, ...decorators: readonly UniversalDecorator[]): UniversalDecorator =>
     (value, context) => {
       if (served.has(name)) {
@@ -321,7 +321,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('pairs', Get('/pairs'), Input(PairSearch))
+    @On('pairs', Get('/pairs'), Input(PairSearch))
     pairs(input: PairSearchInput): Promise<HttpList<Pair>> {
       return contract(input);
     }
@@ -329,7 +329,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('pairsOf', Post('/pairs'), Input(Ids), Status(200))
+    @On('pairsOf', Post('/pairs'), Input(Ids), Status(200))
     pairsOf(input: IdsInput): Promise<HttpList<Pair>> {
       return contract(input);
     }
@@ -337,7 +337,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('pair', Get('/pairs/:id'), Input(IdOnly))
+    @On('pair', Get('/pairs/:id'), Input(IdOnly))
     pair(input: IdInput): Promise<Pair> {
       return contract(input);
     }
@@ -347,7 +347,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * in their order; missing ones are left out and `pagination` is `{}`. For services only: the
      * controller takes a machine token alone (`@RequireM2m()` of `@leyyo/security`).
      */
-    @on('portionsOf', Post('/portions'), Input(Ids), Status(200))
+    @On('portionsOf', Post('/portions'), Input(Ids), Status(200))
     portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
@@ -359,13 +359,13 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * embeds the entity sends here what `portionsOf` did not find as an id: only this service
      * knows the form of its ids. For services only, like `portionsOf`.
      */
-    @on('portionsByCode', Post('/portions/find'), Input(Codes), Status(200))
+    @On('portionsByCode', Post('/portions/find'), Input(Codes), Status(200))
     portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 
     /** One portion; a missing record is 404. For services only, like `portionsOf`. */
-    @on('portion', Get('/portions/:id'), Input(IdOnly))
+    @On('portion', Get('/portions/:id'), Input(IdOnly))
     portion(input: IdInput): Promise<EntityDocument> {
       return contract(input);
     }
@@ -373,13 +373,13 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('filter', Post('/filter'), Input(Filter), Status(200))
+    @On('filter', Post('/filter'), Input(Filter), Status(200))
     filter(input: FilterInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 
     /** The groups of a report: grouped fields with their names and the values per group. */
-    @on('report', Post('/report'), Input(Report), Status(200))
+    @On('report', Post('/report'), Input(Report), Status(200))
     report(input: ReportInput): Promise<HttpList<ReportRow>> {
       return contract(input);
     }
@@ -387,7 +387,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('list', Get(), Input(PageQuery))
+    @On('list', Get(), Input(PageQuery))
     list(input: PageInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
@@ -395,7 +395,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('create', Post(), Input(inputs.create))
+    @On('create', Post(), Input(inputs.create))
     create(input: EntityDocument): Promise<EntityDocument> {
       return contract(input);
     }
@@ -403,7 +403,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('one', Get('/:id'), Input(IdOnly))
+    @On('one', Get('/:id'), Input(IdOnly))
     one(input: IdInput): Promise<EntityDocument> {
       return contract(input);
     }
@@ -411,7 +411,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('replace', Put('/:id'), Input(inputs.replace))
+    @On('replace', Put('/:id'), Input(inputs.replace))
     replace(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       return contract(input);
     }
@@ -419,7 +419,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('patch', Patch('/:id'), Input(inputs.patch))
+    @On('patch', Patch('/:id'), Input(inputs.patch))
     patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       return contract(input);
     }
@@ -427,7 +427,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('remove', Delete('/:id'), Input(IdOnly))
+    @On('remove', Delete('/:id'), Input(IdOnly))
     remove(input: IdInput): Promise<void> {
       return contract(input);
     }
@@ -435,7 +435,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @on('clone', Post('/:id/clone'), Input(inputs.clone))
+    @On('clone', Post('/:id/clone'), Input(inputs.clone))
     clone(input: IdInput & EntityDocument): Promise<EntityDocument> {
       return contract(input);
     }

@@ -9,7 +9,7 @@ import {
   type ReportRequest,
   type ReportValue,
 } from '@leyyo/entity-types';
-import { ReportSyntaxError } from './errors.ts';
+import { ReportSyntaxError } from './errors/report-syntax.error.ts';
 
 /** A report read from YAML: the request, the entity it names and the window. */
 export interface ReportQuery {

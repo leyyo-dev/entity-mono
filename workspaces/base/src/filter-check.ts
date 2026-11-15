@@ -7,7 +7,7 @@ import {
   type FilterRequest,
   type ReportRequest,
 } from '@leyyo/entity-types';
-import { InvalidFilterError } from './errors.ts';
+import { InvalidFilterError } from './errors/invalid-filter.error.ts';
 import {
   FILTER_ARITY,
   FORBIDDEN_SEGMENTS,
@@ -259,6 +259,64 @@ class FilterCheck {
     } catch {
       fail('the regular expression does not compile');
     }
+    if (this._isNested(value.slice(1, -1))) {
+      fail('the regular expression repeats a group that repeats or has alternatives');
+    }
+  }
+
+  /**
+   * Whether an expression repeats (`*`, `+`, `{n,}`) a group that holds a repeat or alternatives:
+   * `(a+)+`, `(a*)*`, `(a|aa)+`, the shapes whose backtracking grows exponentially. A cheap
+   * structural check, not a proof: the real bound of a regular expression on a server is the
+   * statement timeout of the store (`statement_timeout`, `max_execution_time`, ...).
+   */
+  private _isNested(source: string): boolean {
+    // Per open group: whether it holds a repeat or alternatives so far.
+    const open: boolean[] = [];
+    // The group that just closed: whether it holds one.
+    let hasClosedRepeat: boolean | undefined;
+    for (let i = 0; i < source.length; i++) {
+      const c = source[i];
+      if (c === '\\') {
+        i++;
+        hasClosedRepeat = undefined;
+        continue;
+      }
+      if (c === '[') {
+        // A class matches one character: skip to its end.
+        for (i++; i < source.length && source[i] !== ']'; i++) {
+          if (source[i] === '\\') {
+            i++;
+          }
+        }
+        hasClosedRepeat = undefined;
+        continue;
+      }
+      if (c === '(') {
+        open.push(false);
+        hasClosedRepeat = undefined;
+        continue;
+      }
+      if (c === ')') {
+        hasClosedRepeat = open.pop() ?? false;
+        if (hasClosedRepeat && open.length > 0) {
+          open[open.length - 1] = true;
+        }
+        continue;
+      }
+      const isRepeat =
+        c === '*' || c === '+' || (c === '{' && /^\{\d*,?\d*\}/.test(source.slice(i)));
+      if (isRepeat || c === '|') {
+        if (isRepeat && hasClosedRepeat === true) {
+          return true;
+        }
+        if (open.length > 0) {
+          open[open.length - 1] = true;
+        }
+      }
+      hasClosedRepeat = undefined;
+    }
+    return false;
   }
 
   /** The items of an optional array part, at most `max` of them. */

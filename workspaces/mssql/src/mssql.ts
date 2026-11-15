@@ -138,8 +138,8 @@ class MssqlBuilder extends SqlBuilder {
     return `${x}.t = ${String(TYPE.null)}`;
   }
 
-  protected isBoolean(x: string, value: boolean): string {
-    return `(${x}.t = ${String(TYPE.boolean)} AND ${x}.v = '${String(value)}')`;
+  protected isBoolean(x: string, isTrue: boolean): string {
+    return `(${x}.t = ${String(TYPE.boolean)} AND ${x}.v = '${String(isTrue)}')`;
   }
 
   protected presence(x: string): string {

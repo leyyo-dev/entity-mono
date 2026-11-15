@@ -1,10 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { container, DeveloperError, token } from '@leyyo/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { container, DeveloperError, Field, token } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { documents, type DocumentBase } from '@leyyo/document';
 import { DocumentMemory } from '@leyyo/document/testing';
-import { entityStores, StoreUnavailableError } from '@leyyo/entity';
-import { entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity/testing';
+import {
+  Entity,
+  entityStores,
+  Filterable,
+  InvalidFilterError,
+  repositories,
+  StoreUnavailableError,
+} from '@leyyo/entity';
+import { entityStoreSuite, entityStoreUniqueSuite, repoOf } from '@leyyo/entity/testing';
 import {
   DocumentEntityStore,
   DocumentEntityStoreSetup,
@@ -72,5 +79,45 @@ describe('[3.1] setup', () => {
         MemoryAdapter.create('wrong').store(key).attach().connect(),
       ),
     ).toBe('leyyo.entity.store.wrong-connection');
+  });
+});
+
+describe('[3.2] regular expressions of callers', () => {
+  @Entity('test.entity.document.Tag', { mode: 'current' })
+  class Tag {
+    @Field('text') id!: string;
+    @Field('text') @Filterable({ isRegex: true }) name!: string;
+    @Field('text') @Filterable() note!: string;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    entityStores.$testReset();
+    documents.$testReset();
+    repositories.$testReset();
+  });
+
+  it('[3.2.1] a field of @Filterable({ isRegex: true }) takes one; another field does not', async () => {
+    const store = DocumentMemory.create('regex-doc').configure({}).attach();
+    await MemoryAdapter.create().store(store).attach().connect();
+    const tags = repoOf(Tag, { collection: 'tags', ids: 'given' });
+    await tags.insert({ id: 't1', name: 'alpha', note: 'a' });
+    await tags.insert({ id: 't2', name: 'beta', note: 'b' });
+    // The document store refuses a regular expression its condition does not allow.
+    const find = vi.spyOn(
+      Object.getPrototypeOf(store.collection('tags')) as { find: () => unknown },
+      'find',
+    );
+    const page = await tags.list(
+      { where: [{ name: 'name', op: 'matches', values: ['/^al.*$/'] }] },
+      { isConsistent: true },
+    );
+    expect(page.items.map((t) => t['id'])).toEqual(['t1']);
+    expect(JSON.stringify(find.mock.calls)).toContain(
+      '{"path":"name","op":"matches","values":["/^al.*$/"],"isRegexAllowed":true}',
+    );
+    await expect(
+      tags.list({ where: [{ name: 'note', op: 'matches', values: ['/^a$/'] }] }),
+    ).rejects.toBeInstanceOf(InvalidFilterError);
   });
 });

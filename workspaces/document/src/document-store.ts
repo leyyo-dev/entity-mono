@@ -265,7 +265,7 @@ export class DocumentStoreCollection extends StoreCollection<DocumentCollection>
   }
 
   /** `@leyyo/document` pushes `select` down to every driver. */
-  protected override readonly selectsNatively: boolean = true;
+  protected override readonly canSelectNatively: boolean = true;
 
   protected readQuery(query: StoreQuery): Promise<StoreRecord[]> {
     return this._call(undefined, () => this.native.find(query));

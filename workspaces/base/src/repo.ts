@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   asl,
+  BaseError,
+  AUTH_SCHEME,
+  callScope,
   connections,
   DeveloperError,
   fieldGuard,
@@ -10,6 +13,7 @@ import {
   logger,
   parseInput,
   PartialType,
+  GatewayTimeoutError,
   permissionCheck,
   settings,
   stereotypes,
@@ -56,24 +60,24 @@ import { datePartsTool } from './date-parts.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
-import {
-  ExchangeRateMissingError,
-  FilterFieldError,
-  InvalidFilterError,
-  InvalidCodeError,
-  InvalidExchangeError,
-  InvalidPortionError,
-  IsolationMissingError,
-  FieldNotWritableError,
-  RecordNotFoundError,
-  RelationNotFoundError,
-  ReportSyntaxError,
-  RevisionConflictError,
-  BulkStalledError,
-  WorkerStoppedError,
-  UniqueConflictError,
-  UnknownFieldError,
-} from './errors.ts';
+import { ExchangeRateMissingError } from './errors/exchange-rate-missing.error.ts';
+import { FilterFieldError } from './errors/filter-field.error.ts';
+import { InvalidFilterError } from './errors/invalid-filter.error.ts';
+import { InvalidCodeError } from './errors/invalid-code.error.ts';
+import { InvalidExchangeError } from './errors/invalid-exchange.error.ts';
+import { InvalidPortionError } from './errors/invalid-portion.error.ts';
+import { IsolationMissingError } from './errors/isolation-missing.error.ts';
+import { FieldNotWritableError } from './errors/field-not-writable.error.ts';
+import { RecordNotFoundError } from './errors/record-not-found.error.ts';
+import { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
+import { RelationNotFoundError } from './errors/relation-not-found.error.ts';
+import { ReportSyntaxError } from './errors/report-syntax.error.ts';
+import { RevisionConflictError } from './errors/revision-conflict.error.ts';
+import { BulkStalledError } from './errors/bulk-stalled.error.ts';
+import { RecordBehindError } from './errors/record-behind.error.ts';
+import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
+import { UniqueConflictError } from './errors/unique-conflict.error.ts';
+import { UnknownFieldError } from './errors/unknown-field.error.ts';
 import { filterCheck } from './filter-check.ts';
 import type { EntityGraph, GraphPath } from './graph.ts';
 import {
@@ -97,7 +101,9 @@ import {
   type SharedPairs,
 } from './relations.ts';
 import { RelationSettings } from './relation.settings.ts';
+import { EntityCacheSettings } from './entity-cache.settings.ts';
 import { recordFeeds } from './record-feeds.ts';
+import { markerFields } from './marker-fields.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
 
@@ -238,6 +244,20 @@ interface PathHop {
 /** What a bulk job did with one record: changed it, left it for good, or met a concurrent write. */
 type BulkStep = 'done' | 'skip' | 'retry';
 
+/** A clear of the cache that failed while it was unavailable, kept to be done again. */
+interface LostClear {
+  readonly iso: readonly string[];
+  readonly id: string;
+  /** The revision the record's key is retired with; `undefined`: the key is removed. */
+  readonly revision: number | undefined;
+  /** Links of unique values to remove with the record's reference. */
+  readonly links: readonly string[];
+  /** Whether the record's keys are to clear. */
+  readonly isRecord: boolean;
+  /** Whether the record's key in the shared pair cache is to retire. */
+  readonly isPair: boolean;
+}
+
 /** How a write of a fed record went: written, changed meanwhile, or gone. */
 type FedWrite = 'done' | 'changed' | 'missing';
 
@@ -248,6 +268,14 @@ type StoredExchange = ExchangePortion & { readonly values: Record<string, number
 type RestoredRecord = [string, number, UniqueEntry[]];
 
 const SYSTEM = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
+/**
+ * The kinds of a call a caller makes from outside the service, as `fieldGuard.authorizeWrite` of
+ * `@leyyo/core` tells a caller from the system; an authenticated call (an event with a token) is a
+ * caller too.
+ */
+const CALLER_KINDS: readonly string[] = ['http', 'graphql', 'ws', 'grpc'];
+/** The permission that opens the record markers (`@Owner`, `@Parent`, ...) to a caller. */
+const SET_MARKER = 'set-marker';
 /** The `_` fields the repository writes itself; `setInternal` never touches them. */
 const OWN_INTERNAL = ['_revision', '_schema', '_trashId'];
 const INTERNAL = /^_[a-z][A-Za-z0-9]*$/;
@@ -261,6 +289,8 @@ const TTL = 600;
 const NEGATIVE_TTL = 300;
 /** The most records a bulk job leaves aside (`skip`) before it stops with `BulkStalledError`. */
 const BULK_SKIPPED_MAX = 1000;
+/** How often a paged job reads and handles again a record written meanwhile. */
+const PAGE_RETRIES = 5;
 /** The window of a list or a report (`g:pag.2.7`): out of range is corrected, never refused. */
 const LIMIT = { min: 1, max: 100, default: 20, maxOffset: 10_000 };
 /** The most ids a search answers (`g:pag.2.7`). */
@@ -317,6 +347,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /** The entity's `@Field`s, each optional: what `_typed` checks a write against; made once. */
   private _inputDto: DtoClass | undefined;
   private readonly _flights = new Map<string, Promise<T | undefined>>();
+  /**
+   * The clears of the cache that failed while it was unavailable, by record key, oldest first; done
+   * again once the cache answers (`_replay`).
+   */
+  private readonly _lost = new Map<string, LostClear>();
+  /** How many lost clears were dropped past `EntityCacheSettings.lostMax` since the last replay. */
+  private _lostDropped = 0;
+  private _replayedAt = 0;
+  private _replaying: Promise<void> | undefined;
   // The reads waiting for the end of the tick, by isolation.
   private readonly _batches = new Map<string, ReadBatch>();
   private _isVerified = false;
@@ -495,8 +534,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     // on another pod too, is found at once.
     const linked = await this._cacheFollow(link);
     if (linked !== undefined && linked !== NEGATIVE) {
-      const cached = JSON.parse(linked) as EntityDocument;
-      if (isMatch(cached)) {
+      // A record that cannot be read leaves the link stale too: it is read from the store again.
+      const cached = this._parseCached(link, linked);
+      if (cached !== undefined && isMatch(cached)) {
         this._memo()?.set(this._memoKey(iso, String(cached['id'])), cached);
         return structuredClone(cached) as T;
       }
@@ -798,21 +838,25 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * @throws {UnknownFieldError}, {InvalidPortionError}, {RelationNotFoundError};
    * {ValidationError} when a value breaks the type or a rule of its `@Field`; the error of the
    * field rules (`FieldAccessDeniedError` of `@leyyo/security`, 403) when the caller may not set a
-   * field (`fieldGuard.authorizeWrite` of `@leyyo/core`).
+   * field (`fieldGuard.authorizeWrite` of `@leyyo/core`); {RecordOutOfReachError} when the query
+   * filter of the call (`write`) would not let the caller act on the record as it is stored.
    */
   async insert(input: Partial<T>): Promise<T> {
     const def = this.definition;
     const iso = this._iso();
+    const filter = await this._filter('write');
     const doc = this._clean(input);
     // The field rules of the caller (`@CanSet` and the like), before anything is written.
     fieldGuard.authorizeWrite(this.cls, undefined, doc);
     doc['id'] = await this._newId(iso, (input as EntityDocument)['id']);
+    this._own(doc);
     def.isolation.forEach((name, i) => (doc[name] = { id: iso[i] }));
     this._derive(doc, undefined, Object.keys(doc));
     await this._exchange(doc, undefined, Object.keys(doc));
     await this.beforeInsert?.(doc as T);
     this._checkCode(doc, Object.keys(doc));
     await this._portions(doc, Object.keys(doc));
+    await this._checkParent(doc, undefined);
     const now = new Date().toISOString();
     const user = this._user();
     Object.assign(doc, {
@@ -826,6 +870,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       doc['_schema'] = def.schema;
     }
     this._writeParts(doc);
+    this._keepInReach(filter, doc);
     const id = String(doc['id']);
     const key = this._docKey(iso, id);
     const uniques = this._uniques(doc, iso);
@@ -849,10 +894,22 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     this._forget(iso, id);
     // Retired, not deleted: a read that found nothing before the insert writes its "not found"
     // under revision 0, which the retired revision refuses (`cas.1.4`).
-    await this._cacheRetire(this._cacheKey(iso, '@', id), doc['_revision'] as number);
-    await this._cacheDelete(
-      uniques.map((u) => this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value)),
+    const revision = doc['_revision'] as number;
+    const links = uniques.map((u) =>
+      this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value),
     );
+    const conn = this._cache();
+    if (conn !== undefined) {
+      const isDone = await this._cacheWrite(async () => {
+        await conn.retire(this._cacheKey(iso, '@', id), revision, TTL);
+        if (links.length > 0) {
+          await conn.delete(links);
+        }
+      });
+      if (!isDone) {
+        this._lose({ iso, id, revision, links, isRecord: true, isPair: false });
+      }
+    }
     await this.afterInsert?.(doc as T);
     return doc as T;
   }
@@ -862,22 +919,32 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * stored record.
    * @throws {RecordNotFoundError}, {RevisionConflictError}, {UniqueConflictError}, {UnknownFieldError},
    * {InvalidPortionError}, {RelationNotFoundError}; the error of the field rules when the caller may
-   * not set, change or clear a field (`fieldGuard.authorizeWrite` of `@leyyo/core`).
+   * not set, change or clear a field (`fieldGuard.authorizeWrite` of `@leyyo/core`). A record the
+   * query filter of the call (`write`) hides is not found; {RecordOutOfReachError} when the change
+   * would take the record out of its reach.
    */
   async update(id: string | number, changes: Partial<T>, options: UpdateOptions = {}): Promise<T> {
     this._checkId(id);
     const iso = this._iso();
     const key = this._docKey(iso, String(id));
+    const filter = await this._filter('write');
     const record = await this._collection().get(key);
     if (record === undefined || record.value['_trashId'] !== undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     const current = this._upgrade(record.value) as EntityDocument;
+    // Before the revision: a hidden record is not told apart from a missing one.
+    if (this._readable(filter, current as T) === undefined) {
+      throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    }
     if (options.revision !== undefined && options.revision !== current['_revision']) {
       throw new RevisionConflictError({ entity: this.definition.fqn, id });
     }
-    this._guard(id, current, changes, options.unset ?? []);
     const patch = this._clean(changes);
+    // The values as they will be stored (pipes such as trim ran in `_clean`), so a value equal to
+    // the stored one only before its pipes never slips past an immutable field; the fields `_clean`
+    // drops (system fields) are checked as given, so they are refused, not dropped.
+    this._guard(id, current, { ...changes, ...patch }, options.unset ?? []);
     const unset = (options.unset ?? []).filter((n) => !this._isProtected(n));
     // The field rules of the caller: a field set, changed or cleared (`unset`) by this write.
     fieldGuard.authorizeWrite(this.cls, current, {
@@ -892,6 +959,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     await this.beforeUpdate?.(next as T, current as T);
     this._checkCode(next, changed);
     await this._portions(next, changed);
+    await this._checkParent(next, current);
     Object.assign(next, {
       updatedAt: new Date().toISOString(),
       updatedBy: this._user(),
@@ -901,6 +969,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       next['_schema'] = this.definition.schema;
     }
     this._writeParts(next);
+    this._keepInReach(filter, next);
     const before = this._uniques(current, iso);
     const after = this._uniques(next, iso);
     const removed = this._keyed(before.filter((b) => !after.some((a) => a.key === b.key)));
@@ -959,6 +1028,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * as they are; the revision moves on, so a cached copy is dropped. `update` and `replace` keep it,
    * and views never show it. For a fed entity (search, `recordFeeds`) the write leaves
    * `entity.record-written` in its transaction, like every write.
+   * A record the query filter of the call (`write`) hides is not found; a job or an event without
+   * a caller is not filtered.
    * @throws {RecordNotFoundError}, {RevisionConflictError} when the record changed meanwhile;
    * {DeveloperError} `leyyo.entity.invalid-internal-field`.
    */
@@ -977,11 +1048,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     const iso = this._iso();
     const key = this._docKey(iso, String(id));
+    const filter = await this._filter('write');
     const record = await this._collection().get(key);
     if (record === undefined || record.value['_trashId'] !== undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     const current = this._upgrade(record.value) as EntityDocument;
+    if (this._readable(filter, current as T) === undefined) {
+      throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    }
     const next: EntityDocument = { ...current };
     if (value === undefined) {
       Reflect.deleteProperty(next, name);
@@ -1060,7 +1135,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Moves a live record to the trash; returns the trash id, which `recover` takes. Its unique values
-   * become free.
+   * become free. A record the query filter of the call (`write`) hides is not found.
    * @throws {RecordNotFoundError}; {DeveloperError} `leyyo.entity.no-soft-delete`.
    */
   async trash(id: string | number): Promise<string> {
@@ -1077,7 +1152,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     this._checkId(id);
     const trashId = randomUUID();
-    if (!(await this._trashIn(this._iso(), String(id), trashId, true))) {
+    const filter = await this._filter('write');
+    if (!(await this._trashIn(this._iso(), String(id), trashId, true, filter))) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     return trashId;
@@ -1086,12 +1162,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /**
    * Brings back what one `trash` call moved; records trashed by other calls stay. Returns how many
    * came back.
-   * @throws {RecordNotFoundError} For an unknown trash id; {UniqueConflictError} when a unique value
+   * @throws {RecordNotFoundError} For an unknown trash id, or one with a record the query filter of
+   * the call (`write`) hides (nothing comes back then); {UniqueConflictError} when a unique value
    * was taken meanwhile (nothing comes back then).
    */
   async recover(trashId: string): Promise<number> {
     this._checkId(trashId, 'trash');
     const iso = this._iso();
+    const filter = await this._filter('write');
     const trashCol = this._trashCollection();
     const trashKey = this._docKey(iso, trashId);
     let count = 0;
@@ -1102,7 +1180,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         throw new RecordNotFoundError({ entity: 'trash', id: trashId });
       }
       for (const id of trashRecord.value['ids'] as string[]) {
-        const done = await this._recoverOne(tx, iso, id, trashId);
+        const done = await this._recoverOne(tx, iso, id, trashId, filter);
         if (done !== undefined) {
           restored.push(done);
           count++;
@@ -1118,11 +1196,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Deletes a record for good, trashed or not, with its unique keys.
-   * @throws {RecordNotFoundError} When there is none.
+   * @throws {RecordNotFoundError} When there is none, or the query filter of the call (`write`)
+   * hides it.
    */
   async remove(id: string | number): Promise<void> {
     this._checkId(id);
-    if (!(await this._removeIn(this._iso(), String(id)))) {
+    const filter = await this._filter('write');
+    if (!(await this._removeIn(this._iso(), String(id), undefined, filter))) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
   }
@@ -1167,12 +1247,17 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       if (ids.length === 0) {
         return;
       }
-      await this._cacheCall(() =>
+      const isDone = await this._cacheWrite(() =>
         conn.purge(
           ids.map((id) => this._cacheKey(iso, '$', id)),
           ids.map((id) => this._cacheKey(iso, '@', id)),
         ),
       );
+      if (!isDone) {
+        for (const id of ids) {
+          this._lose({ iso, id, revision: undefined, links: [], isRecord: true, isPair: false });
+        }
+      }
       return;
     }
     if (!conn.canScan) {
@@ -1187,12 +1272,37 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   // endregion
   // region bulk jobs
 
-  /** The live record of the id in the given isolation, for jobs that run outside a request. */
-  async readIn(isolation: EntityIsolation, id: string): Promise<T | undefined> {
-    return this._load(
-      this.definition.isolation.map((n) => isolation[n] ?? ''),
-      id,
-    );
+  /**
+   * The live record of the id in the given isolation, read from the store past the cache, for
+   * event handlers and jobs (the search feeder, the portion worker): a cache that missed the retire
+   * of a write (an outage of the cache, or an event that came before the writer cleared it) must
+   * never hand them an older copy, which they would keep for good. The cache is refreshed under the
+   * revision read. With `revision` (the event's), a record read at an older revision fails, so the
+   * event is delivered again.
+   * @throws {RecordBehindError} When the store gives an older revision than `revision`.
+   */
+  async readIn(
+    isolation: EntityIsolation,
+    id: string,
+    options: { readonly revision?: number } = {},
+  ): Promise<T | undefined> {
+    const iso = this.definition.isolation.map((n) => isolation[n] ?? '');
+    if (!this._isId(id)) {
+      return undefined;
+    }
+    const record = await this._collection().get(this._docKey(iso, id));
+    const read = record?.value['_revision'];
+    if (typeof read === 'number' && options.revision !== undefined && read < options.revision) {
+      throw new RecordBehindError({
+        entity: this.definition.fqn,
+        id,
+        read,
+        revision: options.revision,
+      });
+    }
+    const [doc, write] = this._fromStore(iso, id, record);
+    await write;
+    return doc;
   }
 
   /**
@@ -1957,7 +2067,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     isolation: EntityIsolation,
     id: string,
   ): Promise<{ id: string; name: unknown; code?: string } | undefined> {
-    const doc = await this.readIn(isolation, id);
+    const doc = await this._load(
+      this.definition.isolation.map((n) => isolation[n] ?? ''),
+      id,
+    );
     return doc === undefined ? undefined : this._searchPairOf(doc, id);
   }
 
@@ -2093,13 +2206,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Moves a live record to the trash in a transaction of its own; `isFirst` writes the trash record
-   * (a cascaded record shares its source's). Returns false when there is no live record.
+   * (a cascaded record shares its source's). Returns false when there is no live record, or the
+   * query filter's answer (`filter`, a caller's trash) hides it.
    */
   private async _trashIn(
     iso: readonly string[],
     id: string,
     trashId: string,
     isFirst: boolean,
+    filter?: QueryFilterAnswer,
   ): Promise<boolean> {
     const def = this.definition;
     const col = this._collection();
@@ -2112,6 +2227,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         return;
       }
       const current = this._upgrade(read.value) as EntityDocument;
+      if (this._readable(filter, current as T) === undefined) {
+        return;
+      }
       const revision = (current['_revision'] as number) + 1;
       const uniques = this._uniques(current, iso);
       found = { revision, uniques };
@@ -2158,12 +2276,17 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return true;
   }
 
-  /** Brings one record of the trash id back, inside the caller's transaction. */
+  /**
+   * Brings one record of the trash id back, inside the caller's transaction.
+   * @throws {RecordNotFoundError} of the trash id when the query filter's answer (`filter`, a
+   * caller's recover) hides the record, so the transaction brings nothing back.
+   */
   private async _recoverOne(
     tx: StoreTransaction,
     iso: readonly string[],
     id: string,
     trashId: string,
+    filter?: QueryFilterAnswer,
   ): Promise<RestoredRecord | undefined> {
     const col = this._collection();
     const read = await tx.get(col, this._docKey(iso, id));
@@ -2171,6 +2294,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       return undefined;
     }
     const next: EntityDocument = { ...this._upgrade(read.value) };
+    if (this._readable(filter, next as T) === undefined) {
+      throw new RecordNotFoundError({ entity: 'trash', id: trashId });
+    }
     delete next['_trashId'];
     const revision = (next['_revision'] as number) + 1;
     Object.assign(next, {
@@ -2196,14 +2322,22 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Deletes a record for good, trashed or not, or only while it is in the trash `trashId`; returns
-   * false when there is none.
+   * false when there is none, or the query filter's answer (`filter`, a caller's remove) hides it.
    */
-  private async _removeIn(iso: readonly string[], id: string, trashId?: string): Promise<boolean> {
+  private async _removeIn(
+    iso: readonly string[],
+    id: string,
+    trashId?: string,
+    filter?: QueryFilterAnswer,
+  ): Promise<boolean> {
     const col = this._collection();
     let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
     await this._transaction(async (tx) => {
       const read = await tx.get(col, this._docKey(iso, id));
       if (read === undefined || (trashId !== undefined && read.value['_trashId'] !== trashId)) {
+        return;
+      }
+      if (this._readable(filter, this._upgrade(read.value)) === undefined) {
         return;
       }
       const revision = (read.value['_revision'] as number) + 1;
@@ -2498,7 +2632,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       });
       for (const r of records) {
         this._checkStop(options);
-        if ((await handle(r)) === 'done') {
+        if ((await this._retrying(r, options, handle)) === 'done') {
           count++;
         }
       }
@@ -2507,6 +2641,34 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
       await this._pause(options);
     }
+  }
+
+  /**
+   * Handles a record of a paged job; one written meanwhile (`retry`) is read again and handled
+   * again, a few times at most, since a page is never read twice. A record gone meanwhile is
+   * skipped.
+   * @throws {BulkStalledError} When it changes under every try.
+   */
+  private async _retrying(
+    r: StoreRecord,
+    options: BulkOptions,
+    handle: (r: StoreRecord) => Promise<BulkStep>,
+  ): Promise<BulkStep> {
+    let record = r;
+    for (let attempt = 0; attempt <= PAGE_RETRIES; attempt++) {
+      const step = await handle(record);
+      if (step !== 'retry') {
+        return step;
+      }
+      this._checkStop(options);
+      const read = await this._collection().get(record.key);
+      if (read === undefined) {
+        return 'skip';
+      }
+      record = read;
+    }
+    // Never the store key: it carries the isolation values.
+    throw new BulkStalledError({ entity: this.definition.fqn });
   }
 
   /**
@@ -2942,11 +3104,41 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * A cache key: `<entity>:<schema>:<isolation>:<kind>:<value>`, the id of a record and of its
-   * reference in braces (`@:{42}`, a hash tag). The kind is `@` for a record,
-   * `#<field>` for the link of a unique field (holding the id) and `$` for the reference of a
-   * record (the set of its links). The name, the isolation, the field and the value are encoded,
-   * so `#`, `$` and `:` never come from them: a link never meets a record or a reference.
+   * The record of a cached text; `undefined`, with a warning, for a text that is not one (corrupt,
+   * or written by something else), which is a miss: the store is read and its answer replaces it.
+   */
+  private _parseCached(key: string, text: string): EntityDocument | undefined {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(text);
+    } catch {
+      doc = undefined;
+    }
+    if (doc !== null && typeof doc === 'object' && !Array.isArray(doc)) {
+      // The key holds no schema version (a write of any deploy clears the one copy every deploy
+      // reads): an older shape is upgraded here, a newer one (a newer deploy during a rolling
+      // deploy) is a miss, so this deploy reads the store as it would without a cache.
+      const record = doc as EntityDocument;
+      const version = (record['_schema'] as number | undefined) ?? 1;
+      if (version > (this.definition.schema ?? 1)) {
+        return undefined;
+      }
+      return this._upgrade(record);
+    }
+    log.warn('a cached record cannot be read; it is read from the store again', {
+      entity: this.definition.fqn,
+      key,
+    });
+    return undefined;
+  }
+
+  /**
+   * A cache key: `<entity>:<isolation>:<kind>:<value>`, the id of a record and of its reference in
+   * braces (`@:{42}`, a hash tag). The kind is `@` for a record, `#<field>` for the link of a
+   * unique field (holding the id) and `$` for the reference of a record (the set of its links). The
+   * name, the isolation, the field and the value are encoded, so `#`, `$` and `:` never come from
+   * them: a link never meets a record or a reference. No schema version: during a rolling deploy
+   * that raises it, pods of both versions read and clear the same keys (`_parseCached`).
    */
   private _cacheKey(iso: readonly string[], kind: string, value: string): string {
     // Every part that comes from outside is encoded, so `:`, `#` and `$` are only the marks.
@@ -2960,11 +3152,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * The start of the cache keys of the entity, `<entity>:<schema>:`, and of one isolation,
-   * `<entity>:<schema>:<isolation>:`; it ends with `:`.
+   * The start of the cache keys of the entity, `<entity>:`, and of one isolation,
+   * `<entity>:<isolation>:`; it ends with `:`.
    */
   private _cachePrefix(iso?: readonly string[]): string {
-    const parts = [encodeURIComponent(this.name), String(this.definition.schema ?? 1)];
+    const parts = [encodeURIComponent(this.name)];
     if (iso !== undefined) {
       // Each value is a `keyPart`: it holds no `.`, so two isolations never share a prefix.
       parts.push(iso.length === 0 ? '-' : iso.map((v) => entityNames.keyPart(v)).join('.'));
@@ -3005,9 +3197,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Refuses a write that gives another value to a system field, or to an immutable field without
-   * the permission `set-immutable` (`glo:` or the entity's FQN); the same value as stored passes, so
-   * a record read and sent back unchanged is fine. A permitted change of an immutable field is
-   * logged.
+   * the permission `set-immutable` (`glo:` or the entity's FQN), or, for a caller, to a field with a
+   * record marker of `@leyyo/security` (`@Owner`, `@Parent`, `@Classification`, `@Boundary`)
+   * without the permission `set-marker`; the same value as stored passes, so a record read and sent
+   * back unchanged is fine. A permitted change of an immutable or a marked field is logged.
    * @throws {FieldNotWritableError}
    */
   private _guard(
@@ -3018,14 +3211,21 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   ): void {
     const refused = new Set<string>();
     const immutables = new Set<string>();
+    const marked = new Set<string>();
+    const markers = markerFields.of(this.cls).all;
     const check = (name: string, isChanged: boolean): void => {
       if (!isChanged) {
         return;
       }
       if (this._isProtected(name)) {
         refused.add(name);
-      } else if (this._isImmutable(name)) {
+        return;
+      }
+      if (this._isImmutable(name)) {
         immutables.add(name);
+      }
+      if (markers.includes(name)) {
+        marked.add(name);
       }
     };
     for (const [name, value] of Object.entries(changes)) {
@@ -3048,6 +3248,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         immutables.forEach((n) => refused.add(n));
       }
     }
+    // A job or an event without a caller writes as the system (`fieldGuard.authorizeWrite`).
+    if (marked.size > 0 && this._isCaller() && !this._mayMark(id, [...marked])) {
+      marked.forEach((n) => refused.add(n));
+    }
     if (refused.size > 0) {
       throw new FieldNotWritableError({
         entity: this.definition.fqn,
@@ -3055,6 +3259,108 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         fields: [...refused],
       });
     }
+  }
+
+  /**
+   * Whether the call is a caller's: one from outside the service (HTTP, GraphQL, WebSocket, gRPC)
+   * or an authenticated one, as `fieldGuard.authorizeWrite` of `@leyyo/core` decides it; jobs,
+   * tasks, the startup and events without a token write as the system.
+   */
+  private _isCaller(): boolean {
+    const scope = callScope();
+    return (
+      scope?.isActive === true &&
+      (CALLER_KINDS.includes(scope.kind ?? '') || scope.find(AUTH_SCHEME) !== undefined)
+    );
+  }
+
+  /** Whether the caller may set the marked fields (`set-marker`); a permitted write is logged. */
+  private _mayMark(id: unknown, fields: readonly string[]): boolean {
+    const fqn = this.definition.fqn;
+    // Closed unless a security package says yes.
+    if (!permissionCheck.has(SET_MARKER, fqn, { fallback: false })) {
+      return false;
+    }
+    log.warn('record markers are written with the permission set-marker', {
+      entity: fqn,
+      id,
+      fields,
+      user: entityContext.user(),
+    });
+    return true;
+  }
+
+  /**
+   * The owner of a record a caller inserts (`@Owner`): the caller's user when it is left empty;
+   * another user only with the permission `set-marker`.
+   * @throws {FieldNotWritableError}
+   */
+  private _own(doc: EntityDocument): void {
+    const owner = markerFields.of(this.cls).owner;
+    if (owner === undefined || !this._isCaller()) {
+      return;
+    }
+    const given = doc[owner];
+    const user = entityContext.user();
+    const isEmpty = given === undefined || given === null || given === '';
+    if (isEmpty) {
+      if (user !== undefined && user !== '') {
+        doc[owner] =
+          this.definition.fields.get(owner)?.relation === undefined ? user : { id: user };
+      }
+      return;
+    }
+    if ((user !== undefined && scalar(given) === user) || this._mayMark(doc['id'], [owner])) {
+      return;
+    }
+    throw new FieldNotWritableError({
+      entity: this.definition.fqn,
+      id: doc['id'],
+      fields: [owner],
+    });
+  }
+
+  /**
+   * Refuses a parent (`@Parent`) the caller may not see, when a caller sets or changes it: a
+   * record of the relation's target, else of an entity that may contain this one (`@Contains`),
+   * read with the query filter of the call; a hidden parent is not found, like a missing one.
+   * Without a relation or a containing entity with a repository, the parent is not checked.
+   * @throws {RelationNotFoundError}
+   */
+  private async _checkParent(
+    doc: EntityDocument,
+    previous: EntityDocument | undefined,
+  ): Promise<void> {
+    const parent = markerFields.of(this.cls).parent;
+    if (parent === undefined || !this._isCaller()) {
+      return;
+    }
+    const value = doc[parent];
+    if (value === undefined || value === null || value === '') {
+      return;
+    }
+    const id = scalar(value);
+    const before = previous?.[parent];
+    if (before !== undefined && before !== null && scalar(before) === id) {
+      return;
+    }
+    const target = this.definition.fields.get(parent)?.relation?.target;
+    const repos = registry
+      .list()
+      .filter((r) =>
+        target === undefined
+          ? markerFields.containersOf(this.cls, [r.cls]).length > 0
+          : r.cls === target,
+      );
+    if (repos.length === 0) {
+      return;
+    }
+    for (const repo of repos) {
+      if ((await repo.find(id)) !== undefined) {
+        return;
+      }
+    }
+    throw new RelationNotFoundError({ entity: this.definition.fqn, field: parent, id });
   }
 
   private _isProtected(name: string): boolean {
@@ -3688,6 +3994,18 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return filter !== 'none' && storeMatcher.matches(doc, filter) ? doc : undefined;
   }
 
+  /**
+   * Refuses a write whose record, as it would be stored, the answer of the query filter (`write`)
+   * does not let the call act on: an insert outside the caller's reach, or an update moving a
+   * record out of it.
+   * @throws {RecordOutOfReachError}
+   */
+  private _keepInReach(filter: QueryFilterAnswer, doc: EntityDocument): void {
+    if (this._readable(filter, doc as T) === undefined) {
+      throw new RecordOutOfReachError({ entity: this.definition.fqn, id: doc['id'] });
+    }
+  }
+
   private _baseWhere(iso: readonly string[]): StoreCondition[] {
     const where: StoreCondition[] = this.definition.isolation.map((name, i) => ({
       path: `${name}.id`,
@@ -3710,17 +4028,29 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     op: FilterOp,
     values: readonly unknown[] | undefined,
   ): StoreWhere {
+    return this._nestedCondition(name, op, values, this._isRegexField(name));
+  }
+
+  /** `_conditionOf` below a list path; the root field decided whether a regex is allowed. */
+  private _nestedCondition(
+    name: string,
+    op: FilterOp,
+    values: readonly unknown[] | undefined,
+    isRegex: boolean,
+  ): StoreWhere {
     const at = name.indexOf('[].');
     if (at < 0) {
       return {
         path: name,
         op,
         ...(values === undefined ? {} : { values: values as readonly StoreScalar[] }),
+        // `filterCheck` let a regular expression through only on such a field.
+        ...(isRegex && op.endsWith('matches') ? { isRegexAllowed: true } : {}),
       };
     }
     return {
       any: name.slice(0, at),
-      where: [this._conditionOf(name.slice(at + 3), op, values)],
+      where: [this._nestedCondition(name.slice(at + 3), op, values, isRegex)],
     };
   }
 
@@ -3901,10 +4231,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     rest.forEach((id, index) => {
       const value = cached[index];
       const key = cacheKeys[index] ?? '';
+      // A text that cannot be read is a miss, like no text.
+      const doc =
+        value === undefined || value === NEGATIVE ? undefined : this._parseCached(key, value);
       if (value === NEGATIVE) {
         out.set(id, undefined);
-      } else if (value !== undefined) {
-        out.set(id, JSON.parse(value) as EntityDocument);
+      } else if (doc !== undefined) {
+        out.set(id, doc);
       } else {
         const running = this._flights.get(key);
         if (running === undefined) {
@@ -3916,12 +4249,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     });
     if (unread.length > 0) {
       const flight = this._readStore(iso, unread);
+      const ones = new Map<string, Promise<T | undefined>>();
       for (const id of unread) {
         const key = this._cacheKey(iso, '@', id);
         const one = flight.then((m) => m.get(id) as T | undefined);
         // A failed read rejects its callers through `flight`; the copies only keep the key busy.
         one.catch(() => undefined);
         this._flights.set(key, one);
+        ones.set(key, one);
       }
       waits.unshift(
         flight
@@ -3931,8 +4266,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
             }
           })
           .finally(() => {
-            for (const id of unread) {
-              this._flights.delete(this._cacheKey(iso, '@', id));
+            // Only its own: a write may have dropped it, and a later read started another.
+            for (const [key, one] of ones) {
+              if (this._flights.get(key) === one) {
+                this._flights.delete(key);
+              }
             }
           }),
       );
@@ -3963,22 +4301,32 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const out = new Map<string, EntityDocument | undefined>();
     const writes: Promise<void>[] = [];
     ids.forEach((id, index) => {
-      const record = records[index];
-      const key = this._cacheKey(iso, '@', id);
-      if (record === undefined || record.value['_trashId'] !== undefined) {
-        out.set(id, undefined);
-        // Under the revision read (0 for none), like a record: an insert or a recover that
-        // retired the key meanwhile wins, so "not found" never outlives the record's arrival.
-        const revision = record === undefined ? 0 : (record.value['_revision'] as number);
-        writes.push(this._cacheGuarded(key, NEGATIVE, revision, NEGATIVE_TTL));
-        return;
-      }
-      const doc = this._upgrade(record.value);
+      const [doc, write] = this._fromStore(iso, id, records[index]);
       out.set(id, doc);
-      writes.push(this._cacheGuarded(key, JSON.stringify(doc), doc['_revision'] as number, TTL));
+      writes.push(write);
     });
     await Promise.all(writes);
     return out;
+  }
+
+  /**
+   * The live record of a stored record (upgraded), `undefined` for none or a trashed one, and the
+   * write that keeps it in the cache under the revision read.
+   */
+  private _fromStore(
+    iso: readonly string[],
+    id: string,
+    record: StoreRecord | undefined,
+  ): [T | undefined, Promise<void>] {
+    const key = this._cacheKey(iso, '@', id);
+    if (record === undefined || record.value['_trashId'] !== undefined) {
+      // Under the revision read (0 for none), like a record: an insert or a recover that
+      // retired the key meanwhile wins, so "not found" never outlives the record's arrival.
+      const revision = record === undefined ? 0 : (record.value['_revision'] as number);
+      return [undefined, this._cacheGuarded(key, NEGATIVE, revision, NEGATIVE_TTL)];
+    }
+    const doc = this._upgrade(record.value);
+    return [doc, this._cacheGuarded(key, JSON.stringify(doc), doc['_revision'] as number, TTL)];
   }
 
   /**
@@ -3993,13 +4341,21 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return `${this.definition.fqn}\u0000${entityNames.isolationKey(iso)}\u0000${id}`;
   }
 
-  /** After a write of this process: the call's memo and the local pair cache forget the record. */
+  /**
+   * After a write of this process: the call's memo and the local pair cache forget the record, and
+   * a store read of it that started before the write is no longer joined: a read after the write
+   * reads the store itself.
+   */
   private _forget(iso: readonly string[], id: string): void {
     this._memo()?.delete(this._memoKey(iso, id));
+    this._flights.delete(this._cacheKey(iso, '@', id));
     pairCache.clear(this.definition.fqn, entityNames.isolationKey(iso), id);
   }
 
-  /** After a write: the record's key remembers the new revision; its links and negatives go. */
+  /**
+   * After a write: the record's key remembers the new revision; its links and negatives go. A clear
+   * the unavailable cache refused is kept and done again when the cache answers (`_lose`).
+   */
   private async _invalidate(
     iso: readonly string[],
     id: string,
@@ -4007,20 +4363,141 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     uniques: readonly UniqueEntry[],
   ): Promise<void> {
     this._forget(iso, id);
-    await sharedPairCache.retire(this.definition.fqn, entityNames.isolationKey(iso), id);
+    const isPair = !(await sharedPairCache.retire(
+      this.definition.fqn,
+      entityNames.isolationKey(iso),
+      id,
+    ));
     const conn = this._cache();
-    if (conn === undefined) {
+    const links = uniques.map((u) =>
+      this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value),
+    );
+    const isRecord =
+      conn !== undefined &&
+      !(await this._cacheWrite(async () => {
+        await conn.retire(this._cacheKey(iso, '@', id), revision, TTL);
+        // One atomic command on Redis: the reference with every link it holds, and the links of
+        // the new values (their entries of "not found").
+        await conn.purge([this._cacheKey(iso, '$', id)], links);
+      }));
+    if (isRecord || isPair) {
+      this._lose({ iso, id, revision, links, isRecord, isPair });
+    }
+  }
+
+  /**
+   * Keeps a clear the unavailable cache refused, merged with one kept for the record before, as the
+   * newest; past `EntityCacheSettings.lostMax` the oldest are dropped and counted.
+   */
+  private _lose(lost: LostClear): void {
+    const key = this._cacheKey(lost.iso, '@', lost.id);
+    const before = this._lost.get(key);
+    const revisions = [before?.revision, lost.revision].filter((r) => r !== undefined);
+    this._lost.delete(key);
+    this._lost.set(key, {
+      iso: lost.iso,
+      id: lost.id,
+      revision: revisions.length === 0 ? undefined : Math.max(...revisions),
+      links: [...new Set([...(before?.links ?? []), ...lost.links])],
+      isRecord: lost.isRecord || before?.isRecord === true,
+      isPair: lost.isPair || before?.isPair === true,
+    });
+    const max = Math.max(1, settings.get(EntityCacheSettings).lostMax);
+    for (const oldest of this._lost.keys()) {
+      if (this._lost.size <= max) {
+        break;
+      }
+      this._lost.delete(oldest);
+      this._lostDropped++;
+    }
+  }
+
+  /**
+   * Does the lost clears again in the background after a cache call succeeded, at most once per
+   * `EntityCacheSettings.replayIntervalMs`; the cache tells no other way that it is back.
+   */
+  private _replay(): void {
+    if (
+      (this._lost.size === 0 && this._lostDropped === 0) ||
+      this._replaying !== undefined ||
+      Date.now() - this._replayedAt < settings.get(EntityCacheSettings).replayIntervalMs
+    ) {
       return;
     }
-    await this._cacheCall(async () => {
-      await conn.retire(this._cacheKey(iso, '@', id), revision, TTL);
-      // One atomic command on Redis: the reference with every link it holds, and the links of the
-      // new values (their entries of "not found").
-      await conn.purge(
-        [this._cacheKey(iso, '$', id)],
-        uniques.map((u) => this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value)),
+    this._replayedAt = Date.now();
+    this._replaying = this._replayLost()
+      .catch((e: unknown) => {
+        log.warn('lost cache clears could not be done again', BaseError.cast(e), {
+          entity: this.definition.fqn,
+        });
+      })
+      .finally(() => {
+        this._replaying = undefined;
+      });
+  }
+
+  /** Does the lost clears again, oldest first, until the cache fails again; logs what it did. */
+  private async _replayLost(): Promise<void> {
+    const conn = this._cache();
+    let replayed = 0;
+    for (const [key, lost] of [...this._lost]) {
+      let isPair = lost.isPair;
+      try {
+        if (lost.isRecord && conn !== undefined) {
+          if (lost.revision !== undefined) {
+            await conn.retire(key, lost.revision, TTL);
+          }
+          await conn.purge(
+            [this._cacheKey(lost.iso, '$', lost.id)],
+            lost.revision === undefined ? [key, ...lost.links] : lost.links,
+          );
+        }
+        if (isPair) {
+          isPair = !(await sharedPairCache.retire(
+            this.definition.fqn,
+            entityNames.isolationKey(lost.iso),
+            lost.id,
+          ));
+        }
+      } catch (e) {
+        // A cache that is down or timed out (504, CacheTimeoutError) is skipped alike.
+        if (e instanceof CacheUnavailableError || e instanceof GatewayTimeoutError) {
+          break;
+        }
+        throw e;
+      }
+      // Kept again meanwhile: the newer one waits for the next replay.
+      if (this._lost.get(key) === lost) {
+        this._lost.delete(key);
+        if (isPair) {
+          this._lost.set(key, { ...lost, links: [], isRecord: false });
+        }
+      }
+      replayed++;
+    }
+    const dropped = this._lostDropped;
+    this._lostDropped = 0;
+    const fields = { entity: this.definition.fqn, replayed, dropped, waiting: this._lost.size };
+    if (dropped > 0) {
+      log.warn(
+        'cache clears lost while the cache was unavailable were dropped past lostMax; those records leave the cache with their TTL',
+        fields,
       );
+    } else if (replayed > 0) {
+      log.info('cache clears lost while the cache was unavailable are done again', fields);
+    }
+  }
+
+  /**
+   * Runs a write of the cache; whether it was done. An unavailable cache is `false` (the caller
+   * keeps the clear for later), never thrown.
+   */
+  private async _cacheWrite(call: () => Promise<unknown>): Promise<boolean> {
+    const done = await this._cacheCall(async () => {
+      await call();
+      return true;
     });
+    return done === true;
   }
 
   private async _cacheGetMany(keys: readonly string[]): Promise<(string | undefined)[]> {
@@ -4070,13 +4547,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return conn === undefined ? undefined : this._cacheCall(() => conn.follow(link));
   }
 
-  private async _cacheRetire(key: string, revision: number): Promise<void> {
-    const conn = this._cache();
-    if (conn !== undefined) {
-      await this._cacheCall(() => conn.retire(key, revision, TTL));
-    }
-  }
-
   private async _cacheDelete(keys: readonly string[]): Promise<void> {
     const conn = this._cache();
     if (conn !== undefined && keys.length > 0) {
@@ -4090,9 +4560,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    */
   private async _cacheCall<R>(call: () => Promise<R>): Promise<R | undefined> {
     try {
-      return await call();
+      const result = await call();
+      // The cache answers: the clears it refused while it was down are done again.
+      this._replay();
+      return result;
     } catch (e) {
-      if (e instanceof CacheUnavailableError) {
+      // A cache that is down or timed out (504, CacheTimeoutError) is skipped alike.
+      if (e instanceof CacheUnavailableError || e instanceof GatewayTimeoutError) {
         return undefined;
       }
       throw e;

@@ -31,6 +31,7 @@
   },
   "leyyo.entity.error": {
     "RecordNotFoundError": "{{entity}} {{id}} was not found",
+    "RecordOutOfReachError": "{{entity}} {{id}} would be out of your reach",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",
     "RelationNotFoundError": "{{entity}}.{{field}} refers to a missing record {{id}}",
@@ -50,6 +51,7 @@
     "StoreFailedError": "Entity store {{store}} failed ({{op}})",
     "FieldNotWritableError": "{{entity}} {{id}} cannot change {{fields}}",
     "BulkStalledError": "A bulk job of {{entity}} cannot go on; it is tried again later",
+    "RecordBehindError": "{{entity}} {{id}} is read at revision {{read}}, behind its event ({{revision}}); it is tried again later",
     "WorkerStoppedError": "The worker stops; the job of {{entity}} is left for later"
   }
 }
