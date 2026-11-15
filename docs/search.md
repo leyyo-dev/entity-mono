@@ -56,6 +56,7 @@ interface EntityDocumentKey {
   readonly entity: string; // the FQN; leyyo has no URN
   readonly id: string;
   readonly isolation: Readonly<Record<string, string>>; // {} for a global entity
+  readonly revision?: number; // documentDeleted: the revision it left search with
 }
 
 interface EntitySearchDocument extends EntityDocumentKey {
@@ -114,6 +115,17 @@ Search documents must not be lost, so they don't take the best-effort path of th
    document and calls `documentUpserted` / `documentDeleted` of every hook, **awaited**.
 3. A failure goes back to the broker's retry and dead letter topic (`<topic>.dlq`); the record's
    events stay in order.
+4. `documentDeleted` gets the revision of the trash or remove event (`EntityDocumentKey.revision`,
+   2026-11-15). `searchIndexHook` keeps it as a tombstone in `{index}_tombstone` (the revision and
+   when the record left) before it deletes the documents, and refuses a later document of that
+   revision or an older one written before the record left: a document the feeder read just
+   before the trash and wrote just after it no longer brings the record back. A record recovered
+   comes back with a newer revision; one removed and inserted again with its id starts at revision
+   1 with a later `updatedAt`, and comes back too. The writes of one record run one after another
+   in the process, so two documents in flight never overtake each other there. `@leyyo/search` has
+   no conditional write, so two processes writing one record at the same moment can still land out
+   of order; the shared consumer group of the feeder and the claims of the outbox relay make that
+   rare. The tombstones of removed records stay in the index.
 
 This needs an awaited emit in core's `HookSet` (`$leyyo.deliver(event, data)`, rejecting when a
 hook fails), next to today's fire-and-forget `emit`.

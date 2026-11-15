@@ -1,13 +1,13 @@
 import {
+  BaseError,
   DeveloperError,
-  GatewayTimeoutError,
   getFqn,
   logger,
   settings,
   testResets,
   type AnyClass,
 } from '@leyyo/core';
-import { cache, CacheUnavailableError, type CacheBase } from '@leyyo/cache';
+import { cache, type CacheBase } from '@leyyo/cache';
 import type { Pair } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
 import { entityNames } from './entity-names.ts';
@@ -330,13 +330,42 @@ class SharedPairCache {
     const values = await this._call(entity, () =>
       conn.getMany(ids.map((id) => this.key(entity, iso, id))),
     );
+    const corrupt: string[] = [];
     ids.forEach((id, index) => {
       const value = values?.[index];
-      if (value !== undefined) {
-        out.set(id, JSON.parse(value) as SharedPairs);
+      if (value === undefined) {
+        return;
+      }
+      const parsed = this._parse(value);
+      if (parsed === undefined) {
+        corrupt.push(this.key(entity, iso, id));
+      } else {
+        out.set(id, parsed);
       }
     });
+    if (corrupt.length > 0) {
+      // A corrupt or foreign value is a miss: the source is read, and the key goes so the next
+      // read writes a good one instead of failing again until its TTL.
+      log.warn('the shared pair cache holds values that are not pairs; they are dropped', {
+        entity,
+        keys: corrupt,
+      });
+      await this._call(entity, () => conn.delete(corrupt));
+    }
     return out;
+  }
+
+  /** The pairs of a cached value, or `undefined` when it is not JSON of an object. */
+  private _parse(value: string): SharedPairs | undefined {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as SharedPairs)
+      : undefined;
   }
 
   /**
@@ -417,9 +446,12 @@ class SharedPairCache {
     try {
       return await call();
     } catch (e) {
-      // A cache that is down or timed out (504, CacheTimeoutError) is skipped alike.
-      if (e instanceof CacheUnavailableError || e instanceof GatewayTimeoutError) {
-        log.warn('the shared pair cache is unavailable, reading the source', e, { entity });
+      // Any failure of the cache but a mistake in the code (`DeveloperError`) is skipped: the
+      // shared pair cache only keeps copies of the source (`cas.1.3`).
+      if (!(e instanceof DeveloperError)) {
+        log.warn('the shared pair cache failed, reading the source', BaseError.cast(e), {
+          entity,
+        });
         return undefined;
       }
       throw e;

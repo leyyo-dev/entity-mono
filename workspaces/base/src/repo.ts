@@ -15,6 +15,8 @@ import {
   PartialType,
   GatewayTimeoutError,
   permissionCheck,
+  ServiceUnavailableError,
+  TooManyRequestsError,
   settings,
   stereotypes,
   token,
@@ -22,7 +24,7 @@ import {
   type DtoClass,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
-import { cache, CacheUnavailableError, type CacheBase } from '@leyyo/cache';
+import { cache, type CacheBase } from '@leyyo/cache';
 import {
   ENTITY_DEFAULT_NAME,
   StoreChangedError,
@@ -4460,8 +4462,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           ));
         }
       } catch (e) {
-        // A cache that is down or timed out (504, CacheTimeoutError) is skipped alike.
-        if (e instanceof CacheUnavailableError || e instanceof GatewayTimeoutError) {
+        // A cache that fails is skipped (see `_isCacheSkipped`); the rest waits for its return.
+        if (this._isCacheSkipped(e)) {
           break;
         }
         throw e;
@@ -4565,12 +4567,34 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       this._replay();
       return result;
     } catch (e) {
-      // A cache that is down or timed out (504, CacheTimeoutError) is skipped alike.
-      if (e instanceof CacheUnavailableError || e instanceof GatewayTimeoutError) {
+      if (this._isCacheSkipped(e)) {
         return undefined;
       }
       throw e;
     }
+  }
+
+  /**
+   * Whether a failed cache call is skipped as a miss (`cas.1.3`: the cache only keeps copies, the
+   * store is the truth): every failure but a `DeveloperError`, a mistake in the code. A cache that
+   * is down (503), timed out (504) or busy (429) is skipped silently, since the connection tells
+   * its state itself; any other failure (a server error, a conflict, an error of the client
+   * library) is logged as a warning.
+   */
+  private _isCacheSkipped(e: unknown): boolean {
+    if (e instanceof DeveloperError) {
+      return false;
+    }
+    if (
+      !(e instanceof ServiceUnavailableError) &&
+      !(e instanceof GatewayTimeoutError) &&
+      !(e instanceof TooManyRequestsError)
+    ) {
+      log.warn('a cache call failed; it is skipped and the store is read', BaseError.cast(e), {
+        entity: this.definition.fqn,
+      });
+    }
+    return true;
   }
 
   // endregion

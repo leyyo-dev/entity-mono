@@ -20,4 +20,11 @@ export class OutboxSettings {
    * up to 5 minutes.
    */
   @Field('integer') retryMs = 1000;
+  /**
+   * How long a relay holds an event it sends, in milliseconds: it claims the event in the outbox
+   * first, so another relay neither sends it at the same time nor passes it with a later event of
+   * its record. Longer than any send takes; a relay that died holds its event until the claim ends,
+   * then another relay sends it again.
+   */
+  @Field('integer') leaseMs = 60_000;
 }

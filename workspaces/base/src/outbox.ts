@@ -1,10 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { BaseError, DeveloperError, logger, ServiceUnavailableError, settings } from '@leyyo/core';
 import type { BrokerBase } from '@leyyo/broker';
 import {
   ENTITY_DEFAULT_NAME,
   entityStores,
+  StoreChangedError,
   StoreMissingError,
   type StoreCollection,
+  type StoreRecord,
 } from './store/index.ts';
 import { OutboxSettings } from './outbox.settings.ts';
 
@@ -79,6 +82,14 @@ export interface OutboxEvent {
   readonly parkedAt?: string;
   /** The name of the error of its last failure. */
   readonly failure?: string;
+  /** The relay that sends it now; set with `claimedUntil`, removed after a failure. */
+  readonly claimedBy?: string;
+  /**
+   * Until when that relay holds it (ISO 8601): no other relay sends it or a later event of its
+   * record before then.
+   * @see ISO 8601
+   */
+  readonly claimedUntil?: string;
 }
 
 /** What takes the events of the outbox in the process, instead of a broker. */
@@ -118,6 +129,11 @@ export interface OutboxRelayOptions {
    * minutes; `OutboxSettings.retryMs` (1000) when missing.
    */
   readonly retryMs?: number;
+  /**
+   * How long the relay holds an event it sends, in milliseconds; `OutboxSettings.leaseMs` (60 000)
+   * when missing.
+   */
+  readonly leaseMs?: number;
 }
 
 /** The longest wait before a failed event is tried again. */
@@ -130,8 +146,13 @@ const log = logger.named('leyyo.entity.outbox');
 /**
  * Moves outbox events to the broker, or to handlers in the process when there is no broker:
  * sends them oldest first, then deletes them. Delivery is at least once (a crash between sending
- * and deleting, or two relays, can send an event twice), so consumers are idempotent; the bulk jobs
- * of entities and the search feeder are by design.
+ * and deleting, or a send that outlasts its claim, can send an event twice), so consumers are
+ * idempotent; the bulk jobs of entities and the search feeder are by design.
+ *
+ * Every pod may run a relay. Before it sends an event, a relay claims it in the outbox under the
+ * record's CAS (`claimedBy`, `claimedUntil`, held for `leaseMs`): another relay that finds it
+ * claimed, or loses the claim, sends neither it nor a later event of its record in that round, so
+ * two relays never send one event at the same time and the events of a record keep their order.
  *
  * An unavailable broker or handler (`ServiceUnavailableError`) stops the round; the events wait
  * and are tried again, never counted as failed. Any other failure is the event's own: it counts an
@@ -157,6 +178,8 @@ export class OutboxRelay {
   private _isOverHeld = false;
   /** The topics created already. */
   private readonly _topics = new Set<string>();
+  /** The name of this relay in the claims of the outbox. */
+  private readonly _id = randomUUID();
 
   /**
    * Takes the broker, or the handlers in the process, and where the outbox is.
@@ -242,14 +265,21 @@ export class OutboxRelay {
       if (held.has(event.key)) {
         continue;
       }
+      const claim = await this._claim(col, record, event);
+      if (claim === false) {
+        // Another relay sends it: the later events of its record wait for that relay.
+        held.add(event.key);
+        continue;
+      }
       try {
         await this._send(event);
       } catch (e) {
         if (e instanceof ServiceUnavailableError) {
+          await this._release(col, record.key, claim);
           throw e;
         }
         // The later events of its record wait behind it, unless it is parked now.
-        if (!(await this._failed(col, record.key, record.cas, event, e))) {
+        if (!(await this._failed(col, record.key, claim, event, e))) {
           held.add(event.key);
         }
         continue;
@@ -263,6 +293,56 @@ export class OutboxRelay {
       count++;
     }
     return count;
+  }
+
+  /**
+   * Claims an event for this relay under its CAS; returns the CAS after the claim, or `false` when
+   * another relay holds it or took it meanwhile (sent, failed or claimed it).
+   */
+  private async _claim(
+    col: StoreCollection,
+    record: StoreRecord,
+    event: OutboxEvent,
+  ): Promise<string | undefined | false> {
+    const now = Date.now();
+    if (
+      event.claimedBy !== undefined &&
+      event.claimedBy !== this._id &&
+      Date.parse(event.claimedUntil ?? '') > now
+    ) {
+      return false;
+    }
+    const leaseMs = Math.max(1, this._options.leaseMs ?? settings.get(OutboxSettings).leaseMs);
+    try {
+      return await col.patch(
+        record.key,
+        { set: { claimedBy: this._id, claimedUntil: new Date(now + leaseMs).toISOString() } },
+        record.cas === undefined ? {} : { cas: record.cas },
+      );
+    } catch (e) {
+      if (e instanceof StoreChangedError || e instanceof StoreMissingError) {
+        return false;
+      }
+      throw e;
+    }
+  }
+
+  /** Gives a claim back after an unavailable broker or handler, so any relay sends it next round. */
+  private async _release(
+    col: StoreCollection,
+    key: string,
+    cas: string | undefined,
+  ): Promise<void> {
+    try {
+      await col.patch(
+        key,
+        { unset: ['claimedBy', 'claimedUntil'] },
+        cas === undefined ? {} : { cas },
+      );
+    } catch (e) {
+      // It ends with its lease; the round stops for the unavailable target anyway.
+      log.warn('a claim of an outbox event could not be given back', BaseError.cast(e), { key });
+    }
   }
 
   /** Sends one event to the broker or to every handler. */
@@ -312,7 +392,11 @@ export class OutboxRelay {
           ).toISOString(),
         };
     try {
-      await col.patch(key, { set }, cas === undefined ? {} : { cas });
+      await col.patch(
+        key,
+        { set, unset: ['claimedBy', 'claimedUntil'] },
+        cas === undefined ? {} : { cas },
+      );
     } catch (e) {
       // Sent, removed or counted by another relay meanwhile; it reads it again.
       log.warn('a failure of an outbox event could not be written', BaseError.cast(e), {

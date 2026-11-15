@@ -280,6 +280,80 @@ describe('[14.3] documents', () => {
     });
     testMatch.same(result, { ids: ['p1'], more: false });
   });
+
+  test('[14.3.4] a record that left search keeps a tombstone: a late document does not bring it back, a newer revision or a new insert does', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    const hook = searchIndexHook(engine, { index: 'entity_search_tombstones' });
+    const key = { entity: 'test.search.Product', id: 'p2', isolation: { tenant: 't1' } };
+    const document = (revision: number, name: string, updatedAt: string) => ({
+      ...key,
+      revision,
+      high: ['name'],
+      middle: [],
+      data: { name, updatedAt },
+    });
+    const ids = async (query: string) =>
+      (
+        await hook.searchIds?.({
+          entity: key.entity,
+          isolation: key.isolation,
+          query,
+          scope: 'all',
+          limit: 10,
+        })
+      )?.ids;
+    const before = new Date(Date.now() - 60_000).toISOString();
+    await hook.documentUpserted?.(document(2, 'Buried', before));
+    await hook.documentDeleted?.({ ...key, revision: 3 });
+    testMatch.same(await ids('buried'), []);
+    // A document read before the record left comes late (a redelivery, another feeder).
+    await hook.documentUpserted?.(document(2, 'Buried', before));
+    await hook.documentUpserted?.(document(3, 'Buried', before));
+    testMatch.same(await ids('buried'), []);
+    // Recovered: a newer revision.
+    await hook.documentUpserted?.(document(4, 'Risen', new Date().toISOString()));
+    testMatch.same(await ids('risen'), ['p2']);
+    // Removed, then inserted again with its id: revision 1, written after it left.
+    await hook.documentDeleted?.({ ...key, revision: 5 });
+    testMatch.same(await ids('risen'), []);
+    await hook.documentUpserted?.(document(1, 'Reborn', new Date(Date.now() + 1000).toISOString()));
+    testMatch.same(await ids('reborn'), ['p2']);
+  });
+
+  test('[14.3.5] two documents of a record in flight are written one after another, so the older never lands last', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    const hook = searchIndexHook(engine, { index: 'entity_search_in_turn' });
+    const base = {
+      entity: 'test.search.Product',
+      id: 'p3',
+      isolation: { tenant: 't1' },
+      high: ['name'],
+      middle: [],
+    };
+    // The first read of the index is slow: without the order, the older document would land last.
+    const get = engine.get.bind(engine);
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = vi.spyOn(engine, 'get').mockImplementationOnce(async (index, ids) => {
+      await slow;
+      return get(index, ids);
+    });
+    const older = hook.documentUpserted?.({ ...base, revision: 1, data: { name: 'Older' } });
+    const newer = hook.documentUpserted?.({ ...base, revision: 2, data: { name: 'Newer' } });
+    setTimeout(release, 50);
+    await Promise.all([older, newer]);
+    spy.mockRestore();
+    const result = await hook.searchIds?.({
+      entity: base.entity,
+      isolation: base.isolation,
+      query: 'newer',
+      scope: 'all',
+      limit: 10,
+    });
+    testMatch.same(result, { ids: ['p3'], more: false });
+  });
 });
 
 // Runs against Meilisearch when SEARCH_MEILI_URL is set (with SEARCH_MEILI_API_KEY); skipped

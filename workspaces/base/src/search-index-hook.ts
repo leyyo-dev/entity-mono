@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { SearchBase, SearchCondition, SearchIndexSpec } from '@leyyo/search';
+import type { SearchBase, SearchCondition, SearchDocument, SearchIndexSpec } from '@leyyo/search';
 import type {
   EntityDocumentKey,
   EntityHook,
@@ -39,6 +39,18 @@ const MAIN_SPEC: SearchIndexSpec = {
     high: { type: 'text', isArray: true },
     middle: { type: 'text', isArray: true },
     low: { type: 'text', isArray: true },
+  },
+};
+
+/**
+ * The tombstones of records that left search: the revision they left with and when (epoch ms), so
+ * a late document of the same record does not bring it back.
+ */
+const TOMBSTONE_SPEC: SearchIndexSpec = {
+  fields: {
+    entity: 'keyword',
+    revision: 'number',
+    at: 'number',
   },
 };
 
@@ -104,12 +116,40 @@ function allTexts(value: unknown): string[] {
   return textsOf(value);
 }
 
+/** The time of a document's `updatedAt` in epoch ms, or `undefined` when it has none. */
+function updatedAtOf(document: EntitySearchDocument): number | undefined {
+  const value = document.data['updatedAt'];
+  const time = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(time) ? undefined : time;
+}
+
+/**
+ * Whether a tombstone refuses a document: the record left search at that revision or a newer one,
+ * and the document was written before it left. A record inserted again with its id starts at
+ * revision 1 again; its later `updatedAt` lets it in.
+ */
+function isBuried(document: EntitySearchDocument, tombstone: SearchDocument | undefined): boolean {
+  const revision = tombstone?.['revision'];
+  if (typeof revision !== 'number' || revision < document.revision) {
+    return false;
+  }
+  const at = tombstone?.['at'];
+  const updatedAt = updatedAtOf(document);
+  return typeof at !== 'number' || updatedAt === undefined || updatedAt <= at;
+}
+
 /**
  * The entity hook of a search index of the process (`docs/search.md`, "Local"): keeps the search
  * documents of the records in an engine of `@leyyo/search` (any driver: memory, Meilisearch,
  * OpenSearch, ...) and answers searches of ids from it. The indexes are made when missing; a
  * document of an older revision never replaces a newer one; every search is limited to the
  * caller's isolation.
+ *
+ * The writes of one record run one after another in the process, so two documents of a record in
+ * flight never overtake each other. A record that left search leaves a tombstone with its revision
+ * in `{index}_tombstone`, so a late document of that revision or an older one does not bring it
+ * back. `@leyyo/search` has no conditional write, so two processes writing the same record at the
+ * same moment can still land out of order (`docs/search.md`, section 4).
  *
  * ```ts
  * entities.hook(searchIndexHook(searches.get('main')));
@@ -121,11 +161,30 @@ export function searchIndexHook(
 ): EntityHook {
   const main = options.index ?? 'entity_search';
   const suggest = `${main}_suggest`;
+  const tombstones = `${main}_tombstone`;
+  // The tail of the writes of each document id, so they run one after another.
+  const writes = new Map<string, Promise<void>>();
+  const inTurn = async (id: string, write: () => Promise<void>): Promise<void> => {
+    const mine = (writes.get(id) ?? Promise.resolve()).then(write);
+    const tail = mine.then(
+      () => undefined,
+      () => undefined,
+    );
+    writes.set(id, tail);
+    try {
+      await mine;
+    } finally {
+      if (writes.get(id) === tail) {
+        writes.delete(id);
+      }
+    }
+  };
   let ready: Promise<void> | undefined;
   const ensure = (): Promise<void> => {
     ready ??= Promise.all([
       engine.ensureIndex(main, MAIN_SPEC),
       engine.ensureIndex(suggest, SUGGEST_SPEC),
+      engine.ensureIndex(tombstones, TOMBSTONE_SPEC),
     ]).then(
       () => undefined,
       (e: unknown) => {
@@ -136,33 +195,51 @@ export function searchIndexHook(
     );
     return ready;
   };
+  const upsert = async (id: string, document: EntitySearchDocument): Promise<void> => {
+    const [[stored], [tombstone]] = await Promise.all([
+      engine.get(main, [id]),
+      engine.get(tombstones, [id]),
+    ]);
+    if (typeof stored?.['revision'] === 'number' && stored['revision'] > document.revision) {
+      return;
+    }
+    if (isBuried(document, tombstone)) {
+      return;
+    }
+    const base = {
+      id,
+      entity: document.entity,
+      iso: isoOf(document.isolation),
+      rid: document.id,
+      revision: document.revision,
+      high: document.high.flatMap((p) => textsAt(document.data, p.split('.'))),
+      middle: document.middle.flatMap((p) => textsAt(document.data, p.split('.'))),
+    };
+    await Promise.all([
+      engine.upsert(main, [{ ...base, low: allTexts(document.data) }]),
+      engine.upsert(suggest, [base]),
+    ]);
+  };
+  const remove = async (id: string, key: EntityDocumentKey): Promise<void> => {
+    if (key.revision !== undefined) {
+      // The tombstone first: a document that comes while the record leaves is refused.
+      await engine.upsert(tombstones, [
+        { id, entity: key.entity, revision: key.revision, at: Date.now() },
+      ]);
+    }
+    await Promise.all([engine.delete(main, [id]), engine.delete(suggest, [id])]);
+  };
   return {
     async documentUpserted(document: EntitySearchDocument): Promise<void> {
       await ensure();
       const id = docIdOf(document);
-      const [stored] = await engine.get(main, [id]);
-      if (typeof stored?.['revision'] === 'number' && stored['revision'] > document.revision) {
-        return;
-      }
-      const base = {
-        id,
-        entity: document.entity,
-        iso: isoOf(document.isolation),
-        rid: document.id,
-        revision: document.revision,
-        high: document.high.flatMap((p) => textsAt(document.data, p.split('.'))),
-        middle: document.middle.flatMap((p) => textsAt(document.data, p.split('.'))),
-      };
-      await Promise.all([
-        engine.upsert(main, [{ ...base, low: allTexts(document.data) }]),
-        engine.upsert(suggest, [base]),
-      ]);
+      await inTurn(id, () => upsert(id, document));
     },
 
     async documentDeleted(key: EntityDocumentKey): Promise<void> {
       await ensure();
       const id = docIdOf(key);
-      await Promise.all([engine.delete(main, [id]), engine.delete(suggest, [id])]);
+      await inTurn(id, () => remove(id, key));
     },
 
     async searchIds(request: EntityIdSearch): Promise<EntityIdSearchResult> {

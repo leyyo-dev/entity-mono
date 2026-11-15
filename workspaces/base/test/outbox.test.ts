@@ -399,4 +399,102 @@ describe('[6.4] relay without a broker', () => {
     );
     await clear();
   }, 60_000);
+
+  test('[6.4.7] two relays in the same round send each event once, the events of a record in order', async () => {
+    await clear();
+    const first = await brands.insert({ name: 'Twin', country: { id: 'TR' } });
+    const firstId = first['id'] as string;
+    const trashId = await brands.trash(firstId);
+    await brands.recover(trashId);
+    for (let i = 0; i < 5; i++) {
+      const other = await brands.insert({ name: `Twin ${String(i)}`, country: { id: 'TR' } });
+      await brands.trash(other['id'] as string);
+    }
+    const events = (await waiting()).length;
+    const got: string[] = [];
+    const handler = {
+      handle: async (topic: string, data: OutboxEvent['data']) => {
+        // A send takes a while, so the rounds of both relays overlap.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        got.push(`${(data as EntityEventData).id} ${topic}`);
+      },
+    };
+    const relays = [
+      new OutboxRelay({ handlers: [handler] }),
+      new OutboxRelay({ handlers: [handler] }),
+    ];
+    await Promise.all(relays.map((r) => r.runOnce()));
+    // A record held for the other relay goes in a later round.
+    for (let round = 0; round < 5 && (await waiting()).length > 0; round++) {
+      await Promise.all(relays.map((r) => r.runOnce()));
+    }
+    testMatch.same(await waiting(), []);
+    assert.equal(got.length, events);
+    assert.equal(new Set(got).size, events);
+    testMatch.same(
+      got.filter((g) => g.startsWith(`${firstId} `)),
+      [
+        `${firstId} test.outbox.brand.record-trashed`,
+        `${firstId} test.outbox.brand.record-recovered`,
+      ],
+    );
+  });
+
+  test('[6.4.8] an event another relay claimed waits with the later ones of its record until the claim ends', async () => {
+    await clear();
+    const col = entityStores.get().collection('outbox');
+    const now = Date.now();
+    const event = (id: string, at: number, revision: number): OutboxEvent => ({
+      id,
+      topic: 'test.outbox.brand.record-trashed',
+      key: 'urn:claimed:1',
+      data: { entity: 'test.outbox.Brand', id: 'claimed', revision },
+      dataVersion: 1,
+      createdAt: new Date(at).toISOString(),
+    });
+    const claimed = {
+      ...event('claimed-1', now - 2000, 1),
+      claimedBy: 'another-relay',
+      claimedUntil: new Date(now + 600_000).toISOString(),
+    };
+    await col.insert(claimed.id, claimed);
+    const next = event('claimed-2', now - 1000, 2);
+    await col.insert(next.id, next as unknown as Record<string, unknown>);
+    const got: number[] = [];
+    const relay = new OutboxRelay({
+      handlers: [
+        {
+          handle: (_topic, data) => {
+            got.push((data as EntityEventData).revision);
+            return Promise.resolve();
+          },
+        },
+      ],
+    });
+    assert.equal(await relay.runOnce(), 0);
+    testMatch.same(got, []);
+    // The other relay died: its claim ends, and this relay sends both, in order.
+    await col.patch(claimed.id, { set: { claimedUntil: new Date(now - 1).toISOString() } });
+    assert.equal(await relay.runOnce(), 2);
+    testMatch.same(got, [1, 2]);
+    testMatch.same(await waiting(), []);
+  });
+
+  test('[6.4.9] a failed event gives its claim back, so any relay tries it again', async () => {
+    await clear();
+    const brand = await brands.insert({ name: 'Released', country: { id: 'TR' } });
+    await brands.trash(brand['id'] as string);
+    const failing = new OutboxRelay({
+      handlers: [{ handle: () => Promise.reject(new TypeError('poison')) }],
+      retryMs: 0,
+    });
+    assert.equal(await failing.runOnce(), 0);
+    const [left] = await waiting();
+    testMatch.like(left, { attempts: 1, failure: 'TypeError' });
+    assert.equal(left?.claimedBy, undefined);
+    assert.equal(left?.claimedUntil, undefined);
+    const other = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
+    assert.equal(await other.runOnce(), 1);
+    testMatch.same(await waiting(), []);
+  });
 });

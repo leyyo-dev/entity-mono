@@ -887,6 +887,24 @@ describe('[15.7] the shared pair cache and pair events', () => {
     });
     assert.equal(await name(), 'Late 2');
   });
+
+  test('[15.7.10] a corrupt or foreign value in the shared pair cache is a miss; the key is dropped and written again', async () => {
+    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
+    for (const bad of ['{not json', '[1,2]', 'null']) {
+      const broken = await brands.insert({ name: 'Broken' });
+      const owner = await products.insert({ name: 'B', brand: { id: broken['id'] } });
+      const brokenKey = `test.relations.brand:t1:pair:${String(broken['id'])}`;
+      await forgetLocal('test.relations.Brand', broken['id'] as string, { tenant: 't1' });
+      await pairs.set(brokenKey, bad, 60);
+      const [view] = await products.views([owner]);
+      assert.equal((view?.['brand'] as EntityDocument)['name'], 'Broken', bad);
+      testMatch.same(
+        JSON.parse((await pairs.get(brokenKey)) ?? '{}'),
+        { en: { id: broken['id'], name: 'Broken' } },
+        bad,
+      );
+    }
+  });
 });
 
 describe('[15.8] codes of a remote target', () => {

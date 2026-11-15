@@ -151,7 +151,7 @@ export class EntitySearchFeeder implements OutboxHandler {
       if (state !== undefined && state.trashId === undefined) {
         return;
       }
-      await entities.$leyyo.deleted(key);
+      await entities.$leyyo.deleted({ ...key, revision: data.revision });
       return;
     }
     // From the store, never the cache: a copy the cache kept after a lost retire would be fed for

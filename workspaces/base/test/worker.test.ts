@@ -284,12 +284,29 @@ describe('[8.4] lists', () => {
     tenant = 't1';
     const shop = await shops.insert({ countries: [{ id: 'FR' }] });
     const mall = await malls.insert({ shops: [{ id: shop['id'] }] });
-    // A concurrent write of the mall: its first patch finds another CAS.
-    vi.spyOn(StoreCollection.prototype, 'patch').mockRejectedValueOnce(
-      new StoreChangedError({ key: 'k', collection: 'malls' }),
-    );
+    // A concurrent write of the mall: its first patch finds another CAS. Only the mall's: the
+    // relay patches the outbox too (its claims).
+    const { value: patch } = Object.getOwnPropertyDescriptor(
+      StoreCollection.prototype,
+      'patch',
+    ) as {
+      value: StoreCollection['patch'];
+    };
+    let isConflicted = false;
+    const spy = vi.spyOn(StoreCollection.prototype, 'patch').mockImplementation(function (
+      this: StoreCollection,
+      ...args
+    ) {
+      if (!isConflicted && this.name === 'malls') {
+        isConflicted = true;
+        return Promise.reject(new StoreChangedError({ key: 'k', collection: 'malls' }));
+      }
+      return patch.apply(this, args);
+    });
     await shops.update(shop['id'] as string, { countries: [{ id: 'FR' }, { id: 'DE' }] });
     await settle(broker);
+    spy.mockRestore();
+    assert.equal(isConflicted, true);
     const [first] = (await malls.get(mall['id'] as string))['shops'] as EntityDocument[];
     testMatch.same(
       (first?.['countries'] as EntityDocument[]).map((c) => c['id']),

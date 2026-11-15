@@ -17,6 +17,12 @@ export interface EntityDocumentKey {
   readonly id: string;
   /** The isolation values of the record, by name; missing for a global entity. */
   readonly isolation?: Readonly<Record<string, string>>;
+  /**
+   * The revision of the record when it left search (`documentDeleted`); a hook keeps it as a
+   * tombstone, so a late document of that revision or an older one does not bring the record back.
+   * Missing when the sender does not know it.
+   */
+  readonly revision?: number;
 }
 
 /** The search document of a record, sent after each write (`docs/search.md`, section 3). */

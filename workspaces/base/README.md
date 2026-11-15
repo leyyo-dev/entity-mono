@@ -83,7 +83,9 @@ npm install @leyyo/core @leyyo/entity
 - The outbox relay sends the events oldest first. An unavailable broker or handler stops the
   round; any other failure of an event counts an attempt and waits (`OutboxSettings.retryMs`,
   doubling) while the others flow, the later events of its record behind it; after
-  `OutboxSettings.maxAttempts` (10) it is parked (`parkedAt`) and logged as an error.
+  `OutboxSettings.maxAttempts` (10) it is parked (`parkedAt`) and logged as an error. Every pod
+  may run a relay: each claims an event under its CAS before sending it (`OutboxSettings.leaseMs`,
+  60 s), so two relays never send one event at once and the events of a record keep their order.
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
   asl,
+  ConflictError,
   connections,
   definePipe,
   DeveloperError,
@@ -9,9 +10,11 @@ import {
   fieldGuard,
   ForbiddenError,
   GatewayTimeoutError,
+  InternalServerError,
   permissionCheck,
   ServiceUnavailableError,
   settings,
+  TooManyRequestsError,
   ValidationError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -1402,5 +1405,35 @@ describe('[2.24] invalidations lost while the cache is down', () => {
     await vi.waitFor(async () => {
       assert.equal((await products.get(id))['name'], 'LI4 changed');
     });
+  });
+
+  test('[2.24.4] any failure of the cache is skipped (a busy, failing or conflicting cache, a library error); a DeveloperError is not', async () => {
+    settings.$testSet(EntityCacheSettings, { replayIntervalMs: 0 });
+    const id = await cached('LI5');
+    // The quota, server and conflict errors of newer @leyyo/cache extend these core classes.
+    class Busy extends TooManyRequestsError {}
+    class Failed extends InternalServerError {}
+    class Clashed extends ConflictError {}
+    const conn = cache.get('main');
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (const error of [new Busy(), new Failed(), new Clashed(), new TypeError('client bug')]) {
+      vi.spyOn(conn, 'get').mockRejectedValueOnce(error);
+      assert.equal((await products.get(id))['name'], 'LI5', error.name);
+    }
+    vi.spyOn(conn, 'retire').mockRejectedValueOnce(new Failed());
+    await products.update(id, { name: 'LI5 changed' });
+    await vi.waitFor(async () => {
+      assert.equal((await products.get(id))['name'], 'LI5 changed');
+    });
+    // A busy cache tells nothing per call; the others are warned.
+    assert.ok(
+      warned.mock.calls
+        .map((c) => String(c[0]))
+        .join('')
+        .includes('a cache call failed'),
+    );
+    warned.mockRestore();
+    vi.spyOn(conn, 'get').mockRejectedValueOnce(new DeveloperError('leyyo.test.cache-misuse'));
+    await assert.rejects(products.get(id), DeveloperError);
   });
 });
