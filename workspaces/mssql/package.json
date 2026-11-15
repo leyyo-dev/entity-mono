@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-mssql",
-  "version": "4.1.103",
+  "version": "2.0.0",
   "description": "Entity stores of @leyyo/entity on Microsoft SQL Server 2025 and Azure SQL, over @leyyo/sql-mssql: a (key, value json, cas) table per collection on the native json type",
   "keywords": [
     "leyyo",
@@ -55,21 +55,21 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^4.1.219",
-    "@leyyo/entity": "^4.1.0",
-    "@leyyo/entity-sql": "^4.1.0",
-    "@leyyo/sql": "^4.1.33",
-    "@leyyo/sql-mssql": "^4.1.33"
+    "@leyyo/core": "^2.0.0",
+    "@leyyo/entity": "^2.0.0",
+    "@leyyo/entity-sql": "^2.0.0",
+    "@leyyo/sql": "^2.0.0",
+    "@leyyo/sql-mssql": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^4.1.221",
+    "@leyyo/core": "^2.0.0",
     "@leyyo/entity": "*",
     "@leyyo/entity-sql": "*",
-    "@leyyo/sql": "^4.1.33",
-    "@leyyo/sql-mssql": "^4.1.33",
-    "@leyyo/http": "^4.1.34",
-    "@leyyo/server": "^4.1.65",
-    "@leyyo/test": "^0.1.10",
+    "@leyyo/sql": "^2.0.0",
+    "@leyyo/sql-mssql": "^2.0.0",
+    "@leyyo/http": "^2.0.0",
+    "@leyyo/server": "^2.0.0",
+    "@leyyo/test": "^2.0.0",
     "vitest": "^5.0.5"
   }
 }
