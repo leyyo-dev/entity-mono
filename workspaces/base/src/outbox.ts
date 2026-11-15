@@ -66,11 +66,15 @@ export interface OutboxEvent {
   readonly createdAt: string;
   /** How often sending it failed; missing before the first failure. */
   readonly attempts?: number;
-  /** When it is tried again after a failure (ISO 8601); missing before the first failure. */
+  /**
+   * When it is tried again after a failure (ISO 8601); missing before the first failure.
+   * @see ISO 8601
+   */
   readonly retryAt?: string;
   /**
    * When it was parked after `maxAttempts` failures (ISO 8601): the relay leaves it in the
    * outbox and never sends it again; an operator sends it again by removing the field.
+   * @see ISO 8601
    */
   readonly parkedAt?: string;
   /** The name of the error of its last failure. */

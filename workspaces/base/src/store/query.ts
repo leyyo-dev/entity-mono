@@ -421,6 +421,7 @@ export class StoreCheck {
   /**
    * Checks one condition: a known operator, the number and the types of its values.
    * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`.
+   * @see ISO 8601
    */
   condition(condition: StoreCondition): void {
     this.path(condition.path);

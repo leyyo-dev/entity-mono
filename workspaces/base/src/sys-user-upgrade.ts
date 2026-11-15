@@ -8,6 +8,7 @@ export interface SysUserUpgradeOptions {
    * on `@leyyo/entity` 4.1.54 or later); only `createdBy` written before `createdAt` reached it,
    * and `updatedBy` before `updatedAt`, are turned. Leave it out when the schema version is raised
    * in that same deploy: then every record of an older schema holds the old order.
+   * @see ISO 8601
    */
   readonly before?: string;
 }
@@ -44,6 +45,7 @@ function turned(old: readonly unknown[]): unknown[] {
  * user in the old one. Records an application wrote with 4.1.54 or later before it raised the
  * schema are of the old version too; `before` keeps them as they are.
  * @throws {DeveloperError} `leyyo.entity.invalid-upgrade-time` for a `before` that is not a time.
+ * @see ISO 8601
  */
 export function sysUserUpgrade(options: SysUserUpgradeOptions = {}): (doc: EntityDocument) => void {
   const { before } = options;

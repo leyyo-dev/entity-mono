@@ -24,7 +24,10 @@ const WINDOW = 1000;
 /** Keys of a document whose texts are not searched: ids, links and system fields. */
 const SKIPPED = new Set(['id', 'urn', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'url']);
 
-/** An ISO 8601 time; dates are not searched as text. */
+/**
+ * An ISO 8601 time; dates are not searched as text.
+ * @see ISO 8601
+ */
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 const MAIN_SPEC: SearchIndexSpec = {

@@ -78,7 +78,10 @@ export interface EntityAnnounced {
   /** The version of the service's package. */
   readonly version: string | undefined;
   readonly models: readonly EntityModelInfo[];
-  /** ISO 8601, UTC. */
+  /**
+   * ISO 8601, UTC.
+   * @see ISO 8601
+   */
   readonly at: string;
 }
 

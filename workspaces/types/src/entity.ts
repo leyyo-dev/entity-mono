@@ -85,7 +85,10 @@ export interface DatePortion {
   readonly quarter: number;
   /** 1 to 12. */
   readonly month: number;
-  /** The ISO 8601 week, 1 to 53; it belongs to `weekYear`. */
+  /**
+   * The ISO 8601 week, 1 to 53; it belongs to `weekYear`.
+   * @see ISO 8601
+   */
   readonly week: number;
   /** The year of the ISO week: the first days of January may belong to the week of last year. */
   readonly weekYear: number;

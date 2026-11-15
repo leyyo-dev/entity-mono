@@ -6,9 +6,13 @@ export interface DatePartsTool {
    * The UTC parts of an ISO 8601 text or a `Date`: `2026-11-06T09:30:00.000Z` →
    * `{ dateKey: 20261106, year: 2026, quarter: 4, month: 11, week: 45, weekYear: 2026, day: 6,
    * dayOfWeek: 5, hour: 9 }`; `undefined` for anything that is not a valid date.
+   * @see ISO 8601
    */
   of(value: unknown): DatePortion | undefined;
-  /** The UTC day of an ISO 8601 text or a `Date` as `yyyy-mm-dd`; `undefined` when not a date. */
+  /**
+   * The UTC day of an ISO 8601 text or a `Date` as `yyyy-mm-dd`; `undefined` when not a date.
+   * @see ISO 8601
+   */
   dayOf(value: unknown): string | undefined;
 }
 
