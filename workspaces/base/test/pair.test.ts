@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { Field } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
@@ -74,15 +75,15 @@ afterAll(() => {
 });
 
 describe('[4.1] pair spec', () => {
-  it('[4.1.1] takes keys from fields and functions; name falls back to the name field', () => {
-    expect(entityMeta.of(Status).pair.fields).toEqual({ name: 'title', icon: 'icon' });
-    expect(Object.keys(entityMeta.of(Status).pair.computed)).toEqual(['color']);
-    expect(entityMeta.of(Tag).pair.fields).toEqual({ name: 'name' });
-    expect(entityMeta.of(Person).pair.fields).toEqual({});
+  test('[4.1.1] takes keys from fields and functions; name falls back to the name field', () => {
+    testMatch.same(entityMeta.of(Status).pair.fields, { name: 'title', icon: 'icon' });
+    testMatch.same(Object.keys(entityMeta.of(Status).pair.computed), ['color']);
+    testMatch.same(entityMeta.of(Tag).pair.fields, { name: 'name' });
+    testMatch.same(entityMeta.of(Person).pair.fields, {});
   });
 
-  it('[4.1.2] refuses a key given twice, an unknown key and a field that is not a text', () => {
-    expect(
+  test('[4.1.2] refuses a key given twice, an unknown key and a field that is not a text', () => {
+    assert.equal(
       testTool.codeOf(() => {
         @Entity('test.pair.Twice', { pair: { icon: () => 'x' } })
         class Twice {
@@ -90,22 +91,27 @@ describe('[4.1] pair spec', () => {
         }
         return entityMeta.of(Twice);
       }),
-    ).toBe('leyyo.entity.invalid-pair');
-    expect(testTool.codeOf(() => InPair('badge' as 'icon'))).toBe('leyyo.entity.invalid-pair');
+      'leyyo.entity.invalid-pair',
+    );
+    assert.equal(
+      testTool.codeOf(() => InPair('badge' as 'icon')),
+      'leyyo.entity.invalid-pair',
+    );
     @Entity('test.pair.NotText')
     class NotText {
       @Field('integer') @InPair('color') color!: number;
     }
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([NotText]);
       }),
-    ).toBe('leyyo.entity.invalid-pair-field');
+      'leyyo.entity.invalid-pair-field',
+    );
   });
 });
 
 describe('[4.2] pairs', () => {
-  it('[4.2.1] fills the fixed keys; texts in the caller language; empty keys are left out', async () => {
+  test('[4.2.1] fills the fixed keys; texts in the caller language; empty keys are left out', async () => {
     const active = await statuses.insert({
       id: 'on',
       title: { tr: 'Açık', en: 'On' },
@@ -117,21 +123,21 @@ describe('[4.2] pairs', () => {
       title: { tr: 'Kapalı', en: 'Off' },
       isActive: false,
     });
-    expect(statuses.pair(active)).toEqual({
+    testMatch.same(statuses.pair(active), {
       id: 'on',
       name: 'Açık',
       icon: 'check',
       color: '#2e7d32',
     });
-    expect(statuses.pair(passive)).toEqual({ id: 'off', name: 'Kapalı', color: '#c62828' });
+    testMatch.same(statuses.pair(passive), { id: 'off', name: 'Kapalı', color: '#c62828' });
   });
 
-  it('[4.2.2] a computed name, a name field, or the id', async () => {
+  test('[4.2.2] a computed name, a name field, or the id', async () => {
     const ada = await people.insert({ id: 'p1', first: 'Ada', last: 'Lovelace' });
-    expect(people.pair(ada)).toEqual({ id: 'p1', name: 'Ada Lovelace' });
+    testMatch.same(people.pair(ada), { id: 'p1', name: 'Ada Lovelace' });
     const tag = await tags.insert({ id: 't1', name: 'Sale' });
-    expect(tags.pair(tag)).toEqual({ id: 't1', name: 'Sale' });
+    testMatch.same(tags.pair(tag), { id: 't1', name: 'Sale' });
     const unnamed = await tags.insert({ id: 't2' });
-    expect(tags.pair(unnamed)).toEqual({ id: 't2', name: 't2' });
+    testMatch.same(tags.pair(unnamed), { id: 't2', name: 't2' });
   });
 });

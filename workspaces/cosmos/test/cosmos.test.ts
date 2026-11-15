@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { testTool } from '@leyyo/core/testing';
 import { DocumentCosmos } from '@leyyo/document-cosmos';
 import {
@@ -55,21 +56,22 @@ describe('[3.1] partitions per isolation, without an account', () => {
     entityStores.$testReset();
   });
 
-  it('[3.1.1] keys start with the isolation only with isolationKeys(true)', () => {
-    expect(CosmosEntityStore.create('plain').attach().hasIsolationKeys).toBe(false);
-    expect(CosmosEntityStore.create('iso').isolationKeys(true).attach().hasIsolationKeys).toBe(
+  test('[3.1.1] keys start with the isolation only with isolationKeys(true)', () => {
+    assert.equal(CosmosEntityStore.create('plain').attach().hasIsolationKeys, false);
+    assert.equal(
+      CosmosEntityStore.create('iso').isolationKeys(true).attach().hasIsolationKeys,
       true,
     );
   });
 
-  it('[3.1.2] the partition is the first segment of the key: the first isolation value', () => {
+  test('[3.1.2] the partition is the first segment of the key: the first isolation value', () => {
     const of = (key: string): string => cosmosEntityPartitions.of(key);
-    expect(of('t1::eu::42')).toBe('t1');
-    expect(of('t1::eu::unique::code::A')).toBe('t1');
-    expect(of('t1::counter')).toBe('t1');
-    expect(of('_::TR')).toBe('_');
-    expect(of('plain')).toBe('plain');
-    expect(of('')).toBe('_');
-    expect(cosmosEntityPartitions.partitioner('items', 't2::9')).toBe('t2');
+    assert.equal(of('t1::eu::42'), 't1');
+    assert.equal(of('t1::eu::unique::code::A'), 't1');
+    assert.equal(of('t1::counter'), 't1');
+    assert.equal(of('_::TR'), '_');
+    assert.equal(of('plain'), 'plain');
+    assert.equal(of(''), '_');
+    assert.equal(cosmosEntityPartitions.partitioner('items', 't2::9'), 't2');
   });
 });

@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -74,39 +76,39 @@ afterAll(async () => {
 });
 
 describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
-  it('[19.1.1] the store reports it; others keep the old layout', () => {
-    expect(store.hasIsolationKeys).toBe(true);
-    expect(MemoryEntityStore.create('plain').attach().hasIsolationKeys).toBe(false);
+  test('[19.1.1] the store reports it; others keep the old layout', () => {
+    assert.equal(store.hasIsolationKeys, true);
+    assert.equal(MemoryEntityStore.create('plain').attach().hasIsolationKeys, false);
   });
 
-  it('[19.1.2] a record, its unique key and its id counter start with the isolation', async () => {
+  test('[19.1.2] a record, its unique key and its id counter start with the isolation', async () => {
     const item = await items.insert({ code: 'A' });
-    expect(item['id']).toBe(1);
-    expect(keysOf('items')).toEqual(['t1::eu::1', 't1::eu::unique::code::A']);
-    expect(counters).toEqual(['items/t1::eu::counter']);
-    expect((await items.findBy('code', 'A'))?.['id']).toBe(1);
+    assert.equal(item['id'], 1);
+    testMatch.same(keysOf('items'), ['t1::eu::1', 't1::eu::unique::code::A']);
+    testMatch.same(counters, ['items/t1::eu::counter']);
+    assert.equal((await items.findBy('code', 'A'))?.['id'], 1);
   });
 
-  it('[19.1.3] a global entity starts with _', async () => {
+  test('[19.1.3] a global entity starts with _', async () => {
     const country = await countries.insert({ code: 'TR' });
-    expect(keysOf('countries')).toEqual([`_::${String(country['id'])}`, '_::unique::code::TR']);
-    expect((await countries.findBy('code', 'TR'))?.['id']).toBe(country['id']);
+    testMatch.same(keysOf('countries'), [`_::${String(country['id'])}`, '_::unique::code::TR']);
+    assert.equal((await countries.findBy('code', 'TR'))?.['id'], country['id']);
   });
 
-  it('[19.1.4] the trash record and the outbox events start with the isolation; recover and the relay find them', async () => {
+  test('[19.1.4] the trash record and the outbox events start with the isolation; recover and the relay find them', async () => {
     const item = await items.insert({ code: 'B' });
     const trashId = await items.trash(item['id'] as number);
-    expect(keysOf('trashes')).toEqual([`t1::eu::${trashId}`]);
+    testMatch.same(keysOf('trashes'), [`t1::eu::${trashId}`]);
     const events = keysOf('outbox');
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatch(/^t1::eu::[0-9a-f-]{36}$/);
+    assert.equal(events.length, 1);
+    assert.match(events[0] ?? '', /^t1::eu::[0-9a-f-]{36}$/);
     const id = (store.docs('outbox').get(events[0] ?? '')?.value as unknown as OutboxEvent).id;
-    expect(events[0]).toBe(`t1::eu::${id}`);
-    expect(await items.recover(trashId)).toBe(1);
-    expect(keysOf('trashes')).toEqual([]);
+    assert.equal(events[0], `t1::eu::${id}`);
+    assert.equal(await items.recover(trashId), 1);
+    testMatch.same(keysOf('trashes'), []);
     const country = await countries.get((await countries.findBy('code', 'TR'))?.['id'] as string);
     await countries.trash(country['id'] as string);
-    expect(keysOf('outbox').filter((k) => k.startsWith('_::'))).toHaveLength(1);
+    assert.equal(keysOf('outbox').filter((k) => k.startsWith('_::')).length, 1);
     const seen: string[] = [];
     const handler: OutboxHandler = {
       handle: (topic) => {
@@ -115,20 +117,20 @@ describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
       },
     };
     const relay = new OutboxRelay({ handlers: [handler] });
-    expect(await relay.runOnce()).toBe(3);
-    expect(seen).toHaveLength(3);
-    expect(keysOf('outbox')).toEqual([]);
+    assert.equal(await relay.runOnce(), 3);
+    assert.equal(seen.length, 3);
+    testMatch.same(keysOf('outbox'), []);
   });
 
-  it('[19.1.5] another isolation gets keys of its own', async () => {
+  test('[19.1.5] another isolation gets keys of its own', async () => {
     tenant = 't2';
     try {
       await items.insert({ code: 'A' });
-      expect(keysOf('items').filter((k) => k.startsWith('t2::'))).toEqual([
-        't2::eu::1',
-        't2::eu::unique::code::A',
-      ]);
-      expect(counters.at(-1)).toBe('items/t2::eu::counter');
+      testMatch.same(
+        keysOf('items').filter((k) => k.startsWith('t2::')),
+        ['t2::eu::1', 't2::eu::unique::code::A'],
+      );
+      assert.equal(counters.at(-1), 'items/t2::eu::counter');
     } finally {
       tenant = 't1';
     }
@@ -152,20 +154,20 @@ describe('[19.2] cache keys of the isolation', () => {
     }
   };
 
-  it('[19.2.1] values with dots never share the keys of another isolation', async () => {
+  test('[19.2.1] values with dots never share the keys of another isolation', async () => {
     await CacheMemory.create('keys').configure({}).attach().connect();
     const notes = repoOf(Note, { collection: 'notes', cache: 'keys', ids: 'given' });
     await inIsolation('acme.com', 'x', async () => {
       await notes.insert({ id: 'n1', text: 'of acme.com' });
       // Read once, so the cache holds it.
-      expect((await notes.find('n1'))?.['text']).toBe('of acme.com');
+      assert.equal((await notes.find('n1'))?.['text'], 'of acme.com');
     });
     await inIsolation('acme', 'com.x', async () => {
-      expect(await notes.find('n1')).toBeUndefined();
+      assert.equal(await notes.find('n1'), undefined);
     });
   });
 
-  it('[19.2.2] the isolation of the pair caches holds no . or :, so no two give one text', () => {
+  test('[19.2.2] the isolation of the pair caches holds no . or :, so no two give one text', () => {
     const pairs = [
       [
         ['acme.com', 'x'],
@@ -181,12 +183,12 @@ describe('[19.2] cache keys of the isolation', () => {
       ],
     ] as const;
     for (const [a, b] of pairs) {
-      expect(entityNames.isolationKey(a)).not.toBe(entityNames.isolationKey(b));
+      assert.notEqual(entityNames.isolationKey(a), entityNames.isolationKey(b));
       // The shared pair cache joins the parts with `.`; every part is free of `.` and `:`.
       for (const part of [...a, ...b]) {
-        expect(entityNames.keyPart(part)).not.toMatch(/[.:]/);
+        assert.doesNotMatch(entityNames.keyPart(part), /[.:]/);
       }
     }
-    expect(entityNames.isolationKey([])).toBe('');
+    assert.equal(entityNames.isolationKey([]), '');
   });
 });

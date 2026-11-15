@@ -1,7 +1,8 @@
 // The setup tests every SQL entity store runs without a server.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { container, DeveloperError, token } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { entityStores } from '@leyyo/entity';
 import type { SqlEntityStore } from '@leyyo/entity-sql';
 
@@ -35,41 +36,43 @@ export function sqlSetupSuite(target: SqlSetupTarget): void {
       target.resetDatabases();
     });
 
-    it('[3.1.1] the database is not there before connecting', () => {
+    test('[3.1.1] the database is not there before connecting', () => {
       const store = create('early').attach();
-      expect(store.isConnected).toBe(false);
-      expect(() => store.native).toThrow(DeveloperError);
-      expect(store.collection('items').table).toBe(target.tables[0]);
-      expect(store.capabilities).toEqual({
+      assert.equal(store.isConnected, false);
+      assert.throws(() => store.native, DeveloperError);
+      assert.equal(store.collection('items').table, target.tables[0]);
+      testMatch.same(store.capabilities, {
         hasUniqueIndexes: target.hasUniqueIndexes,
         hasTransactions: true,
       });
     });
 
-    it('[3.1.2] a missing name or a token of something else is a developer error', async () => {
-      expect(
+    test('[3.1.2] a missing name or a token of something else is a developer error', async () => {
+      assert.equal(
         await testTool.rejectionCodeOf(() =>
           create('none')
             .database('missing' as never)
             .attach()
             .connect(),
         ),
-      ).toBe('leyyo.sql.not-found');
+        'leyyo.sql.not-found',
+      );
       const key = token<object>(`test.entity.${target.role}.NotADatabase`);
       container.provide(key, { useValue: {} });
-      expect(
+      assert.equal(
         await testTool.rejectionCodeOf(() =>
           create('wrong')
             .database(key as never)
             .attach()
             .connect(),
         ),
-      ).toBe('leyyo.entity.store.wrong-connection');
+        'leyyo.entity.store.wrong-connection',
+      );
     });
 
-    it('[3.1.3] a schema is an identifier', () => {
-      expect(() => create('bad').schema('a-b').attach()).toThrow(DeveloperError);
-      expect(create('own').schema('docs').attach().collection('x').table).toBe(target.tables[1]);
+    test('[3.1.3] a schema is an identifier', () => {
+      assert.throws(() => create('bad').schema('a-b').attach(), DeveloperError);
+      assert.equal(create('own').schema('docs').attach().collection('x').table, target.tables[1]);
     });
   });
 }

@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { Field, Logger, ServiceUnavailableError, settings } from '@leyyo/core';
 import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -103,12 +105,12 @@ afterAll(() => {
 });
 
 describe('[6.1] writes', () => {
-  it('[6.1.1] a change of a followed portion field writes an event with its record', async () => {
+  test('[6.1.1] a change of a followed portion field writes an event with its record', async () => {
     await clear();
     const country = await countries.update('TR', { region: { id: 'asia' } });
     const events = await waiting();
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({
+    assert.equal(events.length, 1);
+    testMatch.like(events[0], {
       topic: 'test.outbox.country.portion-changed',
       key: countries.urn(country),
       dataVersion: 1,
@@ -120,42 +122,48 @@ describe('[6.1] writes', () => {
       },
     });
     // A global entity's record is named without an isolation.
-    expect(events[0]?.data).not.toHaveProperty('isolation');
+    assert.ok(!('isolation' in (events[0]?.data ?? {})));
   });
 
-  it('[6.1.2] a change outside the portion writes nothing', async () => {
+  test('[6.1.2] a change outside the portion writes nothing', async () => {
     await clear();
     await countries.update('TR', { name: 'Turkey' });
-    expect(await waiting()).toEqual([]);
+    testMatch.same(await waiting(), []);
   });
 
-  it('[6.1.3] trash and recover write events when a relation marks the record', async () => {
+  test('[6.1.3] trash and recover write events when a relation marks the record', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Acme', country: { id: 'TR' } });
-    expect(await waiting()).toEqual([]);
+    testMatch.same(await waiting(), []);
     const trashId = await brands.trash(brand['id'] as string);
     await brands.recover(trashId);
     const events = await waiting();
     // Each on a topic of its entity, `entityNames.eventTopic(fqn, event)`.
-    expect(events.map((e) => e.topic)).toEqual([
-      entityNames.eventTopic('test.outbox.Brand', 'record-trashed'),
-      entityNames.eventTopic('test.outbox.Brand', 'record-recovered'),
-    ]);
-    expect(events[0]?.topic).toBe('test.outbox.brand.record-trashed');
-    expect(events.map((e) => (e.data as EntityEventData).trashId)).toEqual([trashId, trashId]);
-    expect((events[0]?.data as EntityEventData | undefined)?.isolation).toEqual({ tenant: 't1' });
+    testMatch.same(
+      events.map((e) => e.topic),
+      [
+        entityNames.eventTopic('test.outbox.Brand', 'record-trashed'),
+        entityNames.eventTopic('test.outbox.Brand', 'record-recovered'),
+      ],
+    );
+    assert.equal(events[0]?.topic, 'test.outbox.brand.record-trashed');
+    testMatch.same(
+      events.map((e) => (e.data as EntityEventData).trashId),
+      [trashId, trashId],
+    );
+    testMatch.same((events[0].data as EntityEventData | undefined)?.isolation, { tenant: 't1' });
   });
 
-  it('[6.1.4] a delete nobody marks or cascades writes nothing', async () => {
+  test('[6.1.4] a delete nobody marks or cascades writes nothing', async () => {
     await countries.insert({ id: 'DE', name: 'Germany', region: { id: 'europe' } });
     await clear();
     await countries.trash('DE');
-    expect(await waiting()).toEqual([]);
+    testMatch.same(await waiting(), []);
   });
 });
 
 describe('[6.2] relay', () => {
-  it('[6.2.1] publishes the events in order, keyed by URN, and empties the outbox', async () => {
+  test('[6.2.1] publishes the events in order, keyed by URN, and empties the outbox', async () => {
     await clear();
     const received: BrokerMessage<EntityEventData>[] = [];
     await broker.subscribe<EntityEventData>({
@@ -178,38 +186,41 @@ describe('[6.2] relay', () => {
     await countries.update('TR', { region: { id: 'europe' } });
 
     const relay = new OutboxRelay({ broker, batchSize: 2 });
-    expect(await relay.runOnce()).toBe(2);
-    expect(await relay.runOnce()).toBe(1);
-    expect(await relay.runOnce()).toBe(0);
+    assert.equal(await relay.runOnce(), 2);
+    assert.equal(await relay.runOnce(), 1);
+    assert.equal(await relay.runOnce(), 0);
     await broker.drain();
 
-    expect(received.map((m) => m.data.id)).toEqual([brand['id'], brand['id'], 'TR']);
-    expect(received[0]?.key).toBe(brands.urn(brand));
-    expect(await waiting()).toEqual([]);
+    testMatch.same(
+      received.map((m) => m.data.id),
+      [brand['id'], brand['id'], 'TR'],
+    );
+    assert.equal(received[0]?.key, brands.urn(brand));
+    testMatch.same(await waiting(), []);
   });
 });
 
 describe('[6.3] settings', () => {
-  it('[6.3.1] the worker and the relay have their batch settings in code', () => {
-    expect(settings.get(WorkerSettings)).toMatchObject({ batchSize: 500, pauseMs: 0 });
-    expect(settings.get(OutboxSettings)).toMatchObject({ batchSize: 100, intervalMs: 1000 });
+  test('[6.3.1] the worker and the relay have their batch settings in code', () => {
+    testMatch.like(settings.get(WorkerSettings), { batchSize: 500, pauseMs: 0 });
+    testMatch.like(settings.get(OutboxSettings), { batchSize: 100, intervalMs: 1000 });
   });
 
-  it('[6.3.2] a relay without a batch size reads it from the settings at every round', async () => {
+  test('[6.3.2] a relay without a batch size reads it from the settings at every round', async () => {
     await clear();
     await countries.update('TR', { region: { id: 'asia' } });
     await countries.update('TR', { region: { id: 'europe' } });
     settings.$testSet(OutboxSettings, { batchSize: 1 });
     const relay = new OutboxRelay({ broker });
-    expect(await relay.runOnce()).toBe(1);
+    assert.equal(await relay.runOnce(), 1);
     settings.$testSet(OutboxSettings, { batchSize: 10 });
-    expect(await relay.runOnce()).toBe(1);
-    expect(await relay.runOnce()).toBe(0);
+    assert.equal(await relay.runOnce(), 1);
+    assert.equal(await relay.runOnce(), 0);
   });
 });
 
 describe('[6.4] relay without a broker', () => {
-  it('[6.4.1] hands the events to the handlers in order and empties the outbox', async () => {
+  test('[6.4.1] hands the events to the handlers in order and empties the outbox', async () => {
     await clear();
     const got: string[] = [];
     const handler = (name: string) => ({
@@ -221,15 +232,15 @@ describe('[6.4] relay without a broker', () => {
     const brand = await brands.insert({ name: 'Bolt', country: { id: 'TR' } });
     await brands.trash(brand['id'] as string);
     const relay = new OutboxRelay({ handlers: [handler('a'), handler('b')] });
-    expect(await relay.runOnce()).toBe(1);
-    expect(got).toEqual([
+    assert.equal(await relay.runOnce(), 1);
+    testMatch.same(got, [
       'a test.outbox.brand.record-trashed',
       'b test.outbox.brand.record-trashed',
     ]);
-    expect(await waiting()).toEqual([]);
+    testMatch.same(await waiting(), []);
   });
 
-  it('[6.4.2] an event a handler rejects stays in the outbox for the next round', async () => {
+  test('[6.4.2] an event a handler rejects stays in the outbox for the next round', async () => {
     await clear();
     let isDown = true;
     const relay = new OutboxRelay({
@@ -242,25 +253,25 @@ describe('[6.4] relay without a broker', () => {
     });
     await countries.update('TR', { region: { id: 'asia' } });
     // Unavailable: the round stops and the event counts no attempt.
-    await expect(relay.runOnce()).rejects.toThrow(ServiceUnavailableError);
-    expect((await waiting())[0]?.attempts).toBeUndefined();
-    expect(await waiting()).toHaveLength(1);
+    await assert.rejects(relay.runOnce(), ServiceUnavailableError);
+    assert.equal((await waiting())[0]?.attempts, undefined);
+    assert.equal((await waiting()).length, 1);
     isDown = false;
-    expect(await relay.runOnce()).toBe(1);
-    expect(await waiting()).toEqual([]);
+    assert.equal(await relay.runOnce(), 1);
+    testMatch.same(await waiting(), []);
   });
 
-  it('[6.4.3] a relay sends to a broker or to handlers, one of them', () => {
+  test('[6.4.3] a relay sends to a broker or to handlers, one of them', () => {
     let code: string | undefined;
     try {
       new OutboxRelay({ broker, handlers: [] });
     } catch (e) {
       code = (e as { code?: string }).code;
     }
-    expect(code).toBe('leyyo.entity.outbox.invalid-target');
+    assert.equal(code, 'leyyo.entity.outbox.invalid-target');
   });
 
-  it('[6.4.4] an event that fails waits and counts; the others flow, the later ones of its record wait', async () => {
+  test('[6.4.4] an event that fails waits and counts; the others flow, the later ones of its record wait', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Poison', country: { id: 'TR' } });
     const poisonId = brand['id'] as string;
@@ -285,20 +296,23 @@ describe('[6.4] relay without a broker', () => {
       ],
       retryMs: 60_000,
     });
-    expect(await relay.runOnce()).toBe(1);
-    expect(got).toEqual([`${String(other['id'])} test.outbox.brand.record-trashed`]);
+    assert.equal(await relay.runOnce(), 1);
+    testMatch.same(got, [`${String(other['id'])} test.outbox.brand.record-trashed`]);
     const left = await waiting();
-    expect(left.map((e) => [e.topic, e.attempts, e.failure])).toEqual([
-      ['test.outbox.brand.record-trashed', 1, 'TypeError'],
-      ['test.outbox.brand.record-recovered', undefined, undefined],
-    ]);
-    expect(Date.parse(left[0]?.retryAt ?? '')).toBeGreaterThan(Date.now() + 50_000);
+    testMatch.same(
+      left.map((e) => [e.topic, e.attempts, e.failure]),
+      [
+        ['test.outbox.brand.record-trashed', 1, 'TypeError'],
+        ['test.outbox.brand.record-recovered', undefined, undefined],
+      ],
+    );
+    assert.ok(Date.parse(left[0]?.retryAt ?? '') > Date.now() + 50_000);
     // Not due yet: nothing of the record goes, nothing else is waiting.
-    expect(await relay.runOnce()).toBe(0);
-    expect(got).toHaveLength(1);
+    assert.equal(await relay.runOnce(), 0);
+    assert.equal(got.length, 1);
   });
 
-  it('[6.4.5] after maxAttempts the event is parked and logged, and its record goes on', async () => {
+  test('[6.4.5] after maxAttempts the event is parked and logged, and its record goes on', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Doomed', country: { id: 'TR' } });
     const id = brand['id'] as string;
@@ -329,19 +343,19 @@ describe('[6.4] relay without a broker', () => {
     ).mockReturnValue((message: string) => {
       errors.push(message);
     });
-    expect(await relay.runOnce()).toBe(0);
-    expect(await relay.runOnce()).toBe(1);
-    expect(got).toEqual(['test.outbox.brand.record-recovered']);
+    assert.equal(await relay.runOnce(), 0);
+    assert.equal(await relay.runOnce(), 1);
+    testMatch.same(got, ['test.outbox.brand.record-recovered']);
     const [parked] = await waiting();
-    expect(parked).toMatchObject({ attempts: 2, failure: 'TypeError' });
-    expect(typeof parked?.parkedAt).toBe('string');
-    expect(errors).toEqual(['an outbox event failed too often and is parked']);
+    testMatch.like(parked, { attempts: 2, failure: 'TypeError' });
+    assert.equal(typeof parked?.parkedAt, 'string');
+    testMatch.same(errors, ['an outbox event failed too often and is parked']);
     // Parked: never sent again.
-    expect(await relay.runOnce()).toBe(0);
-    expect(await waiting()).toHaveLength(1);
+    assert.equal(await relay.runOnce(), 0);
+    assert.equal((await waiting()).length, 1);
   });
 
-  it('[6.4.6] with more failed records than it holds, a round sends no event that may pass a failed one', async () => {
+  test('[6.4.6] with more failed records than it holds, a round sends no event that may pass a failed one', async () => {
     await clear();
     const col = entityStores.get().collection('outbox');
     const now = Date.now();
@@ -375,9 +389,14 @@ describe('[6.4] relay without a broker', () => {
       ],
     });
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(await relay.runOnce()).toBe(0);
-    expect(got).toEqual([]);
-    expect(warned.mock.calls.map((c) => String(c[0])).join('')).toContain('held');
+    assert.equal(await relay.runOnce(), 0);
+    testMatch.same(got, []);
+    assert.ok(
+      warned.mock.calls
+        .map((c) => String(c[0]))
+        .join('')
+        .includes('held'),
+    );
     await clear();
   }, 60_000);
 });

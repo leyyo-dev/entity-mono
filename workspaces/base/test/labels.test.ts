@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { defineLiteral, Field, Injectable, packageAssets, stereotypes } from '@leyyo/core';
 import { testKit, type TestFolder } from '@leyyo/test';
 import { cache } from '@leyyo/cache';
@@ -92,43 +94,43 @@ afterAll(() => {
 });
 
 describe('[9.1] stereotypes', () => {
-  it('[9.1.1] an entity is a dto:entity, a repository a repository even when injectable', () => {
-    expect(stereotypes.of(Product)).toMatchObject({ kind: 'dto', sub: 'entity' });
-    expect(stereotypes.of(ProductRepo)?.kind).toBe('repository');
-    expect(stereotypes.of(CountryRepo)?.kind).toBe('repository');
+  test('[9.1.1] an entity is a dto:entity, a repository a repository even when injectable', () => {
+    testMatch.like(stereotypes.of(Product), { kind: 'dto', sub: 'entity' });
+    assert.equal(stereotypes.of(ProductRepo)?.kind, 'repository');
+    assert.equal(stereotypes.of(CountryRepo)?.kind, 'repository');
   });
 });
 
 describe('[9.2] enum labels', () => {
-  it('[9.2.1] a view names enum values by their texts in the caller language, nested and listed', async () => {
+  test('[9.2.1] a view names enum values by their texts in the caller language, nested and listed', async () => {
     const view = await products.viewOf(product);
-    expect(view['country']).toMatchObject({ region: { id: 'europe', name: 'Avrupa' } });
-    expect(view['markets']).toEqual([
+    testMatch.like(view['country'], { region: { id: 'europe', name: 'Avrupa' } });
+    testMatch.same(view['markets'], [
       { id: 'europe', name: 'Avrupa' },
       { id: 'asia', name: 'Asya' },
     ]);
   });
 
-  it('[9.2.2] without a text, or a list without an FQN, the value is the name', async () => {
+  test('[9.2.2] without a text, or a list without an FQN, the value is the name', async () => {
     language = 'de';
     const view = await products.viewOf(product);
-    expect(view['markets']).toEqual([
+    testMatch.same(view['markets'], [
       { id: 'europe', name: 'europe' },
       { id: 'asia', name: 'asia' },
     ]);
-    expect(view['status']).toEqual({ id: 'active', name: 'active' });
+    testMatch.same(view['status'], { id: 'active', name: 'active' });
     language = 'tr';
   });
 });
 
 describe('[9.3] entity texts', () => {
-  it('[9.3.1] an entity has its meta, property and actions texts in the caller language', () => {
-    expect(entityMeta.texts(Product)).toEqual({
+  test('[9.3.1] an entity has its meta, property and actions texts in the caller language', () => {
+    testMatch.same(entityMeta.texts(Product), {
       meta: { title: 'Ürün', 'title#plural': 'Ürünler' },
       property: { status: 'Durum', 'status#hint': 'Satışta mı' },
       actions: { clone: 'Kopyala' },
     });
-    expect(entityMeta.texts(Product, { language: 'en' })).toEqual({
+    testMatch.same(entityMeta.texts(Product, { language: 'en' }), {
       meta: {},
       property: {},
       actions: {},

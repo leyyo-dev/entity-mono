@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { Field, getFqn, logger } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Clonable,
   Derived,
@@ -56,21 +57,21 @@ class Region {
 }
 
 describe('[1.1] definitions', () => {
-  it('[1.1.1] reads the options with their defaults and sets the FQN', () => {
+  test('[1.1.1] reads the options with their defaults and sets the FQN', () => {
     const def = entityMeta.of(Product);
-    expect(getFqn(Product)).toBe('test.entity.Product');
-    expect(def.fqn).toBe('test.entity.Product');
-    expect(def.isolation).toEqual(['tenant']);
-    expect(def.hasSoftDelete).toBe(true);
-    expect(def.unknownFields).toBe('preserve');
-    expect(def.schema).toBeUndefined();
-    expect(entityMeta.isEntity(Product)).toBe(true);
-    expect(entityMeta.isEntity(Date)).toBe(false);
+    assert.equal(getFqn(Product), 'test.entity.Product');
+    assert.equal(def.fqn, 'test.entity.Product');
+    testMatch.same(def.isolation, ['tenant']);
+    assert.equal(def.hasSoftDelete, true);
+    assert.equal(def.unknownFields, 'preserve');
+    assert.equal(def.schema, undefined);
+    assert.equal(entityMeta.isEntity(Product), true);
+    assert.equal(entityMeta.isEntity(Date), false);
   });
 
-  it('[1.1.2] reads the flags, unique and derived fields', () => {
+  test('[1.1.2] reads the flags, unique and derived fields', () => {
     const fields = entityMeta.of(Product).fields;
-    expect(fields.get('name')?.flags).toEqual({
+    testMatch.same(fields.get('name')?.flags, {
       isFilterable: true,
       isRegexFilterable: false,
       isSortable: true,
@@ -79,37 +80,40 @@ describe('[1.1] definitions', () => {
       isI18n: false,
       isImmutable: false,
     });
-    expect(fields.get('code')?.unique).toEqual({ with: [], isCode: false });
-    expect(fields.get('slug')?.derived).toMatchObject({ from: ['name'], when: 'insert' });
-    expect(fields.get('slug')?.derived?.compute({ name: 'Red Bike' })).toBe('red bike');
-    expect(entityMeta.of(Country).fields.get('name')?.flags.isI18n).toBe(true);
+    testMatch.same(fields.get('code')?.unique, { with: [], isCode: false });
+    testMatch.like(fields.get('slug')?.derived, { from: ['name'], when: 'insert' });
+    assert.equal(fields.get('slug')?.derived?.compute({ name: 'Red Bike' }), 'red bike');
+    assert.equal(entityMeta.of(Country).fields.get('name')?.flags.isI18n, true);
   });
 
-  it('[1.1.3] relations take the field mode, else the entity mode', () => {
+  test('[1.1.3] relations take the field mode, else the entity mode', () => {
     const fields = entityMeta.of(Product).fields;
-    expect(fields.get('brand')?.relation).toMatchObject({
+    testMatch.like(fields.get('brand')?.relation, {
       target: Brand,
       mode: 'current',
       isInPortion: false,
     });
-    expect(fields.get('markets')?.relation).toMatchObject({ mode: 'historical', isMany: true });
-    expect(fields.get('status')?.enum).toMatchObject({
+    testMatch.like(fields.get('markets')?.relation, { mode: 'historical', isMany: true });
+    testMatch.like(fields.get('status')?.enum, {
       keys: ['active', 'passive'],
       mode: 'historical',
     });
   });
 
-  it('[1.1.4] a class without @Entity has no definition', () => {
-    expect(testTool.codeOf(() => entityMeta.of(Date))).toBe('leyyo.entity.not-entity');
+  test('[1.1.4] a class without @Entity has no definition', () => {
+    assert.equal(
+      testTool.codeOf(() => entityMeta.of(Date)),
+      'leyyo.entity.not-entity',
+    );
   });
 });
 
 describe('[1.2] portions', () => {
-  it('[1.2.1] a portion holds only the relations and enums marked inPortion', () => {
-    expect(entityMeta.portion(Brand)).toEqual({
+  test('[1.2.1] a portion holds only the relations and enums marked inPortion', () => {
+    testMatch.same(entityMeta.portion(Brand), {
       country: { kind: 'relation', target: Country, mode: 'current', isMany: false, shape: {} },
     });
-    expect(entityMeta.portion(Product)).toEqual({
+    testMatch.same(entityMeta.portion(Product), {
       status: {
         kind: 'enum',
         mode: 'historical',
@@ -118,28 +122,28 @@ describe('[1.2] portions', () => {
         shape: {},
       },
     });
-    expect(entityMeta.portion(Country)).toEqual({});
+    testMatch.same(entityMeta.portion(Country), {});
   });
 
-  it('[1.2.2] a cycle stays a basic portion by default', () => {
-    expect(entityMeta.portion(Category)['parent']?.shape).toEqual({});
+  test('[1.2.2] a cycle stays a basic portion by default', () => {
+    testMatch.same(entityMeta.portion(Category)['parent']?.shape, {});
   });
 
-  it('[1.2.3] cycleDepth expands the same entity that many more levels', () => {
+  test('[1.2.3] cycleDepth expands the same entity that many more levels', () => {
     const parent = entityMeta.portion(Region)['parent'];
-    expect(parent?.shape['parent']?.shape).toEqual({});
-    expect(entityMeta.depth(entityMeta.portion(Region))).toBe(2);
+    testMatch.same(parent?.shape['parent']?.shape, {});
+    assert.equal(entityMeta.depth(entityMeta.portion(Region)), 2);
   });
 
-  it('[1.2.4] valid entities pass the verification', () => {
-    expect(() => {
+  test('[1.2.4] valid entities pass the verification', () => {
+    assert.doesNotThrow(() => {
       entityMeta.verify([Country, Brand, Product, Category, Region]);
-    }).not.toThrow();
+    });
   });
 });
 
 describe('[1.3] rules', () => {
-  it('[1.3.1] checks the entity options when the class is decorated', () => {
+  test('[1.3.1] checks the entity options when the class is decorated', () => {
     const define =
       (options: object): (() => unknown) =>
       () => {
@@ -147,43 +151,51 @@ describe('[1.3] rules', () => {
         class Bad {}
         return Bad;
       };
-    expect(testTool.codeOf(define({ isolation: ['Tenant'] }))).toBe(
+    assert.equal(
+      testTool.codeOf(define({ isolation: ['Tenant'] })),
       'leyyo.entity.invalid-isolation',
     );
-    expect(testTool.codeOf(define({ mode: 'live' }))).toBe('leyyo.entity.invalid-mode');
-    expect(testTool.codeOf(define({ unknownFields: 'keep' }))).toBe(
+    assert.equal(testTool.codeOf(define({ mode: 'live' })), 'leyyo.entity.invalid-mode');
+    assert.equal(
+      testTool.codeOf(define({ unknownFields: 'keep' })),
       'leyyo.entity.invalid-unknown-fields',
     );
-    expect(testTool.codeOf(define({ schema: 0 }))).toBe('leyyo.entity.invalid-schema');
-    expect(testTool.codeOf(define({ schema: 3, upgrades: { 2: () => undefined } }))).toBe(
+    assert.equal(testTool.codeOf(define({ schema: 0 })), 'leyyo.entity.invalid-schema');
+    assert.equal(
+      testTool.codeOf(define({ schema: 3, upgrades: { 2: () => undefined } })),
       'leyyo.entity.invalid-upgrades',
     );
-    expect(testTool.codeOf(define({ upgrades: { 2: () => undefined } }))).toBe(
+    assert.equal(
+      testTool.codeOf(define({ upgrades: { 2: () => undefined } })),
       'leyyo.entity.invalid-upgrades',
     );
   });
 
-  it('[1.3.2] a relation or enum needs a mode on the field or the entity', () => {
+  test('[1.3.2] a relation or enum needs a mode on the field or the entity', () => {
     @Entity('test.entity.NoMode')
     class NoMode {
       @Enum(['a']) kind!: unknown;
     }
-    expect(testTool.codeOf(() => entityMeta.of(NoMode))).toBe('leyyo.entity.missing-mode');
+    assert.equal(
+      testTool.codeOf(() => entityMeta.of(NoMode)),
+      'leyyo.entity.missing-mode',
+    );
   });
 
-  it('[1.3.3] a relation targets an entity', () => {
+  test('[1.3.3] a relation targets an entity', () => {
     @Entity('test.entity.ToDate', { mode: 'current' })
     class ToDate {
       @Relation(() => Date) when!: unknown;
     }
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([ToDate]);
       }),
-    ).toBe('leyyo.entity.invalid-relation');
+      'leyyo.entity.invalid-relation',
+    );
   });
 
-  it('[1.3.4] an entity embeds only global entities or its own isolation', () => {
+  test('[1.3.4] an entity embeds only global entities or its own isolation', () => {
     @Entity('test.entity.Global', { mode: 'current' })
     class Global {
       @Relation(() => Product) product!: unknown;
@@ -197,36 +209,40 @@ describe('[1.3] rules', () => {
       @Relation(() => Product) product!: unknown;
       @Relation(() => Country) country!: unknown;
     }
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([Global]);
       }),
-    ).toBe('leyyo.entity.isolation-mismatch');
-    expect(
+      'leyyo.entity.isolation-mismatch',
+    );
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([OtherIsolation]);
       }),
-    ).toBe('leyyo.entity.isolation-mismatch');
-    expect(
+      'leyyo.entity.isolation-mismatch',
+    );
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([SameIsolation]);
       }),
-    ).toBeUndefined();
+      undefined,
+    );
   });
 
-  it('[1.3.5] fields starting with _ belong to the repository', () => {
+  test('[1.3.5] fields starting with _ belong to the repository', () => {
     @Entity('test.entity.Reserved')
     class Reserved {
       @Field('integer') _revision!: number;
     }
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([Reserved]);
       }),
-    ).toBe('leyyo.entity.reserved-field');
+      'leyyo.entity.reserved-field',
+    );
   });
 
-  it('[1.3.6] derived and unique fields name other declared fields', () => {
+  test('[1.3.6] derived and unique fields name other declared fields', () => {
     @Entity('test.entity.BadDerived')
     class BadDerived {
       @Field('text') @Derived(() => 'x', { from: ['missing'] }) slug!: string;
@@ -239,46 +255,54 @@ describe('[1.3] rules', () => {
     class GoodUnique {
       @Field('text') @Unique({ with: ['tenant'] }) code!: string;
     }
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([BadDerived]);
       }),
-    ).toBe('leyyo.entity.invalid-derived');
-    expect(
+      'leyyo.entity.invalid-derived',
+    );
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([BadUnique]);
       }),
-    ).toBe('leyyo.entity.invalid-unique');
-    expect(
+      'leyyo.entity.invalid-unique',
+    );
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([GoodUnique]);
       }),
-    ).toBeUndefined();
+      undefined,
+    );
   });
 
-  it('[1.3.7] field decorators check their options', () => {
-    expect(testTool.codeOf(() => Relation(() => Country, { cycleDepth: -1 }))).toBe(
+  test('[1.3.7] field decorators check their options', () => {
+    assert.equal(
+      testTool.codeOf(() => Relation(() => Country, { cycleDepth: -1 })),
       'leyyo.entity.invalid-cycle-depth',
     );
-    expect(testTool.codeOf(() => Enum([]))).toBe('leyyo.entity.invalid-enum');
-    expect(testTool.codeOf(() => Derived(() => 1, { from: [] }))).toBe(
+    assert.equal(
+      testTool.codeOf(() => Enum([])),
+      'leyyo.entity.invalid-enum',
+    );
+    assert.equal(
+      testTool.codeOf(() => Derived(() => 1, { from: [] })),
       'leyyo.entity.invalid-derived',
     );
   });
 
-  it('[1.3.8] warns about a plain text field whose name ends with Id', () => {
+  test('[1.3.8] warns about a plain text field whose name ends with Id', () => {
     const lines = logger.$testCapture();
     @Entity('test.entity.Loose')
     class Loose {
       @Field('text') brandId!: string;
     }
     entityMeta.verify([Loose]);
-    expect(lines.map((l) => l.message)).toContain(
-      'a plain text field ends with Id; is it a relation?',
+    assert.ok(
+      lines.map((l) => l.message).includes('a plain text field ends with Id; is it a relation?'),
     );
   });
 
-  it('[1.3.9] system and isolation fields are never relations or enums', () => {
+  test('[1.3.9] system and isolation fields are never relations or enums', () => {
     @Entity('test.entity.SystemRelation', { mode: 'current' })
     class SystemRelation {
       @Relation(() => Country) createdBy!: unknown;
@@ -287,19 +311,21 @@ describe('[1.3] rules', () => {
     class IsolationRelation {
       @Relation(() => Country) tenant!: unknown;
     }
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([SystemRelation]);
       }),
-    ).toBe('leyyo.entity.system-portion');
-    expect(
+      'leyyo.entity.system-portion',
+    );
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([IsolationRelation]);
       }),
-    ).toBe('leyyo.entity.system-portion');
+      'leyyo.entity.system-portion',
+    );
   });
 
-  it('[1.3.10] mark needs a current relation; cascade a single one and an owner with a trash', () => {
+  test('[1.3.10] mark needs a current relation; cascade a single one and an owner with a trash', () => {
     @Entity('test.entity.MarkHistorical', { mode: 'historical' })
     class MarkHistorical {
       @Relation(() => Country, { onDelete: 'mark' }) country!: unknown;
@@ -316,15 +342,15 @@ describe('[1.3] rules', () => {
     class CascadeNoTrash {
       @Relation(() => Country, { onDelete: 'cascade' }) country!: unknown;
     }
-    expect(() => {
+    assert.doesNotThrow(() => {
       entityMeta.verify([MarkMany]);
-    }).not.toThrow();
+    });
     const codes = [MarkHistorical, CascadeMany, CascadeNoTrash].map((cls) =>
       testTool.codeOf(() => {
         entityMeta.verify([cls]);
       }),
     );
-    expect(codes).toEqual([
+    testMatch.same(codes, [
       'leyyo.entity.mark-needs-current',
       'leyyo.entity.cascade-many',
       'leyyo.entity.cascade-needs-trash',

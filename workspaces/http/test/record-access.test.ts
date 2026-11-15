@@ -1,4 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import {
   AUTH_CLAIMS,
   CALL_REQUEST,
@@ -192,32 +194,33 @@ afterAll(() => {
 });
 
 describe('[4.1] record rules on writes', () => {
-  it('[4.1.1] a caller the ACL hides a record from cannot patch, replace or delete it (404)', async () => {
+  test('[4.1.1] a caller the ACL hides a record from cannot patch, replace or delete it (404)', async () => {
     await seed();
-    expect(await call('PATCH', '/d1', 'u1', { title: 'mine' })).toMatchObject({ status: 404 });
-    expect(
+    testMatch.like(await call('PATCH', '/d1', 'u1', { title: 'mine' }), { status: 404 });
+    testMatch.like(
       await call('PUT', '/d1', 'u1', { title: 'mine', ownerId: 'u2', level: 'public' }),
-    ).toMatchObject({ status: 404 });
-    expect(await call('DELETE', '/d1', 'u1')).toMatchObject({ status: 404 });
-    expect(await docs.find('d1')).toMatchObject({ title: 'x', _revision: 2 });
+      { status: 404 },
+    );
+    testMatch.like(await call('DELETE', '/d1', 'u1'), { status: 404 });
+    testMatch.like(await docs.find('d1'), { title: 'x', _revision: 2 });
     // The owner is never denied.
-    expect(await call('PATCH', '/d1', 'u2', { title: 'own' })).toMatchObject({
+    testMatch.like(await call('PATCH', '/d1', 'u2', { title: 'own' }), {
       status: 200,
       body: { title: 'own' },
     });
-    expect(await call('DELETE', '/d1', 'u2')).toMatchObject({ status: 204 });
+    testMatch.like(await call('DELETE', '/d1', 'u2'), { status: 204 });
   });
 
-  it('[4.1.2] the record markers are not writable for a caller without set-marker', async () => {
+  test('[4.1.2] the record markers are not writable for a caller without set-marker', async () => {
     await seed();
     for (const change of [{ ownerId: 'u1' }, { level: 'secret' }, { locationId: 'l2' }]) {
-      expect(await call('PATCH', '/d2', 'u1', change)).toMatchObject({
+      testMatch.like(await call('PATCH', '/d2', 'u1', change), {
         status: 400,
         body: { name: 'leyyo.entity.FieldNotWritableError' },
       });
     }
-    expect(await call('PATCH', '/d2', 'u1', { title: 'shared' })).toMatchObject({ status: 200 });
-    expect(await docs.find('d2')).toMatchObject({
+    testMatch.like(await call('PATCH', '/d2', 'u1', { title: 'shared' }), { status: 200 });
+    testMatch.like(await docs.find('d2'), {
       title: 'shared',
       ownerId: 'u2',
       level: 'public',
@@ -225,58 +228,60 @@ describe('[4.1] record rules on writes', () => {
     });
   });
 
-  it('[4.1.3] set-marker opens them, inside the reach of the caller', async () => {
+  test('[4.1.3] set-marker opens them, inside the reach of the caller', async () => {
     await seed();
     granted = ['set-marker'];
-    expect(await call('PATCH', '/d2', 'u1', { ownerId: 'u1' })).toMatchObject({
+    testMatch.like(await call('PATCH', '/d2', 'u1', { ownerId: 'u1' }), {
       status: 200,
       body: { ownerId: 'u1' },
     });
     // Out of the caller's boundaries: refused even with the permission.
-    expect(await call('PATCH', '/d2', 'u1', { locationId: 'l2' })).toMatchObject({
+    testMatch.like(await call('PATCH', '/d2', 'u1', { locationId: 'l2' }), {
       status: 403,
       body: { name: 'leyyo.entity.RecordOutOfReachError' },
     });
   });
 
-  it('[4.1.4] an insert gets the caller as its owner; another owner needs set-marker', async () => {
+  test('[4.1.4] an insert gets the caller as its owner; another owner needs set-marker', async () => {
     await seed();
-    expect(
+    testMatch.like(
       await call('POST', '', 'u1', { id: 'd9', title: 'n', level: 'public', locationId: 'l1' }),
-    ).toMatchObject({ status: 201, body: { ownerId: 'u1' } });
-    expect(
+      { status: 201, body: { ownerId: 'u1' } },
+    );
+    testMatch.like(
       await call('POST', '', 'u1', { id: 'd8', title: 'n', ownerId: 'u2', locationId: 'l1' }),
-    ).toMatchObject({ status: 400, body: { name: 'leyyo.entity.FieldNotWritableError' } });
-    expect(await docs.find('d8')).toBeUndefined();
+      { status: 400, body: { name: 'leyyo.entity.FieldNotWritableError' } },
+    );
+    assert.equal(await docs.find('d8'), undefined);
   });
 
-  it('[4.1.5] an insert outside the boundaries or classifications of the caller is refused', async () => {
+  test('[4.1.5] an insert outside the boundaries or classifications of the caller is refused', async () => {
     await seed();
     for (const outside of [{ locationId: 'l2' }, { level: 'secret', locationId: 'l1' }]) {
-      expect(await call('POST', '', 'u1', { id: 'd8', title: 'n', ...outside })).toMatchObject({
+      testMatch.like(await call('POST', '', 'u1', { id: 'd8', title: 'n', ...outside }), {
         status: 403,
         body: { name: 'leyyo.entity.RecordOutOfReachError' },
       });
     }
-    expect(await docs.find('d8')).toBeUndefined();
+    assert.equal(await docs.find('d8'), undefined);
   });
 
-  it('[4.1.6] an insert under a parent the caller may not see is refused like a missing one', async () => {
+  test('[4.1.6] an insert under a parent the caller may not see is refused like a missing one', async () => {
     await seed();
     const doc = { title: 'n', level: 'public', locationId: 'l1' };
-    expect(await call('POST', '', 'u1', { id: 'd8', ...doc, folderId: 'f1' })).toMatchObject({
+    testMatch.like(await call('POST', '', 'u1', { id: 'd8', ...doc, folderId: 'f1' }), {
       status: 422,
       body: { name: 'leyyo.entity.RelationNotFoundError' },
     });
-    expect(await call('POST', '', 'u1', { id: 'd8', ...doc, folderId: 'f2' })).toMatchObject({
+    testMatch.like(await call('POST', '', 'u1', { id: 'd8', ...doc, folderId: 'f2' }), {
       status: 201,
       body: { folderId: 'f2' },
     });
   });
 
-  it('[4.1.7] a job without a caller writes the markers as the system', async () => {
+  test('[4.1.7] a job without a caller writes the markers as the system', async () => {
     await seed();
-    expect(await docs.update('d2', { ownerId: 'u3', locationId: 'l9' })).toMatchObject({
+    testMatch.like(await docs.update('d2', { ownerId: 'u3', locationId: 'l9' }), {
       ownerId: 'u3',
       locationId: 'l9',
     });

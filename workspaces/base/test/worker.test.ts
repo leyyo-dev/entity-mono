@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { Field, hub, settings } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache, CacheUnavailableError } from '@leyyo/cache';
@@ -154,7 +155,7 @@ afterAll(async () => {
 });
 
 describe('[8.1] propagation', () => {
-  it('[8.1.1] a changed portion reaches every owner that follows it, in every tenant', async () => {
+  test('[8.1.1] a changed portion reaches every owner that follows it, in every tenant', async () => {
     await countries.insert({ id: 'TR', region: { id: 'europe' } });
     const made: EntityDocument[] = [];
     for (const t of ['t1', 't2']) {
@@ -172,24 +173,24 @@ describe('[8.1] propagation', () => {
       const mine = made.filter((p) => (p['tenant'] as { id: string }).id === t);
       for (const p of mine) {
         const now = await products.get(p['id'] as string);
-        expect(now['brand']).toMatchObject({ country: { id: 'TR', region: { id: 'asia' } } });
-        expect(now['_revision']).toBe((p['_revision'] as number) + 1);
-        expect(now['updatedAt']).toBe(p['updatedAt']);
+        testMatch.like(now['brand'], { country: { id: 'TR', region: { id: 'asia' } } });
+        assert.equal(now['_revision'], (p['_revision'] as number) + 1);
+        assert.equal(now['updatedAt'], p['updatedAt']);
       }
       const brand = await brands.get((mine[0]?.['brand'] as { id: string }).id);
-      expect(brand['country']).toEqual({ id: 'TR', region: { id: 'asia' } });
+      testMatch.same(brand['country'], { id: 'TR', region: { id: 'asia' } });
     }
   });
 });
 
 describe('[8.2] mark', () => {
-  it('[8.2.1] a trashed source marks its owners, and recover takes the mark away', async () => {
+  test('[8.2.1] a trashed source marks its owners, and recover takes the mark away', async () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
     const trashId = await brands.trash(brand['id'] as string);
     await settle(broker);
-    expect((await products.get(product['id'] as string))['brand']).toMatchObject({
+    testMatch.like((await products.get(product['id'] as string))['brand'], {
       id: brand['id'],
       _trashId: trashId,
     });
@@ -197,12 +198,12 @@ describe('[8.2] mark', () => {
     await brands.recover(trashId);
     await settle(broker);
     const after = await products.get(product['id'] as string);
-    expect(after['brand']).toEqual({ id: brand['id'], country: brand['country'] });
+    testMatch.same(after['brand'], { id: brand['id'], country: brand['country'] });
   });
 });
 
 describe('[8.3] cascade', () => {
-  it('[8.3.1] the lines follow their order to the trash, back, and away', async () => {
+  test('[8.3.1] the lines follow their order to the trash, back, and away', async () => {
     tenant = 't1';
     const order = await orders.insert({});
     const made: EntityDocument[] = [];
@@ -213,7 +214,10 @@ describe('[8.3] cascade', () => {
 
     const trashId = await orders.trash(order['id'] as string);
     await settle(broker);
-    expect(await lines.getMany(ids)).toEqual(ids.map(() => undefined));
+    testMatch.same(
+      await lines.getMany(ids),
+      ids.map(() => undefined),
+    );
     // Their unique values are free while they are in the trash.
     const other = await orders.insert({});
     const taken = await lines.insert({ code: 'L-0', order: { id: other['id'] } });
@@ -221,18 +225,21 @@ describe('[8.3] cascade', () => {
     await orders.recover(trashId);
     await settle(broker);
     const back = await lines.getMany(ids);
-    expect(back.map((l) => l?.['id'])).toEqual([undefined, ...ids.slice(1)]);
+    testMatch.same(
+      back.map((l) => l?.['id']),
+      [undefined, ...ids.slice(1)],
+    );
 
     await lines.remove(taken['id'] as string);
     await orders.remove(order['id'] as string);
     await settle(broker);
-    expect(await lines.find(ids[1] ?? '')).toBeUndefined();
-    await expect(lines.recover(trashId)).rejects.toThrow();
+    assert.equal(await lines.find(ids[1] ?? ''), undefined);
+    await assert.rejects(lines.recover(trashId));
   });
 });
 
 describe('[8.4] lists', () => {
-  it('[8.4.1] a changed portion reaches its elements in lists, two lists deep; the others stay', async () => {
+  test('[8.4.1] a changed portion reaches its elements in lists, two lists deep; the others stay', async () => {
     tenant = 't1';
     await countries.insert({ id: 'DE', region: { id: 'europe' } });
     await countries.insert({ id: 'FR', region: { id: 'europe' } });
@@ -241,11 +248,11 @@ describe('[8.4] lists', () => {
     await countries.update('DE', { region: { id: 'asia' } });
     await settle(broker);
 
-    expect((await shops.get(shop['id'] as string))['countries']).toEqual([
+    testMatch.same((await shops.get(shop['id'] as string))['countries'], [
       { id: 'FR', region: { id: 'europe' } },
       { id: 'DE', region: { id: 'asia' } },
     ]);
-    expect((await malls.get(mall['id'] as string))['shops']).toEqual([
+    testMatch.same((await malls.get(mall['id'] as string))['shops'], [
       {
         id: shop['id'],
         countries: [
@@ -256,24 +263,24 @@ describe('[8.4] lists', () => {
     ]);
   });
 
-  it('[8.4.2] a trashed source marks only its own element of a list, and recover unmarks it', async () => {
+  test('[8.4.2] a trashed source marks only its own element of a list, and recover unmarks it', async () => {
     tenant = 't1';
     const shop = await shops.insert({ countries: [{ id: 'FR' }, { id: 'DE' }] });
     const trashId = await countries.trash('FR');
     await settle(broker);
-    expect((await shops.get(shop['id'] as string))['countries']).toEqual([
+    testMatch.same((await shops.get(shop['id'] as string))['countries'], [
       { id: 'FR', region: { id: 'europe' }, _trashId: trashId },
       { id: 'DE', region: { id: 'asia' } },
     ]);
     await countries.recover(trashId);
     await settle(broker);
-    expect((await shops.get(shop['id'] as string))['countries']).toEqual([
+    testMatch.same((await shops.get(shop['id'] as string))['countries'], [
       { id: 'FR', region: { id: 'europe' } },
       { id: 'DE', region: { id: 'asia' } },
     ]);
   });
 
-  it('[8.4.3] an owner of a list portion written meanwhile is read again and refreshed', async () => {
+  test('[8.4.3] an owner of a list portion written meanwhile is read again and refreshed', async () => {
     tenant = 't1';
     const shop = await shops.insert({ countries: [{ id: 'FR' }] });
     const mall = await malls.insert({ shops: [{ id: shop['id'] }] });
@@ -284,17 +291,21 @@ describe('[8.4] lists', () => {
     await shops.update(shop['id'] as string, { countries: [{ id: 'FR' }, { id: 'DE' }] });
     await settle(broker);
     const [first] = (await malls.get(mall['id'] as string))['shops'] as EntityDocument[];
-    expect((first?.['countries'] as EntityDocument[]).map((c) => c['id'])).toEqual(['FR', 'DE']);
+    testMatch.same(
+      (first?.['countries'] as EntityDocument[]).map((c) => c['id']),
+      ['FR', 'DE'],
+    );
   });
 });
 
 describe('[8.5] topics', () => {
-  it('[8.5.1] the worker needs a portion topic only for a current path, delete topics only when an owner acts', async () => {
+  test('[8.5.1] the worker needs a portion topic only for a current path, delete topics only when an owner acts', async () => {
     await hub.whenSynced();
     const topics = hub.topics;
     // The shared topics.
-    expect(topics).toEqual(
-      expect.arrayContaining([
+    testMatch.same(
+      topics,
+      testMatch.someOf([
         'entity.record-written',
         'entity.schema-outdated',
         'entity.exchange-outdated',
@@ -302,32 +313,39 @@ describe('[8.5] topics', () => {
     );
     // Sources of a current path; Country and Brand also have owners that mark, Order owners that cascade.
     for (const source of ['country', 'brand', 'order', 'shop']) {
-      expect(topics).toContain(`test.worker.${source}.portion-changed`);
+      assert.ok(topics.includes(`test.worker.${source}.portion-changed`));
     }
     for (const source of ['country', 'brand', 'order']) {
       for (const event of ['record-trashed', 'record-recovered', 'record-removed']) {
-        expect(topics).toContain(`test.worker.${source}.${event}`);
+        assert.ok(topics.includes(`test.worker.${source}.${event}`));
       }
     }
     // Mall keeps its shops when one is deleted.
-    expect(topics).not.toContain('test.worker.shop.record-trashed');
+    assert.ok(!topics.includes('test.worker.shop.record-trashed'));
     // Supplier is reached only through a historical hop of Invoice, which keeps it when deleted.
-    expect(
+    testMatch.same(
       entityMeta
         .graph()
         .pathsTo(Supplier)
         .map((p) => p.owner),
-    ).toEqual([Invoice]);
-    expect(topics.filter((t) => t.startsWith('test.worker.supplier.'))).toEqual([]);
+      [Invoice],
+    );
+    testMatch.same(
+      topics.filter((t) => t.startsWith('test.worker.supplier.')),
+      [],
+    );
     // Owners that nothing points to have no topics of their own.
-    expect(topics.filter((t) => t.startsWith('test.worker.mall.'))).toEqual([]);
+    testMatch.same(
+      topics.filter((t) => t.startsWith('test.worker.mall.')),
+      [],
+    );
     // What the worker needs is what the hub subscribed.
-    expect(topics).toEqual(expect.arrayContaining([...worker.topics]));
+    testMatch.same(topics, testMatch.someOf([...worker.topics]));
   });
 });
 
 describe('[8.6] stale events, stalls and stops', () => {
-  it('[8.6.1] a record-trashed that comes again after the recover leaves the owners unmarked', async () => {
+  test('[8.6.1] a record-trashed that comes again after the recover leaves the owners unmarked', async () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
@@ -343,13 +361,13 @@ describe('[8.6] stale events, stalls and stops', () => {
       isolation: { tenant: 't1' },
       trashId,
     });
-    expect((await products.get(product['id'] as string))['brand']).toEqual({
+    testMatch.same((await products.get(product['id'] as string))['brand'], {
       id: brand['id'],
       country: brand['country'],
     });
   });
 
-  it('[8.6.2] a bulk job that only meets concurrent writes fails with BulkStalledError, without the store key', async () => {
+  test('[8.6.2] a bulk job that only meets concurrent writes fails with BulkStalledError, without the store key', async () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
@@ -361,13 +379,13 @@ describe('[8.6] stale events, stalls and stops', () => {
         batchSize: 1,
       }),
     );
-    expect(error).toBeInstanceOf(BulkStalledError);
-    const params = JSON.stringify((error as BulkStalledError).params);
-    expect(params).toContain('test.worker.Product');
-    expect(params).not.toContain(product['id'] as string);
+    assert.ok(error instanceof BulkStalledError);
+    const params = JSON.stringify(error.params);
+    assert.ok(params.includes('test.worker.Product'));
+    assert.ok(!params.includes(product['id'] as string));
   });
 
-  it('[8.6.3] stop ends a running purge between two records; the rest of the trash waits', async () => {
+  test('[8.6.3] stop ends a running purge between two records; the rest of the trash waits', async () => {
     tenant = 't1';
     for (let i = 0; i < 3; i++) {
       await orders.trash((await orders.insert({}))['id'] as string);
@@ -388,16 +406,16 @@ describe('[8.6] stale events, stalls and stops', () => {
       return Promise.resolve();
     });
     try {
-      await expect(stopping.purgeTrash()).rejects.toThrow(WorkerStoppedError);
+      await assert.rejects(stopping.purgeTrash(), WorkerStoppedError);
       await stopped;
       // At most the first trash record went; the others wait.
-      expect(before - (await waiting())).toBeLessThanOrEqual(1);
+      assert.ok(before - (await waiting()) <= 1);
     } finally {
       settings.$testReset();
     }
   });
 
-  it('[8.6.4] a portion event reads its source from the store, never an older cached copy', async () => {
+  test('[8.6.4] a portion event reads its source from the store, never an older cached copy', async () => {
     tenant = 't1';
     await countries.insert({ id: 'NL', region: { id: 'europe' } });
     const brand = await brands.insert({ country: { id: 'NL' } });
@@ -407,18 +425,19 @@ describe('[8.6] stale events, stalls and stops', () => {
     vi.spyOn(cache.get('main'), 'retire').mockRejectedValueOnce(new CacheUnavailableError());
     await countries.update('NL', { region: { id: 'asia' } });
     await settle(broker);
-    expect((await brands.get(brand['id'] as string))['country']).toEqual({
+    testMatch.same((await brands.get(brand['id'] as string))['country'], {
       id: 'NL',
       region: { id: 'asia' },
     });
     // An event newer than what the store gives is rejected, so it is delivered again.
-    await expect(
+    await assert.rejects(
       worker.handle('test.worker.country.portion-changed', {
         entity: 'test.worker.Country',
         id: 'NL',
         revision: 9,
         fields: ['region'],
       }),
-    ).rejects.toBeInstanceOf(RecordBehindError);
+      RecordBehindError,
+    );
   });
 });

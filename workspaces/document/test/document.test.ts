@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { container, DeveloperError, Field, token } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { documents, type DocumentBase } from '@leyyo/document';
 import { DocumentMemory } from '@leyyo/document/testing';
 import {
@@ -52,33 +53,35 @@ describe('[3.1] setup', () => {
     documents.$testReset();
   });
 
-  it('[3.1.1] finds the document store by its name, connects it and maps its errors', async () => {
+  test('[3.1.1] finds the document store by its name, connects it and maps its errors', async () => {
     const store = DocumentMemory.create('main').configure({}).attach();
     const adapter = MemoryAdapter.create().store('main').attach();
-    expect(adapter.isConnected).toBe(false);
-    expect(() => adapter.native).toThrow(DeveloperError);
+    assert.equal(adapter.isConnected, false);
+    assert.throws(() => adapter.native, DeveloperError);
     await adapter.connect();
-    expect(store.isConnected).toBe(true);
-    expect(adapter.native).toBe(store);
-    expect(adapter.capabilities).toEqual({ hasUniqueIndexes: true, hasTransactions: true });
+    assert.equal(store.isConnected, true);
+    assert.equal(adapter.native, store);
+    testMatch.same(adapter.capabilities, { hasUniqueIndexes: true, hasTransactions: true });
     await adapter.close();
-    expect(store.isConnected).toBe(true);
-    await expect(adapter.collection('items').get('k')).rejects.toThrow(StoreUnavailableError);
+    assert.equal(store.isConnected, true);
+    await assert.rejects(adapter.collection('items').get('k'), StoreUnavailableError);
   });
 
-  it('[3.1.2] a missing name or a store of another kind is a developer error', async () => {
-    expect(
+  test('[3.1.2] a missing name or a store of another kind is a developer error', async () => {
+    assert.equal(
       await testTool.rejectionCodeOf(() =>
         MemoryAdapter.create('none').store('missing').attach().connect(),
       ),
-    ).toBe('leyyo.document.not-found');
+      'leyyo.document.not-found',
+    );
     const key = token<DocumentMemory>('test.entity.document.NotAStore');
     container.provide(key, { useValue: {} as DocumentBase as DocumentMemory });
-    expect(
+    assert.equal(
       await testTool.rejectionCodeOf(() =>
         MemoryAdapter.create('wrong').store(key).attach().connect(),
       ),
-    ).toBe('leyyo.entity.store.wrong-connection');
+      'leyyo.entity.store.wrong-connection',
+    );
   });
 });
 
@@ -97,7 +100,7 @@ describe('[3.2] regular expressions of callers', () => {
     repositories.$testReset();
   });
 
-  it('[3.2.1] a field of @Filterable({ isRegex: true }) takes one; another field does not', async () => {
+  test('[3.2.1] a field of @Filterable({ isRegex: true }) takes one; another field does not', async () => {
     const store = DocumentMemory.create('regex-doc').configure({}).attach();
     await MemoryAdapter.create().store(store).attach().connect();
     const tags = repoOf(Tag, { collection: 'tags', ids: 'given' });
@@ -112,12 +115,18 @@ describe('[3.2] regular expressions of callers', () => {
       { where: [{ name: 'name', op: 'matches', values: ['/^al.*$/'] }] },
       { isConsistent: true },
     );
-    expect(page.items.map((t) => t['id'])).toEqual(['t1']);
-    expect(JSON.stringify(find.mock.calls)).toContain(
-      '{"path":"name","op":"matches","values":["/^al.*$/"],"isRegexAllowed":true}',
+    testMatch.same(
+      page.items.map((t) => t['id']),
+      ['t1'],
     );
-    await expect(
+    assert.ok(
+      JSON.stringify(find.mock.calls).includes(
+        '{"path":"name","op":"matches","values":["/^al.*$/"],"isRegexAllowed":true}',
+      ),
+    );
+    await assert.rejects(
       tags.list({ where: [{ name: 'note', op: 'matches', values: ['/^a$/'] }] }),
-    ).rejects.toBeInstanceOf(InvalidFilterError);
+      InvalidFilterError,
+    );
   });
 });

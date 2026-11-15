@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { container, DeveloperError, Field, token, type ErrorParams } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
@@ -35,7 +36,7 @@ afterEach(() => {
 });
 
 describe('[13.1] a store without transactions', () => {
-  it('[13.1.1] fails with a developer error on the first use, before any write', async () => {
+  test('[13.1.1] fails with a developer error on the first use, before any write', async () => {
     await MemoryEntityStore.create().attach().connect();
     const store = entityStores.get('main') as MemoryEntityStore;
     Object.defineProperty(store, 'capabilities', {
@@ -44,38 +45,38 @@ describe('[13.1] a store without transactions', () => {
     entityContext.use({ user: () => 'u1', language: () => 'en', isolation: {} });
     const notes = new NoteRepo();
     const error = await testTool.rejectionOf(notes.insert({ title: 'a' }));
-    expect(error).toBeInstanceOf(DeveloperError);
-    expect((error as DeveloperError).code).toBe('leyyo.entity.no-transactions');
-    expect((error as DeveloperError).params).toMatchObject({
+    assert.ok(error instanceof DeveloperError);
+    assert.equal(error.code, 'leyyo.entity.no-transactions');
+    testMatch.like(error.params, {
       entity: 'test.store.Note',
       store: 'main',
       driver: 'memory',
     });
-    expect(store.docs('notes').size).toBe(0);
-    await expect(notes.list({})).rejects.toThrow(DeveloperError);
+    assert.equal(store.docs('notes').size, 0);
+    await assert.rejects(notes.list({}), DeveloperError);
   });
 });
 
 describe('[13.2] patches applied in memory', () => {
-  it('[13.2.1] set creates paths and replaces a parent that is no object; unset removes', () => {
+  test('[13.2.1] set creates paths and replaces a parent that is no object; unset removes', () => {
     const value = { a: 1, b: { c: 2, d: 3 }, e: 'text' };
     const next = storePatcher.apply(value, {
       set: { 'b.c': 5, 'e.f': true, 'g.h': 'new' },
       unset: ['b.d', 'x.y'],
     });
-    expect(next).toEqual({ a: 1, b: { c: 5 }, e: { f: true }, g: { h: 'new' } });
+    testMatch.same(next, { a: 1, b: { c: 5 }, e: { f: true }, g: { h: 'new' } });
     // A copy: the record itself stays as it was.
-    expect(value).toEqual({ a: 1, b: { c: 2, d: 3 }, e: 'text' });
+    testMatch.same(value, { a: 1, b: { c: 2, d: 3 }, e: 'text' });
   });
 
-  it('[13.2.2] a path into a prototype is refused, never walked', () => {
+  test('[13.2.2] a path into a prototype is refused, never walked', () => {
     for (const patch of [
       { set: { '__proto__.polluted': true } },
       { unset: ['constructor.prototype'] },
     ]) {
-      expect(() => storePatcher.apply({}, patch)).toThrow(DeveloperError);
+      assert.throws(() => storePatcher.apply({}, patch), DeveloperError);
     }
-    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+    assert.equal(({} as Record<string, unknown>)['polluted'], undefined);
   });
 });
 
@@ -144,51 +145,51 @@ describe('[13.3] a store over a connection of another pool', () => {
     pool.clear();
   });
 
-  it('[13.3.1] finds the connection by name (main by default), opens it and never closes it', async () => {
+  test('[13.3.1] finds the connection by name (main by default), opens it and never closes it', async () => {
     const main = new TestConnection();
     const other = new TestConnection();
     pool.set('main', main);
     pool.set('other', other);
     const store = new TestPooledStore();
-    expect(store.isConnected).toBe(false);
+    assert.equal(store.isConnected, false);
     await store.connect();
-    expect(store.native).toBe(main);
-    expect(main.isConnected).toBe(true);
+    assert.equal(store.native, main);
+    assert.equal(main.isConnected, true);
     await store.ping();
-    expect(main.pings).toBe(1);
+    assert.equal(main.pings, 1);
     await store.close();
-    expect(store.isConnected).toBe(false);
-    expect(main.isConnected).toBe(true);
+    assert.equal(store.isConnected, false);
+    assert.equal(main.isConnected, true);
     const named = new TestPooledStore('other');
     await named.connect();
-    expect(named.native).toBe(other);
+    assert.equal(named.native, other);
   });
 
-  it('[13.3.2] takes a DI token or the connection itself', async () => {
+  test('[13.3.2] takes a DI token or the connection itself', async () => {
     const given = new TestConnection();
     const key = token<TestConnection>('test.entity.store.PooledConnection');
     container.provide(key, { useValue: given });
     const byToken = new TestPooledStore(key);
     await byToken.connect();
-    expect(byToken.native).toBe(given);
+    assert.equal(byToken.native, given);
     const itself = new TestPooledStore(new TestConnection());
     await itself.connect();
-    expect(itself.isConnected).toBe(true);
+    assert.equal(itself.isConnected, true);
   });
 
-  it('[13.3.3] native before connect and a connection of another class are developer errors', async () => {
+  test('[13.3.3] native before connect and a connection of another class are developer errors', async () => {
     pool.set('main', {});
     const store = new TestPooledStore();
-    expect(await keyOf(() => store.native)).toBe('leyyo.entity.store.not-connected');
-    expect(await keyOf(() => store.connect())).toBe('leyyo.entity.store.wrong-connection');
+    assert.equal(await keyOf(() => store.native), 'leyyo.entity.store.not-connected');
+    assert.equal(await keyOf(() => store.connect()), 'leyyo.entity.store.wrong-connection');
     pool.set('main', null);
-    expect(await keyOf(() => store.connect())).toBe('leyyo.entity.store.wrong-connection');
+    assert.equal(await keyOf(() => store.connect()), 'leyyo.entity.store.wrong-connection');
   });
 
-  it("[13.3.4] a connection that cannot open comes out through the adapter's mapping", async () => {
+  test("[13.3.4] a connection that cannot open comes out through the adapter's mapping", async () => {
     pool.set('main', new DownConnection());
     const store = new TestPooledStore();
-    await expect(store.connect()).rejects.toThrow(StoreUnavailableError);
-    expect(store.isConnected).toBe(false);
+    await assert.rejects(store.connect(), StoreUnavailableError);
+    assert.equal(store.isConnected, false);
   });
 });

@@ -2,7 +2,8 @@
  * An example schema with portions four levels deep: a product stores its supplier, the supplier's
  * city, the city's country and the country's region. Order lines keep the product as it was sold.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { testMatch } from '@leyyo/core/testing';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -184,16 +185,16 @@ afterAll(() => {
 });
 
 describe('[5.1] stored portions', () => {
-  it('[5.1.1] a product stores its supplier four levels deep, and the category twice up', () => {
-    expect(product['supplier']).toEqual({
-      id: expect.any(String) as string,
+  test('[5.1.1] a product stores its supplier four levels deep, and the category twice up', () => {
+    testMatch.same(product['supplier'], {
+      id: testMatch.anyOf(String),
       city: { id: 'IST', country: { id: 'TR', region: { id: 'europe' } } },
     });
-    expect(product['category']).toEqual({ id: 'c3', parent: { id: 'c2', parent: { id: 'c1' } } });
+    testMatch.same(product['category'], { id: 'c3', parent: { id: 'c2', parent: { id: 'c1' } } });
   });
 
-  it('[5.1.2] an order line stores the product as it was sold, its portion included', () => {
-    expect(line['product']).toEqual({
+  test('[5.1.2] an order line stores the product as it was sold, its portion included', () => {
+    testMatch.same(line['product'], {
       id: product['id'],
       supplier: product['supplier'],
       category: product['category'],
@@ -203,9 +204,9 @@ describe('[5.1] stored portions', () => {
 });
 
 describe('[5.2] filled views', () => {
-  it('[5.2.1] every level gets its pair, in the caller language', async () => {
+  test('[5.2.1] every level gets its pair, in the caller language', async () => {
     const view = await lines.viewOf(line);
-    expect(view['product']).toMatchObject({
+    testMatch.like(view['product'], {
       name: 'Keten Gömlek',
       supplier: {
         name: 'Anadolu Tekstil',
@@ -220,13 +221,13 @@ describe('[5.2] filled views', () => {
 });
 
 describe('[5.3] dependency graph', () => {
-  it('[5.3.1] finds a country through every level, and stops following at a historical hop', () => {
+  test('[5.3.1] finds a country through every level, and stops following at a historical hop', () => {
     const paths = entityMeta
       .graph([Country, City, Supplier, Category, Product, Order, OrderLine])
       .pathsTo(Country)
       .map((p) => `${p.owner.name}.${p.path} ${p.isCurrent ? 'current' : 'historical'}`)
       .sort();
-    expect(paths).toEqual([
+    testMatch.same(paths, [
       'City.country current',
       'OrderLine.product.supplier.city.country historical',
       'Product.supplier.city.country current',
@@ -234,10 +235,11 @@ describe('[5.3] dependency graph', () => {
     ]);
   });
 
-  it('[5.3.2] a deleted order takes its lines with it', () => {
+  test('[5.3.2] a deleted order takes its lines with it', () => {
     const edges = entityMeta.graph([Order, OrderLine]).edgesTo(Order);
-    expect(edges.map((e) => `${e.owner.name}.${e.field} ${e.onDelete}`)).toEqual([
-      'OrderLine.order cascade',
-    ]);
+    testMatch.same(
+      edges.map((e) => `${e.owner.name}.${e.field} ${e.onDelete}`),
+      ['OrderLine.order cascade'],
+    );
   });
 });

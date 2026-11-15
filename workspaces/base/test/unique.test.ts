@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { Field } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import type { Repo } from '@leyyo/entity';
@@ -49,8 +50,8 @@ async function inTenant<R>(value: string, work: () => Promise<R>): Promise<R> {
 /** The field of the unique conflict a call fails with. */
 async function conflict(call: Promise<unknown>): Promise<unknown> {
   const error = await testTool.rejectionOf(call);
-  expect(error).toBeInstanceOf(UniqueConflictError);
-  return (error as UniqueConflictError).params['field'];
+  assert.ok(error instanceof UniqueConflictError);
+  return error.params['field'];
 }
 
 beforeAll(async () => {
@@ -86,77 +87,78 @@ function suite(section: number, m: (typeof MODES)[number]): void {
       first = await items.insert({ code: 'C1', group: 'g1', slot: 's1' });
     });
 
-    it(`[${id}.1] a taken value is refused with its field; another tenant or another group is free`, async () => {
-      expect(await conflict(items.insert({ code: 'C1' }))).toBe('code');
-      expect(await conflict(items.insert({ code: 'C2', group: 'g1', slot: 's1' }))).toBe('slot');
+    test(`[${id}.1] a taken value is refused with its field; another tenant or another group is free`, async () => {
+      assert.equal(await conflict(items.insert({ code: 'C1' })), 'code');
+      assert.equal(await conflict(items.insert({ code: 'C2', group: 'g1', slot: 's1' })), 'slot');
       await items.insert({ code: 'C3', group: 'g2', slot: 's1' });
       await inTenant('t2', () => items.insert({ code: 'C1', group: 'g1', slot: 's1' }));
     });
 
-    it(`[${id}.2] key documents only where the store has no unique indexes`, () => {
+    test(`[${id}.2] key documents only where the store has no unique indexes`, () => {
       const keys = [...store.docs('items').keys()].filter((k) => k.startsWith('unique::'));
-      expect(keys.length > 0).toBe(!m.hasUniqueIndexes);
-      expect(store.uniques('items').size).toBe(m.hasUniqueIndexes ? 2 : 0);
+      assert.equal(keys.length > 0, !m.hasUniqueIndexes);
+      assert.equal(store.uniques('items').size, m.hasUniqueIndexes ? 2 : 0);
     });
 
-    it(`[${id}.3] finds by a unique value`, async () => {
-      expect((await items.findBy('code', 'C1'))?.['id']).toBe(first['id']);
-      expect((await items.getBy('code', 'C1'))['id']).toBe(first['id']);
-      expect(await items.findBy('code', 'none')).toBeUndefined();
-      expect((await inTenant('t2', () => items.findBy('code', 'C1')))?.['id']).not.toBe(
+    test(`[${id}.3] finds by a unique value`, async () => {
+      assert.equal((await items.findBy('code', 'C1'))?.['id'], first['id']);
+      assert.equal((await items.getBy('code', 'C1'))['id'], first['id']);
+      assert.equal(await items.findBy('code', 'none'), undefined);
+      assert.notEqual(
+        (await inTenant('t2', () => items.findBy('code', 'C1')))?.['id'],
         first['id'],
       );
     });
 
-    it(`[${id}.4] an update to a taken value is refused; a changed value frees the old one`, async () => {
+    test(`[${id}.4] an update to a taken value is refused; a changed value frees the old one`, async () => {
       const other = await items.insert({ code: 'C4' });
-      expect(await conflict(items.update(other['id'] as string, { code: 'C1' }))).toBe('code');
-      expect((await items.get(other['id'] as string))['code']).toBe('C4');
+      assert.equal(await conflict(items.update(other['id'] as string, { code: 'C1' })), 'code');
+      assert.equal((await items.get(other['id'] as string))['code'], 'C4');
       await items.update(other['id'] as string, { code: 'C5' });
-      expect(await items.findBy('code', 'C4')).toBeUndefined();
-      expect((await items.findBy('code', 'C5'))?.['id']).toBe(other['id']);
+      assert.equal(await items.findBy('code', 'C4'), undefined);
+      assert.equal((await items.findBy('code', 'C5'))?.['id'], other['id']);
       await items.insert({ code: 'C4' });
     });
 
-    it(`[${id}.5] the trash frees a value; a recover meets the taker, then comes back once it is gone`, async () => {
+    test(`[${id}.5] the trash frees a value; a recover meets the taker, then comes back once it is gone`, async () => {
       const lamp = await items.insert({ code: 'L1' });
       const trashId = await items.trash(lamp['id'] as string);
-      expect(await items.findBy('code', 'L1')).toBeUndefined();
+      assert.equal(await items.findBy('code', 'L1'), undefined);
       const taker = await items.insert({ code: 'L1' });
-      expect(await conflict(items.recover(trashId))).toBe('code');
-      expect(await items.find(lamp['id'] as string)).toBeUndefined();
+      assert.equal(await conflict(items.recover(trashId)), 'code');
+      assert.equal(await items.find(lamp['id'] as string), undefined);
       await items.remove(taker['id'] as string);
-      expect(await items.recover(trashId)).toBe(1);
-      expect((await items.findBy('code', 'L1'))?.['id']).toBe(lamp['id']);
-      await expect(items.recover(trashId)).rejects.toThrow(RecordNotFoundError);
+      assert.equal(await items.recover(trashId), 1);
+      assert.equal((await items.findBy('code', 'L1'))?.['id'], lamp['id']);
+      await assert.rejects(items.recover(trashId), RecordNotFoundError);
     });
 
-    it(`[${id}.6] a removed record frees its values`, async () => {
+    test(`[${id}.6] a removed record frees its values`, async () => {
       const gone = await items.insert({ code: 'R1' });
       await items.remove(gone['id'] as string);
-      expect(await items.findBy('code', 'R1')).toBeUndefined();
-      expect((await items.insert({ code: 'R1' }))['code']).toBe('R1');
+      assert.equal(await items.findBy('code', 'R1'), undefined);
+      assert.equal((await items.insert({ code: 'R1' }))['code'], 'R1');
     });
 
-    it(`[${id}.7] finds by a value unique together with other fields`, async () => {
-      expect((await items.findBy('slot', 's1', { group: 'g1' }))?.['id']).toBe(first['id']);
-      expect((await items.getBy('slot', 's1', { group: 'g1' }))['id']).toBe(first['id']);
+    test(`[${id}.7] finds by a value unique together with other fields`, async () => {
+      assert.equal((await items.findBy('slot', 's1', { group: 'g1' }))?.['id'], first['id']);
+      assert.equal((await items.getBy('slot', 's1', { group: 'g1' }))['id'], first['id']);
       // Read again through the cache link.
-      expect((await items.findBy('slot', 's1', { group: 'g1' }))?.['id']).toBe(first['id']);
+      assert.equal((await items.findBy('slot', 's1', { group: 'g1' }))?.['id'], first['id']);
       const other = await items.findBy('slot', 's1', { group: 'g2' });
-      expect(other?.['code']).toBe('C3');
-      expect(await items.findBy('slot', 's1', { group: 'g9' })).toBeUndefined();
+      assert.equal(other?.['code'], 'C3');
+      assert.equal(await items.findBy('slot', 's1', { group: 'g9' }), undefined);
       await items.update(first['id'] as string, { slot: 's2' });
-      expect(await items.findBy('slot', 's1', { group: 'g1' })).toBeUndefined();
-      expect((await items.findBy('slot', 's2', { group: 'g1' }))?.['id']).toBe(first['id']);
-      await expect(items.findBy('slot', 's1')).rejects.toThrow(/needs the values of group/);
-      await expect(items.findBy('slot', 's1', { group: 'g1', code: 'C1' })).rejects.toThrow(
-        /needs the values of group/,
-      );
-      await expect(items.findBy('code', 'C1', { group: 'g1' })).rejects.toThrow(
-        /needs the values of no other fields/,
-      );
-      await expect(items.findBy('group', 'g1')).rejects.toThrow(/needs a unique field/);
+      assert.equal(await items.findBy('slot', 's1', { group: 'g1' }), undefined);
+      assert.equal((await items.findBy('slot', 's2', { group: 'g1' }))?.['id'], first['id']);
+      await assert.rejects(items.findBy('slot', 's1'), { message: /needs the values of group/ });
+      await assert.rejects(items.findBy('slot', 's1', { group: 'g1', code: 'C1' }), {
+        message: /needs the values of group/,
+      });
+      await assert.rejects(items.findBy('code', 'C1', { group: 'g1' }), {
+        message: /needs the values of no other fields/,
+      });
+      await assert.rejects(items.findBy('group', 'g1'), { message: /needs a unique field/ });
     });
   });
 }

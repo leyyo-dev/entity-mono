@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { asl, DeveloperError, Field, hub, settings } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache, type CacheBase } from '@leyyo/cache';
@@ -192,18 +193,18 @@ afterAll(async () => {
 });
 
 describe('[15.1] identity', () => {
-  it('[15.1.1] a record is named by its entity and id, the isolation only when it has one', async () => {
+  test('[15.1.1] a record is named by its entity and id, the isolation only when it has one', async () => {
     const country = await countries.get('TR');
-    expect(countries.ref(country)).toEqual({ entity: 'test.relations.Country', id: 'TR' });
-    expect(brands.ref(acme)).toEqual({
+    testMatch.same(countries.ref(country), { entity: 'test.relations.Country', id: 'TR' });
+    testMatch.same(brands.ref(acme), {
       entity: 'test.relations.Brand',
       id: acme['id'],
       isolation: { tenant: 't1' },
     });
-    expect(brands.view(acme)).not.toHaveProperty('urn');
+    assert.ok(!('urn' in brands.view(acme)));
   });
 
-  it('[15.1.2] a polymorphic relation stores { entity, id } only, filtered by both', async () => {
+  test('[15.1.2] a polymorphic relation stores { entity, id } only, filtered by both', async () => {
     const note = await notes.insert({
       text: 'Check the brand',
       about: { entity: 'test.relations.Brand', id: acme['id'], name: 'dropped' },
@@ -213,8 +214,8 @@ describe('[15.1] identity', () => {
         { entity: 'test.relations.Country', id: 'TR' },
       ],
     });
-    expect(note['about']).toEqual({ entity: 'test.relations.Brand', id: acme['id'] });
-    expect(note['links']).toEqual([
+    testMatch.same(note['about'], { entity: 'test.relations.Brand', id: acme['id'] });
+    testMatch.same(note['links'], [
       { entity: 'test.relations.Country', id: 'TR' },
       { entity: 'test.relations.Brand', id: globex['id'] },
     ]);
@@ -227,25 +228,32 @@ describe('[15.1] identity', () => {
       },
       { isConsistent: true },
     );
-    expect(found.items.map((n) => n['id'])).toEqual([note['id']]);
+    testMatch.same(
+      found.items.map((n) => n['id']),
+      [note['id']],
+    );
   });
 
-  it('[15.1.3] a polymorphic relation names a known entity of its isolation or a global one', async () => {
-    await expect(
+  test('[15.1.3] a polymorphic relation names a known entity of its isolation or a global one', async () => {
+    await assert.rejects(
       notes.insert({ text: 'x', about: { entity: 'test.relations.Nope', id: '1' } }),
-    ).rejects.toThrow(InvalidPortionError);
-    await expect(
+      InvalidPortionError,
+    );
+    await assert.rejects(
       notes.insert({ text: 'x', about: { entity: 'test.relations.Zone', id: 'z1' } }),
-    ).rejects.toThrow(InvalidPortionError);
-    await expect(
+      InvalidPortionError,
+    );
+    await assert.rejects(
       notes.insert({ text: 'x', about: { entity: 'test.relations.Brand', id: 'NOPE' } }),
-    ).rejects.toThrow(RelationNotFoundError);
-    await expect(notes.insert({ text: 'x', about: { id: acme['id'] } })).rejects.toThrow(
+      RelationNotFoundError,
+    );
+    await assert.rejects(
+      notes.insert({ text: 'x', about: { id: acme['id'] } }),
       InvalidPortionError,
     );
   });
 
-  it('[15.1.4] views fill a polymorphic relation with the pair of its record', async () => {
+  test('[15.1.4] views fill a polymorphic relation with the pair of its record', async () => {
     const note = await notes.insert({
       text: 'Two links',
       links: [
@@ -254,7 +262,7 @@ describe('[15.1] identity', () => {
       ],
     });
     const [view] = await notes.views([note]);
-    expect(view?.['links']).toEqual([
+    testMatch.same(view?.['links'], [
       { entity: 'test.relations.Brand', id: acme['id'], name: 'Acme' },
       { entity: 'test.relations.Country', id: 'TR', name: 'Türkiye' },
     ]);
@@ -262,57 +270,62 @@ describe('[15.1] identity', () => {
 });
 
 describe('[15.2] related values going in', () => {
-  it('[15.2.1] a single value is one object and a list an array; empty ones are removed or []', async () => {
-    await expect(products.insert({ name: 'A', brand: [{ id: acme['id'] }] })).rejects.toThrow(
+  test('[15.2.1] a single value is one object and a list an array; empty ones are removed or []', async () => {
+    await assert.rejects(
+      products.insert({ name: 'A', brand: [{ id: acme['id'] }] }),
       InvalidPortionError,
     );
-    await expect(products.insert({ name: 'A', tags: { id: red['id'] } })).rejects.toThrow(
+    await assert.rejects(
+      products.insert({ name: 'A', tags: { id: red['id'] } }),
       InvalidPortionError,
     );
-    await expect(products.insert({ name: 'A', labels: { id: 'new' } })).rejects.toThrow(
+    await assert.rejects(
+      products.insert({ name: 'A', labels: { id: 'new' } }),
       InvalidPortionError,
     );
     const product = await products.insert({ name: 'Empty', brand: null, tags: null, labels: null });
-    expect(product).not.toHaveProperty('brand');
-    expect(product['tags']).toEqual([]);
-    expect(product['labels']).toEqual([]);
+    assert.ok(!('brand' in product));
+    testMatch.same(product['tags'], []);
+    testMatch.same(product['labels'], []);
   });
 
-  it('[15.2.2] a list keeps its order and drops repeated ids; a name sent along is dropped', async () => {
+  test('[15.2.2] a list keeps its order and drops repeated ids; a name sent along is dropped', async () => {
     const product = await products.insert({
       name: 'Kettle',
       brand: { id: acme['id'], name: 'Not Acme' },
       tags: [{ id: blue['id'] }, { id: red['id'] }, { id: String(blue['id']) }],
       labels: [{ id: 'sale' }, { id: 'new' }, { id: 'sale' }],
     });
-    expect(product['brand']).toEqual({ id: acme['id'], country: { id: 'TR' } });
-    expect(product['tags']).toEqual([{ id: blue['id'] }, { id: red['id'] }]);
-    expect(product['labels']).toEqual([{ id: 'sale' }, { id: 'new' }]);
+    testMatch.same(product['brand'], { id: acme['id'], country: { id: 'TR' } });
+    testMatch.same(product['tags'], [{ id: blue['id'] }, { id: red['id'] }]);
+    testMatch.same(product['labels'], [{ id: 'sale' }, { id: 'new' }]);
   });
 
-  it('[15.2.3] a value without the form of the target id is a code; what is stored is the id', async () => {
+  test('[15.2.3] a value without the form of the target id is a code; what is stored is the id', async () => {
     const product = await products.insert({
       name: 'Lamp',
       brand: { id: 'GLX' },
       tags: [{ id: 'red' }, { id: red['id'] }, { id: 'blue' }],
     });
-    expect(product['brand']).toEqual({ id: globex['id'] });
-    expect(product['tags']).toEqual([{ id: red['id'] }, { id: blue['id'] }]);
-    await expect(products.insert({ name: 'X', brand: { id: 'NONE' } })).rejects.toThrow(
+    testMatch.same(product['brand'], { id: globex['id'] });
+    testMatch.same(product['tags'], [{ id: red['id'] }, { id: blue['id'] }]);
+    await assert.rejects(
+      products.insert({ name: 'X', brand: { id: 'NONE' } }),
       RelationNotFoundError,
     );
   });
 
-  it('[15.2.4] a code in the form of the id is refused when written', async () => {
-    await expect(
+  test('[15.2.4] a code in the form of the id is refused when written', async () => {
+    await assert.rejects(
       brands.insert({ name: 'Bad', code: '9b2f6f3e-8f0e-4c3b-9a55-0c7f2a1d4e11' }),
-    ).rejects.toThrow(InvalidCodeError);
-    await expect(tags.insert({ name: 'Bad', code: '12' })).rejects.toThrow(InvalidCodeError);
-    await expect(tags.update(red['id'] as number, { code: '7' })).rejects.toThrow(InvalidCodeError);
+      InvalidCodeError,
+    );
+    await assert.rejects(tags.insert({ name: 'Bad', code: '12' }), InvalidCodeError);
+    await assert.rejects(tags.update(red['id'] as number, { code: '7' }), InvalidCodeError);
   });
 
-  it('[15.2.5] a code is a text unique on its own, one per entity, of an entity whose ids have a form', () => {
-    expect(
+  test('[15.2.5] a code is a text unique on its own, one per entity, of an entity whose ids have a form', () => {
+    assert.equal(
       testTool.codeOf(() => {
         @Entity('test.relations.BadWith')
         class BadWith {
@@ -321,53 +334,55 @@ describe('[15.2] related values going in', () => {
         }
         return BadWith;
       }),
-    ).toBe('leyyo.entity.invalid-code');
+      'leyyo.entity.invalid-code',
+    );
     @Entity('test.relations.TwoCodes')
     class TwoCodes {
       @Field('text') @Unique({ isCode: true }) a!: string;
       @Field('text') @Unique({ isCode: true }) b!: string;
     }
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([TwoCodes]);
       }),
-    ).toBe('leyyo.entity.invalid-code');
+      'leyyo.entity.invalid-code',
+    );
     @Entity('test.relations.NumberCode')
     class NumberCode {
       @Field('integer') @Unique({ isCode: true }) code!: number;
     }
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([NumberCode]);
       }),
-    ).toBe('leyyo.entity.invalid-code');
+      'leyyo.entity.invalid-code',
+    );
     @Entity('test.relations.GivenCode')
     class GivenCode {
       @Field('text') @Unique({ isCode: true }) code!: string;
     }
-    expect(testTool.codeOf(() => repo(GivenCode, 'given_codes', 'given'))).toBe(
+    assert.equal(
+      testTool.codeOf(() => repo(GivenCode, 'given_codes', 'given')),
       'leyyo.entity.code-needs-id-form',
     );
   });
 
-  it('[15.2.6] a relation to an entity without a repository or a remote is a developer error', async () => {
-    await expect(products.insert({ name: 'X', maker: { id: 'm1' } })).rejects.toThrow(
-      DeveloperError,
-    );
+  test('[15.2.6] a relation to an entity without a repository or a remote is a developer error', async () => {
+    await assert.rejects(products.insert({ name: 'X', maker: { id: 'm1' } }), DeveloperError);
   });
 });
 
 describe('[15.3] related values going out', () => {
-  it('[15.3.1] a missing source is named ?{id} and deleted; an unreadable one only named', async () => {
+  test('[15.3.1] a missing source is named ?{id} and deleted; an unreadable one only named', async () => {
     const product = await products.insert({ name: 'Drill', supplier: { id: 's1' } });
     const ghost = { ...product, brand: { id: 'gone' }, supplier: { id: 's9' } };
     const [view] = await products.views([ghost]);
-    expect(view?.['brand']).toEqual({ id: 'gone', name: '?gone', isDeleted: true });
-    expect(view?.['supplier']).toEqual({ id: 's9', name: '?s9', isDeleted: true });
+    testMatch.same(view?.['brand'], { id: 'gone', name: '?gone', isDeleted: true });
+    testMatch.same(view?.['supplier'], { id: 's9', name: '?s9', isDeleted: true });
     isRemoteDown = true;
     try {
       const [other] = await products.views([{ ...product, supplier: { id: 's2' } }]);
-      expect(other?.['supplier']).toEqual({ id: 's2', name: '?s2' });
+      testMatch.same(other?.['supplier'], { id: 's2', name: '?s2' });
     } finally {
       isRemoteDown = false;
     }
@@ -375,7 +390,7 @@ describe('[15.3] related values going out', () => {
 });
 
 describe('[15.4] one read per target', () => {
-  it('[15.4.1] reads of the same tick are joined into one store read', async () => {
+  test('[15.4.1] reads of the same tick are joined into one store read', async () => {
     const one = await brands.insert({ name: 'One' });
     const two = await brands.insert({ name: 'Two' });
     const reads = vi.spyOn(StoreCollection.prototype, 'getMany');
@@ -385,28 +400,31 @@ describe('[15.4] one read per target', () => {
       brands.find('x-2'),
       brands.getMany(['x-3', 'x-1']),
     ]);
-    expect([a, b, many]).toEqual([undefined, undefined, [undefined, undefined]]);
-    expect(reads).toHaveBeenCalledTimes(1);
-    expect(reads.mock.calls[0]?.[0]).toHaveLength(3);
-    expect(singles).not.toHaveBeenCalled();
+    testMatch.same([a, b, many], [undefined, undefined, [undefined, undefined]]);
+    assert.equal(reads.mock.calls.length, 1);
+    assert.equal(reads.mock.calls[0]?.[0].length, 3);
+    assert.equal(singles.mock.calls.length, 0);
     reads.mockRestore();
     singles.mockRestore();
-    expect((await brands.getMany([one['id'] as string, two['id'] as string])).length).toBe(2);
+    assert.equal((await brands.getMany([one['id'] as string, two['id'] as string])).length, 2);
   });
 
-  it('[15.4.2] a target is read in parts of RelationSettings.partSize', async () => {
+  test('[15.4.2] a target is read in parts of RelationSettings.partSize', async () => {
     settings.$testSet(RelationSettings, { partSize: 2 });
     try {
       const reads = vi.spyOn(StoreCollection.prototype, 'getMany');
       await brands.getMany(['p-1', 'p-2', 'p-3', 'p-4', 'p-5']);
-      expect(reads.mock.calls.map((c) => c[0].length)).toEqual([2, 2, 1]);
+      testMatch.same(
+        reads.mock.calls.map((c) => c[0].length),
+        [2, 2, 1],
+      );
       reads.mockRestore();
     } finally {
       settings.$testSet(RelationSettings, { partSize: 500 });
     }
   });
 
-  it('[15.4.3] a write reads each target once, ids and codes, every target at the same time', async () => {
+  test('[15.4.3] a write reads each target once, ids and codes, every target at the same time', async () => {
     const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
     const product = await products.insert({
       name: 'Toaster',
@@ -414,13 +432,13 @@ describe('[15.4] one read per target', () => {
       tags: [{ id: red['id'] }, { id: 'blue' }, { id: String(red['id']) }],
       supplier: { id: 's2' },
     });
-    expect(reads.mock.calls.map((c) => c[0].length).sort()).toEqual([1, 1]);
+    testMatch.same(reads.mock.calls.map((c) => c[0].length).sort(), [1, 1]);
     reads.mockRestore();
-    expect(product['supplier']).toEqual({ id: 's2', country: { id: 'TR' } });
-    expect(remoteCalls.at(-1)).toEqual({ route: 'portionsOf', ids: ['s2'] });
+    testMatch.same(product['supplier'], { id: 's2', country: { id: 'TR' } });
+    testMatch.same(remoteCalls.at(-1), { route: 'portionsOf', ids: ['s2'] });
   });
 
-  it('[15.4.4] views read each target once for all the records, through the local pair cache', async () => {
+  test('[15.4.4] views read each target once for all the records, through the local pair cache', async () => {
     const a = await products.insert({
       name: 'A',
       brand: { id: acme['id'] },
@@ -435,57 +453,57 @@ describe('[15.4] one read per target', () => {
     const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
     remoteCalls.length = 0;
     const [first, second] = await products.views([a, b]);
-    expect(first?.['brand']).toEqual({
+    testMatch.same(first?.['brand'], {
       id: acme['id'],
       name: 'Acme',
       country: { id: 'TR', name: 'Türkiye' },
     });
-    expect(second?.['tags']).toEqual([
+    testMatch.same(second?.['tags'], [
       { id: red['id'], name: 'Red' },
       { id: blue['id'], name: 'Blue' },
     ]);
-    expect(second?.['supplier']).toEqual({
+    testMatch.same(second?.['supplier'], {
       id: 's1',
       name: 'Supplies Inc',
       country: { id: 'TR', name: 'Türkiye' },
     });
     const sizes = reads.mock.calls.map((c) => c[0].length);
     // Brands, tags and the country, at most once each; the pair cache may hold some already.
-    expect(sizes.length).toBeLessThanOrEqual(3);
-    expect(remoteCalls.filter((c) => c.route === 'pairsOf').length).toBeLessThanOrEqual(1);
+    assert.ok(sizes.length <= 3);
+    assert.ok(remoteCalls.filter((c) => c.route === 'pairsOf').length <= 1);
     reads.mockClear();
     remoteCalls.length = 0;
     await products.views([a, b]);
-    expect(reads).not.toHaveBeenCalled();
-    expect(remoteCalls).toEqual([]);
+    assert.equal(reads.mock.calls.length, 0);
+    testMatch.same(remoteCalls, []);
     // A write of this process clears its record from the pair cache.
     await brands.update(acme['id'] as string, { name: 'Acme Corp' });
     const [renamed] = await products.views([a]);
-    expect((renamed?.['brand'] as EntityDocument)['name']).toBe('Acme Corp');
+    assert.equal((renamed?.['brand'] as EntityDocument)['name'], 'Acme Corp');
     reads.mockRestore();
   });
 
-  it('[15.4.5] the call memo keeps what was read for the rest of the call; a write forgets it', async () => {
+  test('[15.4.5] the call memo keeps what was read for the rest of the call; a write forgets it', async () => {
     const conn = cache.get('main');
     const gets = vi.spyOn(conn, 'get');
     await asl.$test({}, async () => {
       await brands.find(globex['id'] as string);
       await brands.find(globex['id'] as string);
-      expect(gets).toHaveBeenCalledTimes(1);
+      assert.equal(gets.mock.calls.length, 1);
       await brands.update(globex['id'] as string, { name: 'Globex Inc' });
-      expect((await brands.get(globex['id'] as string))['name']).toBe('Globex Inc');
-      expect(gets).toHaveBeenCalledTimes(2);
+      assert.equal((await brands.get(globex['id'] as string))['name'], 'Globex Inc');
+      assert.equal(gets.mock.calls.length, 2);
     });
     gets.mockClear();
     await brands.find(globex['id'] as string);
     await brands.find(globex['id'] as string);
-    expect(gets).toHaveBeenCalledTimes(2);
+    assert.equal(gets.mock.calls.length, 2);
     gets.mockRestore();
   });
 });
 
 describe('[15.5] who wrote', () => {
-  it('[15.5.1] createdBy is [client, user, actor], trailing empty slots and an actor equal to the user left out', async () => {
+  test('[15.5.1] createdBy is [client, user, actor], trailing empty slots and an actor equal to the user left out', async () => {
     const written = async (): Promise<unknown> =>
       (await countries.insert({ id: `C${String(Date.now())}${String(Math.random())}`, name: 'x' }))[
         'createdBy'
@@ -493,34 +511,34 @@ describe('[15.5] who wrote', () => {
     client = undefined;
     user = undefined;
     actor = undefined;
-    expect(await written()).toEqual([null]);
+    testMatch.same(await written(), [null]);
     client = 'billing-service';
-    expect(await written()).toEqual(['billing-service']);
+    testMatch.same(await written(), ['billing-service']);
     client = 'web';
     user = 'u1';
-    expect(await written()).toEqual(['web', 'u1']);
+    testMatch.same(await written(), ['web', 'u1']);
     actor = 'u1';
-    expect(await written()).toEqual(['web', 'u1']);
+    testMatch.same(await written(), ['web', 'u1']);
     actor = 'admin';
-    expect(await written()).toEqual(['web', 'u1', 'admin']);
+    testMatch.same(await written(), ['web', 'u1', 'admin']);
     user = undefined;
-    expect(await written()).toEqual(['web', null, 'admin']);
+    testMatch.same(await written(), ['web', null, 'admin']);
     client = undefined;
     actor = undefined;
   });
 });
 
 describe('[15.6] another tenant', () => {
-  it('[15.6.1] the pair cache keeps the pairs of each isolation apart', async () => {
+  test('[15.6.1] the pair cache keeps the pairs of each isolation apart', async () => {
     tenant = 't2';
     try {
       const brand = await brands.insert({ name: 'Other Acme', code: 'ACME' });
       const product = await products.insert({ name: 'P', brand: { id: 'ACME' } });
-      expect(product['brand']).toEqual({ id: brand['id'] });
+      testMatch.same(product['brand'], { id: brand['id'] });
       const [view] = await products.views([{ ...product, tags: [{ id: red['id'] }] }]);
-      expect((view?.['brand'] as EntityDocument)['name']).toBe('Other Acme');
+      assert.equal((view?.['brand'] as EntityDocument)['name'], 'Other Acme');
       // The tag of t1 is not a record of t2.
-      expect(view?.['tags']).toEqual([
+      testMatch.same(view?.['tags'], [
         { id: red['id'], name: `?${String(red['id'])}`, isDeleted: true },
       ]);
     } finally {
@@ -565,37 +583,37 @@ describe('[15.7] the shared pair cache and pair events', () => {
     await pairs.close();
   });
 
-  it('[15.7.1] views read the local pair cache, then the shared one, then the source; remotes too', async () => {
+  test('[15.7.1] views read the local pair cache, then the shared one, then the source; remotes too', async () => {
     // Earlier tests left the supplier and its country in the local pair cache.
     await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
     await forgetLocal('test.relations.Country', 'TR');
     await products.views([product]);
-    expect(JSON.parse((await pairs.get(key)) ?? '{}')).toEqual({
+    testMatch.same(JSON.parse((await pairs.get(key)) ?? '{}'), {
       en: { id: brand['id'], name: 'Shared' },
     });
-    expect(await pairs.get('test.relations.supplier:t1:pair:s1')).toBeDefined();
+    assert.notEqual(await pairs.get('test.relations.supplier:t1:pair:s1'), undefined);
     await forgetLocal('test.relations.Brand', brand['id'] as string, { tenant: 't1' });
     await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
     await forgetLocal('test.relations.Country', 'TR');
     const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
     remoteCalls.length = 0;
     const [view] = await products.views([product]);
-    expect((view?.['brand'] as EntityDocument)['name']).toBe('Shared');
-    expect((view?.['supplier'] as EntityDocument)['name']).toBe('Supplies Inc');
-    expect(reads).not.toHaveBeenCalled();
-    expect(remoteCalls).toEqual([]);
+    assert.equal((view?.['brand'] as EntityDocument)['name'], 'Shared');
+    assert.equal((view?.['supplier'] as EntityDocument)['name'], 'Supplies Inc');
+    assert.equal(reads.mock.calls.length, 0);
+    testMatch.same(remoteCalls, []);
     reads.mockRestore();
   });
 
-  it('[15.7.2] a write retires the shared key; a read right after it does not put it back', async () => {
+  test('[15.7.2] a write retires the shared key; a read right after it does not put it back', async () => {
     await brands.update(brand['id'] as string, { name: 'Shared 2' });
-    expect(await pairs.get(key)).toBeUndefined();
+    assert.equal(await pairs.get(key), undefined);
     const [view] = await products.views([product]);
-    expect((view?.['brand'] as EntityDocument)['name']).toBe('Shared 2');
-    expect(await pairs.get(key)).toBeUndefined();
+    assert.equal((view?.['brand'] as EntityDocument)['name'], 'Shared 2');
+    assert.equal(await pairs.get(key), undefined);
   });
 
-  it('[15.7.3] with pairEvents, a change of a pair field, a trash and a remove leave {entity}.pair-changed', async () => {
+  test('[15.7.3] with pairEvents, a change of a pair field, a trash and a remove leave {entity}.pair-changed', async () => {
     const handled: [string, OutboxEvent['data']][] = [];
     const relay = new OutboxRelay({
       handlers: [
@@ -624,14 +642,17 @@ describe('[15.7] the shared pair cache and pair events', () => {
       .filter(([topic]) => topic === 'test.relations.brand.pair-changed')
       .map(([, data]) => data as EntityEventData);
     // Events of different records written in the same millisecond go by revision.
-    expect(events.map((e) => e.id).sort()).toEqual([id, gone['id'], other['id']].sort());
-    expect(events.find((e) => e.id === id)).toMatchObject({
-      entity: 'test.relations.Brand',
-      isolation: { tenant: 't1' },
-    });
+    testMatch.same(events.map((e) => e.id).sort(), [id, gone['id'], other['id']].sort());
+    testMatch.like(
+      events.find((e) => e.id === id),
+      {
+        entity: 'test.relations.Brand',
+        isolation: { tenant: 't1' },
+      },
+    );
   });
 
-  it('[15.7.4] the listener is a broadcast consumer; an event clears the local pair cache of the pod', async () => {
+  test('[15.7.4] the listener is a broadcast consumer; an event clears the local pair cache of the pod', async () => {
     settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
     const broker = BrokerMemory.create('pairs').configure({}).attach();
     await broker.connect();
@@ -641,15 +662,18 @@ describe('[15.7] the shared pair cache and pair events', () => {
     const onBroker = new EntityPairListener();
     try {
       await onBroker.start();
-      expect(subscribe.mock.calls[0]?.[0]).toMatchObject({
+      testMatch.like(subscribe.mock.calls[0]?.[0], {
         purpose: 'hub-topics',
         isBroadcast: true,
       });
-      expect(subscribe.mock.calls[0]?.[0].topics).toContain('test.relations.brand.pair-changed');
+      testMatch.like(
+        subscribe.mock.calls[0]?.[0].topics,
+        testMatch.someOf(['test.relations.brand.pair-changed']),
+      );
       await products.views([product]);
       const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
       await products.views([product]);
-      expect(reads).not.toHaveBeenCalled();
+      assert.equal(reads.mock.calls.length, 0);
       await broker.publish('test.relations.brand.pair-changed', {
         key: 'brand',
         data: {
@@ -662,7 +686,10 @@ describe('[15.7] the shared pair cache and pair events', () => {
       });
       await broker.drain();
       await products.views([product]);
-      expect(reads.mock.calls.map((c) => c[0])).toEqual([[brand['id']]]);
+      testMatch.same(
+        reads.mock.calls.map((c) => c[0]),
+        [[brand['id']]],
+      );
       reads.mockRestore();
     } finally {
       await onBroker.stop();
@@ -673,22 +700,25 @@ describe('[15.7] the shared pair cache and pair events', () => {
     }
   });
 
-  it('[15.7.5] the pair topic is the FQN with each part in lowercase kebab-case, then pair-changed', () => {
-    expect(entityNames.pairTopic('com.acme.catalog.Brand')).toBe(
+  test('[15.7.5] the pair topic is the FQN with each part in lowercase kebab-case, then pair-changed', () => {
+    assert.equal(
+      entityNames.pairTopic('com.acme.catalog.Brand'),
       'com.acme.catalog.brand.pair-changed',
     );
-    expect(entityNames.pairTopic('com.acme.shop.OrderLine')).toBe(
+    assert.equal(
+      entityNames.pairTopic('com.acme.shop.OrderLine'),
       'com.acme.shop.order-line.pair-changed',
     );
-    expect(entityNames.pairTopic('com.acme.web.HTMLPage')).toBe(
+    assert.equal(
+      entityNames.pairTopic('com.acme.web.HTMLPage'),
       'com.acme.web.html-page.pair-changed',
     );
     // The shared pair cache keys use the same form.
-    expect(entityNames.key('com.acme.shop.OrderLine')).toBe('com.acme.shop.order-line');
+    assert.equal(entityNames.key('com.acme.shop.OrderLine'), 'com.acme.shop.order-line');
   });
 
-  it('[15.7.6] with pairEvents: no event on an insert or an update outside the pair; one on a pair update, a trash and a remove', async () => {
-    expect(new RelationSettings().pairEvents).toBe(false);
+  test('[15.7.6] with pairEvents: no event on an insert or an update outside the pair; one on a pair update, a trash and a remove', async () => {
+    assert.equal(new RelationSettings().pairEvents, false);
     settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
     const handled: OutboxEvent[] = [];
     const relay = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
@@ -705,28 +735,34 @@ describe('[15.7] the shared pair cache and pair events', () => {
     };
     const one = await brands.insert({ name: 'Evented', code: 'EVT' });
     const id = one['id'] as string;
-    expect(await pairEvents()).toEqual([]);
+    testMatch.same(await pairEvents(), []);
     await brands.update(id, { code: 'EVT2' });
-    expect(await pairEvents()).toEqual([]);
+    testMatch.same(await pairEvents(), []);
     await brands.update(id, { name: 'Evented 2' });
     const [updated] = await pairEvents();
-    expect(updated).toMatchObject({
+    testMatch.like(updated, {
       topic: 'test.relations.brand.pair-changed',
       key: brands.urn(one),
       data: { entity: 'test.relations.Brand', id, isolation: { tenant: 't1' } },
     });
     await brands.trash(id);
-    expect((await pairEvents()).map((e) => e.data)).toMatchObject([{ id }]);
+    testMatch.like(
+      (await pairEvents()).map((e) => e.data),
+      [{ id }],
+    );
     await brands.remove(id);
     // A record in the trash has no pair any more: its remove writes none.
-    expect(await pairEvents()).toEqual([]);
+    testMatch.same(await pairEvents(), []);
     const live = await brands.insert({ name: 'Removed' });
     await pairEvents();
     await brands.remove(live['id'] as string);
-    expect((await pairEvents()).map((e) => e.data)).toMatchObject([{ id: live['id'] }]);
+    testMatch.like(
+      (await pairEvents()).map((e) => e.data),
+      [{ id: live['id'] }],
+    );
   });
 
-  it('[15.7.7] the listener subscribes to the pair topics of the local and remote sources, also of one added after start', async () => {
+  test('[15.7.7] the listener subscribes to the pair topics of the local and remote sources, also of one added after start', async () => {
     const broker = BrokerMemory.create('pair-topics').configure({}).attach();
     await broker.connect();
     const subscribe = vi.spyOn(broker, 'subscribe');
@@ -737,30 +773,31 @@ describe('[15.7] the shared pair cache and pair events', () => {
       // Off (the default): it needs nothing.
       settings.$testSet(RelationSettings, { pairEvents: false });
       await onBroker.start();
-      expect(onBroker.topics).toEqual([]);
-      expect(subscribe).not.toHaveBeenCalled();
+      testMatch.same(onBroker.topics, []);
+      assert.equal(subscribe.mock.calls.length, 0);
       await onBroker.stop();
       settings.$testSet(RelationSettings, { pairEvents: true });
       await onBroker.start();
-      expect(onBroker.topics).toEqual(
-        expect.arrayContaining([
+      testMatch.same(
+        onBroker.topics,
+        testMatch.someOf([
           'test.relations.brand.pair-changed',
           'test.relations.country.pair-changed',
           'test.relations.supplier.pair-changed',
         ]),
       );
-      expect(onBroker.topics).not.toContain('test.relations.late.pair-changed');
+      assert.ok(!onBroker.topics.includes('test.relations.late.pair-changed'));
       pairSources.remote('test.relations.Late', {
         pairsOf: () => Promise.resolve({ items: [] }),
         portionsOf: () => Promise.resolve({ items: [] }),
       });
       await vi.waitFor(() => {
-        expect(onBroker.topics).toContain('test.relations.late.pair-changed');
+        assert.ok(onBroker.topics.includes('test.relations.late.pair-changed'));
       });
       await hub.whenSynced();
-      expect(hub.topics).toContain('test.relations.late.pair-changed');
-      expect(subscribe).toHaveBeenCalledTimes(2);
-      expect(subscribe.mock.calls[1]?.[0]).toMatchObject({
+      assert.ok(hub.topics.includes('test.relations.late.pair-changed'));
+      assert.equal(subscribe.mock.calls.length, 2);
+      testMatch.like(subscribe.mock.calls[1]?.[0], {
         purpose: 'hub-topics',
         isBroadcast: true,
       });
@@ -777,10 +814,10 @@ describe('[15.7] the shared pair cache and pair events', () => {
       await broker.close();
       brokers.$testReset();
     }
-    expect(onBroker.topics).toEqual([]);
+    testMatch.same(onBroker.topics, []);
   });
 
-  it('[15.7.8] an event clears the local entry and the key of this service in its shared pair cache', async () => {
+  test('[15.7.8] an event clears the local entry and the key of this service in its shared pair cache', async () => {
     settings.$testSet(RelationSettings, { sharedPairCache: 'pairs', pairEvents: true });
     const fresh = await brands.insert({ name: 'Fresh' });
     const owner = await products.insert({ name: 'F', brand: { id: fresh['id'] } });
@@ -793,7 +830,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     try {
       await onBroker.start();
       await products.views([owner]);
-      expect(JSON.parse((await pairs.get(freshKey)) ?? '{}')).toEqual({
+      testMatch.same(JSON.parse((await pairs.get(freshKey)) ?? '{}'), {
         en: { id: fresh['id'], name: 'Fresh' },
       });
       // Another service wrote it: this service's keys are cleared only by the event.
@@ -808,10 +845,13 @@ describe('[15.7] the shared pair cache and pair events', () => {
         dataVersion: 1,
       });
       await broker.drain();
-      expect(await pairs.get(freshKey)).toBeUndefined();
+      assert.equal(await pairs.get(freshKey), undefined);
       const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
       await products.views([owner]);
-      expect(reads.mock.calls.map((c) => c[0])).toEqual([[fresh['id']]]);
+      testMatch.same(
+        reads.mock.calls.map((c) => c[0]),
+        [[fresh['id']]],
+      );
       reads.mockRestore();
     } finally {
       await onBroker.stop();
@@ -822,7 +862,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     }
   });
 
-  it('[15.7.9] an event retires the shared key before it clears the local one, so a read between them brings nothing old back', async () => {
+  test('[15.7.9] an event retires the shared key before it clears the local one, so a read between them brings nothing old back', async () => {
     settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
     const late = await brands.insert({ name: 'Late' });
     const owner = await products.insert({ name: 'L', brand: { id: late['id'] } });
@@ -832,7 +872,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     await pairs.set(lateKey, JSON.stringify({ en: { id: late['id'], name: 'Late' } }), 60);
     const name = async (): Promise<unknown> =>
       ((await products.views([owner]))[0]?.['brand'] as EntityDocument)['name'];
-    expect(await name()).toBe('Late');
+    assert.equal(await name(), 'Late');
     // A read of this pod runs while the event is handled.
     const retire = pairs.retire.bind(pairs);
     vi.spyOn(pairs, 'retire').mockImplementationOnce(async (...args) => {
@@ -845,33 +885,34 @@ describe('[15.7] the shared pair cache and pair events', () => {
       revision: 2,
       isolation: { tenant: 't1' },
     });
-    expect(await name()).toBe('Late 2');
+    assert.equal(await name(), 'Late 2');
   });
 });
 
 describe('[15.8] codes of a remote target', () => {
-  it('[15.8.1] a value the remote does not find as an id is sent as a code; what is stored is the id', async () => {
+  test('[15.8.1] a value the remote does not find as an id is sent as a code; what is stored is the id', async () => {
     remoteCalls.length = 0;
     const product = await products.insert({ name: 'Coded', supplier: { id: 'SUP' } });
-    expect(product['supplier']).toEqual({ id: 's1', country: { id: 'TR' } });
-    expect(remoteCalls).toEqual([
+    testMatch.same(product['supplier'], { id: 's1', country: { id: 'TR' } });
+    testMatch.same(remoteCalls, [
       { route: 'portionsOf', ids: ['SUP'] },
       { route: 'portionsByCode', ids: ['SUP'] },
     ]);
   });
 
-  it('[15.8.2] an id found as an id asks for no codes; a value with :: is only a code', async () => {
+  test('[15.8.2] an id found as an id asks for no codes; a value with :: is only a code', async () => {
     remoteCalls.length = 0;
     await products.insert({ name: 'By id', supplier: { id: 's2' } });
-    expect(remoteCalls).toEqual([{ route: 'portionsOf', ids: ['s2'] }]);
+    testMatch.same(remoteCalls, [{ route: 'portionsOf', ids: ['s2'] }]);
     remoteCalls.length = 0;
     const product = await products.insert({ name: 'Colons', supplier: { id: 'PA::RTS' } });
-    expect(product['supplier']).toEqual({ id: 's2', country: { id: 'TR' } });
-    expect(remoteCalls).toEqual([{ route: 'portionsByCode', ids: ['PA::RTS'] }]);
+    testMatch.same(product['supplier'], { id: 's2', country: { id: 'TR' } });
+    testMatch.same(remoteCalls, [{ route: 'portionsByCode', ids: ['PA::RTS'] }]);
   });
 
-  it('[15.8.3] a value found neither way fails the write; a remote without the route takes ids only', async () => {
-    await expect(products.insert({ name: 'X', supplier: { id: 'NOPE' } })).rejects.toThrow(
+  test('[15.8.3] a value found neither way fails the write; a remote without the route takes ids only', async () => {
+    await assert.rejects(
+      products.insert({ name: 'X', supplier: { id: 'NOPE' } }),
       RelationNotFoundError,
     );
     @Entity('test.relations.Vendor', { isolation: ['tenant'] })
@@ -893,8 +934,8 @@ describe('[15.8] codes of a remote target', () => {
       },
     });
     const orders = repo(Order, 'notes');
-    expect((await orders.insert({ vendor: { id: 'v1' } }))['vendor']).toEqual({ id: 'v1' });
-    await expect(orders.insert({ vendor: { id: 'VEN' } })).rejects.toThrow(RelationNotFoundError);
-    expect(calls).toEqual(['v1', 'VEN']);
+    testMatch.same((await orders.insert({ vendor: { id: 'v1' } }))['vendor'], { id: 'v1' });
+    await assert.rejects(orders.insert({ vendor: { id: 'VEN' } }), RelationNotFoundError);
+    testMatch.same(calls, ['v1', 'VEN']);
   });
 });

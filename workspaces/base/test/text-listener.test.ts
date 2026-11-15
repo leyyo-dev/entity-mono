@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { Field, settings } from '@leyyo/core';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
@@ -76,31 +78,31 @@ afterAll(() => {
 });
 
 describe('[16.1] resource texts', () => {
-  it('[16.1.1] off by default: nothing is listened to', async () => {
+  test('[16.1.1] off by default: nothing is listened to', async () => {
     const channel = new FakeChannel();
     const listener = new EntityTextListener({ channel });
     await listener.start();
-    expect(listener.entities).toEqual([]);
+    testMatch.same(listener.entities, []);
     await listener.stop();
   });
 
-  it('[16.1.2] a changed resource is written into the I18n fields of its record', async () => {
+  test('[16.1.2] a changed resource is written into the I18n fields of its record', async () => {
     settings.$testSet(TextSettings, { shouldTakeResourceTexts: true });
     await products.insert({ id: '42', name: { tr: 'Eski', en: 'Old' }, sku: 'A-1' });
     const channel = new FakeChannel();
     const listener = new EntityTextListener({ channel });
     await listener.start();
-    expect(listener.entities).toEqual(['test.text.Product']);
+    testMatch.same(listener.entities, ['test.text.Product']);
     await channel.listeners.get('test.text.Product')?.('test.text.Product', {
       '42': { name: { tr: 'Yeni', en: 'New' }, sku: { tr: 'ignored' } },
       '43': { name: { tr: 'Yok' } },
       '44': {},
     });
     const record = (await products.get('42')) as unknown as Record<string, unknown>;
-    expect(record['name']).toEqual({ tr: 'Yeni', en: 'New' });
-    expect(record['sku']).toBe('A-1');
-    expect(products.pair(record).name).toBe('Yeni');
+    testMatch.same(record['name'], { tr: 'Yeni', en: 'New' });
+    assert.equal(record['sku'], 'A-1');
+    assert.equal(products.pair(record).name, 'Yeni');
     await listener.stop();
-    expect(channel.listeners.size).toBe(0);
+    assert.equal(channel.listeners.size, 0);
   });
 });

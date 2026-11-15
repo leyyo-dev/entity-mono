@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { Field } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { Entity, entityMeta, Relation } from '@leyyo/entity';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
@@ -44,19 +45,26 @@ const summary = (source: object): string[] =>
     .sort();
 
 describe('[3.1] edges', () => {
-  it('[3.1.1] takes the settings from the field, else the entity, else keep', () => {
-    expect(graph.edgesFrom(Product).map((e) => [e.field, e.mode, e.onDelete, e.isMany])).toEqual([
-      ['brand', 'current', 'mark', false],
-      ['markets', 'current', 'mark', true],
-    ]);
-    expect(graph.edgesFrom(Sale).map((e) => e.onDelete)).toEqual(['keep', 'keep']);
-    expect(graph.edgesTo(Sale).map((e) => `${e.owner.name}.${e.field} ${e.onDelete}`)).toEqual([
-      'Line.sale cascade',
-    ]);
+  test('[3.1.1] takes the settings from the field, else the entity, else keep', () => {
+    testMatch.same(
+      graph.edgesFrom(Product).map((e) => [e.field, e.mode, e.onDelete, e.isMany]),
+      [
+        ['brand', 'current', 'mark', false],
+        ['markets', 'current', 'mark', true],
+      ],
+    );
+    testMatch.same(
+      graph.edgesFrom(Sale).map((e) => e.onDelete),
+      ['keep', 'keep'],
+    );
+    testMatch.same(
+      graph.edgesTo(Sale).map((e) => `${e.owner.name}.${e.field} ${e.onDelete}`),
+      ['Line.sale cascade'],
+    );
   });
 
-  it('[3.1.2] mark needs a portion that follows its source', () => {
-    expect(
+  test('[3.1.2] mark needs a portion that follows its source', () => {
+    assert.equal(
       testTool.codeOf(() => {
         @Entity('test.graph.BadMark', { mode: 'historical' })
         class BadMark {
@@ -64,41 +72,47 @@ describe('[3.1] edges', () => {
         }
         return entityMeta.of(BadMark);
       }),
-    ).toBe('leyyo.entity.mark-needs-current');
-    expect(testTool.codeOf(() => Relation(() => Country, { onDelete: 'drop' as 'keep' }))).toBe(
+      'leyyo.entity.mark-needs-current',
+    );
+    assert.equal(
+      testTool.codeOf(() => Relation(() => Country, { onDelete: 'drop' as 'keep' })),
       'leyyo.entity.invalid-on-delete',
     );
   });
 });
 
 describe('[3.2] paths', () => {
-  it('[3.2.1] finds a source in nested portions; a historical hop stops following it', () => {
-    expect(summary(Country)).toEqual([
+  test('[3.2.1] finds a source in nested portions; a historical hop stops following it', () => {
+    testMatch.same(summary(Country), [
       'Brand.country current mark',
       'Product.brand.country current mark',
       'Product.markets current mark',
       'Sale.brand.country historical mark',
     ]);
     // Product puts nothing in its own portion, so a sale stores only the product's id.
-    expect(graph.pathsTo(Product).map((p) => p.path)).toEqual(['product']);
-    expect(
+    testMatch.same(
+      graph.pathsTo(Product).map((p) => p.path),
+      ['product'],
+    );
+    testMatch.same(
       graph
         .currentPathsTo(Country)
         .map((p) => `${p.owner.name}.${p.path}`)
         .sort(),
-    ).toEqual(['Brand.country', 'Product.brand.country', 'Product.markets']);
-    expect(graph.pathsTo(Country).find((p) => p.path === 'markets')?.isMany).toBe(true);
+      ['Brand.country', 'Product.brand.country', 'Product.markets'],
+    );
+    assert.equal(graph.pathsTo(Country).find((p) => p.path === 'markets')?.isMany, true);
   });
 
-  it('[3.2.2] a cycle is cut like the portion', () => {
-    expect(summary(Category)).toEqual([
+  test('[3.2.2] a cycle is cut like the portion', () => {
+    testMatch.same(summary(Category), [
       'Category.parent current keep',
       'Category.parent.parent current keep',
     ]);
   });
 
-  it('[3.2.3] gives the id paths an owner needs indexes on', () => {
-    expect(graph.indexPathsOf(Product).sort()).toEqual([
+  test('[3.2.3] gives the id paths an owner needs indexes on', () => {
+    testMatch.same(graph.indexPathsOf(Product).sort(), [
       'brand.country.id',
       'brand.id',
       'markets.id',

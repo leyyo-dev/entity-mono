@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { AUTH_CLAIMS, CALL_REQUEST, DeveloperError, Field, provider } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { HttpApi, routesOf } from '@leyyo/common-http';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
@@ -118,147 +119,156 @@ afterAll(() => {
 });
 
 describe('[1.1] contract', () => {
-  it('[1.1.1] has the routes in an order where static paths match first', () => {
-    expect(routesOf(ProductApi, '/products').map((r) => `${r.method} ${r.path}`)).toEqual([
-      'GET /products/pairs',
-      'POST /products/pairs',
-      'GET /products/pairs/:id',
-      'POST /products/portions',
-      'POST /products/portions/find',
-      'GET /products/portions/:id',
-      'POST /products/filter',
-      'POST /products/report',
-      'GET /products',
-      'POST /products',
-      'GET /products/:id',
-      'PUT /products/:id',
-      'PATCH /products/:id',
-      'DELETE /products/:id',
-      'POST /products/:id/clone',
-    ]);
+  test('[1.1.1] has the routes in an order where static paths match first', () => {
+    testMatch.same(
+      routesOf(ProductApi, '/products').map((r) => `${r.method} ${r.path}`),
+      [
+        'GET /products/pairs',
+        'POST /products/pairs',
+        'GET /products/pairs/:id',
+        'POST /products/portions',
+        'POST /products/portions/find',
+        'GET /products/portions/:id',
+        'POST /products/filter',
+        'POST /products/report',
+        'GET /products',
+        'POST /products',
+        'GET /products/:id',
+        'PUT /products/:id',
+        'PATCH /products/:id',
+        'DELETE /products/:id',
+        'POST /products/:id/clone',
+      ],
+    );
   });
 
-  it('[1.1.2] relations and enums need @Field to be served', () => {
+  test('[1.1.2] relations and enums need @Field to be served', () => {
     @Entity('test.http.Loose', { mode: 'current' })
     class Loose {
       @Relation(() => Country) country!: unknown;
     }
-    expect(() => EntityApi(Loose)).toThrow(DeveloperError);
+    assert.throws(() => EntityApi(Loose), DeveloperError);
   });
 });
 
 describe('[1.2] records', () => {
   let id: string;
 
-  it('[1.2.1] creates with 201 and answers the view', async () => {
+  test('[1.2.1] creates with 201 and answers the view', async () => {
     const reply = await call('POST', '', { name: 'Bike', code: 'B1', country: { id: 'TR' } });
-    expect(reply.status).toBe(201);
-    expect(reply.body).toMatchObject({ name: 'Bike', code: 'B1', country: { id: 'TR' } });
-    expect(Object.keys(reply.body).some((k) => k.startsWith('_'))).toBe(false);
+    assert.equal(reply.status, 201);
+    testMatch.like(reply.body, { name: 'Bike', code: 'B1', country: { id: 'TR' } });
+    assert.equal(
+      Object.keys(reply.body).some((k) => k.startsWith('_')),
+      false,
+    );
     id = reply.body['id'] as string;
     // A record is named by { entity, id }; the URN is only a key of events and logs.
-    expect(reply.body['urn']).toBeUndefined();
+    assert.equal(reply.body['urn'], undefined);
   });
 
-  it('[1.2.2] checks field types before the repository and maps its errors', async () => {
-    expect((await call('POST', '', { code: 'B2' })).status).toBe(422);
+  test('[1.2.2] checks field types before the repository and maps its errors', async () => {
+    assert.equal((await call('POST', '', { code: 'B2' })).status, 422);
     const taken = await call('POST', '', { name: 'Other', code: 'B1' });
-    expect(taken).toMatchObject({
+    testMatch.like(taken, {
       status: 409,
       body: { name: 'leyyo.entity.UniqueConflictError' },
     });
     const missing = await call('POST', '', { name: 'X', code: 'X1', country: { id: 'XX' } });
-    expect(missing).toMatchObject({
+    testMatch.like(missing, {
       status: 422,
       body: { name: 'leyyo.entity.RelationNotFoundError' },
     });
   });
 
-  it('[1.2.3] reads one; a missing one is 404', async () => {
-    expect((await call('GET', `/${id}`)).body).toMatchObject({ id, name: 'Bike' });
-    expect(await call('GET', '/nope')).toMatchObject({
+  test('[1.2.3] reads one; a missing one is 404', async () => {
+    testMatch.like((await call('GET', `/${id}`)).body, { id, name: 'Bike' });
+    testMatch.like(await call('GET', '/nope'), {
       status: 404,
       body: { name: 'leyyo.entity.RecordNotFoundError' },
     });
   });
 
-  it('[1.2.4] patches with the revision; a stale one is 409', async () => {
+  test('[1.2.4] patches with the revision; a stale one is 409', async () => {
     const reply = await call('PATCH', `/${id}?revision=1`, { name: 'Blue Bike' });
-    expect(reply).toMatchObject({ status: 200, body: { name: 'Blue Bike', code: 'B1' } });
-    expect((await call('PATCH', `/${id}?revision=1`, { name: 'X' })).status).toBe(409);
+    testMatch.like(reply, { status: 200, body: { name: 'Blue Bike', code: 'B1' } });
+    assert.equal((await call('PATCH', `/${id}?revision=1`, { name: 'X' })).status, 409);
   });
 
-  it('[1.2.5] replaces the declared fields', async () => {
+  test('[1.2.5] replaces the declared fields', async () => {
     const reply = await call('PUT', `/${id}`, { name: 'Bike', code: 'B1' });
-    expect(reply.status).toBe(200);
-    expect(reply.body['country']).toBeUndefined();
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body['country'], undefined);
   });
 
-  it('[1.2.6] clones the clonable fields with the body', async () => {
+  test('[1.2.6] clones the clonable fields with the body', async () => {
     const reply = await call('POST', `/${id}/clone`, { code: 'B9' });
-    expect(reply).toMatchObject({ status: 201, body: { name: 'Bike', code: 'B9' } });
-    expect(reply.body['id']).not.toBe(id);
+    testMatch.like(reply, { status: 201, body: { name: 'Bike', code: 'B9' } });
+    assert.notEqual(reply.body['id'], id);
   });
 
-  it('[1.2.7] deletes with 204', async () => {
+  test('[1.2.7] deletes with 204', async () => {
     const created = await call('POST', '', { name: 'Lamp', code: 'L1' });
     const lamp = created.body['id'] as string;
-    expect((await call('DELETE', `/${lamp}`)).status).toBe(204);
-    expect((await call('GET', `/${lamp}`)).status).toBe(404);
+    assert.equal((await call('DELETE', `/${lamp}`)).status, 204);
+    assert.equal((await call('GET', `/${lamp}`)).status, 404);
   });
 });
 
 describe('[1.3] lists and pairs', () => {
-  it('[1.3.1] lists a page with the paging used', async () => {
+  test('[1.3.1] lists a page with the paging used', async () => {
     const reply = await call('GET', '?limit=1');
-    expect(reply.status).toBe(200);
-    expect((reply.body['items'] as unknown[]).length).toBe(1);
-    expect(reply.body['pagination']).toEqual({ limit: 1, offset: 0, total: 2 });
+    assert.equal(reply.status, 200);
+    assert.equal((reply.body['items'] as unknown[]).length, 1);
+    testMatch.same(reply.body['pagination'], { limit: 1, offset: 0, total: 2 });
   });
 
-  it('[1.3.2] filters by the body and refuses fields that are not filterable', async () => {
+  test('[1.3.2] filters by the body and refuses fields that are not filterable', async () => {
     const reply = await call('POST', '/filter?limit=10', {
       where: [{ name: 'name', op: 'eq', values: ['Bike'] }],
       orderBy: [{ name: 'name', direction: 'asc' }],
     });
-    expect(reply.status).toBe(200);
-    expect((reply.body['items'] as { code: string }[]).map((i) => i.code).sort()).toEqual([
+    assert.equal(reply.status, 200);
+    testMatch.same((reply.body['items'] as { code: string }[]).map((i) => i.code).sort(), [
       'B1',
       'B9',
     ]);
     const refused = await call('POST', '/filter', {
       where: [{ name: 'code', op: 'eq', values: ['B1'] }],
     });
-    expect(refused).toMatchObject({ status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
+    testMatch.like(refused, { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 
-  it('[1.3.3] answers pairs: a page, by ids and one', async () => {
+  test('[1.3.3] answers pairs: a page, by ids and one', async () => {
     const page = await call('GET', '/pairs');
-    expect((page.body['items'] as { name: string }[]).map((p) => p.name)).toEqual(['Bike', 'Bike']);
+    testMatch.same(
+      (page.body['items'] as { name: string }[]).map((p) => p.name),
+      ['Bike', 'Bike'],
+    );
     const first = (page.body['items'] as { id: string }[])[0]?.id ?? '';
     const byIds = await call('POST', '/pairs', { ids: [first, 'nope'] });
-    expect(byIds).toMatchObject({
+    testMatch.like(byIds, {
       status: 200,
       body: { items: [{ id: first, name: 'Bike' }], pagination: {} },
     });
-    expect((await call('GET', `/pairs/${first}`)).body).toEqual({ id: first, name: 'Bike' });
+    testMatch.same((await call('GET', `/pairs/${first}`)).body, { id: first, name: 'Bike' });
   });
 
-  it('[1.3.4] reports from a request or from YAML', async () => {
+  test('[1.3.4] reports from a request or from YAML', async () => {
     const byRequest = await call('POST', '/report', {
       groupBy: ['name'],
       values: [{ as: 'count', fn: 'count' }],
     });
-    expect(byRequest).toMatchObject({
+    testMatch.like(byRequest, {
       status: 200,
       body: { items: [{ name: 'Bike', count: 2 }], pagination: { total: 1 } },
     });
     const byYaml = await call('POST', '/report?limit=5', {
       yaml: 'select: [name, { count: count() }]\nwhere: [{ count: { gt: 5 } }]',
     });
-    expect(byYaml).toMatchObject({ status: 200, body: { items: [], pagination: { limit: 5 } } });
+    testMatch.like(byYaml, { status: 200, body: { items: [], pagination: { limit: 5 } } });
     const refused = await call('POST', '/report', { yaml: 'select: [code]' });
-    expect(refused).toMatchObject({ status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
+    testMatch.like(refused, { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 });
 
@@ -270,59 +280,59 @@ describe('[1.4] portions', () => {
     id = created.body['id'] as string;
   });
 
-  it('[1.4.1] answers the portions of the ids without paging', async () => {
+  test('[1.4.1] answers the portions of the ids without paging', async () => {
     const reply = await call('POST', '/portions', { ids: [id, 'nope'] }, SERVICE);
-    expect(reply).toEqual({
+    testMatch.same(reply, {
       status: 200,
       body: { items: [{ id, country: { id: 'TR' } }], pagination: {} },
     });
   });
 
-  it('[1.4.2] answers one portion; a missing one is 404', async () => {
+  test('[1.4.2] answers one portion; a missing one is 404', async () => {
     const reply = await call('GET', `/portions/${id}`, undefined, SERVICE);
-    expect(reply).toEqual({ status: 200, body: { id, country: { id: 'TR' } } });
-    expect(await call('GET', '/portions/nope', undefined, SERVICE)).toMatchObject({
+    testMatch.same(reply, { status: 200, body: { id, country: { id: 'TR' } } });
+    testMatch.like(await call('GET', '/portions/nope', undefined, SERVICE), {
       status: 404,
       body: { name: 'leyyo.entity.RecordNotFoundError' },
     });
   });
 
-  it('[1.4.3] answers the portions of the codes, each with its code, without paging', async () => {
+  test('[1.4.3] answers the portions of the codes, each with its code, without paging', async () => {
     const reply = await call('POST', '/portions/find', { codes: ['nope', 'D1', 'D1'] }, SERVICE);
-    expect(reply).toEqual({
+    testMatch.same(reply, {
       status: 200,
       body: { items: [{ id, code: 'D1', country: { id: 'TR' } }], pagination: {} },
     });
-    expect((await call('POST', '/portions/find', { ids: [id] }, SERVICE)).status).toBe(422);
+    assert.equal((await call('POST', '/portions/find', { ids: [id] }, SERVICE)).status, 422);
   });
 
-  it('[1.4.4] are for services only: no token is 401, a user token 403', async () => {
+  test('[1.4.4] are for services only: no token is 401, a user token 403', async () => {
     const routes: readonly (readonly [string, string, unknown])[] = [
       ['POST', '/portions', { ids: [id] }],
       ['POST', '/portions/find', { codes: ['D1'] }],
       ['GET', `/portions/${id}`, undefined],
     ];
     for (const [method, path, body] of routes) {
-      expect((await call(method, path, body)).status).toBe(401);
-      expect(await call(method, path, body, USER)).toMatchObject({
+      assert.equal((await call(method, path, body)).status, 401);
+      testMatch.like(await call(method, path, body, USER), {
         status: 403,
         body: { name: 'leyyo.security.UserTokenDeniedError' },
       });
     }
   });
 
-  it('[1.4.5] the other routes keep the security of the service', async () => {
-    expect((await call('GET', `/${id}`)).status).toBe(200);
-    expect((await call('POST', '/pairs', { ids: [id] }, USER)).status).toBe(200);
+  test('[1.4.5] the other routes keep the security of the service', async () => {
+    assert.equal((await call('GET', `/${id}`)).status, 200);
+    assert.equal((await call('POST', '/pairs', { ids: [id] }, USER)).status, 200);
   });
 
-  it('[1.4.6] a controller authenticated as a whole keeps the checks of the portion routes', () => {
-    expect(() => {
+  test('[1.4.6] a controller authenticated as a whole keeps the checks of the portion routes', () => {
+    assert.doesNotThrow(() => {
       @Controller()
       @Authenticate()
       class SecuredController extends EntityController(ProductApi, Product) {}
       return SecuredController;
-    }).not.toThrow();
+    });
   });
 });
 
@@ -332,56 +342,64 @@ describe('[1.5] route subsets', () => {
     except: ['create', 'replace', 'patch', 'remove', 'clone'],
   }) {}
 
-  it('[1.5.1] routes serves only the routes named', () => {
-    expect(routesOf(CountryApi).map((r) => `${r.method} ${r.path}`)).toEqual([
-      'GET /countries/pairs',
-      'POST /countries/pairs',
-      'GET /countries/pairs/:id',
-      'GET /countries',
-      'GET /countries/:id',
-    ]);
+  test('[1.5.1] routes serves only the routes named', () => {
+    testMatch.same(
+      routesOf(CountryApi).map((r) => `${r.method} ${r.path}`),
+      [
+        'GET /countries/pairs',
+        'POST /countries/pairs',
+        'GET /countries/pairs/:id',
+        'GET /countries',
+        'GET /countries/:id',
+      ],
+    );
   });
 
-  it('[1.5.2] except serves every route but the ones named', () => {
-    expect(routesOf(ReadOnlyProductApi).map((r) => r.member)).toEqual([
-      'pairs',
-      'pairsOf',
-      'pair',
-      'portionsOf',
-      'portionsByCode',
-      'portion',
-      'filter',
-      'report',
-      'list',
-      'one',
-    ]);
+  test('[1.5.2] except serves every route but the ones named', () => {
+    testMatch.same(
+      routesOf(ReadOnlyProductApi).map((r) => r.member),
+      [
+        'pairs',
+        'pairsOf',
+        'pair',
+        'portionsOf',
+        'portionsByCode',
+        'portion',
+        'filter',
+        'report',
+        'list',
+        'one',
+      ],
+    );
   });
 
-  it('[1.5.3] a controller of a subset serves only its routes; the others are 404', async () => {
+  test('[1.5.3] a controller of a subset serves only its routes; the others are 404', async () => {
     const one = await http.inject({ method: 'GET', path: '/shop/countries/TR' });
-    expect(one.status).toBe(200);
-    expect(one.body).toMatchObject({ id: 'TR', name: 'Türkiye' });
+    assert.equal(one.status, 200);
+    testMatch.like(one.body, { id: 'TR', name: 'Türkiye' });
     const create = await http.inject({
       method: 'POST',
       path: '/shop/countries',
       body: { id: 'DE', name: 'Germany' },
     });
-    expect(create.status).toBe(404);
-    expect((await http.inject({ method: 'DELETE', path: '/shop/countries/TR' })).status).toBe(404);
+    assert.equal(create.status, 404);
+    assert.equal((await http.inject({ method: 'DELETE', path: '/shop/countries/TR' })).status, 404);
   });
 
-  it('[1.5.4] unknown routes, or routes and except together, are a developer error', () => {
-    expect(
+  test('[1.5.4] unknown routes, or routes and except together, are a developer error', () => {
+    assert.equal(
       testTool.codeOf(() => EntityApi(Country, { routes: ['list', 'search' as 'list'] })),
-    ).toBe('leyyo.entity.http.invalid-routes');
-    expect(testTool.codeOf(() => EntityApi(Country, { routes: ['list'], except: ['one'] }))).toBe(
+      'leyyo.entity.http.invalid-routes',
+    );
+    assert.equal(
+      testTool.codeOf(() => EntityApi(Country, { routes: ['list'], except: ['one'] })),
       'leyyo.entity.http.invalid-routes',
     );
   });
 });
 
 describe('[1.6] input from callers', () => {
-  it('[1.6.1] pairs by ids are read with the query filter, like one pair', async () => {
+  test('[1.6.1] pairs by ids are read with the query filter, like one pair', async () => {
     const page = await call('GET', '/pairs');
     const ids = (page.body['items'] as { id: string }[]).map((p) => p.id);
     const [first] = ids;
@@ -390,13 +408,16 @@ describe('[1.6] input from callers', () => {
     );
     try {
       const byIds = await call('POST', '/pairs', { ids });
-      expect((byIds.body['items'] as { id: string }[]).map((p) => p.id)).toEqual([first]);
+      testMatch.same(
+        (byIds.body['items'] as { id: string }[]).map((p) => p.id),
+        [first],
+      );
     } finally {
       queryFilters.$testReset();
     }
   });
 
-  it('[1.6.2] more than 1000 ids or codes are refused with 4xx', async () => {
+  test('[1.6.2] more than 1000 ids or codes are refused with 4xx', async () => {
     const ids = Array.from({ length: 1001 }, (_, i) => `x${String(i)}`);
     for (const [path, body] of [
       ['/pairs', { ids }],
@@ -404,13 +425,13 @@ describe('[1.6] input from callers', () => {
       ['/portions/find', { codes: ids }],
     ] as const) {
       const reply = await call('POST', path, body, SERVICE);
-      expect(reply.status, path).toBeGreaterThanOrEqual(400);
-      expect(reply.status, path).toBeLessThan(500);
+      assert.ok(reply.status >= 400, path);
+      assert.ok(reply.status < 500, path);
     }
-    expect((await call('POST', '/pairs', { ids: ids.slice(0, 1000) })).status).toBe(200);
+    assert.equal((await call('POST', '/pairs', { ids: ids.slice(0, 1000) })).status, 200);
   });
 
-  it('[1.6.3] a filter or a report of the wrong shape is 4xx, never 500', async () => {
+  test('[1.6.3] a filter or a report of the wrong shape is 4xx, never 500', async () => {
     for (const [path, body] of [
       ['/filter', { where: [{ name: 'name', op: 'like', values: ['B'] }] }],
       ['/filter', { where: [{ name: 'name', op: 'eq', values: ['B', 'C'] }] }],
@@ -424,13 +445,13 @@ describe('[1.6] input from callers', () => {
       ['/report', {}],
     ] as const) {
       const reply = await call('POST', path, body);
-      expect(reply.status, JSON.stringify(body)).toBeGreaterThanOrEqual(400);
-      expect(reply.status, JSON.stringify(body)).toBeLessThan(500);
+      assert.ok(reply.status >= 400, JSON.stringify(body));
+      assert.ok(reply.status < 500, JSON.stringify(body));
     }
   });
 
-  it('[1.6.4] an id no record can have is 404', async () => {
-    expect((await call('GET', '/a::b')).status).toBe(404);
-    expect((await call('GET', '/pairs/a::b')).status).toBe(404);
+  test('[1.6.4] an id no record can have is 404', async () => {
+    assert.equal((await call('GET', '/a::b')).status, 404);
+    assert.equal((await call('GET', '/pairs/a::b')).status, 404);
   });
 });

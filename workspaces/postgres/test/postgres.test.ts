@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { testTool } from '@leyyo/core/testing';
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { entityStores, StoreExistsError } from '@leyyo/entity';
 import {
   entityStoreSuite,
@@ -70,15 +71,15 @@ describe('[3.2] error mapping', () => {
     sqls.$testReset();
   });
 
-  it('[3.2.1] only a duplicate is StoreExistsError; a failed integrity rule passes through as it is', () => {
+  test('[3.2.1] only a duplicate is StoreExistsError; a failed integrity rule passes through as it is', () => {
     const store = PostgresEntityStore.create('mapped').attach();
     const params = { collection: 'items', key: 'a' };
     const taken = store.mapError(
       new SqlDuplicateError({ database: 'db', op: 'execute', constraint: 'ux_items_email' }),
       params,
     );
-    expect(taken).toBeInstanceOf(StoreExistsError);
-    expect((taken as StoreExistsError).params).toMatchObject({
+    assert.ok(taken instanceof StoreExistsError);
+    testMatch.like(taken.params, {
       store: 'mapped',
       index: 'ux_items_email',
     });
@@ -87,15 +88,15 @@ describe('[3.2] error mapping', () => {
       new SqlDuplicateError({ database: 'db', op: 'execute', constraint: 'items_pkey' }),
       params,
     );
-    expect(key).toBeInstanceOf(StoreExistsError);
-    expect((key as StoreExistsError).params).not.toHaveProperty('index');
+    assert.ok(key instanceof StoreExistsError);
+    assert.ok(!('index' in key.params));
     // A foreign key, check or not-null failure is no clash with another record.
     const integrity = new SqlIntegrityError({
       database: 'db',
       op: 'execute',
       constraint: 'fk_items_owner',
     });
-    expect(store.mapError(integrity, params)).toBe(integrity);
+    assert.equal(store.mapError(integrity, params), integrity);
   });
 });
 
@@ -114,7 +115,7 @@ describe.skipIf(!isSet)('[4.1] transactions on a server', () => {
     return store;
   };
 
-  it('[4.1.1] a COMMIT that the server answers with ROLLBACK is an error, never a success', async () => {
+  test('[4.1.1] a COMMIT that the server answers with ROLLBACK is an error, never a success', async () => {
     const store = await open();
     const error = await testTool.rejectionOf(
       store.inTransaction(async (session) => {
@@ -123,15 +124,22 @@ describe.skipIf(!isSet)('[4.1] transactions on a server', () => {
         return 'done';
       }),
     );
-    expect(error).toBeInstanceOf(SqlDatabaseError);
+    assert.ok(error instanceof SqlDatabaseError);
   });
 
-  it('[4.1.2] the errors of the work come out as they were thrown; those of the database mapped', async () => {
+  test('[4.1.2] the errors of the work come out as they were thrown; those of the database mapped', async () => {
     const store = await open();
     const own = new TypeError('own');
-    await expect(store.transact({ op: 'test' }, () => Promise.reject(own))).rejects.toBe(own);
-    await expect(
+    await assert.rejects(
+      store.transact({ op: 'test' }, () => Promise.reject(own)),
+      (e: unknown) => {
+        assert.equal(e, own);
+        return true;
+      },
+    );
+    await assert.rejects(
       store.transact({ op: 'test' }, (session) => session.run('SELECT * FROM no_such_table')),
-    ).rejects.not.toBeInstanceOf(TypeError);
+      (e: unknown) => !(e instanceof TypeError),
+    );
   });
 });

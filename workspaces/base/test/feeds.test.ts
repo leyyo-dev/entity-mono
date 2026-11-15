@@ -1,4 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import type { ExchangePortion } from '@leyyo/entity-types';
@@ -186,49 +188,49 @@ afterEach(() => {
 });
 
 describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
-  it('[20.1.1] a portion refresh leaves one event per changed owner; an entity not followed none', async () => {
+  test('[20.1.1] a portion refresh leaves one event per changed owner; an entity not followed none', async () => {
     follow(Product);
     await countries.update('TR', { region: { id: 'asia' } });
     await settle();
-    expect(writtenIds('test.feeds.Product')).toEqual(['p1', 'p2', 'p3', 'p4']);
-    expect(writtenIds('test.feeds.Brand')).toEqual([]);
+    testMatch.same(writtenIds('test.feeds.Product'), ['p1', 'p2', 'p3', 'p4']);
+    testMatch.same(writtenIds('test.feeds.Brand'), []);
     const p1 = await products.get('p1');
-    expect(p1['brand']).toEqual({ id: 'b1', country: { id: 'TR', region: { id: 'asia' } } });
+    testMatch.same(p1['brand'], { id: 'b1', country: { id: 'TR', region: { id: 'asia' } } });
     // Each event names the revision the refresh wrote.
-    expect(written.find((d) => d.id === 'p1')?.revision).toBe(p1['_revision']);
-    expect(written.find((d) => d.id === 'p1')?.isolation).toEqual({ tenant: 't1' });
+    assert.equal(written.find((d) => d.id === 'p1')?.revision, p1['_revision']);
+    testMatch.same(written.find((d) => d.id === 'p1')?.isolation, { tenant: 't1' });
   });
 
-  it('[20.1.2] a mark and its removal leave one event per owner of the source', async () => {
+  test('[20.1.2] a mark and its removal leave one event per owner of the source', async () => {
     follow(Product);
     const trashId = await brands.trash('b1');
     await settle();
-    expect(writtenIds('test.feeds.Product')).toEqual(['p1', 'p2', 'p3']);
-    expect(((await products.get('p2'))['brand'] as EntityDocument)['_trashId']).toBe(trashId);
+    testMatch.same(writtenIds('test.feeds.Product'), ['p1', 'p2', 'p3']);
+    assert.equal(((await products.get('p2'))['brand'] as EntityDocument)['_trashId'], trashId);
     written.length = 0;
     await brands.recover(trashId);
     await settle();
-    expect(writtenIds('test.feeds.Product')).toEqual(['p1', 'p2', 'p3']);
-    expect(((await products.get('p2'))['brand'] as EntityDocument)['_trashId']).toBeUndefined();
+    testMatch.same(writtenIds('test.feeds.Product'), ['p1', 'p2', 'p3']);
+    assert.equal(((await products.get('p2'))['brand'] as EntityDocument)['_trashId'], undefined);
   });
 
-  it('[20.1.3] an exchange fill leaves one event per filled record', async () => {
+  test('[20.1.3] an exchange fill leaves one event per filled record', async () => {
     follow(Product);
     currencies = [...currencies, 'eur'];
-    expect(await products.requestExchange()).toBe(true);
+    assert.equal(await products.requestExchange(), true);
     await settle();
-    expect(writtenIds('test.feeds.Product')).toEqual(['p1', 'p2', 'p3']);
-    expect((await products.get('p3'))['price']).toMatchObject({ values: { usd: 2, eur: 1.75 } });
+    testMatch.same(writtenIds('test.feeds.Product'), ['p1', 'p2', 'p3']);
+    testMatch.like((await products.get('p3'))['price'], { values: { usd: 2, eur: 1.75 } });
   });
 
-  it('[20.1.4] setInternal leaves an event; without a feed it leaves none', async () => {
+  test('[20.1.4] setInternal leaves an event; without a feed it leaves none', async () => {
     await products.setInternal('p4', '_auth', { owner: 'us.ada' });
     await settle();
-    expect(written).toEqual([]);
+    testMatch.same(written, []);
     follow(Product);
     const p4 = await products.setInternal('p4', '_auth', { owner: 'us.eve' });
     await settle();
-    expect(written).toEqual([
+    testMatch.same(written, [
       {
         entity: 'test.feeds.Product',
         id: 'p4',
@@ -236,32 +238,35 @@ describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
         isolation: { tenant: 't1' },
       },
     ]);
-    expect((await products.get('p4'))['_auth']).toEqual({ owner: 'us.eve' });
+    testMatch.same((await products.get('p4'))['_auth'], { owner: 'us.eve' });
   });
 
-  it('[20.1.5] the upgrade of stored records leaves one event per live record, none for the trash', async () => {
+  test('[20.1.5] the upgrade of stored records leaves one event per live record, none for the trash', async () => {
     follow(Item);
     await stored('t1', 'i1', { title: 'One' });
     await stored('t2', 'i2', { title: 'Two' });
     await stored('t2', 'i3', { title: 'Three', _trashId: 'x' });
-    expect(await items.upgradeStored()).toBe(3);
+    assert.equal(await items.upgradeStored(), 3);
     await settle();
-    expect(writtenIds('test.feeds.Item')).toEqual(['i1', 'i2']);
-    expect(written.find((d) => d.id === 'i2')?.isolation).toEqual({ tenant: 't2' });
-    expect((await items.get('i1'))['label']).toBe('One');
+    testMatch.same(writtenIds('test.feeds.Item'), ['i1', 'i2']);
+    testMatch.same(written.find((d) => d.id === 'i2')?.isolation, { tenant: 't2' });
+    assert.equal((await items.get('i1'))['label'], 'One');
   });
 });
 
 describe('[20.2] the bulk writes of the workers, for search', () => {
-  it('[20.2.1] an upgraded record is found in search by its new value', async () => {
+  test('[20.2.1] an upgraded record is found in search by its new value', async () => {
     const engine = SearchMemory.create().configure({}).attach();
     await engine.connect();
     entities.hook(searchIndexHook(engine, { index: 'entity_feeds' }));
     const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
     await stored('t1', 'i4', { title: 'Copper kettle' });
-    expect(await items.upgradeStored()).toBe(1);
+    assert.equal(await items.upgradeStored(), 1);
     await drainOutbox(local);
     const page = await items.list({ query: 'kettle' });
-    expect(page.items.map((i) => (i as { id: string }).id)).toEqual(['i4']);
+    testMatch.same(
+      page.items.map((i) => (i as { id: string }).id),
+      ['i4'],
+    );
   });
 });

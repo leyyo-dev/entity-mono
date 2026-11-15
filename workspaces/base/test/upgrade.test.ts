@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { DeveloperError, Field, hub } from '@leyyo/core';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -123,42 +125,45 @@ afterAll(async () => {
 });
 
 describe('[11.1] upgrade of stored records', () => {
-  it('[11.1.1] a worker that starts asks for it, and a worker of the group upgrades every isolation', async () => {
+  test('[11.1.1] a worker that starts asks for it, and a worker of the group upgrades every isolation', async () => {
     const worker = new EntityWorker({ batchSize: 2 });
     await worker.start();
     await settle();
     await worker.stop();
     const raw = async (key: string): Promise<EntityDocument | undefined> =>
       (await col.get(key))?.value;
-    expect(await raw('t1::a')).toMatchObject({ label: 'A', code: 'A1', _schema: 3, _revision: 2 });
-    expect(await raw('t1::a')).not.toHaveProperty('title');
-    expect((await raw('t1::a'))?.['updatedAt']).toBe('2026-01-01T00:00:00.000Z');
-    expect(await raw('t1::b')).toMatchObject({ code: 'B1', _schema: 3, _revision: 5 });
+    testMatch.like(await raw('t1::a'), { label: 'A', code: 'A1', _schema: 3, _revision: 2 });
+    assert.ok(!('title' in ((await raw('t1::a')) ?? {})));
+    assert.equal((await raw('t1::a'))?.['updatedAt'], '2026-01-01T00:00:00.000Z');
+    testMatch.like(await raw('t1::b'), { code: 'B1', _schema: 3, _revision: 5 });
     // A trashed one is upgraded too, without unique keys.
-    expect(await raw('t2::c')).toMatchObject({ label: 'C', code: 'C1', _schema: 3 });
+    testMatch.like(await raw('t2::c'), { label: 'C', code: 'C1', _schema: 3 });
     // The unique keys moved with the values, where the store keeps them with key documents.
-    expect([
-      await raw('unique::code::t2::C1'),
-      await raw('unique::code::t1::a1'),
-      await raw('unique::code::t1::A1'),
-    ]).toEqual([undefined, undefined, isKeyed() ? { id: 'a' } : undefined]);
-    expect((await items.findBy('code', 'A1'))?.['id']).toBe('a');
-    expect(await items.findBy('code', 'a1')).toBeUndefined();
-    expect((await items.findBy('code', 'B1'))?.['id']).toBe('b');
+    testMatch.same(
+      [
+        await raw('unique::code::t2::C1'),
+        await raw('unique::code::t1::a1'),
+        await raw('unique::code::t1::A1'),
+      ],
+      [undefined, undefined, isKeyed() ? { id: 'a' } : undefined],
+    );
+    assert.equal((await items.findBy('code', 'A1'))?.['id'], 'a');
+    assert.equal(await items.findBy('code', 'a1'), undefined);
+    assert.equal((await items.findBy('code', 'B1'))?.['id'], 'b');
     // The one whose new code is taken stays as it was.
-    expect(await raw('t1::d')).toMatchObject({ title: 'D', code: 'd1', _revision: 1 });
+    testMatch.like(await raw('t1::d'), { title: 'D', code: 'd1', _revision: 1 });
   });
 
-  it('[11.1.2] once nothing is older, a worker that starts asks for nothing', async () => {
+  test('[11.1.2] once nothing is older, a worker that starts asks for nothing', async () => {
     await col.remove('t1::d');
     if (isKeyed()) {
       await col.remove('unique::code::t1::d1');
     }
-    expect(await items.requestUpgrade()).toBe(false);
+    assert.equal(await items.requestUpgrade(), false);
     const worker = new EntityWorker();
     await worker.start();
     await worker.stop();
-    expect(await relay.runOnce()).toBe(0);
+    assert.equal(await relay.runOnce(), 0);
   });
 });
 
@@ -208,34 +213,34 @@ describe('[11.2] the old order of createdBy and updatedBy', () => {
     });
   });
 
-  it('[11.2.1] reads turn the tuples of an older schema; the new schema is left as it is', async () => {
-    expect(await notes.get('n1')).toMatchObject({ createdBy: [null, 'u1'], updatedBy: [null] });
-    expect(await notes.get('n2')).toMatchObject({
+  test('[11.2.1] reads turn the tuples of an older schema; the new schema is left as it is', async () => {
+    testMatch.like(await notes.get('n1'), { createdBy: [null, 'u1'], updatedBy: [null] });
+    testMatch.like(await notes.get('n2'), {
       createdBy: ['web', 'u1', 'admin'],
       updatedBy: [null, 'u1'],
     });
-    expect(await notes.get('n3')).toMatchObject({
+    testMatch.like(await notes.get('n3'), {
       createdBy: ['billing-service'],
       updatedBy: ['billing-service'],
     });
   });
 
-  it('[11.2.2] before keeps the tuples written from that moment on', async () => {
-    expect(await memos.get('m1')).toMatchObject({
+  test('[11.2.2] before keeps the tuples written from that moment on', async () => {
+    testMatch.like(await memos.get('m1'), {
       createdBy: [null, 'u1'],
       updatedBy: ['billing-service'],
     });
-    expect(() => sysUserUpgrade({ before: 'yesterday' })).toThrow(DeveloperError);
+    assert.throws(() => sysUserUpgrade({ before: 'yesterday' }), DeveloperError);
   });
 
-  it('[11.2.3] the stored records are turned once by the upgrade of stored records', async () => {
-    expect(await notes.upgradeStored()).toBe(2);
+  test('[11.2.3] the stored records are turned once by the upgrade of stored records', async () => {
+    assert.equal(await notes.upgradeStored(), 2);
     const notesCol = entityStores.get().collection('notes');
-    expect((await notesCol.get('n1'))?.value).toMatchObject({
+    testMatch.like((await notesCol.get('n1'))?.value, {
       createdBy: [null, 'u1'],
       _schema: 2,
     });
-    expect(await notes.upgradeStored()).toBe(0);
-    expect((await notesCol.get('n1'))?.value['createdBy']).toEqual([null, 'u1']);
+    assert.equal(await notes.upgradeStored(), 0);
+    testMatch.same((await notesCol.get('n1'))?.value['createdBy'], [null, 'u1']);
   });
 });

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { texts as i18n } from '@leyyo/common-i18n';
 import { getFqn } from '@leyyo/core';
 import {
@@ -24,11 +26,11 @@ import en from '../src/assets/i18n/en.json' with { type: 'json' };
 const texts = en as Record<string, Record<string, string> | undefined>;
 
 describe('[7.1] en texts', () => {
-  it('[7.1.1] every literal value has a text', () => {
+  test('[7.1.1] every literal value has a text', () => {
     const check = (fqn: string, items: readonly string[]): void => {
       // The list carries the FQN its texts are under.
-      expect(getFqn(items), fqn).toBe(fqn);
-      expect(Object.keys(texts[fqn] ?? {}).sort(), fqn).toEqual([...items].sort());
+      assert.equal(getFqn(items), fqn, fqn);
+      testMatch.same(Object.keys(texts[fqn] ?? {}).sort(), [...items].sort(), fqn);
     };
     check('leyyo.entity.PortionMode', PortionModeItems);
     check('leyyo.entity.UnknownFieldPolicy', UnknownFieldPolicyItems);
@@ -38,7 +40,7 @@ describe('[7.1] en texts', () => {
     check('leyyo.entity.EntityEvent', EntityEventItems);
   });
 
-  it('[7.1.2] every error class has a text', () => {
+  test('[7.1.2] every error class has a text', () => {
     const errors = texts['leyyo.entity.error'] ?? {};
     for (const cls of [
       FilterFieldError,
@@ -51,16 +53,17 @@ describe('[7.1] en texts', () => {
       UniqueConflictError,
       UnknownFieldError,
     ]) {
-      expect(errors[cls.name], cls.name).toBeTypeOf('string');
+      assert.equal(typeof errors[cls.name], 'string', cls.name);
     }
   });
 });
 
 describe('[7.2] reading', () => {
-  it('[7.2.1] @leyyo/common-i18n finds the texts of this package and of entity-types', () => {
-    expect(i18n.find('leyyo.entity.OnDelete', 'mark', { language: 'en' })).toBe('Mark as deleted');
-    expect(i18n.find('leyyo.entity.FilterOp', 'null', { language: 'en' })).toBe('is null');
-    expect(i18n.find('leyyo.entity.error', 'RecordNotFoundError', { language: 'en' })).toBeTypeOf(
+  test('[7.2.1] @leyyo/common-i18n finds the texts of this package and of entity-types', () => {
+    assert.equal(i18n.find('leyyo.entity.OnDelete', 'mark', { language: 'en' }), 'Mark as deleted');
+    assert.equal(i18n.find('leyyo.entity.FilterOp', 'null', { language: 'en' }), 'is null');
+    assert.equal(
+      typeof i18n.find('leyyo.entity.error', 'RecordNotFoundError', { language: 'en' }),
       'string',
     );
   });

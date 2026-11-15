@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { testTool } from '@leyyo/core/testing';
+import { describe, test } from 'vitest';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import type { StoreWhere } from '@leyyo/entity';
 import {
   entityStoreSuite,
@@ -52,7 +52,7 @@ describe.skipIf(!isSet)('[2] oracle', () => {
 });
 
 describe.skipIf(!isSet)('[4.1] what is particular to Oracle', () => {
-  it('[4.1.1] an empty string is a string, not NULL; a path never steps into an array', async () => {
+  test('[4.1.1] an empty string is a string, not NULL; a path never steps into an array', async () => {
     const target = await create(`oracle_${String(process.pid)}_${String(Date.now())}`);
     const col = target.collection;
     try {
@@ -60,15 +60,16 @@ describe.skipIf(!isSet)('[4.1] what is particular to Oracle', () => {
       await col.insert('f', { s: 'x', a: { b: 1 } });
       const keys = async (...where: StoreWhere[]): Promise<string[]> =>
         (await col.find({ where, isConsistent: true })).map((r) => r.key).sort();
-      expect(await keys({ path: 's', op: 'eq', values: [''] })).toEqual(['e']);
-      expect(await keys({ path: 's', op: 'null' })).toEqual([]);
-      expect(await keys({ path: 's', op: 'lt', values: ['x'] })).toEqual(['e']);
-      expect(await keys({ path: 's', op: 'in', values: ['', 'y'] })).toEqual(['e']);
-      expect(await keys({ path: 'a.b', op: 'eq', values: [1] })).toEqual(['f']);
-      expect(await keys({ path: 'a.b', op: 'undefined' })).toEqual(['e']);
-      expect(
+      testMatch.same(await keys({ path: 's', op: 'eq', values: [''] }), ['e']);
+      testMatch.same(await keys({ path: 's', op: 'null' }), []);
+      testMatch.same(await keys({ path: 's', op: 'lt', values: ['x'] }), ['e']);
+      testMatch.same(await keys({ path: 's', op: 'in', values: ['', 'y'] }), ['e']);
+      testMatch.same(await keys({ path: 'a.b', op: 'eq', values: [1] }), ['f']);
+      testMatch.same(await keys({ path: 'a.b', op: 'undefined' }), ['e']);
+      testMatch.same(
         (await col.find({ orderBy: [{ path: 's', direction: 'asc' }] })).map((r) => r.key),
-      ).toEqual(['e', 'f']);
+        ['e', 'f'],
+      );
     } finally {
       await target.dispose?.();
       await col.store.close();

@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { config, Container, DeveloperError, Field, PipelineSettings } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Clonable,
@@ -89,13 +90,13 @@ afterAll(() => {
 });
 
 describe('[1.1] schema', () => {
-  it('[1.1.1] has the standard fields of the entity under its names', () => {
+  test('[1.1.1] has the standard fields of the entity under its names', () => {
     const sdl = printSchema(runtime.schema);
-    expect(sdl).toContain('  product(id: String!): Product\n');
-    expect(sdl).toContain('  products(limit: Int! = 20, offset: Int! = 0): ProductHttpList\n');
-    expect(sdl).toContain('productsFilter(');
-    expect(sdl).toContain('where: [FilterConditionInput!]');
-    expect(sdl).toContain('productPairs(');
+    assert.ok(sdl.includes('  product(id: String!): Product\n'));
+    assert.ok(sdl.includes('  products(limit: Int! = 20, offset: Int! = 0): ProductHttpList\n'));
+    assert.ok(sdl.includes('productsFilter('));
+    assert.ok(sdl.includes('where: [FilterConditionInput!]'));
+    assert.ok(sdl.includes('productPairs('));
     for (const mutation of [
       'createProduct',
       'replaceProduct',
@@ -103,15 +104,15 @@ describe('[1.1] schema', () => {
       'removeProduct',
       'cloneProduct',
     ]) {
-      expect(sdl).toContain(`  ${mutation}(`);
+      assert.ok(sdl.includes(`  ${mutation}(`));
     }
-    expect(sdl).toContain('  countryRecord: Country\n');
-    expect(sdl).toContain('  marketsRecord: [Country!]\n');
-    expect(sdl).toContain('  op: FilterOp!');
-    expect(sdl).toContain('NOT_EQ');
+    assert.ok(sdl.includes('  countryRecord: Country\n'));
+    assert.ok(sdl.includes('  marketsRecord: [Country!]\n'));
+    assert.ok(sdl.includes('  op: FilterOp!'));
+    assert.ok(sdl.includes('NOT_EQ'));
   });
 
-  it('[1.1.2] relations and enums need @Field to be served', () => {
+  test('[1.1.2] relations and enums need @Field to be served', () => {
     @Entity('test.graphql.Loose', { mode: 'current' })
     class Loose {
       @Field('text') id!: string;
@@ -123,20 +124,20 @@ describe('[1.1] schema', () => {
     } catch (e) {
       error = e;
     }
-    expect(error).toBeInstanceOf(DeveloperError);
-    expect((error as DeveloperError).code).toBe('leyyo.entity.graphql.missing-field-type');
+    assert.ok(error instanceof DeveloperError);
+    assert.equal(error.code, 'leyyo.entity.graphql.missing-field-type');
   });
 });
 
 describe('[1.2] operations', () => {
-  it('[1.2.1] creates, reads, patches, clones and removes a record', async () => {
+  test('[1.2.1] creates, reads, patches, clones and removes a record', async () => {
     const created = await run(
       'mutation ($name: String!) { createProduct(name: $name, price: 10, country: { id: "TR" }) { id name price } }',
       { name: 'Tea' },
     );
-    expect(created.errors).toBeUndefined();
+    assert.equal(created.errors, undefined);
     const product = created.data?.['createProduct'] as { id: string };
-    expect(product).toMatchObject({ name: 'Tea', price: 10 });
+    testMatch.like(product, { name: 'Tea', price: 10 });
 
     const one = await run(
       'query ($id: String!) { product(id: $id) { name countryRecord { name } } }',
@@ -144,7 +145,7 @@ describe('[1.2] operations', () => {
         id: product.id,
       },
     );
-    expect(one.data).toEqual({ product: { name: 'Tea', countryRecord: { name: 'Türkiye' } } });
+    testMatch.same(one.data, { product: { name: 'Tea', countryRecord: { name: 'Türkiye' } } });
 
     const patched = await run(
       'mutation ($id: String!) { patchProduct(id: $id, price: 12) { price } }',
@@ -152,44 +153,45 @@ describe('[1.2] operations', () => {
         id: product.id,
       },
     );
-    expect(patched.data).toEqual({ patchProduct: { price: 12 } });
+    testMatch.same(patched.data, { patchProduct: { price: 12 } });
 
     const cloned = await run(
       'mutation ($id: String!) { cloneProduct(id: $id, price: 5) { name price } }',
       { id: product.id },
     );
-    expect(cloned.data).toEqual({ cloneProduct: { name: 'Tea', price: 5 } });
+    testMatch.same(cloned.data, { cloneProduct: { name: 'Tea', price: 5 } });
 
     const removed = await run('mutation ($id: String!) { removeProduct(id: $id) }', {
       id: product.id,
     });
-    expect(removed.data).toEqual({ removeProduct: true });
+    testMatch.same(removed.data, { removeProduct: true });
     const gone = await run('query ($id: String!) { product(id: $id) { id } }', { id: product.id });
-    expect(gone.data).toEqual({ product: null });
-    expect(gone.errors?.[0]?.message).toBeTypeOf('string');
+    testMatch.same(gone.data, { product: null });
+    assert.equal(typeof gone.errors?.[0]?.message, 'string');
   });
 
-  it('[1.2.2] lists, filters and pairs with paging', async () => {
+  test('[1.2.2] lists, filters and pairs with paging', async () => {
     await run('mutation { createProduct(name: "Coffee", price: 30) { id } }');
     await run('mutation { createProduct(name: "Cocoa", price: 20) { id } }');
     const list = await run('{ products(limit: 1) { items { name } pagination { limit total } } }');
-    expect(list.data?.['products']).toMatchObject({ items: [{}], pagination: { limit: 1 } });
+    testMatch.like(list.data?.['products'], { items: [{}], pagination: { limit: 1 } });
 
     const filtered = await run(
       '{ productsFilter(where: [{ name: "price", op: GTE, values: [20] }], orderBy: [{ name: "name", direction: "asc" }]) { items { name } } }',
     );
-    expect(filtered.errors).toBeUndefined();
-    expect(filtered.data).toEqual({
+    assert.equal(filtered.errors, undefined);
+    testMatch.same(filtered.data, {
       productsFilter: { items: [{ name: 'Cocoa' }, { name: 'Coffee' }] },
     });
 
     const pairs = await run('{ productPairs { items { id name } } }');
-    expect(
+    testMatch.same(
       (pairs.data?.['productPairs'] as { items: { name: string }[] }).items.map((p) => p.name),
-    ).toEqual(expect.arrayContaining(['Coffee', 'Cocoa']));
+      testMatch.someOf(['Coffee', 'Cocoa']),
+    );
   });
 
-  it('[1.2.3] loads the records of a relation once for every parent', async () => {
+  test('[1.2.3] loads the records of a relation once for every parent', async () => {
     await run(
       'mutation { createProduct(name: "Bread", country: { id: "DE" }, markets: [{ id: "TR" }, { id: "DE" }]) { id } }',
     );
@@ -204,8 +206,8 @@ describe('[1.2] operations', () => {
     const result = await run(
       '{ productsFilter(where: [{ name: "name", op: IN, values: ["Bread", "Salt"] }], orderBy: [{ name: "name", direction: "asc" }]) { items { name countryRecord { id } marketsRecord { id } } } }',
     );
-    expect(result.errors).toBeUndefined();
-    expect(result.data).toEqual({
+    assert.equal(result.errors, undefined);
+    testMatch.same(result.data, {
       productsFilter: {
         items: [
           {
@@ -218,6 +220,6 @@ describe('[1.2] operations', () => {
       },
     });
     // One load per relation field for both products, besides what the views read.
-    expect(countryLoads - baseline).toBe(2);
+    assert.equal(countryLoads - baseline, 2);
   });
 });

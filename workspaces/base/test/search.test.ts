@@ -1,6 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
 import { Field, hub, type DeveloperError } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache, CacheUnavailableError } from '@leyyo/cache';
@@ -122,22 +123,25 @@ afterEach(() => {
 });
 
 describe('[14.1] model', () => {
-  it('[14.1.1] the levels of the fields become the paths of the search document', () => {
-    expect(entityMeta.of(Product).search).toEqual({
+  test('[14.1.1] the levels of the fields become the paths of the search document', () => {
+    testMatch.same(entityMeta.of(Product).search, {
       high: ['name'],
       middle: ['code', 'brand.name'],
     });
-    expect(entityMeta.of(Tag).search).toEqual({ high: [], middle: [] });
+    testMatch.same(entityMeta.of(Tag).search, { high: [], middle: [] });
   });
 
-  it('[14.1.2] a search text needs @Search fields and a hook that answers', async () => {
-    await expect(tags.list({ query: 'x' })).rejects.toBeInstanceOf(FilterFieldError);
-    await expect(products.list({ query: 'x' })).rejects.toMatchObject({
-      code: 'leyyo.entity.no-search',
-    });
+  test('[14.1.2] a search text needs @Search fields and a hook that answers', async () => {
+    await assert.rejects(tags.list({ query: 'x' }), FilterFieldError);
+    await assert.rejects(
+      products.list({ query: 'x' }),
+      testMatch.error({
+        code: 'leyyo.entity.no-search',
+      }),
+    );
   });
 
-  it('[14.1.3] only one attached hook answers searches', async () => {
+  test('[14.1.3] only one attached hook answers searches', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine));
     entities.hook({ announced: () => undefined });
@@ -147,13 +151,13 @@ describe('[14.1] model', () => {
     } catch (e) {
       error = e as DeveloperError;
     }
-    expect(error?.code).toBe('leyyo.entity.search-answered-twice');
+    assert.equal(error?.code, 'leyyo.entity.search-answered-twice');
   });
 });
 
 /** The flow of a search index: writes, searches, isolation, trash, recover, remove, reindex. */
 function searchFlow(prefix: string, makeEngine: () => SearchBase): void {
-  it(`[${prefix}.1] writes reach the index through the outbox and are found by their texts`, async () => {
+  test(`[${prefix}.1] writes reach the index through the outbox and are found by their texts`, async () => {
     const engine = await openEngine(makeEngine());
     entities.hook(searchIndexHook(engine, { index: `entity_search_${prefix.replace('.', '_')}` }));
     const acme = await brands.insert({ name: 'Acme' });
@@ -168,38 +172,38 @@ function searchFlow(prefix: string, makeEngine: () => SearchBase): void {
       brand: { id: acme['id'] },
     });
     await settle();
-    expect(await found('phone')).toHaveLength(2);
-    expect(await found('acme')).toEqual(expect.arrayContaining([phone['id'], case_['id']]));
-    expect(await found('leather')).toEqual([case_['id']]);
+    assert.equal((await found('phone')).length, 2);
+    testMatch.same(await found('acme'), testMatch.someOf([phone['id'], case_['id']]));
+    testMatch.same(await found('leather'), [case_['id']]);
     // The pair search looks at high and middle only.
-    expect(await found('leather', 'suggest')).toEqual([]);
-    expect(await found('SP-1', 'suggest')).toEqual([phone['id']]);
+    testMatch.same(await found('leather', 'suggest'), []);
+    testMatch.same(await found('SP-1', 'suggest'), [phone['id']]);
 
     tenant = 't2';
-    expect(await found('phone')).toEqual([]);
+    testMatch.same(await found('phone'), []);
     tenant = 't1';
 
     await products.update(phone['id'] as string, { name: 'Smart watch' });
     await settle();
-    expect(await found('watch')).toEqual([phone['id']]);
-    expect(await found('phone')).toEqual([case_['id']]);
+    testMatch.same(await found('watch'), [phone['id']]);
+    testMatch.same(await found('phone'), [case_['id']]);
 
     const trashId = await products.trash(case_['id'] as string);
     await settle();
-    expect(await found('leather')).toEqual([]);
+    testMatch.same(await found('leather'), []);
     await products.recover(trashId);
     await settle();
-    expect(await found('leather')).toEqual([case_['id']]);
+    testMatch.same(await found('leather'), [case_['id']]);
     await products.remove(case_['id'] as string);
     await settle();
-    expect(await found('leather')).toEqual([]);
+    testMatch.same(await found('leather'), []);
 
-    expect(await products.reindex()).toBe(1);
+    assert.equal(await products.reindex(), 1);
     const page = await products.list({
       query: 'watch',
       orderBy: [{ name: 'name', direction: 'asc' }],
     });
-    expect(page.pagination.total).toBe(1);
+    assert.equal(page.pagination.total, 1);
     await products.remove(phone['id'] as string);
     await brands.remove(acme['id'] as string);
     await settle();
@@ -211,7 +215,7 @@ describe('[14.2] memory index', () => {
 });
 
 describe('[14.3] documents', () => {
-  it('[14.3.1] carry the relations as search pairs and a hook gets them awaited', async () => {
+  test('[14.3.1] carry the relations as search pairs and a hook gets them awaited', async () => {
     const got: EntitySearchDocument[] = [];
     const hook: EntityHook = {
       documentUpserted: (d) => {
@@ -225,7 +229,7 @@ describe('[14.3] documents', () => {
     const product = await products.insert({ name: 'Drill', brand: { id: acme['id'] } });
     await settle();
     const doc = got.find((d) => d.id === product['id']);
-    expect(doc).toMatchObject({
+    testMatch.like(doc, {
       entity: 'test.search.Product',
       isolation: { tenant: 't1' },
       revision: 1,
@@ -238,23 +242,24 @@ describe('[14.3] documents', () => {
     await settle();
   });
 
-  it('[14.3.2] a failing hook rejects, so the broker retries the event', async () => {
+  test('[14.3.2] a failing hook rejects, so the broker retries the event', async () => {
     entities.hook({ documentUpserted: () => Promise.reject(new Error('down')) });
     const product = await products.insert({ name: 'Saw' });
-    await expect(
+    await assert.rejects(
       feeder.handle('entity.record-written', {
         entity: 'test.search.Product',
         id: product['id'] as string,
         revision: 1,
         isolation: { tenant: 't1' },
       }),
-    ).rejects.toThrow('down');
+      { message: /down/ },
+    );
     entities.$testReset();
     await products.remove(product['id'] as string);
     await settle();
   });
 
-  it('[14.3.3] an older revision never replaces a newer one in the index', async () => {
+  test('[14.3.3] an older revision never replaces a newer one in the index', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     const hook = searchIndexHook(engine, { index: 'entity_search_revisions' });
     const base = {
@@ -273,7 +278,7 @@ describe('[14.3] documents', () => {
       scope: 'all',
       limit: 10,
     });
-    expect(result).toEqual({ ids: ['p1'], more: false });
+    testMatch.same(result, { ids: ['p1'], more: false });
   });
 });
 
@@ -305,7 +310,7 @@ describe('[14.5] hook levels', () => {
     };
   };
 
-  it('[14.5.1] a model with hooks of its own sends only to them, the others to the defaults', async () => {
+  test('[14.5.1] a model with hooks of its own sends only to them, the others to the defaults', async () => {
     const all = recorder();
     const mine = recorder();
     entities.hook(all.hook);
@@ -313,14 +318,14 @@ describe('[14.5] hook levels', () => {
     const brand = await brands.insert({ name: 'Bosch' });
     const product = await products.insert({ name: 'Grinder', brand: { id: brand['id'] } });
     await settle();
-    expect(mine.ids).toEqual([product['id']]);
-    expect(all.ids).toEqual([brand['id']]);
+    testMatch.same(mine.ids, [product['id']]);
+    testMatch.same(all.ids, [brand['id']]);
     await products.remove(product['id'] as string);
     await brands.remove(brand['id'] as string);
     await settle();
   });
 
-  it('[14.5.2] a default with override takes every model and skips their own hooks', async () => {
+  test('[14.5.2] a default with override takes every model and skips their own hooks', async () => {
     const all = recorder();
     const mine = recorder();
     const over = recorder();
@@ -330,15 +335,15 @@ describe('[14.5] hook levels', () => {
     const brand = await brands.insert({ name: 'Makita' });
     const product = await products.insert({ name: 'Sander', brand: { id: brand['id'] } });
     await settle();
-    expect(mine.ids).toEqual([]);
-    expect(over.ids).toEqual(expect.arrayContaining([brand['id'], product['id']]));
-    expect(all.ids).toEqual([brand['id']]);
+    testMatch.same(mine.ids, []);
+    testMatch.same(over.ids, testMatch.someOf([brand['id'], product['id']]));
+    testMatch.same(all.ids, [brand['id']]);
     await products.remove(product['id'] as string);
     await brands.remove(brand['id'] as string);
     await settle();
   });
 
-  it('[14.5.3] each model is searched in the index of its own hooks, else of the defaults', async () => {
+  test('[14.5.3] each model is searched in the index of its own hooks, else of the defaults', async () => {
     const shared = await openEngine(SearchMemory.create('shared').configure({}).attach());
     const own = await openEngine(SearchMemory.create('own').configure({}).attach());
     entities.hook(searchIndexHook(shared, { index: 'entity_search_shared' }));
@@ -346,54 +351,58 @@ describe('[14.5] hook levels', () => {
     const brand = await brands.insert({ name: 'Hilti' });
     const product = await products.insert({ name: 'Hammer drill', brand: { id: brand['id'] } });
     await settle();
-    expect(await found('hammer')).toEqual([product['id']]);
-    expect(
+    testMatch.same(await found('hammer'), [product['id']]);
+    testMatch.same(
       (await brands.list({ query: 'hilti' })).items.map((b) => (b as { id: string }).id),
-    ).toEqual([brand['id']]);
-    expect(await own.count('entity_search_own')).toBe(1);
-    expect(await shared.count('entity_search_shared')).toBe(1);
+      [brand['id']],
+    );
+    assert.equal(await own.count('entity_search_own'), 1);
+    assert.equal(await shared.count('entity_search_shared'), 1);
     await products.remove(product['id'] as string);
     await brands.remove(brand['id'] as string);
     await settle();
   });
 
-  it('[14.5.4] override is for the defaults, and a model has one answering hook', async () => {
+  test('[14.5.4] override is for the defaults, and a model has one answering hook', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entities.hook({}, { models: [Product], override: true });
       }),
-    ).toBe('leyyo.entity.invalid-hook');
+      'leyyo.entity.invalid-hook',
+    );
     entities.hook(searchIndexHook(engine, { index: 'a' }), { models: [Product] });
-    expect(
+    assert.equal(
       testTool.codeOf(() => {
         entities.hook(searchIndexHook(engine, { index: 'b' }), { models: [Product] });
       }),
-    ).toBe('leyyo.entity.search-answered-twice');
-    expect(
+      'leyyo.entity.search-answered-twice',
+    );
+    assert.equal(
       testTool.codeOf(() => {
         entities.hook(searchIndexHook(engine, { index: 'c' }));
       }),
-    ).toBeUndefined();
+      undefined,
+    );
   });
 });
 
 describe('[14.6] without a broker', () => {
-  it('[14.6.1] the relay hands the events to a feeder of the process', async () => {
+  test('[14.6.1] the relay hands the events to a feeder of the process', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine, { index: 'entity_search_local' }));
     const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
     const product = await products.insert({ name: 'Local lamp' });
     await drainOutbox(local);
-    expect(await found('lamp')).toEqual([product['id']]);
+    testMatch.same(await found('lamp'), [product['id']]);
     await products.remove(product['id'] as string);
     await drainOutbox(local);
-    expect(await found('lamp')).toEqual([]);
+    testMatch.same(await found('lamp'), []);
   });
 });
 
 describe('[14.7] relations of a search document', () => {
-  it('[14.7.1] are read once per target over every field, all targets at the same time', async () => {
+  test('[14.7.1] are read once per target over every field, all targets at the same time', async () => {
     const kits = repo(Kit, 'products');
     const [a, b, c] = await Promise.all(
       ['A', 'B', 'C'].map((name) => brands.insert({ name: `Brand ${name}` })),
@@ -409,11 +418,11 @@ describe('[14.7] relations of a search document', () => {
     const many = vi.spyOn(conn, 'getMany');
     const one = vi.spyOn(conn, 'get');
     const doc = await kits.searchDocument(kit);
-    expect(many.mock.calls.map((call) => call[0].length).sort()).toEqual([2, 3]);
-    expect(one).not.toHaveBeenCalled();
+    testMatch.same(many.mock.calls.map((call) => call[0].length).sort(), [2, 3]);
+    assert.equal(one.mock.calls.length, 0);
     many.mockRestore();
     one.mockRestore();
-    expect(doc.data).toMatchObject({
+    testMatch.like(doc.data, {
       maker: { id: a?.['id'], name: 'Brand A' },
       partners: [
         { id: b?.['id'], name: 'Brand B' },
@@ -426,12 +435,12 @@ describe('[14.7] relations of a search document', () => {
       ],
     });
     const gone = await kits.searchDocument({ ...kit, maker: { id: 'gone' } });
-    expect(gone.data['maker']).toEqual({ id: 'gone' });
+    testMatch.same(gone.data['maker'], { id: 'gone' });
   });
 });
 
 describe('[14.8] late events', () => {
-  it('[14.8.1] a record-trashed that comes again after the recover leaves the live record in search', async () => {
+  test('[14.8.1] a record-trashed that comes again after the recover leaves the live record in search', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine, { index: 'entity_search_late' }));
     const product = await products.insert({ name: 'Late anvil' });
@@ -439,10 +448,10 @@ describe('[14.8] late events', () => {
     await settle();
     const trashId = await products.trash(id);
     await settle();
-    expect(await found('anvil')).toEqual([]);
+    testMatch.same(await found('anvil'), []);
     await products.recover(trashId);
     await settle();
-    expect(await found('anvil')).toEqual([id]);
+    testMatch.same(await found('anvil'), [id]);
     // The trash event once more, late (a redelivery): the record is live, so it stays.
     await feeder.handle('test.search.product.record-trashed', {
       entity: 'test.search.Product',
@@ -451,13 +460,13 @@ describe('[14.8] late events', () => {
       isolation: { tenant: 't1' },
       trashId,
     });
-    expect(await found('anvil')).toEqual([id]);
+    testMatch.same(await found('anvil'), [id]);
     await products.remove(id);
     await settle();
-    expect(await found('anvil')).toEqual([]);
+    testMatch.same(await found('anvil'), []);
   });
 
-  it('[14.8.2] a cache that missed the retire of a write never feeds the older copy', async () => {
+  test('[14.8.2] a cache that missed the retire of a write never feeds the older copy', async () => {
     const got: EntitySearchDocument[] = [];
     entities.hook({
       documentUpserted: (d) => {
@@ -480,12 +489,15 @@ describe('[14.8] late events', () => {
       revision: 2,
       isolation: { tenant: 't1' },
     });
-    expect(got.map((d) => [d.revision, d.data['name']])).toEqual([[2, 'New hammer']]);
+    testMatch.same(
+      got.map((d) => [d.revision, d.data['name']]),
+      [[2, 'New hammer']],
+    );
     await products.remove(id);
     await settle();
   });
 
-  it('[14.8.3] an insert whose "not found" stayed in the cache is fed; a store behind the event is tried again', async () => {
+  test('[14.8.3] an insert whose "not found" stayed in the cache is fed; a store behind the event is tried again', async () => {
     const got: EntitySearchDocument[] = [];
     entities.hook({
       documentUpserted: (d) => {
@@ -512,11 +524,15 @@ describe('[14.8] late events', () => {
     got.length = 0;
     const event = { entity: 'test.search.Product', id, isolation: { tenant: 't1' } };
     await feeder.handle('entity.record-written', { ...event, revision: 1 });
-    expect(got.map((d) => d.id)).toEqual([id]);
+    testMatch.same(
+      got.map((d) => d.id),
+      [id],
+    );
     // An event newer than what the store gives: rejected, so it is delivered again.
-    await expect(
+    await assert.rejects(
       feeder.handle('entity.record-written', { ...event, revision: 5 }),
-    ).rejects.toBeInstanceOf(RecordBehindError);
+      RecordBehindError,
+    );
     vi.restoreAllMocks();
     await products.remove(id);
     await settle();

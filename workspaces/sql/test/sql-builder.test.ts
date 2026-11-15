@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
 import type { StoreAny, StoreCondition, StoreGroupValue, StoreScalar } from '@leyyo/entity';
 import { SqlBuilder, SqlDialect, type SqlSelectNode } from '@leyyo/entity-sql';
 
@@ -130,7 +131,7 @@ function textOf(op: StoreCondition['op'], values?: readonly StoreScalar[]): stri
 }
 
 describe('[3.1] the operator switch of SqlBuilder', () => {
-  it('[3.1.1] every operator has a text from the hooks', () => {
+  test('[3.1.1] every operator has a text from the hooks', () => {
     // A key per operator: the compiler refuses the object when an operator is missing.
     const ops: Record<StoreCondition['op'], readonly StoreScalar[]> = {
       null: [],
@@ -168,44 +169,45 @@ describe('[3.1] the operator switch of SqlBuilder', () => {
     };
     for (const [op, values] of Object.entries(ops)) {
       const text = textOf(op as StoreCondition['op'], values);
-      expect(typeof text, op).toBe('string');
-      expect(text.length, op).toBeGreaterThan(0);
+      assert.equal(typeof text, 'string', op);
+      assert.ok(text.length > 0, op);
     }
   });
 
-  it('[3.1.2] a negated operator is the NOT of its operator under the same type guard', () => {
-    expect(textOf('starts', ['a'])).toBe('[string(x): starts(x, $1)]');
-    expect(textOf('not-starts', ['a'])).toBe('[string(x): NOT (starts(x, $1))]');
-    expect(textOf('not-matches', ['a*'])).toBe('[string(x): NOT (matches(x, $1))]');
-    expect(textOf('not-includes', [1])).toBe('[array(x): NOT (all(x, $1))]');
-    expect(textOf('not-intersects', [1])).toBe('[array(x): NOT (some(x, $1))]');
-    expect(textOf('empty-array')).toBe('[array(x): NOT (elements(x))]');
-    expect(textOf('not-empty-array')).toBe('[array(x): elements(x)]');
+  test('[3.1.2] a negated operator is the NOT of its operator under the same type guard', () => {
+    assert.equal(textOf('starts', ['a']), '[string(x): starts(x, $1)]');
+    assert.equal(textOf('not-starts', ['a']), '[string(x): NOT (starts(x, $1))]');
+    assert.equal(textOf('not-matches', ['a*']), '[string(x): NOT (matches(x, $1))]');
+    assert.equal(textOf('not-includes', [1]), '[array(x): NOT (all(x, $1))]');
+    assert.equal(textOf('not-intersects', [1]), '[array(x): NOT (some(x, $1))]');
+    assert.equal(textOf('empty-array'), '[array(x): NOT (elements(x))]');
+    assert.equal(textOf('not-empty-array'), '[array(x): elements(x)]');
     // eq and in match by equality alone; their negations need a value that is there.
-    expect(textOf('eq', [1])).toBe('x = $1');
-    expect(textOf('not-eq', [1])).toBe('[valued(x): NOT (x = $1)]');
-    expect(textOf('in', [1, 2])).toBe('(x = $1 OR x = $2)');
-    expect(textOf('not-in', [1, 2])).toBe('[valued(x): NOT ((x = $1 OR x = $2))]');
-    expect(textOf('undefined')).toBe('t(x) IS NULL');
-    expect(textOf('not-undefined')).toBe('t(x) IS NOT NULL');
-    expect(textOf('not-null')).toBe('(valued(x))');
+    assert.equal(textOf('eq', [1]), 'x = $1');
+    assert.equal(textOf('not-eq', [1]), '[valued(x): NOT (x = $1)]');
+    assert.equal(textOf('in', [1, 2]), '(x = $1 OR x = $2)');
+    assert.equal(textOf('not-in', [1, 2]), '[valued(x): NOT ((x = $1 OR x = $2))]');
+    assert.equal(textOf('undefined'), 't(x) IS NULL');
+    assert.equal(textOf('not-undefined'), 't(x) IS NOT NULL');
+    assert.equal(textOf('not-null'), '(valued(x))');
   });
 
-  it('[3.1.3] ordered operators compare numbers as numbers and strings as text', () => {
-    expect(textOf('gt', [5])).toBe('[number(x): n(x) > $1]');
-    expect(textOf('lte', ['m'])).toBe('[string(x): s(x) <= $1]');
-    expect(textOf('not-between', [1, 9])).toBe('[number(x): n(x) NOT BETWEEN $1 AND $2]');
-    expect(textOf('between', ['a', 'f'])).toBe('[string(x): s(x) BETWEEN $1 AND $2]');
+  test('[3.1.3] ordered operators compare numbers as numbers and strings as text', () => {
+    assert.equal(textOf('gt', [5]), '[number(x): n(x) > $1]');
+    assert.equal(textOf('lte', ['m']), '[string(x): s(x) <= $1]');
+    assert.equal(textOf('not-between', [1, 9]), '[number(x): n(x) NOT BETWEEN $1 AND $2]');
+    assert.equal(textOf('between', ['a', 'f']), '[string(x): s(x) BETWEEN $1 AND $2]');
   });
 
-  it('[3.1.4] exists asks every key once, in order', () => {
-    expect(textOf('exists', ['a', 'b', 'a'])).toBe('[object(x): keys(x, a|b)]');
-    expect(textOf('not-exists', ['a'])).toBe('[object(x): NOT (keys(x, a))]');
+  test('[3.1.4] exists asks every key once, in order', () => {
+    assert.equal(textOf('exists', ['a', 'b', 'a']), '[object(x): keys(x, a|b)]');
+    assert.equal(textOf('not-exists', ['a']), '[object(x): NOT (keys(x, a))]');
   });
 
-  it('[3.1.5] without an own guard, a condition is a CASE that is false for another type', () => {
+  test('[3.1.5] without an own guard, a condition is a CASE that is false for another type', () => {
     const builder = new HookBuilder(new TestDialect(), 'v');
-    expect(builder.compare('x', { op: 'contains', values: ['a'] })).toBe(
+    assert.equal(
+      builder.compare('x', { op: 'contains', values: ['a'] }),
       'CASE WHEN string(x) THEN contains(x, $1) ELSE FALSE END',
     );
   });

@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
 import { asl, defineLiteral, Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -101,7 +103,7 @@ afterAll(() => {
 });
 
 describe('[10.1] reports', () => {
-  it('[10.1.1] a YAML report groups by a relation in a portion and names it', async () => {
+  test('[10.1.1] a YAML report groups by a relation in a portion and names it', async () => {
     const report = await lines.report(`
 from: test.report.OrderLine
 select:
@@ -110,7 +112,7 @@ select:
   - lines: count()
 orderBy: [-total]
 `);
-    expect(report).toEqual({
+    testMatch.same(report, {
       items: [
         { 'product.supplier': { id: 's2', name: 'Ege' }, total: 10, lines: 1 },
         { 'product.supplier': { id: 's1', name: 'Anadolu' }, total: 6, lines: 3 },
@@ -119,7 +121,7 @@ orderBy: [-total]
     });
   });
 
-  it('[10.1.2] a condition on a value filters the groups, the others the records', async () => {
+  test('[10.1.2] a condition on a value filters the groups, the others the records', async () => {
     const report = await lines.report(`
 select:
   - product.status
@@ -128,12 +130,12 @@ where:
   - product.supplier.id: { eq: s1 }
   - total: { gt: 1 }
 `);
-    expect(report.items).toEqual([
+    testMatch.same(report.items, [
       { 'product.status': { id: 'active', name: 'active' }, total: 5 },
     ]);
   });
 
-  it('[10.1.3] a request without groupBy is one row of all records, paged', async () => {
+  test('[10.1.3] a request without groupBy is one row of all records, paged', async () => {
     const report = await lines.report(
       {
         values: [
@@ -143,29 +145,29 @@ where:
       },
       { limit: 1000 },
     );
-    expect(report).toEqual({
+    testMatch.same(report, {
       items: [{ lines: 4, most: 10 }],
       pagination: { limit: 100, offset: 0, total: 1 },
     });
   });
 
-  it('[10.1.4] refuses fields that are not filterable, conditions on unknown values and YAML of another entity', async () => {
-    await expect(lines.report('select: [note]')).rejects.toThrow(FilterFieldError);
-    await expect(
+  test('[10.1.4] refuses fields that are not filterable, conditions on unknown values and YAML of another entity', async () => {
+    await assert.rejects(lines.report('select: [note]'), FilterFieldError);
+    await assert.rejects(
       lines.report({ groupBy: ['product'], having: [{ name: 'quantity', op: 'gt', values: [1] }] }),
-    ).rejects.toThrow(FilterFieldError);
-    await expect(lines.report('from: test.report.Product\nselect: [product]')).rejects.toThrow(
-      ReportSyntaxError,
-    );
-    await expect(lines.report('select: [product]\norderBy: [quantity]')).rejects.toThrow(
       FilterFieldError,
     );
+    await assert.rejects(
+      lines.report('from: test.report.Product\nselect: [product]'),
+      ReportSyntaxError,
+    );
+    await assert.rejects(lines.report('select: [product]\norderBy: [quantity]'), FilterFieldError);
   });
 });
 
 describe('[10.2] YAML', () => {
-  it('[10.2.1] reads groups, values, conditions with and without values, order and window', () => {
-    expect(
+  test('[10.2.1] reads groups, values, conditions with and without values, order and window', () => {
+    testMatch.same(
       reportYaml.parse(`
 select: [product, { lines: count() }, { total: "sum( quantity )" }]
 where:
@@ -174,29 +176,30 @@ orderBy: [-lines, product]
 limit: 5
 offset: 10
 `),
-    ).toEqual({
-      request: {
-        groupBy: ['product'],
-        values: [
-          { as: 'lines', fn: 'count' },
-          { as: 'total', fn: 'sum', name: 'quantity' },
-        ],
-        where: [
-          { name: 'product.status', op: 'in', values: ['draft', 'active'] },
-          { name: 'product.status', op: 'not-null' },
-        ],
-        having: [],
-        orderBy: [
-          { name: 'lines', direction: 'desc' },
-          { name: 'product', direction: 'asc' },
-        ],
+      {
+        request: {
+          groupBy: ['product'],
+          values: [
+            { as: 'lines', fn: 'count' },
+            { as: 'total', fn: 'sum', name: 'quantity' },
+          ],
+          where: [
+            { name: 'product.status', op: 'in', values: ['draft', 'active'] },
+            { name: 'product.status', op: 'not-null' },
+          ],
+          having: [],
+          orderBy: [
+            { name: 'lines', direction: 'desc' },
+            { name: 'product', direction: 'asc' },
+          ],
+        },
+        limit: 5,
+        offset: 10,
       },
-      limit: 5,
-      offset: 10,
-    });
+    );
   });
 
-  it('[10.2.2] says what is wrong with a report', () => {
+  test('[10.2.2] says what is wrong with a report', () => {
     const problem = (text: string): unknown => {
       try {
         reportYaml.parse(text);
@@ -205,20 +208,22 @@ offset: 10
         return e instanceof ReportSyntaxError ? e.params['problem'] : e;
       }
     };
-    expect(problem('[a')).toBeTypeOf('string');
-    expect(problem('select: [{ total: median(quantity) }]')).toBe(
+    assert.equal(typeof problem('[a'), 'string');
+    assert.equal(
+      problem('select: [{ total: median(quantity) }]'),
       'total is not a value such as sum(field) or count()',
     );
-    expect(problem('where: [{ status: { near: 1 } }]')).toBe('near of status is not an operator');
-    expect(problem('where: [{ status: { null: 1 } }]')).toBe(
+    assert.equal(problem('where: [{ status: { near: 1 } }]'), 'near of status is not an operator');
+    assert.equal(
+      problem('where: [{ status: { null: 1 } }]'),
       'null of status takes no value: write true',
     );
-    expect(problem('top: 1')).toBe('unknown key top');
+    assert.equal(problem('top: 1'), 'unknown key top');
   });
 });
 
 describe('[10.3] columns', () => {
-  it('[10.3.1] a field below a grouped relation that its portion does not hold is read from the records', async () => {
+  test('[10.3.1] a field below a grouped relation that its portion does not hold is read from the records', async () => {
     const report = await lines.report(`
 select:
   - product
@@ -227,7 +232,7 @@ select:
   - total: sum(quantity)
 orderBy: [product]
 `);
-    expect(report.items).toEqual([
+    testMatch.same(report.items, [
       {
         product: { id: 'p1', name: 'Gömlek' },
         'product.title': 'Gömlek',
@@ -249,34 +254,36 @@ orderBy: [product]
     ]);
   });
 
-  it('[10.3.2] columns of a request: a relation at the end gives its pair; unknown fields are refused', async () => {
+  test('[10.3.2] columns of a request: a relation at the end gives its pair; unknown fields are refused', async () => {
     const report = await lines.report({
       groupBy: ['product'],
       columns: ['product.supplier'],
       values: [{ as: 'lines', fn: 'count' }],
       orderBy: [{ name: 'lines', direction: 'desc' }],
     });
-    expect(report.items[0]).toEqual({
+    testMatch.same(report.items[0], {
       product: { id: 'p1', name: 'Gömlek' },
       'product.supplier': { id: 's1', name: 'Anadolu' },
       lines: 2,
     });
-    await expect(lines.report({ groupBy: ['product'], columns: ['product.nope'] })).rejects.toThrow(
+    await assert.rejects(
+      lines.report({ groupBy: ['product'], columns: ['product.nope'] }),
       FilterFieldError,
     );
-    await expect(lines.report({ columns: ['product.title'] })).rejects.toThrow(FilterFieldError);
+    await assert.rejects(lines.report({ columns: ['product.title'] }), FilterFieldError);
   });
 
-  it('[10.3.3] with an explicit groupBy, the other fields of select are columns', () => {
-    expect(
+  test('[10.3.3] with an explicit groupBy, the other fields of select are columns', () => {
+    testMatch.like(
       reportYaml.parse('select: [product, product.supplier]\ngroupBy: [product]').request,
-    ).toMatchObject({
-      groupBy: ['product'],
-      columns: ['product.supplier'],
-    });
+      {
+        groupBy: ['product'],
+        columns: ['product.supplier'],
+      },
+    );
   });
 
-  it('[10.3.4] each target of the columns is read once per step, the columns at the same time', async () => {
+  test('[10.3.4] each target of the columns is read once per step, the columns at the same time', async () => {
     const spy = vi.spyOn(StoreCollection.prototype, 'getMany');
     const single = vi.spyOn(StoreCollection.prototype, 'get');
     await asl.$test({}, async () => {
@@ -294,23 +301,30 @@ select:
     );
     spy.mockRestore();
     single.mockRestore();
-    expect(names.filter((n) => n === 'products')).toEqual(['products']);
-    expect(names.filter((n) => n === 'suppliers')).toEqual(['suppliers']);
+    testMatch.same(
+      names.filter((n) => n === 'products'),
+      ['products'],
+    );
+    testMatch.same(
+      names.filter((n) => n === 'suppliers'),
+      ['suppliers'],
+    );
   });
 });
 
 describe('[10.4] requests from callers', () => {
-  it('[10.4.1] a column is a field its entity shows: filterable, in its pair or its portion', async () => {
-    await expect(
+  test('[10.4.1] a column is a field its entity shows: filterable, in its pair or its portion', async () => {
+    await assert.rejects(
       lines.report({
         groupBy: ['product'],
         columns: ['product.cost'],
         values: [{ as: 'lines', fn: 'count' }],
       }),
-    ).rejects.toThrow(FilterFieldError);
+      FilterFieldError,
+    );
   });
 
-  it('[10.4.2] the columns are read with the query filter of their entity', async () => {
+  test('[10.4.2] the columns are read with the query filter of their entity', async () => {
     queryFilters.use((q) =>
       q.entity === 'test.report.Product' && q.use === 'read'
         ? [{ path: 'id', op: 'eq', values: ['p1'] }]
@@ -323,16 +337,21 @@ describe('[10.4] requests from callers', () => {
         values: [{ as: 'lines', fn: 'count' }],
         orderBy: [{ name: 'product', direction: 'asc' }],
       });
-      expect(report.items.map((r) => r['product.title'])).toEqual(['Gömlek', null, null]);
+      testMatch.same(
+        report.items.map((r) => r['product.title']),
+        ['Gömlek', null, null],
+      );
     } finally {
       queryFilters.$testReset();
     }
   });
 
-  it('[10.4.3] a request of the wrong shape is InvalidFilterError', async () => {
+  test('[10.4.3] a request of the wrong shape is InvalidFilterError', async () => {
     const refused = async (request: unknown): Promise<void> => {
-      await expect(lines.report(request as never), JSON.stringify(request)).rejects.toThrow(
+      await assert.rejects(
+        lines.report(request as never),
         InvalidFilterError,
+        JSON.stringify(request),
       );
     };
     await refused({ groupBy: 'product' });
