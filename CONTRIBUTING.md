@@ -35,6 +35,8 @@ nothing a CI runs needs it.
   and `@leyyo/entity` (linked with `"*"`), all peer dependencies.
 - `@leyyo/common-i18n` (from the registry) is a peer dependency of `@leyyo/entity`: enum labels
   come from its texts.
+- `@leyyo/util-retry` (from the registry) is a peer dependency of `@leyyo/entity`: the outbox relay
+  computes the wait of a failed event with it; no own retry ladder (`prd.5.4`).
 - There is no `entity-contracts`.
 - Inside this repository packages resolve to their source through the `@leyyo/entity-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.

@@ -52,8 +52,8 @@ const DELETE_EVENTS: readonly EntityEvent[] = [
  *
  * ```ts
  * const worker = new EntityWorker();
- * await worker.start(); // e.g. in @OnReady
- * await worker.stop(); // e.g. in @OnDrain
+ * entityLoops.add(worker); // started when the application is ready, stopped when it drains
+ * // or by hand: await worker.start() in @OnReady, await worker.stop() in @OnDrain
  * ```
  *
  * Without a broker it is a handler of the outbox relay (`new OutboxRelay({ handlers: [worker] })`).
@@ -110,7 +110,10 @@ export class EntityWorker implements OutboxHandler {
       }
     }
     if (this._options.purgesTrash ?? true) {
-      this._purging = this._purgeLoop();
+      // Observed at once: a loop that ends with an error never becomes an unhandled rejection.
+      this._purging = this._purgeLoop().catch((e: unknown) => {
+        log.error('the trash purge loop stopped with an error', e);
+      });
     }
   }
 

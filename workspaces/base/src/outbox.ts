@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { BaseError, DeveloperError, logger, ServiceUnavailableError, settings } from '@leyyo/core';
 import type { BrokerBase } from '@leyyo/broker';
+import { retryTool } from '@leyyo/util-retry';
 import {
   ENTITY_DEFAULT_NAME,
   entityStores,
@@ -163,8 +164,8 @@ const log = logger.named('leyyo.entity.outbox');
  *
  * ```ts
  * const relay = new OutboxRelay({ broker: brokers.get('main') });
- * relay.start();      // e.g. in @OnReady
- * await relay.stop(); // e.g. in @OnDrain
+ * entityLoops.add(relay); // started when the application is ready, stopped when it drains
+ * // or by hand: relay.start() in @OnReady, await relay.stop() in @OnDrain
  *
  * // Without a broker: the events go straight to the feeder and the worker of this process.
  * new OutboxRelay({ handlers: [feeder, worker] });
@@ -180,6 +181,8 @@ export class OutboxRelay {
   private readonly _topics = new Set<string>();
   /** The name of this relay in the claims of the outbox. */
   private readonly _id = randomUUID();
+  /** Ends the wait between two rounds; set only while the relay waits. */
+  private _wake: (() => void) | undefined;
 
   /**
    * Takes the broker, or the handlers in the process, and where the outbox is.
@@ -387,8 +390,19 @@ export class OutboxRelay {
       : {
           attempts,
           failure,
+          // The wait of `retryTool` (`@leyyo/util-retry`): `retryMs` doubled per failure, capped;
+          // without jitter, since every event waits on its own `retryAt` already.
           retryAt: new Date(
-            Date.now() + Math.min(RETRY_MAX_MS, retryMs * 2 ** (attempts - 1)),
+            Date.now() +
+              retryTool.delayOf(
+                {
+                  times: maxAttempts,
+                  delayMs: Math.round(retryMs),
+                  maxDelayMs: RETRY_MAX_MS,
+                  jitter: 'none',
+                },
+                attempts,
+              ),
           ).toISOString(),
         };
     try {
@@ -428,12 +442,16 @@ export class OutboxRelay {
       return;
     }
     this._isStopping = false;
-    this._running = this._loop();
+    // Observed at once: a loop that ends with an error never becomes an unhandled rejection.
+    this._running = this._loop().catch((e: unknown) => {
+      log.error('the outbox relay stopped with an error', e);
+    });
   }
 
-  /** Stops after the running round. */
+  /** Stops after the running round; a wait between two rounds ends at once. */
   async stop(): Promise<void> {
     this._isStopping = true;
+    this._wake?.();
     await this._running;
     this._running = undefined;
   }
@@ -448,7 +466,14 @@ export class OutboxRelay {
       }
       if (published < this._batchSize() && !this._hasStopped()) {
         const wait = this._options.intervalMs ?? settings.get(OutboxSettings).intervalMs;
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, wait);
+          this._wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        this._wake = undefined;
       }
     }
   }

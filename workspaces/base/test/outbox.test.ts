@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { Field, Logger, ServiceUnavailableError, settings } from '@leyyo/core';
+import { Field, Logger, logger, ServiceUnavailableError, settings } from '@leyyo/core';
 import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
@@ -22,6 +22,8 @@ import {
   type EntityEventData,
   type OutboxEvent,
   entityStores,
+  EntityLoopHost,
+  entityLoops,
 } from '@leyyo/entity';
 
 // samet-define:literal
@@ -496,5 +498,83 @@ describe('[6.4] relay without a broker', () => {
     const other = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
     assert.equal(await other.runOnce(), 1);
     testMatch.same(await waiting(), []);
+  });
+});
+
+describe('[6.5] lifecycle', () => {
+  test('[6.5.1] the host starts the loops added when ready and stops them in reverse order at the drain', async () => {
+    await clear();
+    entityLoops.$testReset();
+    const events: string[] = [];
+    const loop = (name: string) => ({
+      start: () => {
+        events.push(`start ${name}`);
+      },
+      stop: () => {
+        events.push(`stop ${name}`);
+        return Promise.resolve();
+      },
+    });
+    const worker = entityLoops.add(loop('worker'));
+    entityLoops.add(worker);
+    const brand = await brands.insert({ name: 'Hosted', country: { id: 'TR' } });
+    await brands.trash(brand['id'] as string);
+    const got: string[] = [];
+    const relay = entityLoops.add(
+      new OutboxRelay({
+        handlers: [
+          {
+            handle: (topic: string) => {
+              got.push(topic);
+              return Promise.resolve();
+            },
+          },
+        ],
+        intervalMs: 60_000,
+      }),
+    );
+    const host = new EntityLoopHost();
+    await host.start();
+    assert.equal(entityLoops.isStarted, true);
+    await vi.waitFor(() => {
+      assert.equal(got.length, 1);
+    });
+    // Added after the start: started at once.
+    entityLoops.add(loop('late'));
+    await vi.waitFor(() => {
+      assert.ok(events.includes('start late'));
+    });
+    // The relay waits a minute between rounds; the drain ends the wait at once.
+    const started = performance.now();
+    await host.stop();
+    assert.ok(performance.now() - started < 1_000);
+    testMatch.same(events, ['start worker', 'start late', 'stop late', 'stop worker']);
+    assert.equal(entityLoops.isStarted, false);
+    testMatch.same(entityLoops.loops.length, 3);
+    assert.ok(entityLoops.loops.includes(relay));
+    entityLoops.$testReset();
+  });
+
+  test('[6.5.2] a failed stop is logged and the other loops still stop', async () => {
+    entityLoops.$testReset();
+    const stopped: string[] = [];
+    entityLoops.add({
+      start: () => undefined,
+      stop: () => {
+        stopped.push('first');
+        return Promise.resolve();
+      },
+    });
+    entityLoops.add({
+      start: () => undefined,
+      stop: () => Promise.reject(new ServiceUnavailableError('broker down')),
+    });
+    const lines = logger.$testCapture();
+    await entityLoops.startAll();
+    await entityLoops.stopAll();
+    testMatch.same(stopped, ['first']);
+    assert.ok(lines.some((l) => l.message === 'an entity loop failed to stop'));
+    entityLoops.$testReset();
+    logger.$testReset();
   });
 });

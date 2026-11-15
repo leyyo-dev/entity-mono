@@ -80,9 +80,17 @@ npm install @leyyo/core @leyyo/entity
   again. `stop()` ends
   a running job between two records with `WorkerStoppedError`, so its event is tried again; a job
   that cannot go on fails with `BulkStalledError`.
+- `entityLoops.add(loop)` hands the relay, the worker, the feeder or the pair listener to the
+  lifecycle (`EntityLoopHost`): started when the application is ready, in the order added, and
+  stopped when it drains, the last added first (add the relay last). Opt-in; a loop not added is
+  started and stopped by the application:
+  ```ts
+  entityLoops.add(new EntityWorker());
+  entityLoops.add(new OutboxRelay({ broker: brokers.get('main') }));
+  ```
 - The outbox relay sends the events oldest first. An unavailable broker or handler stops the
   round; any other failure of an event counts an attempt and waits (`OutboxSettings.retryMs`,
-  doubling) while the others flow, the later events of its record behind it; after
+  doubling up to 5 minutes, through `retryTool` of `@leyyo/util-retry`) while the others flow, the later events of its record behind it; after
   `OutboxSettings.maxAttempts` (10) it is parked (`parkedAt`) and logged as an error. Every pod
   may run a relay: each claims an event under its CAS before sending it (`OutboxSettings.leaseMs`,
   60 s), so two relays never send one event at once and the events of a record keep their order.
