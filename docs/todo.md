@@ -9,6 +9,15 @@ Postponed on 2026-11-01 while designing (see `design.md`).
   tests of `workspaces/base` on `DOCUMENT_COSMOS_ENDPOINT` with both on, and a way to move the
   documents of an existing store to the keys that start with the isolation.
 - [12][nth] Add **storage per tenant**: a collection or scope per isolation value.
+- [24][low] Build a **trash component** under entity (a workspace of its own; decided
+  2026-11-16) and give it the search tombstones and the order of search writes:
+  - Tombstones: `searchIndexHook` writes `{index}_tombstone` on every removal and never cleans
+    it; purge those older than the longest redelivery window, on their own age (not the trash
+    retention), also for entities without a trash.
+  - Order of writes: two processes writing the same record at once can still land out of order
+    in search (`docs/search.md` section 4); `@leyyo/search` has no conditional write, so this
+    needs external versioning per engine (OpenSearch/Elasticsearch `version_type=external`) or a
+    lock per record.
 
 ## Lifecycle hooks and notifications (user, 2026-11-15)
 

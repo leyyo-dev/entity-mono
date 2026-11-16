@@ -1,6 +1,12 @@
 import { DeveloperError, testResets } from '@leyyo/core';
 import { ENTITY_DEFAULT_NAME, type EntityStore } from './store.ts';
 
+/**
+ * The names of the health checks the host registered; a check is registered once per process, and
+ * `$testReset` of the pool forgets them. Internal: not exported from the package.
+ */
+export const healthChecks = new Set<string>();
+
 /** The entity stores of the process, by name. */
 export interface EntityStores {
   /**
@@ -12,7 +18,10 @@ export interface EntityStores {
   find(name?: string): EntityStore | undefined;
   /** Every store, in the order they were attached. */
   list(): EntityStore[];
-  /** Only for tests: forgets every store and setup without closing them. */
+  /**
+   * Only for tests: forgets every store and setup without closing them, and the health checks the
+   * host registered for them.
+   */
   $testReset(): void;
 }
 
@@ -44,6 +53,7 @@ export class EntityStoresImpl implements EntityStores {
   $testReset(): void {
     this._connections.clear();
     this._pending.clear();
+    healthChecks.clear();
   }
 
   /** Remembers a setup until it is attached. */

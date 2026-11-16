@@ -14,6 +14,7 @@ import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
   entityContext,
+  entitySchema,
   entityStores,
   queryFilters,
   Repo,
@@ -33,11 +34,12 @@ import {
   recordAccess,
   type RecordSubject,
 } from '@leyyo/security';
+import { securityEntity } from '@leyyo/security-entity';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
-// The record rules of `@leyyo/security` on the write routes of an entity, with the bridge
-// `@leyyo/security-entity` installs (lists and reports by `@AuthorizeQuery`, the rest by
-// `@AuthorizeRecord`).
+// The record rules of `@leyyo/security` on the write routes of an entity, applied by
+// `securityEntity.install()` of `@leyyo/security-entity` (lists and reports by `@AuthorizeQuery`,
+// the rest by `@AuthorizeRecord`).
 
 @Entity('test.http.Doc', { mode: 'current' })
 class Doc {
@@ -148,13 +150,8 @@ beforeAll(async () => {
   entityContext.use({ user: sub });
   docs = new DocRepo();
   folders = new FolderRepo();
-  recordAccess.useApplier('test');
+  securityEntity.install();
   recordAccess.useSubject(() => SUBJECTS[sub() ?? ''] ?? 'none');
-  // What `securityEntity.install()` of `@leyyo/security-entity` sets.
-  queryFilters.use(async ({ cls, use }) => {
-    const action = recordAccess.actionOf(use === 'list' || use === 'report' ? 'query' : 'record');
-    return action === undefined ? undefined : await recordAccess.conditions(action, cls);
-  });
   permissionCheck.use((action) => (granted.includes(action) ? true : undefined));
   http = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
   httpServer.mount({ controllers: [DocController] });
@@ -189,6 +186,7 @@ afterAll(() => {
   repositories.$testReset();
   entityContext.$testReset();
   queryFilters.$testReset();
+  entitySchema.$testReset();
   recordAccess.$testReset();
   permissionCheck.$testReset();
 });

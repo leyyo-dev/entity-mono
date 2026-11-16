@@ -37,12 +37,13 @@ leyyo/document-mono and leyyo/cache-mono. Each workspace versions on its own.
 The design is in [`docs/design.md`](docs/design.md), the later phases in
 [`docs/todo.md`](docs/todo.md).
 
-| Workspace | Folder               | Package                 | What it is                                        |
-| --------- | -------------------- | ----------------------- | ------------------------------------------------- |
-| types     | `workspaces/types`   | `@leyyo/entity-types`   | types and literal lists shared with front ends    |
-| base      | `workspaces/base`    | `@leyyo/entity`         | entity definitions, repositories and cache-aside  |
-| http      | `workspaces/http`    | `@leyyo/entity-http`    | the standard endpoints of an entity as a contract |
-| graphql   | `workspaces/graphql` | `@leyyo/entity-graphql` | the standard GraphQL fields of an entity          |
+| Workspace | Folder                | Package                  | What it is                                            |
+| --------- | --------------------- | ------------------------ | ----------------------------------------------------- |
+| types     | `workspaces/types`    | `@leyyo/entity-types`    | types and literal lists shared with front ends        |
+| base      | `workspaces/base`     | `@leyyo/entity`          | entity definitions, repositories and cache-aside      |
+| http      | `workspaces/http`     | `@leyyo/entity-http`     | the standard endpoints of an entity as a contract     |
+| security  | `workspaces/security` | `@leyyo/security-entity` | the record rules of `@leyyo/security` on repositories |
+| graphql   | `workspaces/graphql`  | `@leyyo/entity-graphql`  | the standard GraphQL fields of an entity              |
 
 ## Commands
 

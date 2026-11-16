@@ -25,6 +25,7 @@
     "workspaces/types",
     "workspaces/base",
     "workspaces/http",
+    "workspaces/security",
     "workspaces/graphql",
     "workspaces/document",
     "workspaces/couchbase",

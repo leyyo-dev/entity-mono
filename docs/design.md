@@ -20,19 +20,22 @@ Hand-written `toView` / `toPair` / `toPortion` methods and per-repository flags 
 
 ## 2. Packages
 
-| Folder                  | Package                    | Type             | Holds                                                                                                                                                            |
-| ----------------------- | -------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `workspaces/types`      | `@leyyo/entity-types`      | `x-js-component` | `Portion`, `Pair`, `SysUser`, `RecordRef`, `RecordPortion`, I18n and filter types; shared with front ends, no runtime code but literal lists                     |
-| `workspaces/base`       | `@leyyo/entity`            | `x-be-component` | decorators, metadata, projections, hydrator, repository, cache-aside, isolation, trash, unique, schema versions; the entity store interface and its memory store |
-| `workspaces/http`       | `@leyyo/entity-http`       | `x-be-component` | the standard endpoints of an entity as an `@HttpApi` contract (section 15)                                                                                       |
-| `workspaces/graphql`    | `@leyyo/entity-graphql`    | `x-be-component` | the standard GraphQL fields of an entity                                                                                                                         |
-| `workspaces/document`   | `@leyyo/entity-document`   | `x-be-component` | entity stores on a document store of `@leyyo/document`: the shared part of the document adapters                                                                 |
-| `workspaces/couchbase`  | `@leyyo/entity-couchbase`  | `x-be-component` | the adapter on `@leyyo/document-couchbase`                                                                                                                       |
-| `workspaces/mongodb`    | `@leyyo/entity-mongodb`    | `x-be-component` | the adapter on `@leyyo/document-mongodb`                                                                                                                         |
-| `workspaces/firestore`  | `@leyyo/entity-firestore`  | `x-be-component` | the adapter on `@leyyo/document-firestore`                                                                                                                       |
-| `workspaces/dynamodb`   | `@leyyo/entity-dynamodb`   | `x-be-component` | the adapter on `@leyyo/document-dynamodb`                                                                                                                        |
-| `workspaces/cosmos`     | `@leyyo/entity-cosmos`     | `x-be-component` | the adapter on `@leyyo/document-cosmos`                                                                                                                          |
-| `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | `x-be-component` | a replica store on `@leyyo/columnar-clickhouse` and the mirror that feeds it from the outbox (12.1)                                                              |
+| Folder                  | Package                    | Type             | Holds                                                                                                                                                               |
+| ----------------------- | -------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaces/types`      | `@leyyo/entity-types`      | `x-js-component` | `Portion`, `Pair`, `SysUser`, `RecordRef`, `RecordPortion`, I18n and filter types; shared with front ends, no runtime code but literal lists                        |
+| `workspaces/base`       | `@leyyo/entity`            | `x-be-component` | decorators, metadata, projections, hydrator, repository, cache-aside, isolation, trash, unique, schema versions; the entity store interface and its memory store    |
+| `workspaces/http`       | `@leyyo/entity-http`       | `x-be-component` | the standard endpoints of an entity as an `@HttpApi` contract (section 15)                                                                                          |
+| `workspaces/security`   | `@leyyo/security-entity`   | `x-be-component` | the record rules of `@leyyo/security` (`@AuthorizeQuery`, `@AuthorizeRecord`) as the query filter of the repositories; moved from leyyo/security-mono on 2026-11-16 |
+| `workspaces/graphql`    | `@leyyo/entity-graphql`    | `x-be-component` | the standard GraphQL fields of an entity                                                                                                                            |
+| `workspaces/document`   | `@leyyo/entity-document`   | `x-be-component` | entity stores on a document store of `@leyyo/document`: the shared part of the document adapters                                                                    |
+| `workspaces/couchbase`  | `@leyyo/entity-couchbase`  | `x-be-component` | the adapter on `@leyyo/document-couchbase`                                                                                                                          |
+| `workspaces/mongodb`    | `@leyyo/entity-mongodb`    | `x-be-component` | the adapter on `@leyyo/document-mongodb`                                                                                                                            |
+| `workspaces/firestore`  | `@leyyo/entity-firestore`  | `x-be-component` | the adapter on `@leyyo/document-firestore`                                                                                                                          |
+| `workspaces/dynamodb`   | `@leyyo/entity-dynamodb`   | `x-be-component` | the adapter on `@leyyo/document-dynamodb`                                                                                                                           |
+| `workspaces/cosmos`     | `@leyyo/entity-cosmos`     | `x-be-component` | the adapter on `@leyyo/document-cosmos`                                                                                                                             |
+| `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | `x-be-component` | a replica store on `@leyyo/columnar-clickhouse` and the mirror that feeds it from the outbox (12.1)                                                                 |
+
+`@leyyo/security-entity` keeps its name (no `entity-` prefix) since it moved here from leyyo/security-mono (2026-11-16): `@leyyo/entity-http` uses `@leyyo/security` at runtime and `@leyyo/security-entity` uses `@leyyo/entity`, so the two repositories depended on each other; here it depends on `@leyyo/entity` inside the repository and on `@leyyo/security` from the registry, and the dependency between the repositories runs one way.
 
 No `entity-contracts`; an exception to `mon.2.2.5` like the other leyyo monorepos, to be added to `mon.11`.
 
@@ -52,7 +55,8 @@ No `entity-contracts`; an exception to `mon.2.2.5` like the other leyyo monorepo
   │    ├─ entity-mssql           → @leyyo/sql-mssql, the native json type (SQL Server 2025, Azure SQL)
   │    └─ entity-oracle          → @leyyo/sql-oracle, JSON (21c and later)
   ├─ @leyyo/entity-clickhouse    → @leyyo/columnar-clickhouse; a replica, fed by ClickhouseEntityMirror
-  ├─ @leyyo/entity-http          peers: @leyyo/entity, @leyyo/common-http
+  ├─ @leyyo/entity-http          peers: @leyyo/entity, @leyyo/common-http, @leyyo/security
+  ├─ @leyyo/security-entity      peers: @leyyo/entity, @leyyo/security; the query filter of the record rules
   └─ @leyyo/entity-graphql       peers: @leyyo/entity, @leyyo/graphql
 ```
 

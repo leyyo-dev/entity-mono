@@ -11,6 +11,7 @@ nothing a CI runs needs it.
 | `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends               |
 | `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories, cache-aside, entity stores |
 | `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract            |
+| `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on the repositories    |
 | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                     |
 | `workspaces/document`   | `@leyyo/entity-document`   | entity stores on the document stores of `@leyyo/document`    |
 | `workspaces/couchbase`  | `@leyyo/entity-couchbase`  | the entity store on Couchbase                                |
@@ -31,6 +32,9 @@ nothing a CI runs needs it.
 - `@leyyo/entity-http` builds on `@leyyo/common-http` and `@leyyo/security` (from the registry;
   the portion routes take a machine token only) and `@leyyo/entity` (linked with `"*"`), all peer
   dependencies.
+- `@leyyo/security-entity` (moved from leyyo/security-mono on 2026-11-16, same name) builds on
+  `@leyyo/security` (from the registry) and `@leyyo/entity` (linked with `"*"`), both peer
+  dependencies, so leyyo/security-mono does not depend on this repository.
 - `@leyyo/entity-graphql` builds on `@leyyo/graphql` and `@leyyo/common-http` (from the registry)
   and `@leyyo/entity` (linked with `"*"`), all peer dependencies.
 - `@leyyo/common-i18n` (from the registry) is a peer dependency of `@leyyo/entity`: enum labels

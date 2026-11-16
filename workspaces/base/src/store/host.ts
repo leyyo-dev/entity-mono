@@ -7,13 +7,10 @@ import {
   type Connection,
 } from '@leyyo/core';
 import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
-import { entityStores, type EntityStoresImpl } from './pool.ts';
+import { entityStores, healthChecks, type EntityStoresImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const storePool = entityStores as EntityStoresImpl;
-
-// Names of the health checks registered so far; a check is registered once per process.
-const checked = new Set<string>();
 
 /**
  * Puts the entity stores into the lifecycle: they open at bootstrap and close at shutdown.
@@ -63,14 +60,14 @@ export class EntityStoreHost {
     const infra = await import('@leyyo/app-infra');
     for (const connection of storePool.list()) {
       const name = `entity-store-${connection.name}`;
-      if (!checked.has(name)) {
+      if (!healthChecks.has(name)) {
         infra.health.register({
           name,
           critical: false,
           ...this._connectionOf(connection.name),
           check: () => connection.ping(),
         });
-        checked.add(name);
+        healthChecks.add(name);
       }
     }
   }
