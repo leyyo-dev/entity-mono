@@ -200,3 +200,14 @@ that wins over them) and answers `list({ query })` and the pair search with ids.
 outbox (`entity.record-written`, `{entity}.record-trashed`, ...) and `new EntitySearchFeeder()`,
 which the application starts like `EntityWorker`; `repo.reindex()` sends them all again. The design is in
 [`docs/search.md`](../../docs/search.md).
+
+## Health and metrics
+
+`EntityStoreHost` gives every attached store a non-critical health check, `entity-store-<name>`
+(`ping()` of the store), registered once per process through `healthChecks` of `@leyyo/core`. A
+store that cannot be reached makes the service `DEGRADED`, not `DOWN`; the report shows the
+store's connection (`required`, `usedBy`). The check runs once the application has imported
+`@leyyo/app-infra`, which plugs itself into the core; `@leyyo/entity` never depends on it. The
+package has no metrics of its own: the stores measure through the areas they are built on
+(`@leyyo/document`, `@leyyo/sql`, ...). Tests read the check from the recorder of
+`testTool.infra()` (`@leyyo/core/testing`).

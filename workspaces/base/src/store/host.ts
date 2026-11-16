@@ -1,21 +1,21 @@
 import {
   connections,
+  healthChecks,
   Injectable,
   OnBootstrap,
   OnShutdown,
-  packageGuard,
   type Connection,
 } from '@leyyo/core';
 import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
-import { entityStores, healthChecks, type EntityStoresImpl } from './pool.ts';
+import { entityStores, type EntityStoresImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const storePool = entityStores as EntityStoresImpl;
 
 /**
  * Puts the entity stores into the lifecycle: they open at bootstrap and close at shutdown.
- * When the application has imported `@leyyo/app-infra`, every store gets a non-critical
- * health check, `entity-store-<name>`. Joins the application when the package is imported; never
+ * Every store gets a non-critical health check, `entity-store-<name>`, in `healthChecks` of
+ * `@leyyo/core`; it runs once the application plugs in a health package. Joins the application when the package is imported; never
  * call it yourself.
  */
 @Injectable()
@@ -39,7 +39,7 @@ export class EntityStoreHost {
         }),
       ),
     );
-    await this._attachInfra();
+    this._registerChecks();
   }
 
   /** Closes every connection; one that fails to close does not keep the others open. */
@@ -49,25 +49,17 @@ export class EntityStoreHost {
     await Promise.allSettled(storePool.list().map((c) => c.close()));
   }
 
-  /**
-   * A check per store, when the application has imported
-   * `@leyyo/app-infra`; it is never loaded from here, so an application without it gets no infra endpoints.
-   */
-  private async _attachInfra(): Promise<void> {
-    if (!packageGuard.has('@leyyo/app-infra')) {
-      return;
-    }
-    const infra = await import('@leyyo/app-infra');
+  /** A check per store in `healthChecks` of `@leyyo/core`, once per process. */
+  private _registerChecks(): void {
     for (const connection of storePool.list()) {
       const name = `entity-store-${connection.name}`;
       if (!healthChecks.has(name)) {
-        infra.health.register({
+        healthChecks.register({
           name,
           critical: false,
           ...this._connectionOf(connection.name),
           check: () => connection.ping(),
         });
-        healthChecks.add(name);
       }
     }
   }
