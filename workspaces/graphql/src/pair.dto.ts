@@ -2,11 +2,11 @@ import { Field, setFqn } from '@leyyo/core';
 
 /** A pair as GraphQL sends it: the id and the display keys of the entity's pair. */
 export class PairDto {
-  @Field('text | integer') id!: string | number;
-  @Field('text') name!: string;
-  @Field('text | undefined') icon?: string;
-  @Field('text | undefined') color?: string;
-  @Field('text | undefined') bgColor?: string;
-  @Field('text | undefined') url?: string;
+  @Field('leyyo.core.PlainText | leyyo.core.Integer') id!: string | number;
+  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText | undefined') icon?: string;
+  @Field('leyyo.core.PlainText | undefined') color?: string;
+  @Field('leyyo.core.PlainText | undefined') bgColor?: string;
+  @Field('leyyo.core.PlainText | undefined') url?: string;
 }
 setFqn(PairDto, 'leyyo.entity.graphql.PairDto');

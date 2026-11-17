@@ -20,15 +20,15 @@ import { printSchema } from 'graphql';
 
 @Entity('test.graphql.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
 }
 
 @Entity('test.graphql.Product', { mode: 'current' })
 class Product {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() @Sortable() @Clonable() name!: string;
-  @Field('integer | undefined') @Filterable() price?: number;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() @Sortable() @Clonable() name!: string;
+  @Field('leyyo.core.Integer | undefined') @Filterable() price?: number;
   @Field('object | undefined') @Relation(() => Country) country?: unknown;
   @Field('object[] | undefined') @Relation(() => Country, { isMany: true }) markets?: unknown;
 }
@@ -115,7 +115,7 @@ describe('[1.1] schema', () => {
   test('[1.1.2] relations and enums need @Field to be served', () => {
     @Entity('test.graphql.Loose', { mode: 'current' })
     class Loose {
-      @Field('text') id!: string;
+      @Field('leyyo.core.PlainText') id!: string;
       @Relation(() => Country) country!: unknown;
     }
     let error: unknown;

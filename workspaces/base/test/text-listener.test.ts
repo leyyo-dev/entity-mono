@@ -18,15 +18,15 @@ import {
 
 @Entity('test.text.Product')
 class Product {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('unknown') @I18n() @InPair('name') name!: unknown;
-  @Field('text') sku!: string;
+  @Field('leyyo.core.PlainText') sku!: string;
 }
 
 @Entity('test.text.Plain')
 class Plain {
-  @Field('text') id!: string;
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
 }
 
 class ProductRepo extends Repo {

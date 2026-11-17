@@ -19,8 +19,8 @@ import {
 
 @Entity('test.store.Note', { mode: 'current' })
 class Note {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() title!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() title!: string;
 }
 
 class NoteRepo extends Repo {

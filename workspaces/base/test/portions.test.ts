@@ -30,20 +30,20 @@ import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
 @Entity('test.portions.Sale', { isolation: ['tenant'], dateParts: ['createdAt'] })
 class Sale {
-  @Field('text') id!: string;
-  @Field('text') @DateParts() @Filterable() saleDate!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @DateParts() @Filterable() saleDate!: string;
   @Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: ExchangePortion;
   @Field('object | undefined') @Exchange() fee?: ExchangePortion;
 }
 
 @Entity('test.portions.Basket', { isolation: ['tenant'], mode: 'current' })
 class Basket {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
 }
 
 @Entity('test.portions.BasketItem', { isolation: ['tenant'], mode: 'current' })
 class BasketItem {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Basket, { onDelete: 'cascade' }) basket!: { id: string };
 }
 
@@ -176,7 +176,7 @@ describe('[12.1] date parts', () => {
   test('[12.1.4] an entity cannot declare the parts of a date itself', () => {
     @Entity('test.portions.Bad', {})
     class Bad {
-      @Field('text') @DateParts() day!: string;
+      @Field('leyyo.core.PlainText') @DateParts() day!: string;
       @Field('object') dayParts!: object;
     }
     assert.throws(() => {

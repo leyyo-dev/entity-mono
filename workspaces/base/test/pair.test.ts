@@ -19,23 +19,23 @@ import {
   pair: { color: (d) => (d['isActive'] === true ? '#2e7d32' : '#c62828') },
 })
 class Status {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('unknown') @I18n() @InPair('name') title!: unknown;
-  @Field('text | undefined') @InPair('icon') icon?: string;
+  @Field('leyyo.core.PlainText | undefined') @InPair('icon') icon?: string;
   @Field('boolean') isActive!: boolean;
 }
 
 @Entity('test.pair.Person', { pair: { name: (d) => `${String(d['first'])} ${String(d['last'])}` } })
 class Person {
-  @Field('text') id!: string;
-  @Field('text') first!: string;
-  @Field('text') last!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') first!: string;
+  @Field('leyyo.core.PlainText') last!: string;
 }
 
 @Entity('test.pair.Tag')
 class Tag {
-  @Field('text') id!: string;
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
 }
 
 class StatusRepo extends Repo {
@@ -87,7 +87,7 @@ describe('[4.1] pair spec', () => {
       testTool.codeOf(() => {
         @Entity('test.pair.Twice', { pair: { icon: () => 'x' } })
         class Twice {
-          @Field('text') @InPair('icon') icon!: string;
+          @Field('leyyo.core.PlainText') @InPair('icon') icon!: string;
         }
         return entityMeta.of(Twice);
       }),
@@ -99,7 +99,7 @@ describe('[4.1] pair spec', () => {
     );
     @Entity('test.pair.NotText')
     class NotText {
-      @Field('integer') @InPair('color') color!: number;
+      @Field('leyyo.core.Integer') @InPair('color') color!: number;
     }
     assert.equal(
       testTool.codeOf(() => {

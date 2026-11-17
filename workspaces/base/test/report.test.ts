@@ -30,26 +30,26 @@ defineLiteral(StatusItems, 'test.report.ProductStatus');
 
 @Entity('test.report.Supplier', { isolation: ['tenant'], mode: 'current' })
 class Supplier {
-  @Field('text') id!: string;
-  @Field('text') @InPair('name') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @InPair('name') name!: string;
 }
 
 @Entity('test.report.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('text') id!: string;
-  @Field('text') @InPair('name') title!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @InPair('name') title!: string;
   @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
   @Field('object') @Enum(StatusItems, { inPortion: true }) status!: { id: string };
   /** An entity field, but neither filterable nor in the pair or the portion: others never read it. */
-  @Field('text | undefined') @InHistory() cost?: string;
+  @Field('leyyo.core.PlainText | undefined') @InHistory() cost?: string;
 }
 
 @Entity('test.report.OrderLine', { isolation: ['tenant'], mode: 'historical' })
 class OrderLine {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Product) @Filterable() product!: { id: string };
-  @Field('integer') @Filterable() quantity!: number;
-  @Field('text') note!: string;
+  @Field('leyyo.core.Integer') @Filterable() quantity!: number;
+  @Field('leyyo.core.PlainText') note!: string;
 }
 
 const repo = (cls: new () => object, collection: string): Repo =>

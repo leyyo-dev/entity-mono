@@ -45,8 +45,8 @@ registry.get(Authenticate).setCallback((ctx) => {
 
 @Entity('security-entity-test.Note', { mode: 'current' })
 class Note {
-  @Field('text') id!: string;
-  @Field('text') @Owner() owner!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Owner() owner!: string;
   @Field('object') acl?: { allowTokens?: string[] };
 }
 

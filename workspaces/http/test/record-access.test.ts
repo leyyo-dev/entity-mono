@@ -43,19 +43,19 @@ import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @Entity('test.http.Doc', { mode: 'current' })
 class Doc {
-  @Field('text') id!: string;
-  @Field('text') title!: string;
-  @Field('text | undefined') @Owner() ownerId?: string;
-  @Field('text | undefined') @Classification() level?: string;
-  @Field('text | undefined') @Boundary('location') locationId?: string;
-  @Field('text | undefined') @Parent() folderId?: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') title!: string;
+  @Field('leyyo.core.PlainText | undefined') @Owner() ownerId?: string;
+  @Field('leyyo.core.PlainText | undefined') @Classification() level?: string;
+  @Field('leyyo.core.PlainText | undefined') @Boundary('location') locationId?: string;
+  @Field('leyyo.core.PlainText | undefined') @Parent() folderId?: string;
 }
 
 @Entity('test.http.Folder', { mode: 'current' })
 @Contains(() => Doc)
 class Folder {
-  @Field('text') id!: string;
-  @Field('text | undefined') @Owner() ownerId?: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText | undefined') @Owner() ownerId?: string;
 }
 
 class DocRepo extends Repo {

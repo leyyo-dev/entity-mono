@@ -53,14 +53,14 @@ import { applySchema, openStores } from './stores.ts';
 
 @Entity('test.repo.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('unknown') @I18n() name!: unknown;
 }
 
 @Entity('test.repo.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('text') id!: string;
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
   @Relation(() => Country, { inPortion: true }) country!: unknown;
 }
 
@@ -77,10 +77,10 @@ class Brand {
   },
 })
 class Product {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() @Sortable() name!: string;
-  @Field('text') @Unique() code!: string;
-  @Field('text')
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() @Sortable() name!: string;
+  @Field('leyyo.core.PlainText') @Unique() code!: string;
+  @Field('leyyo.core.PlainText')
   @Derived((d) => String(d['name']).toLowerCase().replaceAll(' ', '-'), {
     from: ['name'],
     when: 'insert',
@@ -88,14 +88,14 @@ class Product {
   slug!: string;
   @Relation(() => Brand, { mode: 'current' }) brand!: unknown;
   @Enum(['active', 'passive'], { inPortion: true }) @Filterable() status!: unknown;
-  @Field('text | undefined') label?: string;
+  @Field('leyyo.core.PlainText | undefined') label?: string;
 }
 
 @Entity('test.repo.Account', { mode: 'current' })
 class Account {
-  @Field('text') id!: string;
-  @Field('text') @Immutable() number!: string;
-  @Field('text') holder!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Immutable() number!: string;
+  @Field('leyyo.core.PlainText') holder!: string;
 }
 
 const Trim = definePipe({
@@ -106,9 +106,9 @@ const Trim = definePipe({
 
 @Entity('test.repo.Ledger', { mode: 'current' })
 class Ledger {
-  @Field('text') id!: string;
-  @Field('text') @Trim() @Immutable() number!: string;
-  @Field('text | undefined') holder?: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Trim() @Immutable() number!: string;
+  @Field('leyyo.core.PlainText | undefined') holder?: string;
 }
 
 class LedgerRepo extends Repo {
@@ -120,8 +120,8 @@ class LedgerRepo extends Repo {
 // Two deploys of one entity during a rolling deploy: the same name, store and cache.
 @Entity('test.repo.ShapeOld', { mode: 'current', schema: 1 })
 class ShapeOld {
-  @Field('text') id!: string;
-  @Field('text | undefined') title?: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText | undefined') title?: string;
 }
 
 @Entity('test.repo.ShapeNew', {
@@ -135,8 +135,8 @@ class ShapeOld {
   },
 })
 class ShapeNew {
-  @Field('text') id!: string;
-  @Field('text | undefined') label?: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText | undefined') label?: string;
 }
 
 class ShapeOldRepo extends Repo {
@@ -507,8 +507,8 @@ describe('[2.10] hooks', () => {
   test('[2.10.1] before hooks change the record, after hooks see the stored one', async () => {
     @Entity('test.repo.Note')
     class Note {
-      @Field('text') id!: string;
-      @Field('text') text!: string;
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') text!: string;
     }
     const seen: unknown[] = [];
     class NoteRepo extends Repo {
@@ -717,8 +717,8 @@ describe('[2.13] clearing the cache', () => {
 
 @Entity('test.repo.Memo', { mode: 'current' })
 class Memo {
-  @Field('text') id!: string;
-  @Field('text') text!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') text!: string;
 }
 
 class MemoRepo extends Repo {
@@ -760,7 +760,7 @@ describe('[2.15] FQNs that give topics', () => {
   test('[2.15.1] an FQN with signs a topic does not take is refused when its repository is made', () => {
     @Entity('test.repo.order_line')
     class OddLine {
-      @Field('text') id!: string;
+      @Field('leyyo.core.PlainText') id!: string;
     }
     class OddLineRepo extends Repo {
       constructor() {
@@ -779,7 +779,7 @@ describe('[2.15] FQNs that give topics', () => {
   test('[2.15.2] an FQN starting with leyyo. is refused, for a repository and a remote', () => {
     @Entity('leyyo.repo.Own')
     class Own {
-      @Field('text') id!: string;
+      @Field('leyyo.core.PlainText') id!: string;
     }
     class OwnRepo extends Repo {
       constructor() {
@@ -827,7 +827,7 @@ describe('[2.16] values checked by their @Field', () => {
 
 @Entity('test.repo.Order', { mode: 'current' })
 class Order {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object[] | undefined') @Filterable() lines?: { sku: string; qty: number }[];
   @Field('object[] | undefined') notes?: { text: string }[];
 }
@@ -916,9 +916,9 @@ describe('[2.18] projected reads', () => {
       pair: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
     })
     class Person {
-      @Field('text') id!: string;
-      @Field('text') first!: string;
-      @Field('text') last!: string;
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') first!: string;
+      @Field('leyyo.core.PlainText') last!: string;
     }
     class PersonRepo extends Repo {
       constructor() {
@@ -980,9 +980,9 @@ describe('[2.19] internal fields', () => {
 
 @Entity('test.repo.Snippet', { mode: 'current' })
 class Snippet {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() @Sortable() title!: string;
-  @Field('text') @Filterable({ isRegex: true }) body!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() @Sortable() title!: string;
+  @Field('leyyo.core.PlainText') @Filterable({ isRegex: true }) body!: string;
 }
 
 class SnippetRepo extends Repo {

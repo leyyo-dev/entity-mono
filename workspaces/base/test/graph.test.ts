@@ -7,7 +7,7 @@ import { Entity, entityMeta, Relation } from '@leyyo/entity';
 /** The key of a developer error thrown by the call, or `undefined`. */
 @Entity('test.graph.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
 }
 
 @Entity('test.graph.Brand', { mode: 'current' })

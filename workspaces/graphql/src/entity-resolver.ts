@@ -138,21 +138,21 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
   const body = declared.has('id') ? OmitType(record, ['id']) : record;
 
   class Create extends body {
-    @Field('text | integer | undefined') id?: string | number;
+    @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined') id?: string | number;
   }
 
   class Replace extends body {
-    @Field('text') id!: string;
-    @Field('integer | undefined') revision?: number;
+    @Field('leyyo.core.PlainText') id!: string;
+    @Field('leyyo.core.Integer | undefined') revision?: number;
   }
 
   class Change extends PartialType(body) {
-    @Field('text') id!: string;
-    @Field('integer | undefined') revision?: number;
+    @Field('leyyo.core.PlainText') id!: string;
+    @Field('leyyo.core.Integer | undefined') revision?: number;
   }
 
   class Clone extends PartialType(body) {
-    @Field('text') id!: string;
+    @Field('leyyo.core.PlainText') id!: string;
   }
 
   return { create: Create, replace: Replace, patch: Change, clone: Clone };
@@ -228,15 +228,15 @@ export function EntityResolver(
   const repo = (): Repo => repositories.of(entity);
 
   class IdOnly {
-    @Field('text') id!: string;
+    @Field('leyyo.core.PlainText') id!: string;
   }
 
   class PairSearch extends PageQuery {
-    @Field('text | undefined') query?: string;
+    @Field('leyyo.core.PlainText | undefined') query?: string;
   }
 
   class Filter extends PageQuery {
-    @Field('text | undefined') query?: string;
+    @Field('leyyo.core.PlainText | undefined') query?: string;
     @Field(unionType(arrayType(toNode(FilterConditionDto)), refType('undefined')))
     where?: FilterCondition[];
     @Field(unionType(arrayType(toNode(FilterOrderDto)), refType('undefined')))

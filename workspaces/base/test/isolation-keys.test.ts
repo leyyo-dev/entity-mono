@@ -21,19 +21,19 @@ import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 
 @Entity('test.keys.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
-  @Field('text') @Unique() code!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique() code!: string;
 }
 
 @Entity('test.keys.Item', { isolation: ['tenant', 'region'], mode: 'current' })
 class Item {
-  @Field('text') id!: string;
-  @Field('text') @Unique() code!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique() code!: string;
 }
 
 @Entity('test.keys.Holder', { isolation: ['tenant', 'region'], mode: 'current' })
 class Holder {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Item, { onDelete: 'mark' }) item!: { id: string };
   @Field('object') @Relation(() => Country, { onDelete: 'mark' }) country!: { id: string };
 }
@@ -139,8 +139,8 @@ describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
 
 @Entity('test.keys.Note', { isolation: ['tenant', 'region'], mode: 'current' })
 class Note {
-  @Field('text') id!: string;
-  @Field('text') text!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') text!: string;
 }
 
 describe('[19.2] cache keys of the isolation', () => {

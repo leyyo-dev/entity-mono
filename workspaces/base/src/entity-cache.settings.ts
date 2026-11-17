@@ -14,10 +14,10 @@ export class EntityCacheSettings {
    * The most records per repository whose clear failed while the cache was unavailable and waits
    * to be done again; past it the oldest are dropped (and counted), their copies leave with the TTL.
    */
-  @Field('integer') lostMax = 10_000;
+  @Field('leyyo.core.Integer') lostMax = 10_000;
   /**
    * The least time between two tries to do the lost clears again, in milliseconds; a try runs after
    * a cache call that succeeded.
    */
-  @Field('integer') replayIntervalMs = 1000;
+  @Field('leyyo.core.Integer') replayIntervalMs = 1000;
 }

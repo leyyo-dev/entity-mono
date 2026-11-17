@@ -31,30 +31,30 @@ import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
 @Entity('test.search.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('text') id!: string;
-  @Field('text') @Search('high') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') name!: string;
 }
 
 @Entity('test.search.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('text') id!: string;
-  @Field('text') @Search('high') @Sortable() name!: string;
-  @Field('text | undefined') @Search('middle') code?: string;
-  @Field('text | undefined') note?: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') @Sortable() name!: string;
+  @Field('leyyo.core.PlainText | undefined') @Search('middle') code?: string;
+  @Field('leyyo.core.PlainText | undefined') note?: string;
   @Field('object | undefined') @Relation(() => Brand) @Search('middle') brand?: { id: string };
 }
 
 @Entity('test.search.Tag', { isolation: ['tenant'] })
 class Tag {
-  @Field('text') id!: string;
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
 }
 
 /** Relations of every kind to two targets, for one read per target. */
 @Entity('test.search.Kit', { isolation: ['tenant'], mode: 'historical' })
 class Kit {
-  @Field('text') id!: string;
-  @Field('text') @Search('high') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') name!: string;
   @Field('object | undefined') @Relation(() => Brand) maker?: { id: string };
   @Field('object[] | undefined') @Relation(() => Brand, { isMany: true }) partners?: unknown;
   @Field('object[] | undefined') @Relation(() => Tag, { isMany: true }) tags?: unknown;

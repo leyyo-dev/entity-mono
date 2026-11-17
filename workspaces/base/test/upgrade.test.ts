@@ -38,15 +38,15 @@ import { repoOf, drainOutbox } from '@leyyo/entity/testing';
   },
 })
 class Item {
-  @Field('text') id!: string;
-  @Field('text') label!: string;
-  @Field('text') @Unique() code!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') label!: string;
+  @Field('leyyo.core.PlainText') @Unique() code!: string;
 }
 
 // Version 1 was written before 4.1.54, with `createdBy` / `updatedBy` as `[user, client?, actor?]`.
 @Entity('test.upgrade.Note', { mode: 'current', schema: 2, upgrades: { 2: sysUserUpgrade() } })
 class Note {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
 }
 
 // Version 1 records written from 2026-11-08T10:00 on already hold the new order.
@@ -56,7 +56,7 @@ class Note {
   upgrades: { 2: sysUserUpgrade({ before: '2026-11-08T10:00:00Z' }) },
 })
 class Memo {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
 }
 
 class ItemRepo extends Repo {

@@ -76,7 +76,7 @@ const MaxItems = defineValidator<number>({
 
 /** A condition of `POST .../filter` and `.../report`; the repository checks the rest (`pag.2.8`). */
 class FilterConditionDto {
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') name!: string;
   @Field('leyyo.entity.FilterOp') op!: FilterOp;
   @Field('(string | number | boolean)[] | undefined') values?: (string | number | boolean)[];
 }
@@ -84,16 +84,16 @@ setFqn(FilterConditionDto, 'leyyo.entity.http.FilterConditionDto');
 
 /** A sort key of `POST .../filter` and `.../report`: a field and `asc` or `desc`. */
 class FilterOrderDto {
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') name!: string;
   @Field("'asc' | 'desc'") direction!: 'asc' | 'desc';
 }
 setFqn(FilterOrderDto, 'leyyo.entity.http.FilterOrderDto');
 
 /** A value of each group of `POST .../report`. */
 class ReportValueDto {
-  @Field('text') as!: string;
+  @Field('leyyo.core.PlainText') as!: string;
   @Field('leyyo.entity.ReportFn') fn!: ReportFn;
-  @Field('text | undefined') name?: string;
+  @Field('leyyo.core.PlainText | undefined') name?: string;
 }
 setFqn(ReportValueDto, 'leyyo.entity.http.ReportValueDto');
 
@@ -236,21 +236,21 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
 
   // Sources are declared on subclasses: mapped types copy field types, not HTTP sources.
   class Create extends body {
-    @Field('text | integer | undefined') id?: string | number;
+    @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined') id?: string | number;
   }
 
   class Replace extends body {
-    @Path() @Field('text') id!: string;
-    @Query() @Field('integer | undefined') revision?: number;
+    @Path() @Field('leyyo.core.PlainText') id!: string;
+    @Query() @Field('leyyo.core.Integer | undefined') revision?: number;
   }
 
   class Change extends PartialType(body) {
-    @Path() @Field('text') id!: string;
-    @Query() @Field('integer | undefined') revision?: number;
+    @Path() @Field('leyyo.core.PlainText') id!: string;
+    @Query() @Field('leyyo.core.Integer | undefined') revision?: number;
   }
 
   class Clone extends PartialType(body) {
-    @Path() @Field('text') id!: string;
+    @Path() @Field('leyyo.core.PlainText') id!: string;
   }
 
   return { create: Create, replace: Replace, patch: Change, clone: Clone };
@@ -287,30 +287,30 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     };
 
   class IdOnly {
-    @Path() @Field('text') id!: string;
+    @Path() @Field('leyyo.core.PlainText') id!: string;
   }
 
   class PairSearch extends PageQuery {
-    @Query() @Field('text | undefined') query?: string;
+    @Query() @Field('leyyo.core.PlainText | undefined') query?: string;
   }
 
   class Ids {
-    @Field('List<text>') @MaxItems(MAX_IDS) ids!: string[];
+    @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) ids!: string[];
   }
 
   class Codes {
-    @Field('List<text>') @MaxItems(MAX_IDS) codes!: string[];
+    @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) codes!: string[];
   }
 
   class Filter extends PageQuery {
-    @Field('text | undefined') query?: string;
+    @Field('leyyo.core.PlainText | undefined') query?: string;
     @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
     @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
   }
 
   class Report extends PageQuery {
-    @Field('text | undefined') yaml?: string;
-    @Field('text[] | undefined') groupBy?: string[];
+    @Field('leyyo.core.PlainText | undefined') yaml?: string;
+    @Field('leyyo.core.PlainText[] | undefined') groupBy?: string[];
     @Field(listOf(ReportValueDto)) values?: ReportValue[];
     @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
     @Field(listOf(FilterConditionDto)) having?: FilterCondition[];

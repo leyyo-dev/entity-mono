@@ -24,15 +24,15 @@ import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @Entity('test.http.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
 }
 
 @Entity('test.http.Product', { mode: 'current' })
 class Product {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() @Sortable() @Clonable() name!: string;
-  @Field('text') @Unique({ isCode: true }) code!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() @Sortable() @Clonable() name!: string;
+  @Field('leyyo.core.PlainText') @Unique({ isCode: true }) code!: string;
   @Field('object | undefined') @Relation(() => Country, { inPortion: true }) country?: unknown;
 }
 
@@ -70,7 +70,7 @@ interface Reply {
 }
 
 /** The token of a service (a machine: no `sub`) and of a user; the test scheme reads them as JSON. */
-const SERVICE = { azp: 'orders-service' };
+const SERVICE = { sub: 'orders-service', azp: 'orders-service' };
 const USER = { sub: 'u1', azp: 'web' };
 
 async function call(

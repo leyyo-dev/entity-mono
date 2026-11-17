@@ -34,16 +34,16 @@ const ProductStatusItems = ['draft', 'active', 'retired'] as const;
 
 @Entity('com.acme.shop.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('unknown') @I18n() @InPair('name') name!: Record<string, string>;
-  @Field('text') @InPair('icon') flag!: string;
+  @Field('leyyo.core.PlainText') @InPair('icon') flag!: string;
   @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
 }
 
 @Entity('com.acme.shop.City', { mode: 'current' })
 class City {
-  @Field('text') id!: string;
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
   @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
 }
 
@@ -51,15 +51,15 @@ class City {
 
 @Entity('com.acme.shop.Supplier', { isolation: ['tenant'], mode: 'current' })
 class Supplier {
-  @Field('text') id!: string;
-  @Field('text') @Unique() name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique() name!: string;
   @Field('object') @Relation(() => City, { inPortion: true }) city!: { id: string };
 }
 
 @Entity('com.acme.shop.Category', { isolation: ['tenant'], mode: 'current' })
 class Category {
-  @Field('text') id!: string;
-  @Field('text') name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
   @Field('object | undefined')
   @Relation(() => Category, { inPortion: true, cycleDepth: 1 })
   parent?: { id: string };
@@ -67,9 +67,9 @@ class Category {
 
 @Entity('com.acme.shop.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('text') id!: string;
-  @Field('text') @Unique() code!: string;
-  @Field('text') @InPair('name') @Filterable() @Sortable() title!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique() code!: string;
+  @Field('leyyo.core.PlainText') @InPair('name') @Filterable() @Sortable() title!: string;
   @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
   @Field('object') @Relation(() => Category, { inPortion: true }) category!: { id: string };
   @Field('object') @Enum(ProductStatusItems, { inPortion: true }) @Filterable() status!: {
@@ -81,16 +81,16 @@ class Product {
 
 @Entity('com.acme.shop.Order', { isolation: ['tenant'], mode: 'historical' })
 class Order {
-  @Field('text') id!: string;
-  @Field('text') @Unique() number!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique() number!: string;
 }
 
 @Entity('com.acme.shop.OrderLine', { isolation: ['tenant'], mode: 'historical' })
 class OrderLine {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Order, { onDelete: 'cascade' }) order!: { id: string };
   @Field('object') @Relation(() => Product) product!: { id: string };
-  @Field('integer') quantity!: number;
+  @Field('leyyo.core.Integer') quantity!: number;
 }
 
 // ── Repositories ─────────────────────────────────────────────────────────

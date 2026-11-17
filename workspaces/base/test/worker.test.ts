@@ -33,37 +33,37 @@ const RegionItems = ['europe', 'asia'] as const;
 
 @Entity('test.worker.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
 }
 
 @Entity('test.worker.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
 }
 
 @Entity('test.worker.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Brand, { onDelete: 'mark' }) brand!: { id: string };
 }
 
 @Entity('test.worker.Order', { isolation: ['tenant'], mode: 'current' })
 class Order {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
 }
 
 @Entity('test.worker.OrderLine', { isolation: ['tenant'], mode: 'current' })
 class OrderLine {
-  @Field('text') id!: string;
-  @Field('text') @Unique() code!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique() code!: string;
   @Field('object') @Relation(() => Order, { onDelete: 'cascade' }) order!: { id: string };
 }
 
 @Entity('test.worker.Shop', { isolation: ['tenant'], mode: 'current' })
 class Shop {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object[]')
   @Relation(() => Country, { isMany: true, inPortion: true, onDelete: 'mark' })
   countries!: { id: string }[];
@@ -71,19 +71,19 @@ class Shop {
 
 @Entity('test.worker.Mall', { isolation: ['tenant'], mode: 'current' })
 class Mall {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object[]') @Relation(() => Shop, { isMany: true }) shops!: { id: string }[];
 }
 
 // A source reached only through a historical hop, with the default onDelete (keep).
 @Entity('test.worker.Supplier', { mode: 'current' })
 class Supplier {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
 }
 
 @Entity('test.worker.Invoice', { mode: 'historical' })
 class Invoice {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Supplier) supplier!: { id: string };
 }
 

@@ -8,11 +8,11 @@ import { Field, Settings } from '@leyyo/core';
 @Settings('leyyo.entity.RelationSettings')
 export class RelationSettings {
   /** The most ids of one target read at once (`getMany`, `pairsOf`, `portionsOf`). */
-  @Field('integer') partSize = 500;
+  @Field('leyyo.core.Integer') partSize = 500;
   /** How long a pair stays in the local pair cache, in milliseconds; 0 turns the cache off. */
-  @Field('integer') pairCacheTtlMs = 300_000;
+  @Field('leyyo.core.Integer') pairCacheTtlMs = 300_000;
   /** The most pairs the local pair cache keeps; the oldest go first. */
-  @Field('integer') pairCacheMax = 10_000;
+  @Field('leyyo.core.Integer') pairCacheMax = 10_000;
   /**
    * The cache connection of the shared pair cache (`cache.get(name)` of `@leyyo/cache`), read after
    * the local pair cache and before the pair source; empty (the default) for none. Each service
@@ -21,7 +21,7 @@ export class RelationSettings {
    */
   @Field('string') sharedPairCache = '';
   /** How long a pair stays in the shared pair cache, in milliseconds. */
-  @Field('integer') sharedPairCacheTtlMs = 600_000;
+  @Field('leyyo.core.Integer') sharedPairCacheTtlMs = 600_000;
   /**
    * Whether a write that changes a record's pair (an update of a pair field, a trash, a remove;
    * never an insert) leaves a `{entity}.pair-changed` event in the outbox, so every pod of every

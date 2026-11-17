@@ -23,36 +23,36 @@ import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 
 @Entity('test.schema.Country', { mode: 'current', softDelete: false })
 class Country {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() name!: string;
 }
 
 @Entity('test.schema.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('text') id!: string;
-  @Field('text') @Unique() code!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique() code!: string;
   @Relation(() => Country, { mode: 'current' }) @Filterable() country!: unknown;
   @Field('unknown') @I18n() @Filterable() title!: unknown;
 }
 
 @Entity('test.schema.Product', { isolation: ['tenant'], mode: 'historical' })
 class Product {
-  @Field('text') id!: string;
-  @Field('text') @Unique({ with: ['brand'] }) sku!: string;
-  @Field('text') @Filterable() @Sortable() name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique({ with: ['brand'] }) sku!: string;
+  @Field('leyyo.core.PlainText') @Filterable() @Sortable() name!: string;
   @Relation(() => Brand, { mode: 'current' }) brand!: unknown;
 }
 
 @Entity('test.schema.Gadget', { mode: 'current', softDelete: false })
 class Gadget {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() someRatherLongFieldNameForTheIndex!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() someRatherLongFieldNameForTheIndex!: string;
 }
 
 @Entity('test.schema.Note', { mode: 'current' })
 class Note {
-  @Field('text') id!: string;
-  @Field('text') @Unique() title!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Unique() title!: string;
 }
 
 const repo = (cls: abstract new () => unknown, collection: string, store?: string): Repo =>
@@ -284,8 +284,8 @@ describe('[17.3] apply', () => {
   test('[17.3.2] records that already break a unique index stop the run; the index is not made', async () => {
     @Entity('test.schema.Code', { mode: 'current' })
     class Code {
-      @Field('text') id!: string;
-      @Field('text') @Unique() value!: string;
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') @Unique() value!: string;
     }
     const legacy = MemoryEntityStore.create('legacy').attach();
     await legacy.connect();

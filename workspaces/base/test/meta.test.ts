@@ -23,22 +23,22 @@ afterEach(() => {
 
 @Entity('test.entity.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
-  @Field('text') @I18n() name!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @I18n() name!: string;
 }
 
 @Entity('test.entity.Brand', { mode: 'current' })
 class Brand {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Relation(() => Country, { inPortion: true }) country!: unknown;
 }
 
 @Entity('test.entity.Product', { isolation: ['tenant'], mode: 'historical' })
 class Product {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() @Sortable() @InHistory() name!: string;
-  @Field('text') @Unique() code!: string;
-  @Field('text')
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() @Sortable() @InHistory() name!: string;
+  @Field('leyyo.core.PlainText') @Unique() code!: string;
+  @Field('leyyo.core.PlainText')
   @Derived((d) => String(d['name']).toLowerCase(), { from: ['name'], when: 'insert' })
   slug!: string;
   @Relation(() => Brand, { mode: 'current' }) brand!: unknown;
@@ -232,7 +232,7 @@ describe('[1.3] rules', () => {
   test('[1.3.5] fields starting with _ belong to the repository', () => {
     @Entity('test.entity.Reserved')
     class Reserved {
-      @Field('integer') _revision!: number;
+      @Field('leyyo.core.Integer') _revision!: number;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -245,15 +245,15 @@ describe('[1.3] rules', () => {
   test('[1.3.6] derived and unique fields name other declared fields', () => {
     @Entity('test.entity.BadDerived')
     class BadDerived {
-      @Field('text') @Derived(() => 'x', { from: ['missing'] }) slug!: string;
+      @Field('leyyo.core.PlainText') @Derived(() => 'x', { from: ['missing'] }) slug!: string;
     }
     @Entity('test.entity.BadUnique', { isolation: ['tenant'] })
     class BadUnique {
-      @Field('text') @Unique({ with: ['tenant', 'nope'] }) code!: string;
+      @Field('leyyo.core.PlainText') @Unique({ with: ['tenant', 'nope'] }) code!: string;
     }
     @Entity('test.entity.GoodUnique', { isolation: ['tenant'] })
     class GoodUnique {
-      @Field('text') @Unique({ with: ['tenant'] }) code!: string;
+      @Field('leyyo.core.PlainText') @Unique({ with: ['tenant'] }) code!: string;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -294,7 +294,7 @@ describe('[1.3] rules', () => {
     const lines = logger.$testCapture();
     @Entity('test.entity.Loose')
     class Loose {
-      @Field('text') brandId!: string;
+      @Field('leyyo.core.PlainText') brandId!: string;
     }
     entityMeta.verify([Loose]);
     assert.ok(

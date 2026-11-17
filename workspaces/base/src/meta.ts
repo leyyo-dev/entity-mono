@@ -704,7 +704,7 @@ export class EntityMeta {
 
   private _isText(node: TypeNode): boolean {
     if (node.kind === 'ref') {
-      return node.name === 'text' || node.name === 'string';
+      return node.name === 'leyyo.core.PlainText' || node.name === 'string';
     }
     if (node.kind === 'union') {
       return node.items.some((n) => this._isText(n));

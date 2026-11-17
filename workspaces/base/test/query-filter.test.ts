@@ -22,10 +22,10 @@ import {
 
 @Entity('test.query-filter.Note', { isolation: ['tenant'], mode: 'current' })
 class Note {
-  @Field('text') id!: string;
-  @Field('text') @Filterable() owner!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() owner!: string;
   @Field('boolean') shared!: boolean;
-  @Field('integer') @Filterable() @Sortable() size!: number;
+  @Field('leyyo.core.Integer') @Filterable() @Sortable() size!: number;
 }
 
 class NoteRepo extends Repo {

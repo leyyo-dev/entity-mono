@@ -34,19 +34,19 @@ const RegionItems = ['europe', 'asia'] as const;
 
 @Entity('test.feeds.Country', { mode: 'current' })
 class Country {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
 }
 
 @Entity('test.feeds.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
 }
 
 @Entity('test.feeds.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('text') id!: string;
+  @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Brand, { onDelete: 'mark' }) brand!: { id: string };
   @Field('object | undefined') @Exchange() price?: ExchangePortion;
 }
@@ -64,8 +64,8 @@ class Product {
   },
 })
 class Item {
-  @Field('text') id!: string;
-  @Field('text') @Search('high') label!: string;
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') label!: string;
 }
 
 const repo = (cls: new () => object, collection: string): Repo =>

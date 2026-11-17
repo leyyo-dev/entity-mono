@@ -88,9 +88,9 @@ describe('[3.1] setup', () => {
 describe('[3.2] regular expressions of callers', () => {
   @Entity('test.entity.document.Tag', { mode: 'current' })
   class Tag {
-    @Field('text') id!: string;
-    @Field('text') @Filterable({ isRegex: true }) name!: string;
-    @Field('text') @Filterable() note!: string;
+    @Field('leyyo.core.PlainText') id!: string;
+    @Field('leyyo.core.PlainText') @Filterable({ isRegex: true }) name!: string;
+    @Field('leyyo.core.PlainText') @Filterable() note!: string;
   }
 
   afterEach(() => {
