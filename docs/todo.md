@@ -32,3 +32,12 @@ Postponed on 2026-11-01 while designing (see `design.md`).
   - **Notifications** are built on the `after*` hooks: a notification class (`OrderShipped`) sent
     to its recipients on the channels each one chooses (mail of leyyo/email-mono, SMS of
     leyyo/sms-mono, websocket, a database inbox), as Laravel's `notify()`.
+
+## From the notes (user, 2026-11-17)
+
+- [25][hot] **Check isolation values for `::`**: keys join them with `::` (`base/src/repo.ts` near
+  3066, 3095, 4198), so `["a::b","c"]` and `["a","b::c"]` collide; ids are checked (near 3039),
+  isolation values are not (deep audit 9.18, P2). Also check the shape of `entity.*` topic data
+  before the cast in `base/src/worker.ts` near 160 (`null` gives a native TypeError; audit 3, X4).
+- [26][low] Cache "not found" in the **pair cache** (`base/src/relations.ts` near 204 and 295;
+  g:cas.1.1, the user, 2026-11-17); it skips it on purpose today.
