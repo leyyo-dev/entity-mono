@@ -235,6 +235,25 @@ outbox (`entity.record-written`, `{entity}.record-trashed`, ...) and `new Entity
 which the application starts like `EntityWorker`; `repo.reindex()` sends them all again. The design is in
 [`docs/search.md`](../../docs/search.md).
 
+## Editor support
+
+With `@leyyo/cli-ts` in the project (`leyyo editor` sets it up), `@leyyo/entity` brings its editor
+features through `"leyyo": { "editor": { "entry": "./dist/editor/index.js" } }` (the `./editor`
+export); they read the source only, never run it. All findings are warnings.
+
+| Where                                                                 | What                                                                                                                                                                                                        |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@Unique({ with })`, `@Derived(…, { from })`, `@Exchange({ at })`     | completion of the entity's fields; `leyyo.entity.field` for a name that is no field                                                                                                                         |
+| `list(request, { select })`, `report(...)`, `update(…, …, { unset })` | completion (only `@Filterable` fields in `where` and report groups, `@Sortable` in `orderBy`, the target's fields after `brand.`); `leyyo.entity.field`, `leyyo.entity.filterable`, `leyyo.entity.sortable` |
+| `findBy` / `getBy`                                                    | completion of the `@Unique` fields; `leyyo.entity.unique` for another field                                                                                                                                 |
+| the keys given to `insert`, `update`, `replace`, `upsert`             | `leyyo.entity.field`                                                                                                                                                                                        |
+| `'<entity FQN>:<action>'` strings                                     | completion of the actions of the entity's texts (`src/assets/i18n`, group `actions`) and `set-immutable`, `set-marker`; `leyyo.entity.action` for another one, when the entity has actions                  |
+| validators on an entity field                                         | `leyyo.entity.field-rule`: a validator of `@leyyo/core` or `@leyyo/rule-validator` that refuses every value of the `@Field` type (`@MinLength(3)` on `leyyo.core.Integer`)                                  |
+
+The repository of a call is a `Repo<Entity>` or a class extending `Repo` that names its entity in
+`super(Entity, …)`. A name that is no field gets the fix "Change to '…'" when one field is close to
+it. An entity with a base class that cannot be read is not checked for unknown names.
+
 ## Health and metrics
 
 `EntityStoreHost` gives every attached store a non-critical health check, `entity-store-<name>`

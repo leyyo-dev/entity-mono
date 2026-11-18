@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -34,6 +34,11 @@
       "@leyyo/entity-mono": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
+    },
+    "./editor": {
+      "@leyyo/entity-mono": "./src/editor/index.ts",
+      "types": "./dist/editor/index.d.ts",
+      "default": "./dist/editor/index.js"
     }
   },
   "files": [
@@ -61,6 +66,7 @@
   "peerDependencies": {
     "@leyyo/broker": "^2.0.0",
     "@leyyo/cache": "^2.0.0",
+    "@leyyo/cli-ts": "^2.0.25",
     "@leyyo/common-i18n": "^2.0.0",
     "@leyyo/core": "^2.0.4",
     "@leyyo/entity-types": "^2.0.0",
@@ -73,6 +79,7 @@
     "@leyyo/broker": "^2.0.0",
     "@leyyo/cache": "^2.0.0",
     "@leyyo/cache-redis": "^2.0.0",
+    "@leyyo/cli-ts": "^2.0.25",
     "@leyyo/common-i18n": "^2.0.0",
     "@leyyo/core": "^2.0.4",
     "@leyyo/document": "^2.0.0",
@@ -119,9 +126,17 @@
     },
     "@leyyo/protect": {
       "optional": true
+    },
+    "@leyyo/cli-ts": {
+      "optional": true
     }
   },
   "dependencies": {
     "yaml": "^2.9.1"
+  },
+  "leyyo": {
+    "editor": {
+      "entry": "./dist/editor/index.js"
+    }
   }
 }

@@ -802,6 +802,37 @@ reverse.
 - The relay, added last, stops sending before the handlers it feeds stop.
 - A failed stop is logged and the others still stop.
 
+## Field names checked in the editor (2026-11-18)
+
+**Situation.** An entity's fields are named as strings in many places: `@Unique({ with })`,
+`@Derived(…, { from })`, the filters, sorts and `select` of a list, the groups and columns of a
+report, `findBy`. A typo, or a filter on a field without `@Filterable`, is found only when the call
+runs and fails with `FilterFieldError` or a developer error.
+
+**In NestJS.** TypeORM's `FindOptionsWhere<T>` types the keys of `find`, but string paths
+(`order: { 'brand.name': … }` in query builders, `select` lists, index column lists) are plain
+strings; nothing checks them before a query runs.
+
+**What Leyyo offers.** `@leyyo/entity` brings its editor features to `@leyyo/cli-ts` through
+`"leyyo": { "editor" }`: completions of the entity's field names in those strings (only
+filterable fields in a filter, sortable in a sort, unique in `findBy`, and the fields of the target
+after `brand.`), warnings on a name that is no field (with the fix "did you mean"), on a filter,
+group or sort the field does not allow and on `findBy` of a field that is not unique; completions
+and checks of `<entity FQN>:<action>` permissions against the actions of the entity's texts; and a
+warning on a validator that refuses every value of its field's type (`@MinLength(3)` on
+`@Field('leyyo.core.Integer')`).
+
+```ts
+await bikes.list({ where: [{ name: 'modle', op: 'eq', values: ['Trail'] }] });
+//                                  ~~~~~~~ velo.catalog.Bike has no field 'modle'; did you mean 'model'?
+```
+
+**What it brings.**
+
+- The failures of a wrong name move from a run to the keystroke, in VS Code and IntelliJ alike.
+- The rules are those of the repository (`ALWAYS_LISTABLE`, the date parts, `@Unique`), so the
+  editor never warns about what runs.
+
 ## Lifecycle hooks, observers and notifications (planned, todo [23])
 
 **Situation.** Teams want to run code around a record's life (`afterInsert` sends a welcome mail)
