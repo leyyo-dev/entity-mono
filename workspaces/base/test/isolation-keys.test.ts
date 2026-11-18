@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -10,6 +10,7 @@ import {
   entityContext,
   entityNames,
   entityStores,
+  IsolationMissingError,
   OutboxRelay,
   Relation,
   repositories,
@@ -96,14 +97,21 @@ describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
   });
 
   test('[19.1.4] the trash record and the outbox events start with the isolation; recover and the relay find them', async () => {
+    // The lifecycle events of the earlier writes go first.
+    for (const key of keysOf('outbox')) {
+      await store.collection('outbox').remove(key);
+    }
     const item = await items.insert({ code: 'B' });
     const trashId = await items.trash(item['id'] as number);
     testMatch.same(keysOf('trashes'), [`t1::eu::${trashId}`]);
+    // Its record-created and its record-trashed.
     const events = keysOf('outbox');
-    assert.equal(events.length, 1);
-    assert.match(events[0] ?? '', /^t1::eu::[0-9a-f-]{36}$/);
-    const id = (store.docs('outbox').get(events[0] ?? '')?.value as unknown as OutboxEvent).id;
-    assert.equal(events[0], `t1::eu::${id}`);
+    assert.equal(events.length, 2);
+    for (const key of events) {
+      assert.match(key, /^t1::eu::[0-9a-f-]{36}$/);
+      const id = (store.docs('outbox').get(key)?.value as unknown as OutboxEvent).id;
+      assert.equal(key, `t1::eu::${id}`);
+    }
     assert.equal(await items.recover(trashId), 1);
     testMatch.same(keysOf('trashes'), []);
     const country = await countries.get((await countries.findBy('code', 'TR'))?.['id'] as string);
@@ -117,8 +125,8 @@ describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
       },
     };
     const relay = new OutboxRelay({ handlers: [handler] });
-    assert.equal(await relay.runOnce(), 3);
-    assert.equal(seen.length, 3);
+    assert.equal(await relay.runOnce(), 4);
+    assert.equal(seen.length, 4);
     testMatch.same(keysOf('outbox'), []);
   });
 
@@ -190,5 +198,39 @@ describe('[19.2] cache keys of the isolation', () => {
       }
     }
     assert.equal(entityNames.isolationKey([]), '');
+  });
+});
+
+describe('[19.3] isolation values with ::', () => {
+  test('[19.3.1] a value with :: is no isolation: a call fails closed, an event or a job finds nothing', async () => {
+    const notes = repositories.list().find((r) => r.definition.fqn === 'test.keys.Note');
+    assert.ok(notes !== undefined);
+    const before = [tenant, region] as const;
+    // `["a::b", "c"]` and `["a", "b::c"]` would give one key, `a::b::c::<id>`.
+    for (const [t, r] of [
+      ['a::b', 'c'],
+      ['a', 'b::c'],
+    ] as const) {
+      [tenant, region] = [t, r];
+      try {
+        for (const call of [
+          () => notes.insert({ id: 'n2', text: 'never written' }),
+          () => notes.find('n1'),
+          () => notes.list(),
+        ]) {
+          const error = await testTool.rejectionOf(call());
+          assert.ok(error instanceof IsolationMissingError, `${t} ${r}`);
+        }
+      } finally {
+        [tenant, region] = before;
+      }
+    }
+    // An event or a job that names such an isolation reads no record.
+    assert.equal(await notes.readIn({ tenant: 'acme::com', region: 'x' }, 'n1'), undefined);
+    assert.equal(await notes.stateIn({ tenant: 'acme', region: 'com::x' }, 'n1'), undefined);
+    await assert.rejects(
+      notes.clearCache({ isolation: { tenant: 'a::b', region: 'c' }, ids: ['n1'] }),
+      IsolationMissingError,
+    );
   });
 });

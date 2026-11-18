@@ -108,7 +108,8 @@ sent; `entity.search-ids` is a request (`request('entity.search-ids', search)`),
 Search documents must not be lost, so they don't take the best-effort path of the other hooks:
 
 1. The repo writes `entity.record-written` to the outbox in the record's transaction (trash and
-   remove already write `{entity}.record-trashed` and `{entity}.record-removed`).
+   remove write `{entity}.record-trashed` and `{entity}.record-removed`, as every write leaves its
+   lifecycle event; the feeder skips `record-created` and `record-updated`).
 2. A feeder (`EntitySearchFeeder`, started by the host when a hook with documents is attached)
    reads these events (from the broker, or from the outbox relay when there is none), reads the
    current record, skips it when the event's revision is older than the stored one, builds the

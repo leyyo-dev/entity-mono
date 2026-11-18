@@ -1,0 +1,326 @@
+import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { randomBytes } from 'node:crypto';
+import { config, Field, logger, Pii, type DeveloperError } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import { cache } from '@leyyo/cache';
+import {
+  Entity,
+  entityContext,
+  entityNames,
+  EntityPairListener,
+  EntitySearchFeeder,
+  entityStores,
+  EntityWorker,
+  InHistory,
+  Relation,
+  repositories,
+  type EntityEventData,
+  type OutboxEvent,
+  type Repo,
+} from '@leyyo/entity';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { dataProtection, keyRing } from '@leyyo/protect';
+import { MemoryKeyStore } from '@leyyo/protect/testing';
+import { veloBranches, veloFactories, veloFqns, veloPeople } from '@leyyo/test-velo';
+
+// The workshop of Velo: a repair ticket of a branch, about a bike of the catalog.
+@Entity(veloFqns.bike, { mode: 'current' })
+class Bike {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') frameNumber!: string;
+}
+
+@Entity(veloFqns.repairTicket, { isolation: ['branch'], mode: 'current' })
+class RepairTicket {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('object') @Relation(() => Bike, { onDelete: 'cascade' }) bike!: { id: string };
+  @Field('leyyo.core.PlainText') @InHistory() mechanic!: string;
+  @Field('leyyo.core.PlainText') issue!: string;
+  @Field('leyyo.core.PlainText') @InHistory() status!: string;
+  @Field('leyyo.core.PlainText | undefined') @Pii() @InHistory() customerEmail?: string;
+}
+
+// The same with no data protection set up (`[23.2]`).
+@Entity('velo.workshop.Callback', { isolation: ['branch'] })
+class Callback {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText | undefined') @Pii() @InHistory() phone?: string;
+}
+
+const [istanbul, amsterdam] = veloBranches;
+const customer = veloPeople.find((p) => !p.isStaff);
+let branch = istanbul?.id ?? 'velo-istanbul';
+let bikes: Repo;
+let tickets: Repo;
+
+/** The events waiting in the outbox, oldest first. */
+async function waiting(): Promise<OutboxEvent[]> {
+  const records = await entityStores
+    .get()
+    .collection('outbox')
+    .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
+  return records.map((r) => r.value as unknown as OutboxEvent);
+}
+
+async function clear(): Promise<void> {
+  const col = entityStores.get().collection('outbox');
+  for (const e of await waiting()) {
+    await col.remove(e.id);
+  }
+}
+
+/** The data of the waiting events of a topic of the ticket entity. */
+async function ticketEvents(
+  event:
+    'record-created' | 'record-updated' | 'record-trashed' | 'record-recovered' | 'record-removed',
+): Promise<EntityEventData[]> {
+  const topic = entityNames.eventTopic(veloFqns.repairTicket, event);
+  return (await waiting()).filter((e) => e.topic === topic).map((e) => e.data as EntityEventData);
+}
+
+/** A new ticket of the Velo workshop, as the factory makes it, with a bike of its own. */
+async function newTicket(): Promise<Record<string, unknown>> {
+  const made = veloFactories.repairTickets.make();
+  const bike = veloFactories.bikes.make({ id: made.bike });
+  await bikes.insert({ id: bike.id, frameNumber: bike.frameNumber });
+  return tickets.insert({
+    id: made.id,
+    bike: { id: bike.id },
+    mechanic: made.mechanic,
+    issue: made.issue,
+    status: made.status,
+    customerEmail: customer?.email,
+  });
+}
+
+/** The clear value of a protected history value of the ticket's field in a branch. */
+function opened(field: string, payload: unknown, at = branch): unknown {
+  const protector = dataProtection
+    .forPurpose(`entity.history.${veloFqns.repairTicket}.${field}`)
+    .forPurpose(`branch=${at}`);
+  return JSON.parse(protector.unprotect(String(payload))) as unknown;
+}
+
+beforeAll(async () => {
+  config.load({
+    sources: [testTool.source({ PROTECT_MASTER_KEYS: randomBytes(32).toString('base64') })],
+  });
+  dataProtection.configure({ store: new MemoryKeyStore() });
+  await keyRing.refresh();
+  await MemoryEntityStore.create().attach().connect();
+  entityContext.use({
+    client: () => 'velo-web',
+    user: () => 'defne-yildirim',
+    isolation: { branch: () => branch },
+  });
+  bikes = repoOf(Bike, { collection: 'bikes', ids: 'given' });
+  tickets = repoOf(RepairTicket, { collection: 'repair_tickets', ids: 'given' });
+  repoOf(Callback, { collection: 'callbacks' });
+});
+
+afterEach(() => {
+  branch = istanbul?.id ?? 'velo-istanbul';
+});
+
+afterAll(() => {
+  entityStores.$testReset();
+  cache.$testReset();
+  repositories.$testReset();
+  entityContext.$testReset();
+  dataProtection.$testReset();
+  config.$testReset();
+});
+
+describe('[23.1] lifecycle events', () => {
+  test('[23.1.1] an insert writes record-created with who, when and the @InHistory values; a @Pii value goes protected', async () => {
+    await clear();
+    const before = new Date().toISOString();
+    const ticket = await newTicket();
+    const [created] = await ticketEvents('record-created');
+    testMatch.like(created, {
+      entity: veloFqns.repairTicket,
+      id: ticket['id'],
+      revision: 1,
+      isolation: { branch },
+      by: ['velo-web', 'defne-yildirim'],
+      isSystem: false,
+    });
+    assert.ok((created?.at ?? '') >= before);
+    // Only the @InHistory fields, each as written; `issue` is not one.
+    testMatch.same(Object.keys(created?.values ?? {}).sort(), [
+      'customerEmail',
+      'mechanic',
+      'status',
+    ]);
+    testMatch.same(created?.values?.['status'], { after: 'open' });
+    const email = created?.values?.['customerEmail'];
+    assert.equal(email?.isProtected, true);
+    assert.ok(!JSON.stringify(created).includes(customer?.email ?? '@'));
+    assert.equal(opened('customerEmail', email.after), customer?.email);
+    // Every record writes it, not only those other entities follow: a bike has no relation to it.
+    assert.equal(
+      (await waiting()).filter((e) => e.topic === 'velo.catalog.bike.record-created').length,
+      1,
+    );
+  });
+
+  test('[23.1.2] an update writes record-updated with the changed fields and the old and new values of the @InHistory ones', async () => {
+    const ticket = await newTicket();
+    await clear();
+    const mechanic = veloPeople.find((p) => p.role === 'mechanic' && p.id !== ticket['mechanic']);
+    await tickets.update(ticket['id'] as string, {
+      status: 'in-progress',
+      issue: 'A flat rear tyre and a loose headset',
+      mechanic: mechanic?.id,
+    });
+    const [updated] = await ticketEvents('record-updated');
+    testMatch.like(updated, { revision: 2, isSystem: false, by: ['velo-web', 'defne-yildirim'] });
+    // The fields that changed, without the dates, the users and the revision of the write.
+    testMatch.same(updated?.fields, ['issue', 'mechanic', 'status']);
+    testMatch.same(updated?.values?.['status'], { before: 'open', after: 'in-progress' });
+    testMatch.same(updated?.values?.['mechanic'], {
+      before: ticket['mechanic'],
+      after: mechanic?.id,
+    });
+    // An unchanged @InHistory field is not carried.
+    assert.equal(updated?.values?.['customerEmail'], undefined);
+  });
+
+  test('[23.1.3] trash, recover and remove write their events as the caller', async () => {
+    const ticket = await newTicket();
+    const id = ticket['id'] as string;
+    await clear();
+    const trashId = await tickets.trash(id);
+    await tickets.recover(trashId);
+    await tickets.remove(id);
+    for (const event of ['record-trashed', 'record-recovered', 'record-removed'] as const) {
+      const [data] = await ticketEvents(event);
+      testMatch.like(data, { id, isSystem: false, by: ['velo-web', 'defne-yildirim'] }, event);
+      assert.equal(data?.values, undefined, event);
+    }
+    testMatch.same(
+      (await ticketEvents('record-trashed')).map((d) => d.trashId),
+      [trashId],
+    );
+  });
+
+  test('[23.1.4] a cascade and the trash purge write their events as the system', async () => {
+    const ticket = await newTicket();
+    const id = ticket['id'] as string;
+    const bikeId = (ticket['bike'] as { id: string }).id;
+    await clear();
+    await bikes.trash(bikeId);
+    const [bikeTrashed] = (await waiting()).filter(
+      (e) => e.topic === 'velo.catalog.bike.record-trashed',
+    );
+    const worker = new EntityWorker({ purgesTrash: false });
+    await worker.handle(
+      bikeTrashed?.topic ?? '',
+      bikeTrashed?.data ?? { entity: '', id: '', revision: 0 },
+    );
+    const [cascaded] = await ticketEvents('record-trashed');
+    testMatch.like(cascaded, {
+      id,
+      isSystem: true,
+      trashId: (bikeTrashed?.data as EntityEventData | undefined)?.trashId,
+    });
+    assert.equal(typeof cascaded?.trashId, 'string');
+    await clear();
+    // Purged: the bike's trash record goes with the bike; the ticket follows its remove event.
+    assert.equal(await bikes.purgeTrash(new Date(Date.now() + 60_000)), 1);
+    const [removed] = (await waiting()).filter(
+      (e) => e.topic === 'velo.catalog.bike.record-removed',
+    );
+    testMatch.like(removed?.data, { id: bikeId, isSystem: true });
+    await worker.handle(removed?.topic ?? '', removed?.data ?? { entity: '', id: '', revision: 0 });
+    testMatch.like((await ticketEvents('record-removed'))[0], { id, isSystem: true });
+  });
+
+  test('[23.1.5] setInternal and a ticket of another branch write theirs in their isolation', async () => {
+    branch = amsterdam?.id ?? 'velo-amsterdam';
+    const ticket = await newTicket();
+    await clear();
+    await tickets.setInternal(ticket['id'] as string, '_auth', { allowTokens: ['u:lars'] });
+    const [updated] = await ticketEvents('record-updated');
+    testMatch.like(updated, { isolation: { branch }, fields: ['_auth'], isSystem: false });
+    assert.equal(updated?.values, undefined);
+  });
+
+  test('[23.1.6] a worker job writes record-updated as the system', async () => {
+    const ticket = await newTicket();
+    await clear();
+    // A mark job of a relation (here called by hand): the owner's portion gets the trash id.
+    const bikeId = (ticket['bike'] as { id: string }).id;
+    assert.equal(await tickets.markOwners('bike', bikeId, { branch }, 'trash-velo-1', true), 1);
+    const [updated] = await ticketEvents('record-updated');
+    testMatch.like(updated, { id: ticket['id'], fields: ['bike'], isSystem: true });
+  });
+});
+
+describe('[23.2] protection', () => {
+  test('[23.2.1] an @InHistory @Pii field without data protection is a developer error at the first use', async () => {
+    dataProtection.$testReset();
+    try {
+      const callbacks = repositories
+        .list()
+        .find((r) => r.definition.fqn === 'velo.workshop.Callback');
+      const error = await testTool.rejectionOf(
+        callbacks?.insert({ phone: '+1 555 0142' }) ?? Promise.resolve(),
+      );
+      assert.equal((error as DeveloperError).code, 'leyyo.entity.history-without-protection');
+      testMatch.like((error as DeveloperError).params, { fields: ['phone'] });
+    } finally {
+      dataProtection.configure({ store: new MemoryKeyStore() });
+      await keyRing.refresh();
+    }
+  });
+});
+
+describe('[23.3] event data of another shape', () => {
+  test('[23.3.1] the worker, the search feeder and the pair listener skip it without a native error', async () => {
+    const lines = logger.$testCapture();
+    const topic = entityNames.eventTopic(veloFqns.bike, 'record-trashed');
+    const handlers = [
+      new EntityWorker({ purgesTrash: false }),
+      new EntitySearchFeeder(),
+      new EntityPairListener(),
+    ];
+    try {
+      for (const handler of handlers) {
+        for (const data of [
+          null,
+          'x',
+          { entity: veloFqns.bike },
+          { entity: veloFqns.bike, id: 'b', revision: 1, isolation: { branch: 3 } },
+        ]) {
+          await handler.handle(topic, data as unknown as OutboxEvent['data']);
+          await handler.handle(
+            entityNames.pairTopic(veloFqns.bike),
+            data as unknown as OutboxEvent['data'],
+          );
+        }
+        await handler.handle('entity.schema-outdated', null as unknown as OutboxEvent['data']);
+      }
+      assert.ok(lines.some((l) => l.message === 'an entity event of another shape is skipped'));
+    } finally {
+      logger.$testReset();
+    }
+  });
+});
+
+describe('[23.4] entities of leyyo packages', () => {
+  test('[23.4.1] an entity a leyyo package ships writes no lifecycle events: a broker refuses its topics', async () => {
+    @Entity('leyyo.saga.VeloRun')
+    class VeloRun {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') step!: string;
+    }
+    const runs = repoOf(VeloRun, { collection: 'velo_runs', leyyoOwned: true });
+    await clear();
+    const run = await runs.insert({ step: 'reserve-bike' });
+    await runs.update(run['id'] as string, { step: 'charge-card' });
+    await runs.remove(run['id'] as string);
+    testMatch.same(await waiting(), []);
+  });
+});

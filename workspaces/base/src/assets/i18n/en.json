@@ -25,6 +25,8 @@
   },
   "leyyo.entity.EntityEvent": {
     "portion-changed": "Portion changed",
+    "record-created": "Created",
+    "record-updated": "Changed",
     "record-trashed": "Moved to the trash",
     "record-recovered": "Brought back",
     "record-removed": "Deleted for good"
@@ -52,6 +54,7 @@
     "FieldNotWritableError": "{{entity}} {{id}} cannot change {{fields}}",
     "BulkStalledError": "A bulk job of {{entity}} cannot go on; it is tried again later",
     "RecordBehindError": "{{entity}} {{id}} is read at revision {{read}}, behind its event ({{revision}}); it is tried again later",
-    "WorkerStoppedError": "The worker stops; the job of {{entity}} is left for later"
+    "WorkerStoppedError": "The worker stops; the job of {{entity}} is left for later",
+    "AcrossDeniedError": "Reading {{entity}} across isolations needs the permission {{permission}}"
   }
 }

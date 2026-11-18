@@ -108,6 +108,54 @@ npm install @leyyo/core @leyyo/entity
   `[user, client?, actor?]`; an entity turns them with a schema upgrade:
   `@Entity(fqn, { schema: 2, upgrades: { 2: sysUserUpgrade() } })` (design section 7).
 
+## Lifecycle events
+
+Every write of every entity leaves an event in the outbox, in the transaction of the write, on a
+topic of its entity (`entityNames.eventTopic(fqn, event)`): `{entity}.record-created`,
+`.record-updated`, `.record-trashed`, `.record-recovered` and `.record-removed`
+(`velo.workshop.repair-ticket.record-updated`). A history service (leyyo/history-mono) listens to
+them; keeping the history is not this package's job.
+
+- The data (`EntityEventData`) names the record (`entity`, `id`, `revision`, `isolation`) and says
+  when (`at`), who (`by`, `[client, user, actor]`) and whether the repository wrote it on its own
+  (`isSystem`: the workers' jobs, cascades, schema upgrades, exchange fills, the trash purge).
+- `record-updated` names the stored fields that changed (`fields`; the dates, the users and the
+  revision of the write left out); `record-created` and `record-updated` carry the values of the
+  `@InHistory` fields (`values`: `{ status: { before: 'open', after: 'in-progress' } }`).
+- The values of a `@Pii` (of `@leyyo/core`) or `@Encrypted` field go as payloads of
+  `@leyyo/protect` (`isProtected: true`; purpose `entity.history.<entity FQN>.<field>` and one
+  nested purpose per isolation value). Without data protection such an `@InHistory` field is the
+  developer error `leyyo.entity.history-without-protection` at the repository's first use.
+- One outbox row per record write, written by every path (`insert`, `update`, `replace`,
+  `upsert`, `setInternal`, the bulk jobs, cascades, `trash`, `recover`, `remove`, `purgeTrash`).
+  Consumers subscribe to the topics they need: `EntityWorker`, `EntitySearchFeeder`, the pair
+  listener and the ClickHouse mirror skip `record-created` and `record-updated`.
+- Handlers check the shape of an event's data first (`entityEventCheck`); data of another shape
+  is logged and skipped.
+
+## Reads across isolations
+
+`repo.across(options?)` is a read-only view over the records of every isolation, or of those of
+`isolations` (a name left out takes every value):
+
+```ts
+const fleet = rentals.across({
+  isolations: [{ branch: 'velo-istanbul' }, { branch: 'velo-kobenhavn' }],
+});
+await fleet.list({ where: [{ name: 'batteryPercent', op: 'lt', values: [20] }] });
+await fleet.find(id); // uuid ids; a counter or given id needs its isolation: find(id, { branch })
+```
+
+- `find`, `get`, `getMany`, `exists`, `list` (no search text) and `pairs`; no writes.
+- Every call asks `permissionCheck` of `@leyyo/core` for `<entity FQN>:across` with no fallback:
+  without a security hook, or without the permission, it fails with `AcrossDeniedError` (403).
+- Every call is logged (`info`, `records are read across isolations`) with the caller and what it
+  read. The query filter of the call still applies; trashed records are not read.
+- A global entity has no isolation to cross (`leyyo.entity.across-global`).
+
+An isolation value is never empty and never holds `::`, which joins the parts of a key: a call
+with such a value fails with `IsolationMissingError`, an event or a job naming it reads nothing.
+
 ## Encrypted fields
 
 `@Encrypted()` stores a field encrypted and authenticated by `@leyyo/protect` (an optional peer;

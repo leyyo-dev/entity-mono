@@ -1,4 +1,4 @@
-import { DeveloperError, testResets } from '@leyyo/core';
+import { DeveloperError, fieldsOf, testResets, type AnyClass } from '@leyyo/core';
 import type { DataProtection, Protector } from '@leyyo/protect';
 import type { EntityDocument } from './decorators.ts';
 import type { EntityDefinition } from './meta.ts';
@@ -8,6 +8,15 @@ import type { EntityDefinition } from './meta.ts';
  * (`DATA_PROTECTION_KEY`); read here so `@leyyo/entity` never imports the optional peer.
  */
 const DATA_PROTECTION_KEY = '@leyyo/protect/protection';
+/** The FQN of the pipe of `@Pii` of `@leyyo/core`. */
+const PII_FQN = 'leyyo.core.Pii';
+
+/** The `@InHistory` fields of an entity, and those whose values are carried protected. */
+interface HistoryFields {
+  readonly names: readonly string[];
+  /** The `@Pii` and `@Encrypted` ones among them. */
+  readonly protectedNames: ReadonlySet<string>;
+}
 
 /**
  * Protects and unprotects the `@Encrypted` fields of a record with `@leyyo/protect`: a field's
@@ -19,6 +28,7 @@ class EncryptedFields {
   /** The protector of each encrypted field, by `<FQN>.<field>`; as many as such fields. */
   private readonly _protectors = new Map<string, Protector>();
   private readonly _names = new WeakMap<EntityDefinition, readonly string[]>();
+  private readonly _history = new WeakMap<EntityDefinition, HistoryFields>();
 
   /** The encrypted fields of an entity; empty for most. */
   namesOf(def: EntityDefinition): readonly string[] {
@@ -49,6 +59,68 @@ class EncryptedFields {
         },
       );
     }
+  }
+
+  /**
+   * The `@InHistory` fields of an entity, whose values its lifecycle events carry, and those of
+   * them that are `@Pii` (of `@leyyo/core`) or `@Encrypted`: their values are carried protected.
+   */
+  historyOf(cls: AnyClass, def: EntityDefinition): HistoryFields {
+    let found = this._history.get(def);
+    if (found === undefined) {
+      const names = [...def.fields.values()].filter((f) => f.flags.isInHistory).map((f) => f.name);
+      const pii = new Set(
+        fieldsOf(cls)
+          .filter((f) => [...f.pipes.values()].flat().some((p) => p.spec.fqn === PII_FQN))
+          .map((f) => f.name),
+      );
+      const protectedNames = new Set(
+        names.filter((n) => pii.has(n) || def.fields.get(n)?.flags.isEncrypted === true),
+      );
+      found = { names, protectedNames };
+      this._history.set(def, found);
+    }
+    return found;
+  }
+
+  /**
+   * Data protection is set up for an entity whose lifecycle events carry protected values: an
+   * `@InHistory` field that is `@Pii` or `@Encrypted` needs `@leyyo/protect` with a key store, as
+   * an `@Encrypted` field does, so its value never leaves the service in clear.
+   * @throws {DeveloperError} `leyyo.entity.history-without-protection`.
+   */
+  assertHistoryProtection(cls: AnyClass, def: EntityDefinition): void {
+    const names = [...this.historyOf(cls, def).protectedNames];
+    if (names.length > 0 && this._protection()?.isConfigured !== true) {
+      throw new DeveloperError(
+        'leyyo.entity.history-without-protection',
+        `${def.fqn} has @InHistory fields with personal or encrypted values (${names.join(', ')}) but data protection is not set up`,
+        {
+          entity: def.fqn,
+          fields: names,
+          hint: 'The lifecycle events carry the values of @InHistory fields; a @Pii or @Encrypted value goes out only as a payload of @leyyo/protect.',
+          fix: 'Install @leyyo/protect, import it and set its key store where the stores are set up: dataProtection.configure({ store: new EntityKeyStore() }), with PROTECT_MASTER_KEYS in the environment; or drop @InHistory from these fields.',
+        },
+      );
+    }
+  }
+
+  /**
+   * The value of an `@InHistory` field as a lifecycle event carries it: the JSON text of the value
+   * protected with the purpose `entity.history.<FQN>.<field>` and one nested purpose per isolation
+   * value (`tenant=t1`), as `@Encrypted` does for the record.
+   */
+  protectHistory(
+    def: EntityDefinition,
+    iso: readonly string[],
+    field: string,
+    value: unknown,
+  ): string {
+    let protector = this._base(def, field, 'entity.history.');
+    def.isolation.forEach((name, i) => {
+      protector = protector.forPurpose(`${name}=${iso[i] ?? ''}`);
+    });
+    return protector.protect(JSON.stringify(value));
   }
 
   /** A copy of `doc` with its encrypted fields protected; `doc` itself without such fields. */
@@ -106,17 +178,28 @@ class EncryptedFields {
     return out;
   }
 
-  private _base(def: EntityDefinition, field: string): Protector {
-    const key = `${def.fqn}.${field}`;
+  /** The protector of a field under a purpose prefix: `entity.` for records, `entity.history.`. */
+  private _base(def: EntityDefinition, field: string, prefix = 'entity.'): Protector {
+    const key = `${prefix}${def.fqn}.${field}`;
     let found = this._protectors.get(key);
     if (found === undefined) {
-      this.assertProtection(def);
-      const protection = this._protection();
-      if (protection === undefined) {
-        // Never: assertProtection threw above.
-        return this._base(def, field);
+      if (prefix === 'entity.') {
+        this.assertProtection(def);
       }
-      found = protection.forPurpose(`entity.${key}`);
+      const protection = this._protection();
+      if (protection?.isConfigured !== true) {
+        throw new DeveloperError(
+          'leyyo.entity.encrypted-without-protection',
+          `${def.fqn}.${field} needs data protection, which is not set up`,
+          {
+            entity: def.fqn,
+            fields: [field],
+            hint: 'An @Encrypted field, and a @Pii or @Encrypted field in the history, is written as a payload of @leyyo/protect; without its key ring nothing can be written or read.',
+            fix: 'Install @leyyo/protect, import it and set its key store where the stores are set up: dataProtection.configure({ store: new EntityKeyStore() }), with PROTECT_MASTER_KEYS in the environment.',
+          },
+        );
+      }
+      found = protection.forPurpose(key);
       this._protectors.set(key, found);
     }
     return found;

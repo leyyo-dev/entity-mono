@@ -1,5 +1,6 @@
 import { hub, logger } from '@leyyo/core';
 import type { EntityEvent } from './entity-event.ts';
+import { entityEventCheck } from './entity-event-check.ts';
 import { entityNames } from './entity-names.ts';
 import {
   ENTITY_TOPICS,
@@ -87,12 +88,14 @@ export class EntitySearchFeeder implements OutboxHandler {
     if (topic !== ENTITY_TOPICS.recordWritten && (event === undefined || !EVENTS.includes(event))) {
       return;
     }
-    const record = data as EntityEventData;
-    // The topic of an entity names it; an event with another entity in it is not this topic's.
-    if (event !== undefined && topic !== entityNames.eventTopic(record.entity, event)) {
+    if (!entityEventCheck.isRecord(topic, data)) {
       return;
     }
-    await this._record(topic, event, record);
+    // The topic of an entity names it; an event with another entity in it is not this topic's.
+    if (event !== undefined && topic !== entityNames.eventTopic(data.entity, event)) {
+      return;
+    }
+    await this._record(topic, event, data);
   }
 
   /** Needs the topics of every searched entity not needed yet. */

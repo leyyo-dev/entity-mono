@@ -10,17 +10,18 @@ import {
   type StoreCollection,
   type StoreRecord,
 } from './store/index.ts';
+import type { SysUser } from '@leyyo/entity-types';
 import { OutboxSettings } from './outbox.settings.ts';
 
 /**
- * The shared topics of entity events, by what happened. The events that records of other entities
- * act on have a topic per entity instead: `{entity}.portion-changed`, `{entity}.record-trashed`,
- * `{entity}.record-recovered`, `{entity}.record-removed` (`entityNames.eventTopic(fqn, event)`,
- * `EntityEventItems`), and a record's pair change `{entity}.pair-changed`
- * (`entityNames.pairTopic(fqn)`).
+ * The shared topics of entity events, by what happened. The events of an entity have a topic per
+ * entity instead: `{entity}.portion-changed`, the lifecycle of every record
+ * (`{entity}.record-created`, `.record-updated`, `.record-trashed`, `.record-recovered`,
+ * `.record-removed`; `entityNames.eventTopic(fqn, event)`, `EntityEventItems`), and a record's
+ * pair change `{entity}.pair-changed` (`entityNames.pairTopic(fqn)`).
  */
 export const ENTITY_TOPICS = Object.freeze({
-  /** A record of a searched entity was written; its search document is sent again. */
+  /** A record of a fed entity (search, `recordFeeds`) was written; its feeds copy it again. */
   recordWritten: 'entity.record-written',
   /** Stored records of an entity are older than its schema; a worker upgrades them. */
   schemaOutdated: 'entity.schema-outdated',
@@ -29,8 +30,24 @@ export const ENTITY_TOPICS = Object.freeze({
 });
 
 /**
+ * The value of an `@InHistory` field in a lifecycle event: what was written (`after`) and, in
+ * `record-updated`, what it replaced (`before`); a missing side had no value. The value of a
+ * `@Pii` or `@Encrypted` field is a payload of `@leyyo/protect` (`isProtected`): the JSON text
+ * of the value protected with the purpose `entity.history.<FQN>.<field>` and one nested purpose
+ * per isolation value (`tenant=t1`), so only a service with the key ring reads it.
+ */
+export interface HistoryValue {
+  readonly before?: unknown;
+  readonly after?: unknown;
+  /** Whether `before` and `after` are payloads of `@leyyo/protect`. */
+  readonly isProtected?: boolean;
+}
+
+/**
  * What an entity event says: which record (its identity, `{ entity, id }` plus `isolation` for an
- * isolated entity) at which revision. The event's key is the record's URN, a derived key.
+ * isolated entity) at which revision. The event's key is the record's URN, a derived key. The
+ * lifecycle events (`record-created`, `record-updated`, `record-trashed`, `record-recovered`,
+ * `record-removed`) also say when, who and whether the system wrote it.
  */
 export interface EntityEventData {
   readonly entity: string;
@@ -40,8 +57,29 @@ export interface EntityEventData {
   readonly isolation?: Readonly<Record<string, string>>;
   /** The trash id, for trash and recover events. */
   readonly trashId?: string;
-  /** The portion fields that changed, for portion events. */
+  /**
+   * The fields that changed: the portion fields of a portion event, the stored fields of a
+   * `record-updated` (the dates, the users and the revision of the write left out).
+   */
   readonly fields?: readonly string[];
+  /**
+   * When the record was written (ISO 8601), in the lifecycle events.
+   * @see ISO 8601
+   */
+  readonly at?: string;
+  /** Who wrote it, `[client, user, actor]` of the call (design section 7), in the lifecycle events. */
+  readonly by?: SysUser;
+  /**
+   * Whether the repository wrote it on its own, in the lifecycle events: a job of the workers
+   * (portion refresh, marks, schema upgrades, exchange fills), a cascade, the trash purge; `false`
+   * for a write a caller or the application's code asked for.
+   */
+  readonly isSystem?: boolean;
+  /**
+   * The `@InHistory` fields, in `record-created` (their values) and `record-updated` (the changed
+   * ones, before and after).
+   */
+  readonly values?: Readonly<Record<string, HistoryValue>>;
 }
 
 /** What `entity.schema-outdated` says: the entity and the schema its records are brought to. */
@@ -77,7 +115,7 @@ export interface RecordOutboxEvent {
 export interface OutboxEvent {
   readonly id: string;
   /**
-   * One of `ENTITY_TOPICS`, an event topic of the entity (`{entity}.record-trashed`, ...), its
+   * One of `ENTITY_TOPICS`, an event topic of the entity (`{entity}.record-updated`, ...), its
    * `{entity}.pair-changed`, or the topic of an event the caller wrote with the record
    * (`RecordOutboxEvent`).
    */

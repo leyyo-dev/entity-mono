@@ -57,6 +57,7 @@ export { InvalidExchangeError } from './errors/invalid-exchange.error.ts';
 export { InvalidFilterError } from './errors/invalid-filter.error.ts';
 export { ReportSyntaxError } from './errors/report-syntax.error.ts';
 export { InvalidPortionError } from './errors/invalid-portion.error.ts';
+export { AcrossDeniedError } from './errors/across-denied.error.ts';
 export { IsolationMissingError } from './errors/isolation-missing.error.ts';
 export { RecordNotFoundError } from './errors/record-not-found.error.ts';
 export { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
@@ -84,11 +85,13 @@ export {
 } from './meta.ts';
 export { OnDeleteItems, type OnDelete } from './on-delete.ts';
 export { entityNames, PAIR_CHANGED_SUFFIX } from './entity-names.ts';
+export { entityEventCheck, type EntityEventCheck } from './entity-event-check.ts';
 export { EntityEventItems, type EntityEvent } from './entity-event.ts';
 export {
   ENTITY_TOPICS,
   OutboxRelay,
   type EntityEventData,
+  type HistoryValue,
   type ExchangeEventData,
   type OutboxEvent,
   type OutboxHandler,
@@ -102,6 +105,8 @@ export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
 export {
   Repo,
   type BulkOptions,
+  type AcrossOptions,
+  type AcrossView,
   type CacheClearScope,
   type EntityIsolation,
   type InsertOptions,

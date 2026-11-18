@@ -284,16 +284,16 @@ describe('[8.4] lists', () => {
     tenant = 't1';
     const shop = await shops.insert({ countries: [{ id: 'FR' }] });
     const mall = await malls.insert({ shops: [{ id: shop['id'] }] });
-    // A concurrent write of the mall: its first patch finds another CAS. Only the mall's: the
-    // relay patches the outbox too (its claims).
-    const { value: patch } = Object.getOwnPropertyDescriptor(
+    // A concurrent write of the mall: its first write (a replace in a transaction with its
+    // record-updated) finds another CAS. Only the mall's: the shop's own update replaces too.
+    const { value: replace } = Object.getOwnPropertyDescriptor(
       StoreCollection.prototype,
-      'patch',
+      'replace',
     ) as {
-      value: StoreCollection['patch'];
+      value: StoreCollection['replace'];
     };
     let isConflicted = false;
-    const spy = vi.spyOn(StoreCollection.prototype, 'patch').mockImplementation(function (
+    const spy = vi.spyOn(StoreCollection.prototype, 'replace').mockImplementation(function (
       this: StoreCollection,
       ...args
     ) {
@@ -301,7 +301,7 @@ describe('[8.4] lists', () => {
         isConflicted = true;
         return Promise.reject(new StoreChangedError({ key: 'k', collection: 'malls' }));
       }
-      return patch.apply(this, args);
+      return replace.apply(this, args);
     });
     await shops.update(shop['id'] as string, { countries: [{ id: 'FR' }, { id: 'DE' }] });
     await settle(broker);
@@ -388,7 +388,7 @@ describe('[8.6] stale events, stalls and stops', () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
-    vi.spyOn(StoreCollection.prototype, 'patch').mockRejectedValue(
+    vi.spyOn(StoreCollection.prototype, 'replace').mockRejectedValue(
       new StoreChangedError({ key: 'k', collection: 'products' }),
     );
     const error = await testTool.rejectionOf(

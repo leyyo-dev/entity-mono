@@ -1,0 +1,209 @@
+import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { Field, logger, permissionCheck, type DeveloperError } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import { cache } from '@leyyo/cache';
+import {
+  AcrossDeniedError,
+  Entity,
+  entityContext,
+  entityStores,
+  Filterable,
+  Sortable,
+  FilterFieldError,
+  repositories,
+  type Repo,
+} from '@leyyo/entity';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { veloBranches, veloFactories, veloFqns } from '@leyyo/test-velo';
+
+// The rental e-bike fleet of Velo: each rental belongs to the branch whose dock it left.
+@Entity(veloFqns.rental, { isolation: ['branch'] })
+class Rental {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() model!: string;
+  @Field('leyyo.core.PlainText') customer!: string;
+  @Field('leyyo.core.Integer') @Filterable() @Sortable() batteryPercent!: number;
+}
+
+@Entity(veloFqns.city)
+class City {
+  @Field('leyyo.core.PlainText') id!: string;
+}
+
+// A repair ticket keeps the counter ids of its branch: they repeat across branches.
+@Entity(veloFqns.repairTicket, { isolation: ['branch'] })
+class RepairTicket {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') issue!: string;
+}
+
+const branches = veloBranches.slice(0, 3).map((b) => b.id);
+const [istanbul = '', amsterdam = '', kobenhavn = ''] = branches;
+let branch = istanbul;
+let rentals: Repo;
+let tickets: Repo;
+let cities: Repo;
+/** The permissions the caller has, as `<FQN>:<action>`. */
+let granted: string[] = [];
+/** The ids of the rentals, by branch. */
+const byBranch = new Map<string, string[]>();
+
+beforeAll(async () => {
+  await MemoryEntityStore.create().attach().connect();
+  entityContext.use({
+    client: () => 'velo-ops',
+    user: () => 'arjun-mehta',
+    isolation: { branch: () => branch },
+  });
+  permissionCheck.use((action, resource) => granted.includes(`${resource ?? ''}:${action}`));
+  rentals = repoOf(Rental, { collection: 'rentals' });
+  tickets = repoOf(RepairTicket, { collection: 'repair_tickets', ids: 'counter' });
+  cities = repoOf(City, { collection: 'cities', ids: 'given' });
+  for (const at of branches) {
+    branch = at;
+    for (const made of veloFactories.rentals.count(2).make()) {
+      const rental = await rentals.insert({
+        model: made.model,
+        customer: made.customer,
+        batteryPercent: made.batteryPercent,
+      });
+      byBranch.set(at, [...(byBranch.get(at) ?? []), rental['id'] as string]);
+    }
+    await tickets.insert({ issue: 'A flat rear tyre' });
+  }
+  branch = istanbul;
+});
+
+afterEach(() => {
+  branch = istanbul;
+  granted = [];
+  logger.$testReset();
+});
+
+afterAll(() => {
+  entityStores.$testReset();
+  cache.$testReset();
+  repositories.$testReset();
+  entityContext.$testReset();
+  permissionCheck.$testReset();
+});
+
+describe('[24.1] reads across isolations', () => {
+  test('[24.1.1] with the permission, find, get, getMany, exists and pairs read the records of every branch', async () => {
+    granted = [`${veloFqns.rental}:across`];
+    const across = rentals.across();
+    const [other = ''] = byBranch.get(amsterdam) ?? [];
+    // The caller is in Istanbul; the plain read keeps to it.
+    assert.equal(await rentals.find(other), undefined);
+    testMatch.like(await across.find(other), { id: other, branch: { id: amsterdam } });
+    testMatch.like(await across.get(other, { branch: amsterdam }), { id: other });
+    assert.equal(await across.exists(other), true);
+    const ids = branches.map((b) => byBranch.get(b)?.[0] ?? '');
+    testMatch.same(
+      (await across.getMany([...ids, 'missing'])).map((r) => r?.['branch']),
+      [...branches.map((b) => ({ id: b })), undefined],
+    );
+    testMatch.same(
+      (await across.pairs(ids)).map((p) => p.id),
+      ids,
+    );
+    // The isolation given names the record's: another branch does not have it.
+    assert.equal(await across.find(other, { branch: kobenhavn }), undefined);
+    await assert.rejects(across.get('missing'), (e: unknown) => {
+      return e instanceof Error && e.name === 'RecordNotFoundError';
+    });
+  });
+
+  test('[24.1.2] list pages through the branches of the view, with filters and sorts', async () => {
+    granted = [`${veloFqns.rental}:across`];
+    const all = await rentals.across().list({}, { limit: 100 });
+    assert.equal(all.pagination.total, 6);
+    const two = await rentals
+      .across({ isolations: [{ branch: istanbul }, { branch: kobenhavn }] })
+      .list({ orderBy: [{ name: 'batteryPercent', direction: 'desc' }] }, { limit: 3 });
+    testMatch.like(two.pagination, { limit: 3, offset: 0, total: 4 });
+    assert.ok(two.items.every((r) => (r['branch'] as { id: string }).id !== amsterdam));
+    const charged = two.items.map((r) => r['batteryPercent'] as number);
+    testMatch.same(
+      charged,
+      [...charged].sort((a, b) => b - a),
+    );
+    // `select` keeps the paths asked for.
+    const selected = await rentals.across().list({}, { select: ['model'], limit: 1 });
+    testMatch.same(Object.keys(selected.items[0] ?? {}).sort(), ['id', 'model']);
+    // An empty list of isolations reads nothing.
+    assert.equal((await rentals.across({ isolations: [] }).list()).pagination.total, 0);
+    // A search answers in one isolation.
+    const error = await testTool.rejectionOf(rentals.across().list({ query: 'velo' }));
+    assert.ok(error instanceof FilterFieldError);
+  });
+
+  test('[24.1.3] every call is logged with the caller and what it read', async () => {
+    granted = [`${veloFqns.rental}:across`];
+    const lines = logger.$testCapture();
+    const [id = ''] = byBranch.get(kobenhavn) ?? [];
+    await rentals.across({ isolations: [{ branch: kobenhavn }] }).find(id);
+    const line = lines.find((l) => l.message === 'records are read across isolations');
+    testMatch.like(line, { level: 'info' });
+    testMatch.like(line?.fields, {
+      entity: veloFqns.rental,
+      read: 'find',
+      caller: ['velo-ops', 'arjun-mehta'],
+      ids: [id],
+    });
+  });
+});
+
+describe('[24.2] refusals', () => {
+  test('[24.2.1] without the permission, or without a security hook, every read is refused', async () => {
+    const across = rentals.across();
+    for (const call of [() => across.find('x'), () => across.list(), () => across.pairs(['x'])]) {
+      const error = await testTool.rejectionOf(call());
+      assert.ok(error instanceof AcrossDeniedError);
+      testMatch.like(error.params, {
+        entity: veloFqns.rental,
+        permission: `${veloFqns.rental}:across`,
+      });
+    }
+    // No fallback: an application without a security hook never crosses an isolation.
+    permissionCheck.$testReset();
+    try {
+      granted = [`${veloFqns.rental}:across`];
+      assert.ok((await testTool.rejectionOf(across.find('x'))) instanceof AcrossDeniedError);
+    } finally {
+      permissionCheck.use((action, resource) => granted.includes(`${resource ?? ''}:${action}`));
+    }
+  });
+
+  test('[24.2.2] a global entity, a foreign isolation name and an id of a counter without its isolation are developer errors', async () => {
+    granted = [`${veloFqns.repairTicket}:across`];
+    const codeOf = (work: () => unknown): string | undefined => {
+      try {
+        work();
+      } catch (e) {
+        return (e as DeveloperError).code;
+      }
+      return undefined;
+    };
+    assert.equal(
+      codeOf(() => cities.across()),
+      'leyyo.entity.across-global',
+    );
+    assert.equal(
+      codeOf(() => tickets.across({ isolations: [{ tenant: 't1' }] })),
+      'leyyo.entity.across-invalid-isolation',
+    );
+    assert.equal(
+      codeOf(() => tickets.across({ isolations: [{ branch: 'a::b' }] })),
+      'leyyo.entity.across-invalid-isolation',
+    );
+    // A counter repeats in every branch: the ticket 1 of each.
+    const error = await testTool.rejectionOf(tickets.across().find(1));
+    assert.equal((error as DeveloperError).code, 'leyyo.entity.across-needs-isolation');
+    testMatch.like(await tickets.across().find(1, { branch: amsterdam }), {
+      id: 1,
+      branch: { id: amsterdam },
+    });
+  });
+});

@@ -1,6 +1,7 @@
 import { hub, settings } from '@leyyo/core';
+import { entityEventCheck } from './entity-event-check.ts';
 import { entityNames } from './entity-names.ts';
-import type { EntityEventData, OutboxEvent, OutboxHandler } from './outbox.ts';
+import type { OutboxEvent, OutboxHandler } from './outbox.ts';
 import { RelationSettings } from './relation.settings.ts';
 import { pairCache, pairSources, sharedPairCache } from './relations.ts';
 
@@ -75,8 +76,11 @@ export class EntityPairListener implements OutboxHandler {
    * Every topic but the pair topic of the event's entity is skipped.
    */
   async handle(topic: string, data: OutboxEvent['data']): Promise<void> {
-    const { entity, id, isolation } = data as EntityEventData;
-    if (typeof entity !== 'string' || topic !== entityNames.pairTopic(entity)) {
+    if (!entityEventCheck.isRecord(topic, data)) {
+      return;
+    }
+    const { entity, id, isolation } = data;
+    if (topic !== entityNames.pairTopic(entity)) {
       return;
     }
     const names = pairSources.find(entity)?.isolation;

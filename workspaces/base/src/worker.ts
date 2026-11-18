@@ -4,6 +4,7 @@ import type { EntityEvent } from './entity-event.ts';
 import { entityNames } from './entity-names.ts';
 import type { EntityGraph } from './graph.ts';
 import { entityMeta } from './meta.ts';
+import { entityEventCheck } from './entity-event-check.ts';
 import {
   ENTITY_TOPICS,
   type EntityEventData,
@@ -153,21 +154,35 @@ export class EntityWorker implements OutboxHandler {
 
   /**
    * Runs the jobs of one event, routed by its topic (a shared topic, or the event of an entity's
-   * topic); the hub calls it, the outbox relay (without a broker) and tests may too.
+   * topic); the hub calls it, the outbox relay (without a broker) and tests may too. Data of
+   * another shape is logged and skipped (`entityEventCheck`); `record-created` and
+   * `record-updated` start no job.
    */
   async handle(topic: string, data: OutboxEvent['data']): Promise<void> {
+    // The data comes from a broker or the outbox: its shape is checked before it is read.
     if (topic === ENTITY_TOPICS.schemaOutdated) {
-      await this._upgrade(data as SchemaEventData);
+      if (entityEventCheck.isSchema(topic, data)) {
+        await this._upgrade(data);
+      }
       return;
     }
     if (topic === ENTITY_TOPICS.exchangeOutdated) {
-      await this._fillExchange(data as ExchangeEventData);
+      if (entityEventCheck.isExchange(topic, data)) {
+        await this._fillExchange(data);
+      }
       return;
     }
     const event = entityNames.eventOf(topic);
-    if (event !== undefined) {
-      await this._record(topic, event, data as EntityEventData);
+    // `record-created` and `record-updated` are for history and other listeners, not for jobs.
+    if (
+      event === undefined ||
+      event === 'record-created' ||
+      event === 'record-updated' ||
+      !entityEventCheck.isRecord(topic, data)
+    ) {
+      return;
     }
+    await this._record(topic, event, data);
   }
 
   /** Upgrades the stored records of the entity, when this service has its repository. */
@@ -270,6 +285,9 @@ export class EntityWorker implements OutboxHandler {
       case 'record-removed':
         await this._deleted(source, data, 'remove');
         return;
+      case 'record-created':
+      case 'record-updated':
+        return;
     }
   }
 
@@ -309,6 +327,14 @@ export class EntityWorker implements OutboxHandler {
     data: EntityEventData,
     action: CascadeAction,
   ): Promise<void> {
+    // Every record writes its delete events now (the lifecycle); without an owner that acts on
+    // them there is nothing to read.
+    const edges = this._graph()
+      .edgesTo(source)
+      .filter((e) => e.onDelete !== 'keep' && repositories.find(e.owner) !== undefined);
+    if (edges.length === 0) {
+      return;
+    }
     if (await this._isStale(source, data, action)) {
       log.debug('a delete event a later write made stale is skipped', {
         entity: data.entity,
@@ -317,9 +343,9 @@ export class EntityWorker implements OutboxHandler {
       });
       return;
     }
-    for (const edge of this._graph().edgesTo(source)) {
+    for (const edge of edges) {
       const owner = repositories.find(edge.owner);
-      if (owner === undefined || edge.onDelete === 'keep') {
+      if (owner === undefined) {
         continue;
       }
       let count = 0;

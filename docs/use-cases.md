@@ -266,6 +266,9 @@ entityContext.use({ isolation: { tenant: () => caller.tenantId } });
 - Ids are unique within an isolation (`t1::101`), so tenants can never meet by id.
 - An isolated entity may embed a global one (a country), never another isolation's record; checked
   at definition.
+- A value with `::`, the mark that joins the parts of a key, is no isolation (2026-11-18): two
+  tenants never meet in one key.
+- Crossing the isolation is explicit: `repo.across()`, permission-checked and logged (below).
 
 ## Keys that start with the isolation, for Cosmos DB partitions (2026-11-13, todo [6])
 
@@ -504,6 +507,7 @@ entityLoops.add(relay); // started at @OnReady, stopped at @OnDrain
   without blocking other records.
 - Without a broker the relay hands events to handlers in the process
   (`new OutboxRelay({ handlers: [...] })`).
+- Every write leaves its lifecycle event (2026-11-18, below), so every write is a transaction.
 
 ## Events of the caller in the record's transaction (2026-11-18)
 
@@ -853,28 +857,72 @@ repository may override the protected `beforeInsert`, `afterInsert`, `beforeUpda
 - No hook ever acts on a write that rolled back.
 - A hook that must not be lost goes through the outbox, like record events.
 
-## History of `@InHistory` fields (planned, todo [27])
+## Lifecycle events for a history service (2026-11-18)
 
-**Situation.** Auditors ask who changed the price of a product, when, and from what.
+**Situation.** Auditors ask who changed the status of a repair ticket, when, and from what; a
+history service of its own (leyyo/history-mono) is to keep it, and other services want to hear
+that a record was created or changed.
 
-**In NestJS.** Community audit packages for TypeORM and Mongoose, or a subscriber written by hand.
+**In NestJS.** Community audit packages for TypeORM and Mongoose, or a subscriber written by hand,
+which writes its rows outside the transaction of the change or in the same database as the
+records.
 
-**What Leyyo plans.** `@InHistory` exists on fields and is in the metadata, but nothing records
-changes yet. The plan is to record the field, old and new value, who and when on every write
-path, workers and cascades included (marked as system changes), with `@Pii` values masked. Where
-the history lives is still to be decided.
+**What Leyyo offers.** Every write of every entity leaves a lifecycle event in the outbox, in the
+transaction of the write: `{entity}.record-created`, `.record-updated`, `.record-trashed`,
+`.record-recovered` and `.record-removed`. Each says which record and revision, when, who
+(`[client, user, actor]`) and whether the system wrote it (the workers' jobs, cascades, the trash
+purge). `record-updated` names the fields that changed; `record-created` and `record-updated`
+carry the values of the `@InHistory` fields, before and after. A `@Pii` or `@Encrypted` value
+goes as a payload of `@leyyo/protect` (purpose `entity.history.<FQN>.<field>` and the isolation),
+so only a service with the key ring reads it; without data protection such a field is a developer
+error at the first use. Keeping the history is not the entity layer's job: a history service
+listens to the topics.
 
-## Explicit reads across isolations: `repo.across(...)` (planned, todo [28])
+```ts
+@Entity('velo.workshop.RepairTicket', { isolation: ['branch'] })
+class RepairTicket {
+  @Field('leyyo.core.PlainText') @InHistory() status!: string;
+  @Field('leyyo.core.PlainText | undefined') @Pii() @InHistory() customerEmail?: string;
+}
+// tickets.update(id, { status: 'in-progress' }) leaves on velo.workshop.repair-ticket.record-updated:
+// { entity, id, revision: 2, isolation: { branch: 'velo-istanbul' }, at, by: ['velo-web', 'defne-yildirim'],
+//   isSystem: false, fields: ['status'], values: { status: { before: 'open', after: 'in-progress' } } }
+```
 
-**Situation.** A support tool or a report for the platform owner must read the data of several
-tenants, without opening a hole in the fail-closed isolation.
+**What it brings.**
+
+- No change without its event and no event without its change: one transaction.
+- Every write path, workers and cascades included, marked as system changes.
+- Personal values never leave the service in clear.
+- One outbox row per record write: the cost of a history; consumers subscribe to the topics they
+  need, so the portion workers, the search feeder and the ClickHouse mirror are not woken by them.
+
+## Explicit reads across isolations: `repo.across()` (2026-11-18)
+
+**Situation.** The operations team of the rental fleet looks at the e-bikes of every branch, or
+of a few; a support tool reads a customer's rentals wherever they started. The isolation must not
+get a hole for it.
 
 **In NestJS.** Turning a global filter off (`filters: { tenant: false }` in MikroORM) where the code
-needs it.
+needs it; nothing asks for a permission or logs it.
 
-**What Leyyo plans.** `design.md` section 8 describes `repo.across(...)`: crossing the isolation
-explicitly, logged and permission-checked. It is not built; today only the internal workers read
-across isolations.
+**What Leyyo offers.** `repo.across(options?)` gives a read-only view over every isolation, or a
+given set (`{ isolations: [{ branch: 'velo-istanbul' }, { branch: 'velo-kobenhavn' }] }`): `find`,
+`get`, `getMany`, `exists`, `list` and `pairs`. Every call asks `permissionCheck` for
+`<entity FQN>:across` with no fallback (a service without a security hook refuses it,
+`AcrossDeniedError`) and is logged (`info`) with the caller and what it read. There are no writes.
+
+```ts
+const fleet = rentals.across({
+  isolations: [{ branch: 'velo-istanbul' }, { branch: 'velo-kobenhavn' }],
+});
+const low = await fleet.list({ where: [{ name: 'batteryPercent', op: 'lt', values: [20] }] });
+```
+
+**What it brings.**
+
+- Crossing the isolation is visible in the code, permission-checked and logged.
+- The query filter of the call (the record rules) still applies; only the isolation is crossed.
 
 ## A trash component (planned, todo [24])
 

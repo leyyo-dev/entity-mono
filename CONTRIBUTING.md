@@ -72,9 +72,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   hub of `@leyyo/core` (`hub.need('entity', ...)`, every pod; the application gives the hub its
   broker with `hub.useTopics(brokerHubTopics(broker))`), and clears the local pair cache and the
   service's own shared pair cache; services never share a cache prefix for pairs.
-- The events that records of other entities act on go on topics of their entity too:
-  `{entity}.portion-changed`, `{entity}.record-trashed`, `{entity}.record-recovered`,
-  `{entity}.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal `EntityEvent`);
+- The events of an entity go on topics of their entity too: `{entity}.portion-changed` and the
+  lifecycle of every record, `{entity}.record-created`, `.record-updated`, `.record-trashed`,
+  `.record-recovered`, `.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal
+  `EntityEvent`; since 2026-11-18 every write leaves its lifecycle event, design 4.3.5);
   `ENTITY_TOPICS` keeps only the shared `entity.record-written`, `entity.schema-outdated` and
   `entity.exchange-outdated`. `EntityWorker` and `EntitySearchFeeder` take no broker: they need
   their topics from the hub (`hub.need('entity', ..., { mode: 'shared' })`, one pod of the
@@ -82,7 +83,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
   sources of a `current` path and the delete topics of sources with an `onDelete` other than
   `keep`, the feeder the delete topics of the entities with search fields. Both follow the
   repositories made after `start`, and their `handle(topic, data)` routes by the event of the
-  topic, so the outbox relay without a broker calls them as they are.
+  topic, so the outbox relay without a broker calls them as they are. Every handler checks the
+  shape of an event's data first (`entityEventCheck`) and skips `record-created` and
+  `record-updated`, which no job of this repository acts on.
 - What the adapters share lives once: `storePatcher` of `@leyyo/entity` applies a patch in memory
   (SQL, ClickHouse, the memory store); `sqlText` of `@leyyo/entity-sql` writes JSON paths and
   escapes `LIKE` values; a SQL driver's `inTransaction` gives its connection's steps to

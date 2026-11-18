@@ -118,8 +118,12 @@ describe('[6.1] writes', () => {
     await clear();
     const country = await countries.update('TR', { region: { id: 'asia' } });
     const events = await waiting();
-    assert.equal(events.length, 1);
-    testMatch.like(events[0], {
+    // The record's lifecycle event first, then the portion event.
+    testMatch.same(
+      events.map((e) => e.topic),
+      ['test.outbox.country.record-updated', 'test.outbox.country.portion-changed'],
+    );
+    testMatch.like(events[1], {
       topic: 'test.outbox.country.portion-changed',
       key: countries.urn(country),
       dataVersion: 1,
@@ -131,19 +135,27 @@ describe('[6.1] writes', () => {
       },
     });
     // A global entity's record is named without an isolation.
-    assert.ok(!('isolation' in (events[0]?.data ?? {})));
+    assert.ok(!('isolation' in (events[1]?.data ?? {})));
   });
 
-  test('[6.1.2] a change outside the portion writes nothing', async () => {
+  test('[6.1.2] a change outside the portion writes only the record-updated of its record', async () => {
     await clear();
     await countries.update('TR', { name: 'Turkey' });
-    testMatch.same(await waiting(), []);
+    const events = await waiting();
+    testMatch.same(
+      events.map((e) => [e.topic, (e.data as EntityEventData).fields]),
+      [['test.outbox.country.record-updated', ['name']]],
+    );
   });
 
-  test('[6.1.3] trash and recover write events when a relation marks the record', async () => {
+  test('[6.1.3] insert, trash and recover write their lifecycle events', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Acme', country: { id: 'TR' } });
-    testMatch.same(await waiting(), []);
+    testMatch.same(
+      (await waiting()).map((e) => e.topic),
+      ['test.outbox.brand.record-created'],
+    );
+    await clear();
     const trashId = await brands.trash(brand['id'] as string);
     await brands.recover(trashId);
     const events = await waiting();
@@ -163,11 +175,15 @@ describe('[6.1] writes', () => {
     testMatch.same((events[0].data as EntityEventData | undefined)?.isolation, { tenant: 't1' });
   });
 
-  test('[6.1.4] a delete nobody marks or cascades writes nothing', async () => {
+  test('[6.1.4] a delete nobody marks or cascades writes its record-trashed all the same', async () => {
     await countries.insert({ id: 'DE', name: 'Germany', region: { id: 'europe' } });
     await clear();
     await countries.trash('DE');
-    testMatch.same(await waiting(), []);
+    testMatch.same(
+      (await waiting()).map((e) => e.topic),
+      ['test.outbox.country.record-trashed'],
+    );
+    await clear();
   });
 });
 
@@ -179,6 +195,7 @@ describe('[6.2] relay', () => {
       topics: [
         ...Object.values(ENTITY_TOPICS),
         'test.outbox.country.portion-changed',
+        'test.outbox.country.record-updated',
         'test.outbox.brand.record-trashed',
         'test.outbox.brand.record-recovered',
       ],
@@ -190,19 +207,20 @@ describe('[6.2] relay', () => {
       },
     });
     const brand = await brands.insert({ name: 'Bolt', country: { id: 'TR' } });
+    await clear();
     const trashId = await brands.trash(brand['id'] as string);
     await brands.recover(trashId);
     await countries.update('TR', { region: { id: 'europe' } });
 
-    const relay = new OutboxRelay({ broker, batchSize: 2 });
-    assert.equal(await relay.runOnce(), 2);
+    const relay = new OutboxRelay({ broker, batchSize: 3 });
+    assert.equal(await relay.runOnce(), 3);
     assert.equal(await relay.runOnce(), 1);
     assert.equal(await relay.runOnce(), 0);
     await broker.drain();
 
     testMatch.same(
       received.map((m) => m.data.id),
-      [brand['id'], brand['id'], 'TR'],
+      [brand['id'], brand['id'], 'TR', 'TR'],
     );
     assert.equal(received[0]?.key, brands.urn(brand));
     testMatch.same(await waiting(), []);
@@ -219,11 +237,12 @@ describe('[6.3] settings', () => {
     await clear();
     await countries.update('TR', { region: { id: 'asia' } });
     await countries.update('TR', { region: { id: 'europe' } });
+    // Each update writes its record-updated and its portion-changed.
     settings.$testSet(OutboxSettings, { batchSize: 1 });
     const relay = new OutboxRelay({ broker });
     assert.equal(await relay.runOnce(), 1);
     settings.$testSet(OutboxSettings, { batchSize: 10 });
-    assert.equal(await relay.runOnce(), 1);
+    assert.equal(await relay.runOnce(), 3);
     assert.equal(await relay.runOnce(), 0);
   });
 });
@@ -239,6 +258,7 @@ describe('[6.4] relay without a broker', () => {
       },
     });
     const brand = await brands.insert({ name: 'Bolt', country: { id: 'TR' } });
+    await clear();
     await brands.trash(brand['id'] as string);
     const relay = new OutboxRelay({ handlers: [handler('a'), handler('b')] });
     assert.equal(await relay.runOnce(), 1);
@@ -264,9 +284,10 @@ describe('[6.4] relay without a broker', () => {
     // Unavailable: the round stops and the event counts no attempt.
     await assert.rejects(relay.runOnce(), ServiceUnavailableError);
     assert.equal((await waiting())[0]?.attempts, undefined);
-    assert.equal((await waiting()).length, 1);
+    // Its record-updated and its portion-changed.
+    assert.equal((await waiting()).length, 2);
     isDown = false;
-    assert.equal(await relay.runOnce(), 1);
+    assert.equal(await relay.runOnce(), 2);
     testMatch.same(await waiting(), []);
   });
 
@@ -284,8 +305,9 @@ describe('[6.4] relay without a broker', () => {
     await clear();
     const brand = await brands.insert({ name: 'Poison', country: { id: 'TR' } });
     const poisonId = brand['id'] as string;
-    const poisonTrash = await brands.trash(poisonId);
     const other = await brands.insert({ name: 'Fine', country: { id: 'TR' } });
+    await clear();
+    const poisonTrash = await brands.trash(poisonId);
     await brands.trash(other['id'] as string);
     // A second event of the failing record, after it.
     await brands.recover(poisonTrash);
@@ -325,6 +347,7 @@ describe('[6.4] relay without a broker', () => {
     await clear();
     const brand = await brands.insert({ name: 'Doomed', country: { id: 'TR' } });
     const id = brand['id'] as string;
+    await clear();
     const trashId = await brands.trash(id);
     await brands.recover(trashId);
     const got: string[] = [];
@@ -443,6 +466,7 @@ describe('[6.4] relay without a broker', () => {
     testMatch.same(
       got.filter((g) => g.startsWith(`${firstId} `)),
       [
+        `${firstId} test.outbox.brand.record-created`,
         `${firstId} test.outbox.brand.record-trashed`,
         `${firstId} test.outbox.brand.record-recovered`,
       ],
@@ -492,6 +516,7 @@ describe('[6.4] relay without a broker', () => {
   test('[6.4.9] a failed event gives its claim back, so any relay tries it again', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Released', country: { id: 'TR' } });
+    await clear();
     await brands.trash(brand['id'] as string);
     const failing = new OutboxRelay({
       handlers: [{ handle: () => Promise.reject(new TypeError('poison')) }],
@@ -525,6 +550,7 @@ describe('[6.5] lifecycle', () => {
     const worker = entityLoops.add(loop('worker'));
     entityLoops.add(worker);
     const brand = await brands.insert({ name: 'Hosted', country: { id: 'TR' } });
+    await clear();
     await brands.trash(brand['id'] as string);
     const got: string[] = [];
     const relay = entityLoops.add(
@@ -604,8 +630,21 @@ describe('[6.6] events of the caller', () => {
       { events: [{ topic: 'com.acme.geo.country-added', data: { id: 'NO' } }] },
     );
     const events = await waiting();
+    // After the lifecycle event of the write, in the same transaction.
     testMatch.same(
-      events.map((e) => [e.topic, e.key, e.dataVersion, e.data]),
+      events.map((e) => e.topic),
+      [
+        'test.outbox.country.record-updated',
+        'com.acme.geo.country-renamed',
+        'com.acme.geo.audit-written',
+        'test.outbox.country.record-created',
+        'com.acme.geo.country-added',
+      ],
+    );
+    testMatch.same(
+      events
+        .filter((e) => e.topic.startsWith('com.'))
+        .map((e) => [e.topic, e.key, e.dataVersion, e.data]),
       [
         ['com.acme.geo.country-renamed', countries.urn(country), 1, { id: 'TR', name: 'Türkiye' }],
         ['com.acme.geo.audit-written', countries.urn(country), 2, { by: 'u-1' }],
@@ -614,7 +653,7 @@ describe('[6.6] events of the caller', () => {
     );
     // The relay publishes them like the record's own events.
     const relay = new OutboxRelay({ broker });
-    assert.equal(await relay.runOnce(), 3);
+    assert.equal(await relay.runOnce(), 5);
     testMatch.same(await waiting(), []);
     await countries.remove('NO');
   });

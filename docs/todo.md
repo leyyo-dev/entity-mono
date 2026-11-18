@@ -40,27 +40,8 @@ Postponed on 2026-11-01 while designing (see `design.md`).
 
 ## From the notes (user, 2026-11-17)
 
-- [25][hot] **Check isolation values for `::`**: keys join them with `::` (`base/src/repo.ts` near
-  3066, 3095, 4198), so `["a::b","c"]` and `["a","b::c"]` collide; ids are checked (near 3039),
-  isolation values are not (deep audit 9.18, P2). Also check the shape of `entity.*` topic data
-  before the cast in `base/src/worker.ts` near 160 (`null` gives a native TypeError; audit 3, X4).
 - [26][low] Cache "not found" in the **pair cache** (`base/src/relations.ts` near 204 and 295;
   g:cas.1.1, the user, 2026-11-17); it skips it on purpose today.
-
-## From the NestJS comparison (user, 2026-11-17)
-
-- [27][hot] **Record the history of `@InHistory` fields**: the decorator exists
-  (`base/src/decorators.ts` near 296) and sets `isInHistory` in the meta (`base/src/meta.ts` near
-  140), but nothing reads it, so no change is recorded, while `docs/design.md` (the field flags,
-  near 327) says "changes are recorded in the history". Decide where the history lives (a
-  collection of its own, the outbox, the event stream) and what a change holds (field, old and
-  new value, who, when; `@Pii` values masked), then record it on every write path (update, patch,
-  workers, cascades marked as system changes, design section 7).
-- [28][hot] **Build `repo.across(...)`**: `docs/design.md` section 8 (isolation, near 597) says
-  that crossing the isolation is explicit through `repo.across(...)`, logged and
-  permission-checked, but `base/src/repo.ts` has no such method. Today only the workers read
-  across isolations, internally. Give the method its permission, its log line and its tests, or
-  take the line out of the design.
 
 ## Docs out of date (user, 2026-11-17)
 

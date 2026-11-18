@@ -1,0 +1,60 @@
+import { logger } from '@leyyo/core';
+import type { EntityEventData, ExchangeEventData, SchemaEventData } from './outbox.ts';
+
+const log = logger.named('leyyo.entity.events');
+
+/** Whether the value is a plain object (not `null`, not a list). */
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Checks the shape of the data of an entity event before a handler reads it (`EntityWorker`,
+ * `EntitySearchFeeder`, `EntityPairListener`, the ClickHouse mirror): the data comes from a broker
+ * or the outbox, so a handler never assumes its shape. Data of another shape is logged (`warn`,
+ * with the topic only) and skipped: delivering it again never changes it.
+ */
+export interface EntityEventCheck {
+  /**
+   * Whether `data` is an `EntityEventData`: an object with a text `entity` and `id`, a number
+   * `revision`, and `isolation`, when given, an object of texts.
+   */
+  isRecord(topic: string, data: unknown): data is EntityEventData;
+  /** Whether `data` is a `SchemaEventData`: a text `entity` and a number `schema`. */
+  isSchema(topic: string, data: unknown): data is SchemaEventData;
+  /** Whether `data` is an `ExchangeEventData`: a text `entity`. */
+  isExchange(topic: string, data: unknown): data is ExchangeEventData;
+}
+
+class EntityEventCheckImpl implements EntityEventCheck {
+  isRecord(topic: string, data: unknown): data is EntityEventData {
+    const isolation = isObject(data) ? data['isolation'] : undefined;
+    const ok =
+      isObject(data) &&
+      typeof data['entity'] === 'string' &&
+      typeof data['id'] === 'string' &&
+      typeof data['revision'] === 'number' &&
+      (isolation === undefined ||
+        (isObject(isolation) && Object.values(isolation).every((v) => typeof v === 'string')));
+    return ok || this._skip(topic);
+  }
+
+  isSchema(topic: string, data: unknown): data is SchemaEventData {
+    const ok =
+      isObject(data) && typeof data['entity'] === 'string' && typeof data['schema'] === 'number';
+    return ok || this._skip(topic);
+  }
+
+  isExchange(topic: string, data: unknown): data is ExchangeEventData {
+    const ok = isObject(data) && typeof data['entity'] === 'string';
+    return ok || this._skip(topic);
+  }
+
+  /** Logs data of another shape; never its values, which may hold anything. */
+  private _skip(topic: string): false {
+    log.warn('an entity event of another shape is skipped', { topic });
+    return false;
+  }
+}
+
+/** Checks the shape of the data of entity events. */
+export const entityEventCheck: EntityEventCheck = new EntityEventCheckImpl();

@@ -4,6 +4,7 @@ import { testMatch } from '@leyyo/core/testing';
 import { texts as i18n } from '@leyyo/common-i18n';
 import { getFqn } from '@leyyo/core';
 import {
+  AcrossDeniedError,
   CascadeActionItems,
   DerivedWhenItems,
   EntityEventItems,
@@ -43,6 +44,7 @@ describe('[7.1] en texts', () => {
   test('[7.1.2] every error class has a text', () => {
     const errors = texts['leyyo.entity.error'] ?? {};
     for (const cls of [
+      AcrossDeniedError,
       FilterFieldError,
       ReportSyntaxError,
       InvalidPortionError,

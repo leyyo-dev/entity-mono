@@ -62,6 +62,7 @@ import { datePartsTool } from './date-parts.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
+import { AcrossDeniedError } from './errors/across-denied.error.ts';
 import { ExchangeRateMissingError } from './errors/exchange-rate-missing.error.ts';
 import { FilterFieldError } from './errors/filter-field.error.ts';
 import { InvalidFilterError } from './errors/invalid-filter.error.ts';
@@ -97,6 +98,7 @@ import type { EntityEvent } from './entity-event.ts';
 import {
   ENTITY_TOPICS,
   type EntityEventData,
+  type HistoryValue,
   type OutboxEvent,
   type RecordOutboxEvent,
 } from './outbox.ts';
@@ -158,8 +160,8 @@ export interface RepoOptions {
   /**
    * Lets the entity's FQN start with `leyyo.`, which applications never use: only for an entity a
    * leyyo package ships (the runs of `@leyyo/saga`). A broker refuses topics starting with
-   * `leyyo.`, so such an entity writes no record events of its own: no trash, no pair fields, no
-   * relations to it.
+   * `leyyo.`, so such an entity writes no record events of its own: no lifecycle events, no trash,
+   * no pair fields, no relations to it.
    * @internal
    */
   readonly leyyoOwned?: boolean;
@@ -198,6 +200,55 @@ export interface ListWindow {
    * (`pairSelect`); `views` needs whole records.
    */
   readonly select?: readonly string[];
+}
+
+/** Which isolations `repo.across()` reads. */
+export interface AcrossOptions {
+  /**
+   * The isolations to read, each by the names of the entity's isolation: a name left out takes
+   * every value (`[{ tenant: 't1' }, { tenant: 't2' }]`, `[{ region: 'eu' }]`); every isolation when
+   * missing, none when empty.
+   * @throws {DeveloperError} `leyyo.entity.across-invalid-isolation` for a name the entity has not,
+   * or a value that is empty or holds `::`.
+   */
+  readonly isolations?: readonly EntityIsolation[];
+}
+
+/**
+ * A read-only view of a repository across isolations (`repo.across()`): the reads of the
+ * repository over the records of every isolation the view takes, each record with its isolation
+ * fields. Every call asks `permissionCheck` of `@leyyo/core` for the permission `across` of the
+ * entity (`<entity FQN>:across`, no fallback: without a security hook it is refused) and is logged
+ * (`info`) with the caller and what it read. The query filter of the call still applies; trashed
+ * records are not read; reads go to the store, past the cache. There are no writes.
+ *
+ * `isolation` of a read by id names the record's isolation; without it the ids are looked up in
+ * every isolation of the view, which only ids of the form `uuid` allow (a counter or a given id
+ * repeats in each isolation).
+ */
+export interface AcrossView<T extends EntityDocument> {
+  /** The live record of the id in the view, or `undefined`. */
+  find(id: string | number, isolation?: EntityIsolation): Promise<T | undefined>;
+  /**
+   * The live record of the id in the view.
+   * @throws {RecordNotFoundError} When there is none.
+   */
+  get(id: string | number, isolation?: EntityIsolation): Promise<T>;
+  /** The live records of the ids in the view, in their order; `undefined` for each missing one. */
+  getMany(
+    ids: readonly (string | number)[],
+    isolation?: EntityIsolation,
+  ): Promise<(T | undefined)[]>;
+  /** Whether a live record of the id is in the view. */
+  exists(id: string | number, isolation?: EntityIsolation): Promise<boolean>;
+  /**
+   * A page of the live records of the view that match the filter, like `repo.list`; a search
+   * text (`query`) is refused, since a search answers in one isolation.
+   * @throws {InvalidFilterError}, {FilterFieldError} as `repo.list`, and for a `query`.
+   */
+  list(request?: FilterRequest, window?: ListWindow): Promise<ListResponse<T>>;
+  /** The pairs of the ids in the view, in their order; missing ones are left out. */
+  pairs(ids: readonly (string | number)[], isolation?: EntityIsolation): Promise<Pair[]>;
 }
 
 /** Options of `insert`. */
@@ -304,6 +355,8 @@ const CALLER_KINDS: readonly string[] = ['http', 'graphql', 'ws', 'grpc'];
 const SET_MARKER = 'set-marker';
 /** The `_` fields the repository writes itself; `setInternal` never touches them. */
 const OWN_INTERNAL = ['_revision', '_schema', '_trashId'];
+/** What every write changes by itself; a `record-updated` never names them among its fields. */
+const WRITE_MARKS = ['updatedAt', 'updatedBy', '_revision', '_schema'];
 const INTERNAL = /^_[a-z][A-Za-z0-9]*$/;
 /** A filter path through list elements: `tags[].id`, `lines[].parts[].sku`; never ending in `[]`. */
 const LIST_PATH = /^[A-Za-z_$][\w$]*(\[\])?(\.[A-Za-z_$][\w$]*(\[\])?)*$/;
@@ -602,7 +655,208 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   async list(request: FilterRequest = {}, window: ListWindow = {}): Promise<ListResponse<T>> {
     filterCheck.request(this.definition.fqn, request, (name) => this._isRegexField(name));
     const iso = this._iso();
-    const where: StoreWhere[] = this._baseWhere(iso);
+    return this._list(this._baseWhere(iso), request, window, iso);
+  }
+
+  /**
+   * A read-only view of the repository across isolations: all of them, or those of `isolations`
+   * (see `AcrossView`). Crossing the isolation is explicit, permission-checked and logged (design
+   * section 8).
+   * @throws {DeveloperError} `leyyo.entity.across-global` for an entity without isolation,
+   * `leyyo.entity.across-invalid-isolation`.
+   */
+  across(options: AcrossOptions = {}): AcrossView<T> {
+    const def = this.definition;
+    if (def.isolation.length === 0) {
+      throw new DeveloperError(
+        'leyyo.entity.across-global',
+        `${def.fqn} has no isolation to read across`,
+        {
+          entity: def.fqn,
+          hint: 'across() reads the records of several isolations; the records of a global entity are read by its plain reads already.',
+          fix: `Read ${def.fqn} with find, getMany or list of its repository.`,
+        },
+      );
+    }
+    const scope = this._acrossScope(options.isolations);
+    const one = async (id: string | number, isolation?: EntityIsolation): Promise<T | undefined> =>
+      (await this._acrossMany('find', scope, [id], isolation))[0];
+    return {
+      find: one,
+      get: async (id, isolation) => this._found(await one(id, isolation), id),
+      getMany: (ids, isolation) => this._acrossMany('getMany', scope, ids, isolation),
+      exists: async (id, isolation) => (await one(id, isolation)) !== undefined,
+      list: (request = {}, window = {}) => this._acrossList(scope, request, window),
+      pairs: async (ids, isolation) =>
+        (await this._acrossMany('pairs', scope, ids, isolation)).flatMap((d) =>
+          d === undefined ? [] : [this.pair(d)],
+        ),
+    };
+  }
+
+  /**
+   * The conditions of the isolations a view takes, joined with OR; `[]` for every isolation,
+   * `'none'` for an empty list.
+   * @throws {DeveloperError} `leyyo.entity.across-invalid-isolation`.
+   */
+  private _acrossScope(
+    isolations: readonly EntityIsolation[] | undefined,
+  ): readonly StoreWhere[] | 'none' {
+    if (isolations === undefined) {
+      return [];
+    }
+    if (isolations.length === 0) {
+      return 'none';
+    }
+    const def = this.definition;
+    const branches = isolations.map((isolation) =>
+      Object.entries(isolation).map(([name, value]): StoreCondition => {
+        if (!def.isolation.includes(name) || !this._isIsolationValue(value)) {
+          throw new DeveloperError(
+            'leyyo.entity.across-invalid-isolation',
+            `${def.fqn} cannot be read across the isolation ${name}`,
+            {
+              entity: def.fqn,
+              isolation: name,
+              names: def.isolation,
+              hint: 'The isolations of across() name isolations of the entity, each with a value that is not empty and has no ::.',
+              fix: `Give values of ${def.isolation.join(', ')}: across({ isolations: [{ ${def.isolation[0] ?? 'tenant'}: 't1' }] }).`,
+            },
+          );
+        }
+        return { path: `${name}.id`, op: 'eq', values: [value] };
+      }),
+    );
+    // A branch without names takes every isolation.
+    if (branches.some((b) => b.length === 0)) {
+      return [];
+    }
+    const [first, ...rest] = branches;
+    return rest.length === 0 && first !== undefined ? first : [{ or: branches }];
+  }
+
+  /**
+   * Asks for the permission `across` of the entity (no fallback) and logs the read.
+   * @throws {AcrossDeniedError} Without it.
+   */
+  private _acrossAllowed(read: string, scope: readonly StoreWhere[] | 'none', what: object): void {
+    const fqn = this.definition.fqn;
+    if (!permissionCheck.has('across', fqn, { fallback: false })) {
+      throw new AcrossDeniedError({ entity: fqn, permission: `${fqn}:across` });
+    }
+    log.info('records are read across isolations', {
+      entity: fqn,
+      read,
+      caller: this._user(),
+      isolations: scope === 'none' ? 'none' : scope.length === 0 ? 'all' : scope,
+      ...what,
+    });
+  }
+
+  /** The records of the ids in a view, in their order; see `AcrossView`. */
+  private async _acrossMany(
+    read: string,
+    scope: readonly StoreWhere[] | 'none',
+    ids: readonly (string | number)[],
+    isolation: EntityIsolation | undefined,
+  ): Promise<(T | undefined)[]> {
+    const def = this.definition;
+    const keys = ids.map(String);
+    this._acrossAllowed(read, scope, {
+      ids: keys,
+      ...(isolation === undefined ? {} : { isolation }),
+    });
+    if (isolation === undefined && (this._options.ids ?? 'uuid') !== 'uuid') {
+      throw new DeveloperError(
+        'leyyo.entity.across-needs-isolation',
+        `${def.fqn} makes ids per isolation, so an id is read across isolations with its isolation`,
+        {
+          entity: def.fqn,
+          hint: 'A counter or a given id may repeat in each isolation; only uuid ids name one record in all of them.',
+          fix: `Give the record's isolation: across().find(id, { ${def.isolation.map((n) => `${n}: '...'`).join(', ')} }).`,
+        },
+      );
+    }
+    const filter = await this._filter('read');
+    if (scope === 'none' || filter === 'none') {
+      return keys.map(() => undefined);
+    }
+    // In the view and readable by the call.
+    const isShown = (doc: T | undefined): doc is T =>
+      doc !== undefined &&
+      storeMatcher.matches(doc, scope) &&
+      this._readable(filter, doc) !== undefined;
+    if (isolation !== undefined) {
+      // The record's isolation is known: its key is read, through the cache.
+      const iso = this._isoIn(isolation);
+      if (iso === undefined) {
+        return keys.map(() => undefined);
+      }
+      const found = await this._fetch(iso, keys);
+      return keys.map((id) => {
+        const doc = found.get(id) as T | undefined;
+        return isShown(doc) ? doc : undefined;
+      });
+    }
+    // Ids of the form uuid: one query over the isolations of the view, past the cache.
+    const wanted = [...new Set(keys.filter((id) => this._isId(id)))];
+    const where: StoreWhere[] = [...this._liveWhere(), ...scope, ...(filter ?? [])];
+    const col = this._collection();
+    const byId = new Map<string, T>();
+    for (const part of partsOf(wanted)) {
+      const found = await col.find({
+        where: [...where, { path: 'id', op: 'in', values: part }],
+        limit: part.length,
+        isConsistent: true,
+      });
+      for (const r of found) {
+        const doc = this._live(r.value);
+        const id = scalar(doc['id']);
+        if (!byId.has(id)) {
+          byId.set(id, doc);
+        }
+      }
+    }
+    return keys.map((id) => byId.get(id));
+  }
+
+  /** A page of a view; see `AcrossView.list`. */
+  private async _acrossList(
+    scope: readonly StoreWhere[] | 'none',
+    request: FilterRequest,
+    window: ListWindow,
+  ): Promise<ListResponse<T>> {
+    filterCheck.request(this.definition.fqn, request, (name) => this._isRegexField(name));
+    this._acrossAllowed('list', scope, {
+      fields: [
+        ...new Set([
+          ...(request.where ?? []).map((c) => c.name),
+          ...(request.orderBy ?? []).map((o) => o.name),
+        ]),
+      ],
+    });
+    if ((request.query ?? '').trim() !== '') {
+      throw new FilterFieldError({ entity: this.definition.fqn, field: 'query', use: 'search' });
+    }
+    if (scope === 'none') {
+      const { limit, offset } = this._window(window);
+      return { items: [], pagination: { limit, offset, total: 0 } };
+    }
+    return this._list([...this._liveWhere(), ...scope], request, window, undefined);
+  }
+
+  /**
+   * A page of the records under `base` (the isolation, or the scope of a view, and "not trashed");
+   * see `list`. `iso` is the caller's isolation, which a search text needs; `undefined` across
+   * isolations, where the isolation fields are read with `select` too.
+   */
+  private async _list(
+    base: StoreWhere[],
+    request: FilterRequest,
+    window: ListWindow,
+    iso: readonly string[] | undefined,
+  ): Promise<ListResponse<T>> {
+    const where: StoreWhere[] = base;
     const query = (request.query ?? '').trim();
     for (const c of request.where ?? []) {
       this._checkListField(c.name, 'filter');
@@ -615,17 +869,19 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const { limit, offset } = this._window(window);
     const isConsistent = window.isConsistent === true;
     // `_schema` comes too, so `_read` sees which records need an upgrade.
+    // Across isolations a record's isolation comes too: its encrypted fields are opened with it.
+    const isolationPaths = iso === undefined ? this.definition.isolation : [];
     const select =
       window.select === undefined
         ? {}
-        : { select: [...new Set(['id', '_schema', ...window.select])] };
+        : { select: [...new Set(['id', '_schema', ...isolationPaths, ...window.select])] };
     const filter = await this._filter('list');
     if (filter === 'none') {
       return { items: [], pagination: { limit, offset, total: 0 } };
     }
     where.push(...(filter ?? []));
     const col = this._collection();
-    if (query !== '') {
+    if (query !== '' && iso !== undefined) {
       const ids = await this._searchIds(iso, query, window.scope ?? 'all');
       if (ids.length === 0) {
         return { items: [], pagination: { limit, offset, total: 0 } };
@@ -685,7 +941,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       records.map(async (r) => {
         const version = (r.value['_schema'] as number | undefined) ?? 1;
         if (schema === undefined || version === schema) {
-          return this._opened(storeMatcher.project(r.value, paths)) as T;
+          return storeMatcher.project(this._opened(r.value), paths) as T;
         }
         const whole = await col.get(r.key);
         return storeMatcher.project(this._live(whole?.value ?? r.value), paths) as T;
@@ -906,24 +1162,23 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     // Key documents only where the store has no unique indexes.
     const keyed = this._keyed(uniques);
     const col = this._collection();
+    // Every record leaves its lifecycle event, so every insert is a transaction.
+    const created = this._lifecycle('record-created', iso, doc, { isSystem: false });
     const written = this._isFed()
       ? this._event(ENTITY_TOPICS.recordWritten, iso, doc, {})
       : undefined;
     const own = this._ownEvents(doc, options.events);
-    if (keyed.length === 0 && written === undefined && own.length === 0) {
-      await col.insert(key, this._sealed(doc)).catch((e: unknown) => this._conflict(e, 'id'));
-    } else {
-      await this._transaction(async (tx) => {
-        await this._claim(tx, col, key, this._sealed(doc), 'id');
-        for (const u of keyed) {
-          await this._claim(tx, col, u.key, { id }, u.field);
-        }
-        await this._emit(tx, iso, written);
-        for (const e of own) {
-          await this._emit(tx, iso, e);
-        }
-      });
-    }
+    await this._transaction(async (tx) => {
+      await this._claim(tx, col, key, this._sealed(doc), 'id');
+      for (const u of keyed) {
+        await this._claim(tx, col, u.key, { id }, u.field);
+      }
+      await this._emit(tx, iso, created);
+      await this._emit(tx, iso, written);
+      for (const e of own) {
+        await this._emit(tx, iso, e);
+      }
+    });
     this._forget(iso, id);
     // Retired, not deleted: a read that found nothing before the insert writes its "not found"
     // under revision 0, which the retired revision refuses (`cas.1.4`).
@@ -1027,36 +1282,29 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       : undefined;
     const pairChanged = this._pairChanged(current, next) ? this._pairEvent(iso, next) : undefined;
     const own = this._ownEvents(next, options.events);
-    if (
-      removed.length === 0 &&
-      added.length === 0 &&
-      event === undefined &&
-      written === undefined &&
-      pairChanged === undefined &&
-      own.length === 0
-    ) {
-      await col
-        .replace(key, this._sealed(next), record.cas === undefined ? {} : { cas: record.cas })
-        .catch((e: unknown) => this._changed(e, id));
-    } else {
-      await this._transaction(async (tx) => {
-        const read = await tx.get(col, key);
-        if (read === undefined || read.value['_revision'] !== current['_revision']) {
-          throw new RevisionConflictError({ entity: this.definition.fqn, id });
-        }
-        await tx.replace(col, read, this._sealed(next));
-        await this._removeKeys(tx, removed);
-        for (const u of added) {
-          await this._claim(tx, col, u.key, { id: String(id) }, u.field);
-        }
-        await this._emit(tx, iso, event);
-        await this._emit(tx, iso, written);
-        await this._emit(tx, iso, pairChanged);
-        for (const e of own) {
-          await this._emit(tx, iso, e);
-        }
-      });
-    }
+    // Every record leaves its lifecycle event, so every update is a transaction.
+    const updated = this._lifecycle('record-updated', iso, next, {
+      before: current,
+      isSystem: false,
+    });
+    await this._transaction(async (tx) => {
+      const read = await tx.get(col, key);
+      if (read === undefined || read.value['_revision'] !== current['_revision']) {
+        throw new RevisionConflictError({ entity: this.definition.fqn, id });
+      }
+      await tx.replace(col, read, this._sealed(next));
+      await this._removeKeys(tx, removed);
+      for (const u of added) {
+        await this._claim(tx, col, u.key, { id: String(id) }, u.field);
+      }
+      await this._emit(tx, iso, updated);
+      await this._emit(tx, iso, event);
+      await this._emit(tx, iso, written);
+      await this._emit(tx, iso, pairChanged);
+      for (const e of own) {
+        await this._emit(tx, iso, e);
+      }
+    });
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
     await this.afterUpdate?.(next as T, current as T);
     return next as T;
@@ -1067,8 +1315,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * never set (the record ACL `_auth` of `@leyyo/security`, written only by the ACL service);
    * `undefined` removes it. The other fields, the dates and users of the change and the hooks stay
    * as they are; the revision moves on, so a cached copy is dropped. `update` and `replace` keep it,
-   * and views never show it. For a fed entity (search, `recordFeeds`) the write leaves
-   * `entity.record-written` in its transaction, like every write.
+   * and views never show it. The write leaves `{entity}.record-updated` in its transaction, and
+   * for a fed entity (search, `recordFeeds`) `entity.record-written`, like every write.
    * A record the query filter of the call (`write`) hides is not found; a job or an event without
    * a caller is not filtered.
    * @throws {RecordNotFoundError}, {RevisionConflictError} when the record changed meanwhile;
@@ -1105,18 +1353,21 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       next[name] = structuredClone(value);
     }
     next['_revision'] = (current['_revision'] as number) + 1;
-    if (this._isFed()) {
-      const written = await this._replaceFed(key, record.value['_revision'], this._sealed(next));
-      if (written === 'changed') {
-        throw new RevisionConflictError({ entity: this.definition.fqn, id });
-      }
-      if (written === 'missing') {
-        throw new RecordNotFoundError({ entity: this.definition.fqn, id });
-      }
-    } else {
-      await this._collection()
-        .replace(key, this._sealed(next), record.cas === undefined ? {} : { cas: record.cas })
-        .catch((e: unknown) => this._changed(e, id));
+    const updated = this._lifecycle('record-updated', iso, next, {
+      before: current,
+      isSystem: false,
+    });
+    const written = await this._replaceWithEvents(
+      key,
+      record.value['_revision'],
+      this._sealed(next),
+      [updated],
+    );
+    if (written === 'changed') {
+      throw new RevisionConflictError({ entity: this.definition.fqn, id });
+    }
+    if (written === 'missing') {
+      throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, []);
     return next as T;
@@ -1224,7 +1475,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         throw new RecordNotFoundError({ entity: 'trash', id: trashId });
       }
       for (const id of trashRecord.value['ids'] as string[]) {
-        const done = await this._recoverOne(tx, iso, id, trashId, filter);
+        const done = await this._recoverOne(tx, iso, id, trashId, false, filter);
         if (done !== undefined) {
           restored.push(done);
           count++;
@@ -1246,7 +1497,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   async remove(id: string | number): Promise<void> {
     this._checkId(id);
     const filter = await this._filter('write');
-    if (!(await this._removeIn(this._iso(), String(id), undefined, filter))) {
+    if (!(await this._removeIn(this._iso(), String(id), undefined, false, filter))) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
   }
@@ -1262,7 +1513,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * the store. The hub's `entity.clear-cache` calls it; the local caches of the pods are cleared
    * there.
    * @throws {IsolationMissingError} when `ids` are given without every isolation value, or a part
-   * of the isolation is given.
+   * of the isolation is given, or a value is empty or holds `::`.
    */
   async clearCache(scope: CacheClearScope = {}): Promise<void> {
     const def = this.definition;
@@ -1272,7 +1523,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         ? undefined
         : def.isolation.map((name) => {
             const value = given?.[name];
-            if (value === undefined || value === '') {
+            if (value === undefined || !this._isIsolationValue(value)) {
               throw new IsolationMissingError({ entity: def.fqn, isolation: name });
             }
             return value;
@@ -1330,8 +1581,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     id: string,
     options: { readonly revision?: number } = {},
   ): Promise<T | undefined> {
-    const iso = this.definition.isolation.map((n) => isolation[n] ?? '');
-    if (!this._isId(id)) {
+    const iso = this._isoIn(isolation);
+    if (iso === undefined || !this._isId(id)) {
       return undefined;
     }
     const record = await this._collection().get(this._docKey(iso, id));
@@ -1358,8 +1609,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     isolation: EntityIsolation,
     id: string,
   ): Promise<{ readonly revision: number; readonly trashId?: string } | undefined> {
-    const iso = this.definition.isolation.map((n) => isolation[n] ?? '');
-    if (!this._isId(id)) {
+    const iso = this._isoIn(isolation);
+    if (iso === undefined || !this._isId(id)) {
       return undefined;
     }
     const found = await this._collection().get(this._docKey(iso, id));
@@ -1583,7 +1834,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         const iso = this._isoOf(r.value);
         const trashId = scalar(r.value['id']);
         for (const id of r.value['ids'] as string[]) {
-          await this._removeIn(iso, id, trashId);
+          await this._removeIn(iso, id, trashId, true);
         }
         await col.remove(r.key).catch((e: unknown) => {
           // Another worker purged it meanwhile.
@@ -1657,7 +1908,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     ];
     if (action === 'remove') {
       return this._bulk(where, options, async (r) =>
-        (await this._removeIn(this._isoOf(r.value), scalar(r.value['id']))) ? 'done' : 'skip',
+        (await this._removeIn(this._isoOf(r.value), scalar(r.value['id']), undefined, true))
+          ? 'done'
+          : 'skip',
       );
     }
     if (trashId === undefined) {
@@ -1678,7 +1931,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       let done: RestoredRecord | undefined;
       try {
         await this._transaction(async (tx) => {
-          done = await this._recoverOne(tx, iso, id, trashId);
+          done = await this._recoverOne(tx, iso, id, trashId, true);
         });
       } catch (e) {
         if (e instanceof UniqueConflictError) {
@@ -1962,7 +2215,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     const values = source.isolation.map((name) => {
       const value = entityContext.isolation(name);
-      if (value === undefined || value === '') {
+      if (value === undefined || !this._isIsolationValue(value)) {
         throw new IsolationMissingError({ entity: source.entity, isolation: name });
       }
       return value;
@@ -2111,10 +2364,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     isolation: EntityIsolation,
     id: string,
   ): Promise<{ id: string; name: unknown; code?: string } | undefined> {
-    const doc = await this._load(
-      this.definition.isolation.map((n) => isolation[n] ?? ''),
-      id,
-    );
+    const iso = this._isoIn(isolation);
+    const doc = iso === undefined ? undefined : await this._load(iso, id);
     return doc === undefined ? undefined : this._searchPairOf(doc, id);
   }
 
@@ -2299,18 +2550,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         def.isolation.forEach((name, i) => (record[name] = { id: iso[i] }));
         await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
       }
-      if (this._deleteMatters() || this._isFed()) {
-        await this._emit(
-          tx,
-          iso,
-          this._event(
-            this._eventTopic('record-trashed'),
-            iso,
-            { ...current, _revision: revision },
-            { trashId },
-          ),
-        );
-      }
+      // A cascaded record (not the first) is trashed by the system.
+      await this._emit(
+        tx,
+        iso,
+        this._lifecycle('record-trashed', iso, next, { trashId, isSystem: !isFirst }),
+      );
       await this._emit(tx, iso, this._pairEvent(iso, { ...current, _revision: revision }));
     });
     if (found === undefined) {
@@ -2321,7 +2566,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * Brings one record of the trash id back, inside the caller's transaction.
+   * Brings one record of the trash id back, inside the caller's transaction; `isSystem` for a
+   * cascade.
    * @throws {RecordNotFoundError} of the trash id when the query filter's answer (`filter`, a
    * caller's recover) hides the record, so the transaction brings nothing back.
    */
@@ -2330,6 +2576,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     iso: readonly string[],
     id: string,
     trashId: string,
+    isSystem: boolean,
     filter?: QueryFilterAnswer,
   ): Promise<RestoredRecord | undefined> {
     const col = this._collection();
@@ -2354,24 +2601,24 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     for (const u of this._keyed(uniques)) {
       await this._claim(tx, col, u.key, { id }, u.field);
     }
-    if (this._deleteMatters() || this._isFed()) {
-      await this._emit(
-        tx,
-        iso,
-        this._event(this._eventTopic('record-recovered'), iso, next, { trashId }),
-      );
-    }
+    await this._emit(
+      tx,
+      iso,
+      this._lifecycle('record-recovered', iso, next, { trashId, isSystem }),
+    );
     return [id, revision, uniques];
   }
 
   /**
    * Deletes a record for good, trashed or not, or only while it is in the trash `trashId`; returns
    * false when there is none, or the query filter's answer (`filter`, a caller's remove) hides it.
+   * `isSystem` for the trash purge and a cascade.
    */
   private async _removeIn(
     iso: readonly string[],
     id: string,
-    trashId?: string,
+    trashId: string | undefined,
+    isSystem: boolean,
     filter?: QueryFilterAnswer,
   ): Promise<boolean> {
     const col = this._collection();
@@ -2389,18 +2636,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       found = { revision, uniques };
       await this._removeKeys(tx, uniques);
       await tx.remove(col, read);
-      if (this._deleteMatters() || this._isFed()) {
-        await this._emit(
-          tx,
+      await this._emit(
+        tx,
+        iso,
+        this._lifecycle(
+          'record-removed',
           iso,
-          this._event(
-            this._eventTopic('record-removed'),
-            iso,
-            { ...read.value, _revision: revision },
-            {},
-          ),
-        );
-      }
+          { ...read.value, _revision: revision },
+          { isSystem },
+        ),
+      );
       // A record that was in the trash has no pair any more.
       if (read.value['_trashId'] === undefined) {
         await this._emit(tx, iso, this._pairEvent(iso, { ...read.value, _revision: revision }));
@@ -2469,22 +2714,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     const revision = (r.value['_revision'] as number) + 1;
     next['_revision'] = revision;
-    if (this._isFed()) {
-      if ((await this._replaceFed(r.key, r.value['_revision'], next)) !== 'done') {
-        return 'retry';
-      }
-      await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
-      return 'done';
+    const iso = this._isoOf(r.value);
+    const updated = this._lifecycle('record-updated', iso, this._opened(next), {
+      before: this._opened(r.value),
+      isSystem: true,
+    });
+    if ((await this._replaceWithEvents(r.key, r.value['_revision'], next, [updated])) !== 'done') {
+      return 'retry';
     }
-    try {
-      await this._collection().replace(r.key, next, r.cas === undefined ? {} : { cas: r.cas });
-    } catch (e) {
-      if (e instanceof StoreChangedError || e instanceof StoreMissingError) {
-        return 'retry';
-      }
-      throw e;
-    }
-    await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
+    await this._invalidate(iso, scalar(r.value['id']), revision, []);
     return 'done';
   }
 
@@ -2522,6 +2760,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         for (const u of this._keyed(added)) {
           await this._claim(tx, col, u.key, { id }, u.field);
         }
+        await this._emit(
+          tx,
+          iso,
+          this._lifecycle('record-updated', iso, next, {
+            before: this._opened(read.value),
+            isSystem: true,
+          }),
+        );
         if (isLive && this._isFed()) {
           await this._emit(tx, iso, this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
         }
@@ -2732,8 +2978,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
-   * Patches an owner under its CAS, raising its revision; `retry` when it changed meanwhile. A fed
-   * owner is replaced in a transaction with its `entity.record-written` instead (`_replaceFed`).
+   * Writes the fields of a job into an owner, raising its revision, in a transaction of its own
+   * with its `{entity}.record-updated` (a system change) and, for a fed owner, its
+   * `entity.record-written` (`_replaceWithEvents`); `retry` when it changed meanwhile, `skip` when it
+   * is gone.
    */
   private async _patchOwner(
     r: StoreRecord,
@@ -2741,48 +2989,37 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     unset: readonly string[],
   ): Promise<BulkStep> {
     const revision = (r.value['_revision'] as number) + 1;
-    if (this._isFed()) {
-      const next: EntityDocument = { ...r.value, ...set, _revision: revision };
-      unset.forEach((n) => Reflect.deleteProperty(next, n));
-      const written = await this._replaceFed(r.key, r.value['_revision'], next);
-      if (written !== 'done') {
-        return written === 'changed' ? 'retry' : 'skip';
-      }
-      await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
-      return 'done';
+    const next: EntityDocument = { ...r.value, ...set, _revision: revision };
+    unset.forEach((n) => Reflect.deleteProperty(next, n));
+    const iso = this._isoOf(r.value);
+    const updated = this._lifecycle('record-updated', iso, this._opened(next), {
+      before: this._opened(r.value),
+      isSystem: true,
+    });
+    const written = await this._replaceWithEvents(r.key, r.value['_revision'], next, [updated]);
+    if (written !== 'done') {
+      return written === 'changed' ? 'retry' : 'skip';
     }
-    try {
-      await this._collection().patch(
-        r.key,
-        { set: { ...set, _revision: revision }, unset },
-        r.cas === undefined ? {} : { cas: r.cas },
-      );
-    } catch (e) {
-      if (e instanceof StoreChangedError) {
-        return 'retry';
-      }
-      if (e instanceof StoreMissingError) {
-        return 'skip';
-      }
-      throw e;
-    }
-    await this._invalidate(this._isoOf(r.value), scalar(r.value['id']), revision, []);
+    await this._invalidate(iso, scalar(r.value['id']), revision, []);
     return 'done';
   }
 
   /**
-   * Replaces a record that a job read with `next` (its revision raised) in a transaction of its
-   * own, with `entity.record-written` when the record is live, so the feeds of the entity (search,
-   * `recordFeeds`) follow the write: one event per changed record. For a fed entity (`_isFed`).
-   * `changed` when the record's revision moved meanwhile, `missing` when it is gone.
+   * Replaces a record that was read with `next` (its revision raised, as stored) in a transaction
+   * of its own, with `events` (its lifecycle event) and, when the record is live and its entity
+   * fed (search, `recordFeeds`), `entity.record-written`, so the feeds follow the write: one event
+   * per changed record. `changed` when the record's revision moved meanwhile, `missing` when it is
+   * gone.
    */
-  private async _replaceFed(
+  private async _replaceWithEvents(
     key: string,
     revision: unknown,
     next: EntityDocument,
+    events: readonly (OutboxEvent | undefined)[],
   ): Promise<FedWrite> {
     const col = this._collection();
     const iso = this._isoOf(next);
+    const isFed = this._isFed();
     let result = 'done' as FedWrite;
     try {
       await this._transaction(async (tx) => {
@@ -2797,7 +3034,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           return;
         }
         await tx.replace(col, read, next);
-        if (next['_trashId'] === undefined) {
+        for (const e of events) {
+          await this._emit(tx, iso, e);
+        }
+        if (isFed && next['_trashId'] === undefined) {
           await this._emit(tx, iso, this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
         }
       });
@@ -2924,19 +3164,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return entityNames.eventTopic(this.definition.fqn, event);
   }
 
-  /** Whether a relation to this entity marks or cascades when a record is deleted. */
-  private _deleteMatters(): boolean {
-    return this._graph()
-      .edgesTo(this.cls)
-      .some((e) => e.onDelete !== 'keep');
-  }
-
   /** An outbox event about a record. */
   private _event(
     topic: string,
     iso: readonly string[],
     doc: EntityDocument,
-    extra: { readonly trashId?: string; readonly fields?: readonly string[] },
+    extra: Partial<
+      Pick<EntityEventData, 'trashId' | 'fields' | 'at' | 'by' | 'isSystem' | 'values'>
+    >,
   ): OutboxEvent {
     const def = this.definition;
     const data: EntityEventData = {
@@ -2955,6 +3190,93 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       dataVersion: 1,
       createdAt: new Date().toISOString(),
     };
+  }
+
+  /**
+   * A lifecycle event of a record (`{entity}.record-created`, `.record-updated`, `.record-trashed`,
+   * `.record-recovered`, `.record-removed`): its identity and revision, when, who, whether the
+   * system wrote it, and for a create or an update the `@InHistory` values (`_historyValues`); an
+   * update also names the fields that changed from `before`. `doc` and `before` are the record as
+   * the code sees it (encrypted fields in clear). `undefined` for an entity a leyyo package ships
+   * (`leyyoOwned`): a broker refuses its `leyyo.` topics.
+   */
+  private _lifecycle(
+    event: Exclude<EntityEvent, 'portion-changed'>,
+    iso: readonly string[],
+    doc: EntityDocument,
+    options: {
+      readonly isSystem: boolean;
+      readonly before?: EntityDocument;
+      readonly trashId?: string;
+    },
+  ): OutboxEvent | undefined {
+    if (this._options.leyyoOwned === true) {
+      return undefined;
+    }
+    const { before, isSystem, trashId } = options;
+    const fields =
+      event === 'record-updated' && before !== undefined
+        ? this._changedFields(before, doc)
+        : undefined;
+    const values =
+      event === 'record-created'
+        ? this._historyValues(iso, undefined, doc, undefined)
+        : event === 'record-updated' && before !== undefined
+          ? this._historyValues(iso, before, doc, fields)
+          : undefined;
+    return this._event(this._eventTopic(event), iso, doc, {
+      ...(trashId === undefined ? {} : { trashId }),
+      ...(fields === undefined ? {} : { fields }),
+      at: new Date().toISOString(),
+      by: this._user(),
+      isSystem,
+      ...(values === undefined || Object.keys(values).length === 0 ? {} : { values }),
+    });
+  }
+
+  /**
+   * The stored fields whose values differ between two states of a record, sorted; the dates, the
+   * users and the revision of the write, the schema version and the date parts are left out.
+   */
+  private _changedFields(before: EntityDocument, after: EntityDocument): string[] {
+    const skipped = new Set([...WRITE_MARKS, ...this.definition.dateParts.map((n) => `${n}Parts`)]);
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+      .filter((n) => !skipped.has(n) && !isDeepStrictEqual(before[n], after[n]))
+      .sort();
+  }
+
+  /**
+   * The values of the `@InHistory` fields a lifecycle event carries: of a create those written, of
+   * an update those among `changed`, before and after. A `@Pii` or `@Encrypted` field's values go
+   * as payloads of `@leyyo/protect` (`encryptedFields.protectHistory`).
+   */
+  private _historyValues(
+    iso: readonly string[],
+    before: EntityDocument | undefined,
+    after: EntityDocument,
+    changed: readonly string[] | undefined,
+  ): Record<string, HistoryValue> {
+    const def = this.definition;
+    const { names, protectedNames } = encryptedFields.historyOf(this.cls, def);
+    const out: Record<string, HistoryValue> = {};
+    for (const name of names) {
+      if (changed !== undefined ? !changed.includes(name) : after[name] === undefined) {
+        continue;
+      }
+      const isProtected = protectedNames.has(name);
+      const carry = (value: unknown): unknown =>
+        isProtected
+          ? encryptedFields.protectHistory(def, iso, name, value)
+          : structuredClone(value);
+      const old = before?.[name];
+      const now = after[name];
+      out[name] = {
+        ...(old === undefined ? {} : { before: carry(old) }),
+        ...(now === undefined ? {} : { after: carry(now) }),
+        ...(isProtected ? { isProtected: true } : {}),
+      };
+    }
+    return out;
   }
 
   /** The events of the caller about a record (`events` of `insert` and `update`), as stored. */
@@ -3060,20 +3382,43 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (!this._isVerified) {
       entityMeta.verify([this.cls]);
       encryptedFields.assertProtection(this.definition);
+      encryptedFields.assertHistoryProtection(this.cls, this.definition);
       this._isVerified = true;
     }
   }
 
-  /** The caller's isolation values, in the order of the entity's names; fails closed. */
+  /**
+   * The caller's isolation values, in the order of the entity's names; fails closed: a missing
+   * value, or one no key can hold (`_isIsolationValue`), is no isolation.
+   * @throws {IsolationMissingError}
+   */
   private _iso(): string[] {
     const def = this.definition;
     return def.isolation.map((name) => {
       const value = entityContext.isolation(name);
-      if (value === undefined || value === '') {
+      if (value === undefined || !this._isIsolationValue(value)) {
         throw new IsolationMissingError({ entity: def.fqn, isolation: name });
       }
       return value;
     });
+  }
+
+  /**
+   * Whether a value can be an isolation value: a key joins the isolation values and the id with
+   * `::` (`["a::b", "c"]` and `["a", "b::c"]` would give one key), so it is not empty and has no
+   * `::`, like an id (`_isId`).
+   */
+  private _isIsolationValue(value: string): boolean {
+    return value !== '' && !value.includes('::');
+  }
+
+  /**
+   * The isolation values of a map an event or a job gives, in the order of the entity's names;
+   * `undefined` when one is missing or no key can hold it: no record is there.
+   */
+  private _isoIn(isolation: EntityIsolation): string[] | undefined {
+    const iso = this.definition.isolation.map((n) => isolation[n] ?? '');
+    return iso.every((v) => this._isIsolationValue(v)) ? iso : undefined;
   }
 
   /**
@@ -3111,6 +3456,17 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   private _docKey(iso: readonly string[], id: string): string {
+    if (!iso.every((v) => this._isIsolationValue(v))) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-isolation',
+        `An isolation value of ${this.definition.fqn} is not empty and has no ::`,
+        {
+          entity: this.definition.fqn,
+          hint: 'A document key joins the isolation values and the id with ::, so an isolation value is never empty and never holds ::.',
+          fix: 'Check the isolation values before the call (entityContext.use({ isolation }) readers, the isolation of an event or a job).',
+        },
+      );
+    }
     if (!this._isId(id)) {
       throw new DeveloperError(
         'leyyo.entity.invalid-id',
@@ -3959,18 +4315,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     throw e;
   }
 
-  /** A write over a changed record as a revision conflict; a broken unique index as its field's. */
-  private _changed(e: unknown, id: string | number): never {
-    if (e instanceof StoreChangedError) {
-      throw new RevisionConflictError({ entity: this.definition.fqn, id });
-    }
-    const field = e instanceof StoreExistsError ? this._indexField(e) : undefined;
-    if (field !== undefined) {
-      throw new UniqueConflictError({ entity: this.definition.fqn, field });
-    }
-    throw e;
-  }
-
   /**
    * Whether the store keeps unique values itself (`hasUniqueIndexes`): then the unique indexes of
    * `entitySchema` do, made by `leyyo run entity.schema`, and no key documents are written.
@@ -4074,9 +4418,18 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       op: 'eq',
       values: [iso[i] ?? ''],
     }));
-    // Only records have a revision; unique key documents and counters share the collection.
-    where.push({ path: '_revision', op: 'not-undefined' }, { path: '_trashId', op: 'undefined' });
-    return where;
+    return [...where, ...this._liveWhere()];
+  }
+
+  /**
+   * The conditions of live records: only records have a revision (unique key documents and
+   * counters share the collection), and none is in the trash.
+   */
+  private _liveWhere(): StoreCondition[] {
+    return [
+      { path: '_revision', op: 'not-undefined' },
+      { path: '_trashId', op: 'undefined' },
+    ];
   }
 
   /**

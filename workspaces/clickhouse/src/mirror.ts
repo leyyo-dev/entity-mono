@@ -2,6 +2,7 @@ import { DeveloperError, hub, logger, type AnyClass } from '@leyyo/core';
 import {
   ENTITY_TOPICS,
   entityContext,
+  entityEventCheck,
   entityNames,
   entityStores,
   recordFeeds,
@@ -187,7 +188,10 @@ export class ClickhouseEntityMirror implements OutboxHandler {
     if (topic !== ENTITY_TOPICS.recordWritten && (event === undefined || !EVENTS.includes(event))) {
       return;
     }
-    const record = data as EntityEventData;
+    if (!entityEventCheck.isRecord(topic, data)) {
+      return;
+    }
+    const record = data;
     // The topic of an entity names it; an event with another entity in it is not this topic's.
     if (event !== undefined && topic !== entityNames.eventTopic(record.entity, event)) {
       return;
