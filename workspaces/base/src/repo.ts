@@ -93,7 +93,12 @@ import { entities, type EntitySearchDocument } from './search.ts';
 import { entitySchema } from './entity-schema.ts';
 import { entityNames } from './entity-names.ts';
 import type { EntityEvent } from './entity-event.ts';
-import { ENTITY_TOPICS, type EntityEventData, type OutboxEvent } from './outbox.ts';
+import {
+  ENTITY_TOPICS,
+  type EntityEventData,
+  type OutboxEvent,
+  type RecordOutboxEvent,
+} from './outbox.ts';
 import {
   pairCache,
   pairSources,
@@ -149,6 +154,14 @@ export interface RepoOptions {
   readonly name?: string;
   /** How new ids are made: a UUID (default), a counter per isolation, or given by the caller. */
   readonly ids?: 'uuid' | 'counter' | 'given';
+  /**
+   * Lets the entity's FQN start with `leyyo.`, which applications never use: only for an entity a
+   * leyyo package ships (the runs of `@leyyo/saga`). A broker refuses topics starting with
+   * `leyyo.`, so such an entity writes no record events of its own: no trash, no pair fields, no
+   * relations to it.
+   * @internal
+   */
+  readonly leyyoOwned?: boolean;
 }
 
 /** Where a repository keeps its records, its trash records and its events, defaults filled in. */
@@ -186,8 +199,18 @@ export interface ListWindow {
   readonly select?: readonly string[];
 }
 
+/** Options of `insert`. */
+export interface InsertOptions {
+  /**
+   * Events of the caller, written to the outbox in the transaction of the write and keyed by the
+   * record's URN (`RecordOutboxEvent`); the store needs transactions.
+   * @throws {DeveloperError} `leyyo.entity.invalid-event-topic` for a topic a broker refuses.
+   */
+  readonly events?: readonly RecordOutboxEvent[];
+}
+
 /** Options of `update` and `replace`. */
-export interface UpdateOptions {
+export interface UpdateOptions extends InsertOptions {
   /** The revision the caller read; a different one fails with `RevisionConflictError`. */
   readonly revision?: number;
   /** Fields to remove. */
@@ -391,7 +414,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         },
       );
     }
-    entityNames.assertTopics(def.fqn);
+    entityNames.assertTopics(def.fqn, options.leyyoOwned === true);
     this.cls = cls;
     this._options = options;
     this.name = options.name ?? kebab(def.fqn.split('.').pop() ?? cls.name);
@@ -843,8 +866,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * field (`fieldGuard.authorizeWrite` of `@leyyo/core`); {RecordOutOfReachError} when the query
    * filter of the call (`write`) would not let the caller act on the record as it is stored.
    */
-  async insert(input: Partial<T>): Promise<T> {
+  async insert(input: Partial<T>, options: InsertOptions = {}): Promise<T> {
     const def = this.definition;
+    options.events?.forEach((e) => {
+      entityNames.assertEventTopic(e.topic);
+    });
     const iso = this._iso();
     const filter = await this._filter('write');
     const doc = this._clean(input);
@@ -882,7 +908,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const written = this._isFed()
       ? this._event(ENTITY_TOPICS.recordWritten, iso, doc, {})
       : undefined;
-    if (keyed.length === 0 && written === undefined) {
+    const own = this._ownEvents(doc, options.events);
+    if (keyed.length === 0 && written === undefined && own.length === 0) {
       await col.insert(key, doc).catch((e: unknown) => this._conflict(e, 'id'));
     } else {
       await this._transaction(async (tx) => {
@@ -891,6 +918,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           await this._claim(tx, col, u.key, { id }, u.field);
         }
         await this._emit(tx, iso, written);
+        for (const e of own) {
+          await this._emit(tx, iso, e);
+        }
       });
     }
     this._forget(iso, id);
@@ -927,6 +957,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    */
   async update(id: string | number, changes: Partial<T>, options: UpdateOptions = {}): Promise<T> {
     this._checkId(id);
+    options.events?.forEach((e) => {
+      entityNames.assertEventTopic(e.topic);
+    });
     const iso = this._iso();
     const key = this._docKey(iso, String(id));
     const filter = await this._filter('write');
@@ -992,12 +1025,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       ? this._event(ENTITY_TOPICS.recordWritten, iso, next, {})
       : undefined;
     const pairChanged = this._pairChanged(current, next) ? this._pairEvent(iso, next) : undefined;
+    const own = this._ownEvents(next, options.events);
     if (
       removed.length === 0 &&
       added.length === 0 &&
       event === undefined &&
       written === undefined &&
-      pairChanged === undefined
+      pairChanged === undefined &&
+      own.length === 0
     ) {
       await col
         .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
@@ -1016,6 +1051,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await this._emit(tx, iso, event);
         await this._emit(tx, iso, written);
         await this._emit(tx, iso, pairChanged);
+        for (const e of own) {
+          await this._emit(tx, iso, e);
+        }
       });
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
@@ -1125,7 +1163,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       return this.update(id, input, options);
     }
     try {
-      return await this.insert({ ...input, id });
+      return await this.insert(
+        { ...input, id },
+        options.events === undefined ? {} : { events: options.events },
+      );
     } catch (e) {
       // Another call inserted it meanwhile: it is an update now.
       if (e instanceof UniqueConflictError && e.params['field'] === 'id') {
@@ -2913,6 +2954,23 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       dataVersion: 1,
       createdAt: new Date().toISOString(),
     };
+  }
+
+  /** The events of the caller about a record (`events` of `insert` and `update`), as stored. */
+  private _ownEvents(
+    doc: EntityDocument,
+    events: readonly RecordOutboxEvent[] | undefined,
+  ): OutboxEvent[] {
+    const createdAt = new Date().toISOString();
+    return (events ?? []).map((e) => ({
+      id: randomUUID(),
+      topic: e.topic,
+      // The URN is the event key, so the caller's events keep their order with the record's.
+      key: this.urn(doc as T),
+      data: structuredClone(e.data),
+      dataVersion: e.dataVersion ?? 1,
+      createdAt,
+    }));
   }
 
   /** Writes the event to the outbox in the transaction of its record. */

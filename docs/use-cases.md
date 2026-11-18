@@ -505,6 +505,38 @@ entityLoops.add(relay); // started at @OnReady, stopped at @OnDrain
 - Without a broker the relay hands events to handlers in the process
   (`new OutboxRelay({ handlers: [...] })`).
 
+## Events of the caller in the record's transaction (2026-11-18)
+
+**Situation.** A process keeps its state in a record (the run of a saga of leyyo/saga-mono) and
+tells others when it ends. The end must be told exactly when the record says so: an event without
+the state change, or a state change without its event, leaves the other services wrong.
+
+**In NestJS.** No help: the team writes the row and the event table in one transaction by hand, or
+publishes after the commit and loses events when the process dies in between.
+
+**What Leyyo offers.** `insert` and `update` take `events`: the caller's own topics and data,
+written to the outbox in the write's transaction and keyed by the record's URN, so the relay
+publishes them in order with the record's own events.
+
+```ts
+await runs.update(
+  run.id,
+  { status: 'completed' },
+  {
+    revision: run._revision,
+    events: [{ topic: 'com.acme.sales.place-order.completed', data: { id: run.id } }],
+  },
+);
+```
+
+**What it brings.**
+
+- No state change without its event and no event without its state change; a write refused by
+  its revision writes none of its events.
+- The same relay, retries, parking and order as the record events.
+- A topic a broker would refuse fails the write at once (`leyyo.entity.invalid-event-topic`),
+  never later in the relay.
+
 ## Workers that are safe to run twice (2026-11-02)
 
 **Situation.** Propagation, cascades, schema upgrades and currency fills all touch many records,

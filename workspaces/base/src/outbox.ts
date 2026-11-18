@@ -55,17 +55,36 @@ export interface ExchangeEventData {
   readonly entity: string;
 }
 
+/**
+ * An event a caller writes with a record, in the same transaction (`events` of `insert` and
+ * `update`): the end of a process kept in the record, for instance. The repository keys it by the
+ * record's URN, so it keeps its order with the record's other events, and the relay publishes it
+ * like them.
+ */
+export interface RecordOutboxEvent {
+  /**
+   * The topic, the caller's own: dotted lowercase kebab-case, never starting with `leyyo.`
+   * (`com.acme.sales.place-order.completed`).
+   */
+  readonly topic: string;
+  /** What the event says; JSON. */
+  readonly data: Readonly<Record<string, unknown>>;
+  /** The version of the data's schema; 1 when missing. */
+  readonly dataVersion?: number;
+}
+
 /** An event waiting in the outbox; written in the same transaction as its record. */
 export interface OutboxEvent {
   readonly id: string;
   /**
-   * One of `ENTITY_TOPICS`, an event topic of the entity (`{entity}.record-trashed`, ...) or its
-   * `{entity}.pair-changed`.
+   * One of `ENTITY_TOPICS`, an event topic of the entity (`{entity}.record-trashed`, ...), its
+   * `{entity}.pair-changed`, or the topic of an event the caller wrote with the record
+   * (`RecordOutboxEvent`).
    */
   readonly topic: string;
   /** The record's URN, so events of one record keep their order. */
   readonly key: string;
-  readonly data: EntityEventData | SchemaEventData | ExchangeEventData;
+  readonly data: EntityEventData | SchemaEventData | ExchangeEventData | RecordOutboxEvent['data'];
   readonly dataVersion: number;
   readonly createdAt: string;
   /** How often sending it failed; missing before the first failure. */

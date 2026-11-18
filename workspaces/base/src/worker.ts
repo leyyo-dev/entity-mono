@@ -161,7 +161,7 @@ export class EntityWorker implements OutboxHandler {
       return;
     }
     if (topic === ENTITY_TOPICS.exchangeOutdated) {
-      await this._fillExchange(data);
+      await this._fillExchange(data as ExchangeEventData);
       return;
     }
     const event = entityNames.eventOf(topic);

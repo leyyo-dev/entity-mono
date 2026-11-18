@@ -94,6 +94,10 @@ npm install @leyyo/core @leyyo/entity
   `OutboxSettings.maxAttempts` (10) it is parked (`parkedAt`) and logged as an error. Every pod
   may run a relay: each claims an event under its CAS before sending it (`OutboxSettings.leaseMs`,
   60 s), so two relays never send one event at once and the events of a record keep their order.
+- A caller adds events of its own to a write, in the same transaction, keyed by the record's URN
+  (`RecordOutboxEvent`): `repo.update(id, changes, { revision, events: [{ topic:
+'com.acme.sales.place-order.completed', data }] })`, the same for `insert`. A topic a broker
+  refuses (not dotted kebab-case, `leyyo.`, `.dlq`) is `leyyo.entity.invalid-event-topic`.
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).

@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { testMatch } from '@leyyo/core/testing';
-import { Field, Logger, logger, ServiceUnavailableError, settings } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  Field,
+  Logger,
+  logger,
+  ServiceUnavailableError,
+  settings,
+  type DeveloperError,
+} from '@leyyo/core';
 import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
@@ -576,5 +583,68 @@ describe('[6.5] lifecycle', () => {
     assert.ok(lines.some((l) => l.message === 'an entity loop failed to stop'));
     entityLoops.$testReset();
     logger.$testReset();
+  });
+});
+
+describe('[6.6] events of the caller', () => {
+  test('[6.6.1] update and insert write the events of the caller with the record, keyed by its URN', async () => {
+    await clear();
+    const country = await countries.update(
+      'TR',
+      { name: 'Türkiye' },
+      {
+        events: [
+          { topic: 'com.acme.geo.country-renamed', data: { id: 'TR', name: 'Türkiye' } },
+          { topic: 'com.acme.geo.audit-written', data: { by: 'u-1' }, dataVersion: 2 },
+        ],
+      },
+    );
+    const inserted = await countries.insert(
+      { id: 'NO', name: 'Norway', region: { id: 'europe' } },
+      { events: [{ topic: 'com.acme.geo.country-added', data: { id: 'NO' } }] },
+    );
+    const events = await waiting();
+    testMatch.same(
+      events.map((e) => [e.topic, e.key, e.dataVersion, e.data]),
+      [
+        ['com.acme.geo.country-renamed', countries.urn(country), 1, { id: 'TR', name: 'Türkiye' }],
+        ['com.acme.geo.audit-written', countries.urn(country), 2, { by: 'u-1' }],
+        ['com.acme.geo.country-added', countries.urn(inserted), 1, { id: 'NO' }],
+      ],
+    );
+    // The relay publishes them like the record's own events.
+    const relay = new OutboxRelay({ broker });
+    assert.equal(await relay.runOnce(), 3);
+    testMatch.same(await waiting(), []);
+    await countries.remove('NO');
+  });
+
+  test('[6.6.2] a write that fails writes none of its events', async () => {
+    await clear();
+    const current = await countries.get('TR');
+    await assert.rejects(
+      countries.update(
+        'TR',
+        { name: 'Turkey' },
+        {
+          revision: (current['_revision'] as number) - 1,
+          events: [{ topic: 'com.acme.geo.country-renamed', data: { id: 'TR' } }],
+        },
+      ),
+      (e: unknown) => e instanceof Error && e.name === 'RevisionConflictError',
+    );
+    testMatch.same(await waiting(), []);
+  });
+
+  test('[6.6.3] a topic a broker refuses is a developer error, and nothing is written', async () => {
+    await clear();
+    for (const topic of ['leyyo.geo.renamed', 'Geo.Renamed', 'geo', 'com.acme.geo.renamed.dlq']) {
+      const error = await testTool.rejectionOf(
+        countries.update('TR', { name: 'X' }, { events: [{ topic, data: {} }] }),
+      );
+      assert.equal((error as DeveloperError).code, 'leyyo.entity.invalid-event-topic', topic);
+    }
+    assert.notEqual((await countries.get('TR'))['name'], 'X');
+    testMatch.same(await waiting(), []);
   });
 });

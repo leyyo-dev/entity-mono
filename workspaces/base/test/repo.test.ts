@@ -801,6 +801,20 @@ describe('[2.15] FQNs that give topics', () => {
     );
     assert.ok(!pairSources.entities().includes('leyyo.repo.Remote'));
   });
+
+  test('[2.15.3] an entity a leyyo package ships may start with leyyo. (leyyoOwned)', () => {
+    @Entity('leyyo.repo.Shipped', { softDelete: false })
+    class Shipped {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    class ShippedRepo extends Repo {
+      constructor() {
+        super(Shipped, { collection: 'shipped', leyyoOwned: true });
+      }
+    }
+    const repo = new ShippedRepo();
+    assert.equal(repositories.findByFqn('leyyo.repo.Shipped'), repo);
+  });
 });
 
 describe('[2.16] values checked by their @Field', () => {

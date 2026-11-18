@@ -37,11 +37,14 @@ class EntityNames {
    * kebab-case segments (no `_`, `$` or other signs) and must not start with `leyyo.` (the
    * broker's own topics). Checked when a repository is made and when a remote is registered, so
    * an event of such an entity never stops the outbox relay's round.
+   * @param fqn The FQN of the entity.
+   * @param isLeyyoAllowed Lets the FQN start with `leyyo.`: only for an entity a leyyo package
+   * ships (`leyyoOwned` of the repository options).
    * @throws {DeveloperError} `leyyo.entity.invalid-topic-fqn`.
    */
-  assertTopics(fqn: string): void {
+  assertTopics(fqn: string, isLeyyoAllowed = false): void {
     const key = this.key(fqn);
-    if (TOPIC_KEY.test(key) && !key.startsWith(LEYYO_PREFIX)) {
+    if (TOPIC_KEY.test(key) && (isLeyyoAllowed || !key.startsWith(LEYYO_PREFIX))) {
       return;
     }
     const isLeyyo = key.startsWith(LEYYO_PREFIX);
@@ -57,6 +60,32 @@ class EntityNames {
         fix: isLeyyo
           ? `Name the entity after your own domain: @Entity('com.acme.sales.Product') instead of @Entity('${fqn}').`
           : `Write each part of the FQN with letters and digits only, e.g. @Entity('com.acme.sales.OrderLine') instead of an FQN with _, $ or other signs.`,
+      },
+    );
+  }
+
+  /**
+   * Refuses a topic of an event a caller writes with its record (`events` of `insert` and
+   * `update`): dotted lowercase kebab-case segments, two at least, not starting with `leyyo.` (the
+   * broker's own topics) and not ending with `.dlq` (the broker's dead letters).
+   * @throws {DeveloperError} `leyyo.entity.invalid-event-topic`.
+   */
+  assertEventTopic(topic: string): void {
+    if (
+      TOPIC_KEY.test(topic) &&
+      topic.includes('.') &&
+      !topic.startsWith(LEYYO_PREFIX) &&
+      !topic.endsWith('.dlq')
+    ) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.entity.invalid-event-topic',
+      `${topic} is not a topic an event of a record can go to`,
+      {
+        topic,
+        hint: 'The outbox relay publishes the event on its topic; a broker takes dotted lowercase kebab-case topics, keeps leyyo. for Leyyo itself and .dlq for its dead letters.',
+        fix: "Name the topic after your own domain and the event, in the past tense: 'com.acme.sales.place-order.completed'.",
       },
     );
   }

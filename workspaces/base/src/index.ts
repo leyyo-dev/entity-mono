@@ -92,6 +92,7 @@ export {
   type OutboxEvent,
   type OutboxHandler,
   type OutboxRelayOptions,
+  type RecordOutboxEvent,
   type SchemaEventData,
 } from './outbox.ts';
 export { OutboxSettings } from './outbox.settings.ts';
@@ -102,6 +103,7 @@ export {
   type BulkOptions,
   type CacheClearScope,
   type EntityIsolation,
+  type InsertOptions,
   type ListWindow,
   type RepoOptions,
   type RepoStorage,
