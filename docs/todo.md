@@ -19,6 +19,11 @@ Postponed on 2026-11-01 while designing (see `design.md`).
     needs external versioning per engine (OpenSearch/Elasticsearch `version_type=external`) or a
     lock per record.
 
+- [33][mid] Make UUID v7 the default id of `ids: 'uuid'` (`_newId` in `base/src/repo.ts`, today
+  `randomUUID()`, a v4) with the UUID v7 of leyyo/util-mono: time-ordered ids go into a B-tree
+  index in order (a clustered primary key of MySQL InnoDB above all) instead of splitting pages,
+  and sort roughly by creation (user, 2026-11-18). Records keep the ids they have.
+
 ## Lifecycle hooks and notifications (user, 2026-11-15)
 
 - [23][mid] Add **lifecycle hooks** of a record, like Laravel's model events and observers:
