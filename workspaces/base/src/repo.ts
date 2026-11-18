@@ -4230,24 +4230,28 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const cached = await this._cacheGetMany(cacheKeys);
     const unread: string[] = [];
     const waits: Promise<void>[] = [];
-    rest.forEach((id, index) => {
-      const value = cached[index];
-      const key = cacheKeys[index] ?? '';
-      // A text that cannot be read is a miss, like no text.
-      const doc =
-        value === undefined || value === NEGATIVE ? undefined : this._parseCached(key, value);
-      if (value === NEGATIVE) {
-        out.set(id, undefined);
-      } else if (doc !== undefined) {
-        out.set(id, doc);
-      } else {
-        const running = this._flights.get(key);
-        if (running === undefined) {
-          unread.push(id);
+    // A record whose upgrade throws ends the read here: the joined flights taken so far are
+    // observed first, so none of them rejects unobserved.
+    this._observeOnThrow(waits, () => {
+      rest.forEach((id, index) => {
+        const value = cached[index];
+        const key = cacheKeys[index] ?? '';
+        // A text that cannot be read is a miss, like no text.
+        const doc =
+          value === undefined || value === NEGATIVE ? undefined : this._parseCached(key, value);
+        if (value === NEGATIVE) {
+          out.set(id, undefined);
+        } else if (doc !== undefined) {
+          out.set(id, doc);
         } else {
-          waits.push(running.then((doc) => void out.set(id, doc)));
+          const running = this._flights.get(key);
+          if (running === undefined) {
+            unread.push(id);
+          } else {
+            waits.push(running.then((doc) => void out.set(id, doc)));
+          }
         }
-      }
+      });
     });
     if (unread.length > 0) {
       const flight = this._readStore(iso, unread);
@@ -4289,6 +4293,18 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return out;
   }
 
+  /** Runs `fill`; when it throws, the promises it collected get a handler before the throw goes on. */
+  private _observeOnThrow(pending: readonly Promise<unknown>[], fill: () => void): void {
+    try {
+      fill();
+    } catch (e) {
+      for (const promise of pending) {
+        promise.catch(() => undefined);
+      }
+      throw e;
+    }
+  }
+
   /** Reads records from the store, one key with `get`, more in parts with `getMany`; fills the cache. */
   private async _readStore(
     iso: readonly string[],
@@ -4302,10 +4318,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         : (await Promise.all(partsOf(keys).map((part) => col.getMany(part)))).flat();
     const out = new Map<string, EntityDocument | undefined>();
     const writes: Promise<void>[] = [];
-    ids.forEach((id, index) => {
-      const [doc, write] = this._fromStore(iso, id, records[index]);
-      out.set(id, doc);
-      writes.push(write);
+    // A record that cannot be upgraded (a newer schema while a deploy rolls) ends the read here:
+    // the cache writes started so far are observed first.
+    this._observeOnThrow(writes, () => {
+      ids.forEach((id, index) => {
+        const [doc, write] = this._fromStore(iso, id, records[index]);
+        out.set(id, doc);
+        writes.push(write);
+      });
     });
     await Promise.all(writes);
     return out;
