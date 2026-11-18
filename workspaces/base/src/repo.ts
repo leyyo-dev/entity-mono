@@ -92,6 +92,7 @@ import {
 import { entities, type EntitySearchDocument } from './search.ts';
 import { entitySchema } from './entity-schema.ts';
 import { entityNames } from './entity-names.ts';
+import { encryptedFields } from './encrypted-fields.ts';
 import type { EntityEvent } from './entity-event.ts';
 import {
   ENTITY_TOPICS,
@@ -675,7 +676,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     select: readonly string[] | undefined,
   ): Promise<T[]> {
     if (select === undefined) {
-      return records.map((r) => this._upgrade(r.value));
+      return records.map((r) => this._live(r.value));
     }
     const paths = [...new Set(['id', ...select])];
     const { schema } = this.definition;
@@ -684,10 +685,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       records.map(async (r) => {
         const version = (r.value['_schema'] as number | undefined) ?? 1;
         if (schema === undefined || version === schema) {
-          return storeMatcher.project(r.value, paths) as T;
+          return this._opened(storeMatcher.project(r.value, paths)) as T;
         }
         const whole = await col.get(r.key);
-        return storeMatcher.project(this._upgrade(whole?.value ?? r.value), paths) as T;
+        return storeMatcher.project(this._live(whole?.value ?? r.value), paths) as T;
       }),
     );
   }
@@ -910,10 +911,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       : undefined;
     const own = this._ownEvents(doc, options.events);
     if (keyed.length === 0 && written === undefined && own.length === 0) {
-      await col.insert(key, doc).catch((e: unknown) => this._conflict(e, 'id'));
+      await col.insert(key, this._sealed(doc)).catch((e: unknown) => this._conflict(e, 'id'));
     } else {
       await this._transaction(async (tx) => {
-        await this._claim(tx, col, key, doc, 'id');
+        await this._claim(tx, col, key, this._sealed(doc), 'id');
         for (const u of keyed) {
           await this._claim(tx, col, u.key, { id }, u.field);
         }
@@ -967,7 +968,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (record === undefined || record.value['_trashId'] !== undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
-    const current = this._upgrade(record.value) as EntityDocument;
+    const current = this._live(record.value) as EntityDocument;
     // Before the revision: a hidden record is not told apart from a missing one.
     if (this._readable(filter, current as T) === undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
@@ -1035,7 +1036,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       own.length === 0
     ) {
       await col
-        .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
+        .replace(key, this._sealed(next), record.cas === undefined ? {} : { cas: record.cas })
         .catch((e: unknown) => this._changed(e, id));
     } else {
       await this._transaction(async (tx) => {
@@ -1043,7 +1044,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         if (read === undefined || read.value['_revision'] !== current['_revision']) {
           throw new RevisionConflictError({ entity: this.definition.fqn, id });
         }
-        await tx.replace(col, read, next);
+        await tx.replace(col, read, this._sealed(next));
         await this._removeKeys(tx, removed);
         for (const u of added) {
           await this._claim(tx, col, u.key, { id: String(id) }, u.field);
@@ -1093,7 +1094,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (record === undefined || record.value['_trashId'] !== undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
-    const current = this._upgrade(record.value) as EntityDocument;
+    const current = this._live(record.value) as EntityDocument;
     if (this._readable(filter, current as T) === undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
@@ -1105,7 +1106,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
     next['_revision'] = (current['_revision'] as number) + 1;
     if (this._isFed()) {
-      const written = await this._replaceFed(key, record.value['_revision'], next);
+      const written = await this._replaceFed(key, record.value['_revision'], this._sealed(next));
       if (written === 'changed') {
         throw new RevisionConflictError({ entity: this.definition.fqn, id });
       }
@@ -1114,7 +1115,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       }
     } else {
       await this._collection()
-        .replace(key, next, record.cas === undefined ? {} : { cas: record.cas })
+        .replace(key, this._sealed(next), record.cas === undefined ? {} : { cas: record.cas })
         .catch((e: unknown) => this._changed(e, id));
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, []);
@@ -2269,7 +2270,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       if (read === undefined || read.value['_trashId'] !== undefined) {
         return;
       }
-      const current = this._upgrade(read.value) as EntityDocument;
+      const current = this._live(read.value) as EntityDocument;
       if (this._readable(filter, current as T) === undefined) {
         return;
       }
@@ -2284,7 +2285,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         _revision: revision,
       };
       this._writeParts(next);
-      await tx.replace(col, read, next);
+      await tx.replace(col, read, this._sealed(next));
       await this._removeKeys(tx, uniques);
       if (isFirst) {
         const record: EntityDocument = {
@@ -2336,7 +2337,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (read?.value['_trashId'] !== trashId) {
       return undefined;
     }
-    const next: EntityDocument = { ...this._upgrade(read.value) };
+    const next: EntityDocument = { ...this._live(read.value) };
     if (this._readable(filter, next as T) === undefined) {
       throw new RecordNotFoundError({ entity: 'trash', id: trashId });
     }
@@ -2348,7 +2349,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       _revision: revision,
     });
     this._writeParts(next);
-    await tx.replace(col, read, next);
+    await tx.replace(col, read, this._sealed(next));
     const uniques = this._uniques(next, iso);
     for (const u of this._keyed(uniques)) {
       await this._claim(tx, col, u.key, { id }, u.field);
@@ -2509,14 +2510,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           return;
         }
         const revision = (read.value['_revision'] as number) + 1;
-        const next: EntityDocument = { ...this._upgrade(read.value), _revision: revision };
+        const next: EntityDocument = { ...this._live(read.value), _revision: revision };
         // A trashed record holds no unique keys.
         const isLive = read.value['_trashId'] === undefined;
         const before = isLive ? this._uniques(read.value, iso) : [];
         const after = isLive ? this._uniques(next, iso) : [];
         const removed = before.filter((b) => !after.some((a) => a.key === b.key));
         const added = after.filter((a) => !before.some((b) => b.key === a.key));
-        await tx.replace(col, read, next);
+        await tx.replace(col, read, this._sealed(next));
         await this._removeKeys(tx, removed);
         for (const u of this._keyed(added)) {
           await this._claim(tx, col, u.key, { id }, u.field);
@@ -3058,6 +3059,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private _verify(): void {
     if (!this._isVerified) {
       entityMeta.verify([this.cls]);
+      encryptedFields.assertProtection(this.definition);
       this._isVerified = true;
     }
   }
@@ -3183,7 +3185,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       if (version > (this.definition.schema ?? 1)) {
         return undefined;
       }
-      return this._upgrade(record);
+      return this._live(record);
     }
     log.warn('a cached record cannot be read; it is read from the store again', {
       entity: this.definition.fqn,
@@ -4160,6 +4162,31 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     }
   }
 
+  /** Whether the entity has `@Encrypted` fields. */
+  private _isEncrypted(): boolean {
+    return encryptedFields.namesOf(this.definition).length > 0;
+  }
+
+  /**
+   * A stored document as the code sees it: its encrypted fields unprotected (`@Encrypted`), then
+   * upgraded, so upgrades see clear values.
+   */
+  private _live(doc: EntityDocument): T {
+    return this._upgrade(this._opened(doc));
+  }
+
+  /** Unprotects the encrypted fields of a stored document; the caller's isolation when it has none. */
+  private _opened(doc: EntityDocument): EntityDocument {
+    return this._isEncrypted()
+      ? encryptedFields.open(this.definition, doc, () => this._iso())
+      : doc;
+  }
+
+  /** A document as it is written: its encrypted fields protected. */
+  private _sealed(doc: EntityDocument): EntityDocument {
+    return this._isEncrypted() ? encryptedFields.seal(this.definition, doc) : doc;
+  }
+
   /** Upgrades an older document to the entity's schema version. */
   private _upgrade(doc: EntityDocument): T {
     const { schema, upgrades, fqn } = this.definition;
@@ -4405,8 +4432,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       const revision = record === undefined ? 0 : (record.value['_revision'] as number);
       return [undefined, this._cacheGuarded(key, NEGATIVE, revision, NEGATIVE_TTL)];
     }
-    const doc = this._upgrade(record.value);
-    return [doc, this._cacheGuarded(key, JSON.stringify(doc), doc['_revision'] as number, TTL)];
+    const doc = this._live(record.value);
+    // A record with encrypted fields is cached as stored, never in clear.
+    const cached = this._isEncrypted() ? record.value : doc;
+    return [doc, this._cacheGuarded(key, JSON.stringify(cached), doc['_revision'] as number, TTL)];
   }
 
   /**

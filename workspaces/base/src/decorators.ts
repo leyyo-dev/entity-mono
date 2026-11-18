@@ -456,6 +456,22 @@ export const Derived = derivedDef.factory(
     derivedDef.decorate({ ...options, compute }),
 );
 
+const encryptedDef = fieldDef<undefined>('Encrypted');
+
+/**
+ * The value is stored encrypted and authenticated by `@leyyo/protect` (an optional peer, set up
+ * with `dataProtection.configure`): protected on every write with the purpose
+ * `entity.<entity FQN>.<field>` and, for an isolated entity, one nested purpose per isolation value
+ * (`tenant=t1`), so a value copied to another field, entity or tenant cannot be read; unprotected on
+ * every read. Records in memory, views and hooks hold the clear value; the store and the cache hold
+ * the payload. The field cannot be found, sorted, unique, searched, in the pair or in a portion
+ * (`@Filterable`, `@Sortable`, `@Unique`, `@Search`, `@InPair`, `@Relation`, `@Enum`,
+ * `@Polymorphic`, `@Exchange`, `@DateParts`): `leyyo.entity.encrypted-field` when the entity is
+ * verified. An entity with such a field needs data protection
+ * (`leyyo.entity.encrypted-without-protection`).
+ */
+export const Encrypted = encryptedDef.factory(() => encryptedDef.decorate());
+
 const datePartsDef = fieldDef<undefined>('DateParts');
 
 /**
@@ -496,4 +512,5 @@ export const defs = {
   derived: derivedDef,
   dateParts: datePartsDef,
   exchange: exchangeDef,
+  encrypted: encryptedDef,
 } as const;

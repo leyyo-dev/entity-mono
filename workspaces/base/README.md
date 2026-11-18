@@ -108,6 +108,36 @@ npm install @leyyo/core @leyyo/entity
   `[user, client?, actor?]`; an entity turns them with a schema upgrade:
   `@Entity(fqn, { schema: 2, upgrades: { 2: sysUserUpgrade() } })` (design section 7).
 
+## Encrypted fields
+
+`@Encrypted()` stores a field encrypted and authenticated by `@leyyo/protect` (an optional peer;
+leyyo/protect-mono): every write protects its value (any JSON) with the purpose
+`entity.<entity FQN>.<field>` and, for an isolated entity, a nested purpose per isolation value
+(`tenant=t1`); every read unprotects it. The store and the cache hold only the payload; records in
+memory, views, hooks and upgrades see the clear value.
+
+```ts
+@Entity('com.acme.billing.Customer', { isolation: ['tenant'] })
+class Customer {
+  @Field('leyyo.core.PlainText') @Filterable() name!: string;
+  @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
+}
+
+dataProtection.configure({ store: new EntityKeyStore() }); // @leyyo/protect, @leyyo/protect-entity
+```
+
+- A payload copied to another field, entity or tenant fails to read (`ProtectedPayloadInvalidError`
+  of `@leyyo/protect`), and so does a stored value that is not a payload (a record written before
+  the field became encrypted: move such records yourself first).
+- The field is never `@Filterable`, `@Sortable`, `@Unique` (or in the `with` of one), `@Search`,
+  `@InPair`, a relation, an enum, a polymorphic relation, an exchange amount, `@DateParts`, a
+  system or an isolation field: `leyyo.entity.encrypted-field` when the entity is verified. A pair
+  function, a derived field or an event written from the clear value copies it out in clear; keep
+  them on fields that are not secret.
+- Without data protection set up (`@leyyo/protect` loaded with a key store), the entity store host
+  refuses to start and the repository its first use: `leyyo.entity.encrypted-without-protection`.
+- `null` and missing values are stored as they are.
+
 ## Internal fields
 
 `repo.setInternal(id, '_auth', value)` writes a field of another package on a live record (the

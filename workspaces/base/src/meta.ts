@@ -31,6 +31,8 @@ export interface FieldFlags {
   readonly isI18n: boolean;
   /** Written by `insert` only (`@Immutable`). */
   readonly isImmutable: boolean;
+  /** Stored encrypted by `@leyyo/protect` (`@Encrypted`). */
+  readonly isEncrypted: boolean;
 }
 
 /** A relation field, resolved. */
@@ -141,6 +143,7 @@ const FLAG_DEFS = {
   isClonable: defs.clonable,
   isI18n: defs.i18n,
   isImmutable: defs.immutable,
+  isEncrypted: defs.encrypted,
 } as const;
 
 /**
@@ -307,6 +310,7 @@ export class EntityMeta {
         );
       }
     }
+    this._verifyEncrypted(def);
     for (const field of def.fields.values()) {
       const params = { entity: def.fqn, field: field.name };
       const isSystem = SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name);
@@ -484,6 +488,50 @@ export class EntityMeta {
       }
     }
     return shape;
+  }
+
+  /**
+   * An `@Encrypted` field is stored as a payload no store can compare, so it is never found,
+   * sorted, unique, searched, in the pair or in a portion, and never a system or isolation field.
+   * @throws {DeveloperError} `leyyo.entity.encrypted-field`.
+   */
+  private _verifyEncrypted(def: EntityDefinition): void {
+    const uniqueWith = new Set(
+      [...def.fields.values()].flatMap((f) => (f.unique === undefined ? [] : f.unique.with)),
+    );
+    for (const field of def.fields.values()) {
+      if (!field.flags.isEncrypted) {
+        continue;
+      }
+      const clashes = [
+        ...(field.flags.isFilterable ? ['@Filterable'] : []),
+        ...(field.flags.isSortable ? ['@Sortable'] : []),
+        ...(field.unique !== undefined || uniqueWith.has(field.name) ? ['@Unique'] : []),
+        ...(field.search === undefined ? [] : ['@Search']),
+        ...(field.pairKey === undefined ? [] : ['@InPair']),
+        ...(field.relation === undefined ? [] : ['@Relation']),
+        ...(field.enum === undefined ? [] : ['@Enum']),
+        ...(field.polymorphic === undefined ? [] : ['@Polymorphic']),
+        ...(field.exchange === undefined ? [] : ['@Exchange']),
+        ...(field.hasDateParts ? ['@DateParts'] : []),
+        ...(SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name)
+          ? ['a system or isolation field']
+          : []),
+      ];
+      if (clashes.length > 0) {
+        throw new DeveloperError(
+          'leyyo.entity.encrypted-field',
+          `${def.fqn}.${field.name}: an @Encrypted field cannot also be ${clashes.join(', ')}`,
+          {
+            entity: def.fqn,
+            field: field.name,
+            clashes,
+            hint: 'An encrypted value is a different payload on every write; a store cannot compare, sort, index or search it, and pairs and portions are copied to other records and caches in clear.',
+            fix: `Remove ${clashes.join(', ')} from ${field.name}, or keep a separate field that is not secret (a masked copy such as the last four digits) for finding and showing it.`,
+          },
+        );
+      }
+    }
   }
 
   /** The search paths by level: a relation is searched by its target's name. */

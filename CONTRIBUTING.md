@@ -41,6 +41,10 @@ nothing a CI runs needs it.
   come from its texts.
 - `@leyyo/util-retry` (from the registry) is a peer dependency of `@leyyo/entity`: the outbox relay
   computes the wait of a failed event with it; no own retry ladder (`prd.5.4`).
+- `@leyyo/protect` (leyyo/protect-mono, from the registry) is an optional peer dependency of
+  `@leyyo/entity` for `@Encrypted` fields (2026-11-18): imported only as types; the repository finds
+  `dataProtection` on `globalThis` (`Symbol.for('@leyyo/protect/protection')`), so an application
+  without it loads nothing.
 - There is no `entity-contracts`.
 - Inside this repository packages resolve to their source through the `@leyyo/entity-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.

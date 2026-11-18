@@ -6,6 +6,7 @@ export {
   Clonable,
   Immutable,
   DateParts,
+  Encrypted,
   Derived,
   Entity,
   Enum,

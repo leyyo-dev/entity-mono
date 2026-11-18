@@ -537,6 +537,38 @@ await runs.update(
 - A topic a broker would refuse fails the write at once (`leyyo.entity.invalid-event-topic`),
   never later in the relay.
 
+## Encrypted fields with keys that rotate (2026-11-18)
+
+**Situation.** A customer's IBAN or a card's number must not be readable by whoever gets a copy of
+the database, a backup or the cache, and one tenant's value must never be readable in another
+tenant's record, while the application reads and writes it as a plain field.
+
+**In NestJS.** No help: a team adds TypeORM column transformers or Mongoose getters with a key from
+an environment variable, one key forever, the same ciphertext movable between rows and tenants, and
+the cache (often Redis) holding the clear value.
+
+**What Leyyo offers.** `@Encrypted()` on the field. The repository protects the value on every
+write with `@leyyo/protect` (purpose `entity.<FQN>.<field>`, plus the tenant), unprotects it on
+every read, and caches the stored form. The keys come from the key ring of leyyo/protect-mono: they
+rotate every 90 days, old values keep reading, and the ring itself is wrapped by a master key from
+the secrets of the deployment.
+
+```ts
+@Entity('com.acme.billing.Customer', { isolation: ['tenant'] })
+class Customer {
+  @Field('leyyo.core.PlainText') @Filterable() name!: string;
+  @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
+}
+```
+
+**What it brings.**
+
+- The store, its backups and the cache hold AES-256-GCM payloads only; changing one is detected.
+- A tenant's payload copied into another tenant's record fails to read.
+- Mistakes are found at start: an encrypted field that is also filterable, unique, searched, in the
+  pair or in a portion, and an entity with encrypted fields but no data protection, are developer
+  errors.
+
 ## Workers that are safe to run twice (2026-11-02)
 
 **Situation.** Propagation, cascades, schema upgrades and currency fills all touch many records,
