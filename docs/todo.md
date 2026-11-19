@@ -56,3 +56,12 @@ Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
   2026-11-12 (`{ routes }`, `{ except }`). Its examples still write `@Field('text')`.
 - [32][mid] The README lists 5 workspaces; there are 17 (the store adapters, `document`, `sql` and
   `clickhouse` are missing).
+
+## From the card check against NestJS 12.5 (user, 2026-11-20)
+
+- [35][mid] Check the operators of a filter against the field's type in
+  `workspaces/base/src/filter-check.ts` and `store/query.ts`: today only the operator's name, the
+  number of values, scalar values, text for the string operators and one type for the ordering
+  operators are checked, so `gt` on a text field such as `status` and `starts` with `["1"]` on a
+  number field pass; `httpListFilter` of `@leyyo/common-http` checks them (`OPS_OF`), so the two
+  paths differ.
