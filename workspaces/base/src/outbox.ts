@@ -124,7 +124,25 @@ export interface OutboxEvent {
   readonly key: string;
   readonly data: EntityEventData | SchemaEventData | ExchangeEventData | RecordOutboxEvent['data'];
   readonly dataVersion: number;
+  /**
+   * When it was written (ISO 8601); the events of one write share it.
+   * @see ISO 8601
+   */
   readonly createdAt: string;
+  /**
+   * The record's revision after the write that wrote the event, shared by every event of that
+   * write (the caller's events too, whose `data` has no revision); 0 for the events of an entity
+   * rather than a record (`entity.schema-outdated`, `entity.exchange-outdated`). Missing in events
+   * written before 2026-11-19 (see `OutboxRelay`).
+   */
+  readonly revision: number;
+  /**
+   * The event's position within its write, from 0 in the order written: the lifecycle event, the
+   * repository's other events (`portion-changed`, `entity.record-written`, `pair-changed`), then
+   * the caller's events in the order given. With `createdAt` and `revision` it is the order the
+   * relay sends in (`OutboxRelay`). Missing in events written before 2026-11-19.
+   */
+  readonly seq: number;
   /** How often sending it failed; missing before the first failure. */
   readonly attempts?: number;
   /**
@@ -199,11 +217,17 @@ const RETRY_MAX_MS = 300_000;
 /** The most keys held back by failed events that a round leaves out by name. */
 const HELD_MAX = 1000;
 
-const log = logger.named('leyyo.entity.outbox');
+const log = logger.named('leyyo.entity.OutboxRelay');
 
 /**
  * Moves outbox events to the broker, or to handlers in the process when there is no broker:
- * sends them oldest first, then deletes them. Delivery is at least once (a crash between sending
+ * sends them oldest first, then deletes them. "Oldest first" is `createdAt`, then `revision`,
+ * then `seq`: the events of one write share `createdAt` and `revision` and go out in the order
+ * they were written (`seq`), the writes of one record in the order of their revisions. An event
+ * written before these fields existed (2026-11-19) lacks `revision` and `seq`; every store sorts a
+ * missing value first (the collation of SQL++, `NULLS FIRST` in SQL, `null` first in MongoDB, the
+ * in-memory sort of the scans), so it goes before the new events of its millisecond, which were
+ * written after it. Delivery is at least once (a crash between sending
  * and deleting, or a send that outlasts its claim, can send an event twice), so consumers are
  * idempotent; the bulk jobs of entities and the search feeder are by design.
  *
@@ -311,10 +335,12 @@ export class OutboxRelay {
             },
         ...(held.size === 0 ? [] : [{ path: 'key', op: 'not-in' as const, values: [...held] }]),
       ],
-      // Events of one record written in the same millisecond keep their order by revision.
+      // Events of one record written in the same millisecond keep their order: by the revision
+      // of their write, then by their place in it (top-level fields, never inside `data`).
       orderBy: [
         { path: 'createdAt', direction: 'asc' },
-        { path: 'data.revision', direction: 'asc' },
+        { path: 'revision', direction: 'asc' },
+        { path: 'seq', direction: 'asc' },
       ],
       limit: this._batchSize(),
       isConsistent: true,

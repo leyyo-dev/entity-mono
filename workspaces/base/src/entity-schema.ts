@@ -97,7 +97,7 @@ const MAX_NAME = 63;
 /** "Not trashed": the condition of every unique index. */
 const LIVE = { path: '_trashId', op: 'undefined' } as const;
 
-const log = logger.named('leyyo.entity.schema');
+const log = logger.named('leyyo.entity.EntitySchema');
 
 /** A collection being planned. */
 interface Planned {
@@ -176,7 +176,7 @@ class EntitySchemaImpl implements EntitySchema {
       }
       this._add(
         at(storage.outboxCollection),
-        this._index(storage.outboxCollection, ['createdAt', 'data.revision']),
+        this._index(storage.outboxCollection, ['createdAt', 'revision', 'seq']),
       );
     }
     // Grouped by store, in the order the stores first appear; collections keep their order.

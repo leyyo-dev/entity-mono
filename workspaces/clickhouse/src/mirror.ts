@@ -29,7 +29,7 @@ const LIVE: readonly StoreWhere[] = [
   { path: '_trashId', op: 'undefined' },
 ];
 
-const log = logger.named('leyyo.entity.clickhouse');
+const log = logger.named('leyyo.entity.ClickhouseEntityMirror');
 
 /** Where the mirror copies to and which entities it copies. */
 export interface ClickhouseEntityMirrorOptions {

@@ -338,6 +338,15 @@ interface LostClear {
 /** How a write of a fed record went: written, changed meanwhile, or gone. */
 type FedWrite = 'done' | 'changed' | 'missing';
 
+/**
+ * An outbox event before it is written: the write gives it its `createdAt`, its `revision` and its
+ * place in the write (`seq`, see `_emitter`).
+ */
+type OutboxDraft = Omit<OutboxEvent, 'createdAt' | 'revision' | 'seq'>;
+
+/** Writes the events of one write of a record, in order (see `_emitter`). */
+type EventEmitter = (draft: OutboxDraft | undefined) => Promise<void>;
+
 /** An exchange field as stored. */
 type StoredExchange = ExchangePortion & { readonly values: Record<string, number> };
 
@@ -384,7 +393,7 @@ const INTEGER = /^-?\d+$/;
 /** The request memo of the records read in one call (`asl.memo`). */
 const MEMO = token<Map<string, EntityDocument | undefined>>('leyyo.entity.memo');
 
-const log = logger.named('leyyo.entity.repo');
+const log = logger.named('leyyo.entity.Repo');
 const registry = repositories as RepositoriesImpl;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -1173,10 +1182,11 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       for (const u of keyed) {
         await this._claim(tx, col, u.key, { id }, u.field);
       }
-      await this._emit(tx, iso, created);
-      await this._emit(tx, iso, written);
+      const emit = this._emitter(tx, iso, doc['_revision'] as number);
+      await emit(created);
+      await emit(written);
       for (const e of own) {
-        await this._emit(tx, iso, e);
+        await emit(e);
       }
     });
     this._forget(iso, id);
@@ -1297,12 +1307,13 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       for (const u of added) {
         await this._claim(tx, col, u.key, { id: String(id) }, u.field);
       }
-      await this._emit(tx, iso, updated);
-      await this._emit(tx, iso, event);
-      await this._emit(tx, iso, written);
-      await this._emit(tx, iso, pairChanged);
+      const emit = this._emitter(tx, iso, next['_revision'] as number);
+      await emit(updated);
+      await emit(event);
+      await emit(written);
+      await emit(pairChanged);
       for (const e of own) {
-        await this._emit(tx, iso, e);
+        await emit(e);
       }
     });
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
@@ -1719,6 +1730,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       data: { entity: fqn, schema },
       dataVersion: 1,
       createdAt: new Date().toISOString(),
+      // About the entity, not a record: no revision; the only event of its write.
+      revision: 0,
+      seq: 0,
     };
     await this._outboxCollection().insert(
       this._eventKey([], event.id),
@@ -1776,6 +1790,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       data: { entity: fqn },
       dataVersion: 1,
       createdAt: new Date().toISOString(),
+      // About the entity, not a record: no revision; the only event of its write.
+      revision: 0,
+      seq: 0,
     };
     await this._outboxCollection().insert(
       this._eventKey([], event.id),
@@ -1971,9 +1988,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * relation gets the pair of its source (`brand: { id, name, country: { id, name } }`), read once
    * per target entity for all the views, every target at the same time, through its pair source
    * (the local repository or a `@Remote`) and the local pair cache. Going out never fails because
-   * of a relation: a source that is missing or cannot be read is named `?{id}`
-   * (`{ id: '55', name: '?55' }`); a missing one, or a portion marked deleted, also gets
-   * `isDeleted: true`. The stored portion stays as it is.
+   * of a relation: a source that is missing, deleted or cannot be read is named `?{id}`
+   * (`{ id: '55', name: '?55' }`), the same in every case: whether a related record never existed
+   * or was deleted is not told outside. The stored portion stays as it is.
    */
   async views(docs: readonly T[]): Promise<EntityDocument[]> {
     const views = docs.map((d) => structuredClone(this.view(d)));
@@ -2090,9 +2107,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * Names the portions: an enum value by its text, a relation by the pair of its source. Each
-   * target entity is read once, all of them at the same time (`_pairsOf`). A source that is missing
-   * or cannot be read is named `?{id}`; a missing one, or a portion marked deleted, also gets
-   * `isDeleted: true`.
+   * target entity is read once, all of them at the same time (`_pairsOf`). A source that is missing,
+   * marked deleted or cannot be read is named `?{id}`, with nothing that tells these apart; the gone
+   * ones are logged at debug.
    */
   private async _fill(slots: readonly Slot[], enums: readonly EnumSlot[]): Promise<void> {
     const language = entityContext.language();
@@ -2114,6 +2131,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       [...byTarget].map(async ([entity, group]) => {
         const ids = [...new Set(group.map((g) => scalar(g.portion['id'])))];
         const pairs = await this._pairsOf(entity, ids, language ?? '');
+        const gone = new Set<string>();
         for (const { portion } of group) {
           const id = scalar(portion['id']);
           const pair = pairs?.get(id);
@@ -2128,10 +2146,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
             continue;
           }
           portion['name'] = `?${id}`;
-          // Unreadable is not deleted: only a source that answered without it is.
+          // Unreadable is not gone: only a source that answered without it is (logged above if not).
           if (isMarked || pairs !== undefined) {
-            portion['isDeleted'] = true;
+            gone.add(id);
           }
+        }
+        if (gone.size > 0) {
+          log.debug('related records are gone; they are named by their ids', {
+            entity,
+            ids: [...gone],
+          });
         }
       }),
     );
@@ -2551,12 +2575,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
       }
       // A cascaded record (not the first) is trashed by the system.
-      await this._emit(
-        tx,
-        iso,
-        this._lifecycle('record-trashed', iso, next, { trashId, isSystem: !isFirst }),
-      );
-      await this._emit(tx, iso, this._pairEvent(iso, { ...current, _revision: revision }));
+      const emit = this._emitter(tx, iso, revision);
+      await emit(this._lifecycle('record-trashed', iso, next, { trashId, isSystem: !isFirst }));
+      await emit(this._pairEvent(iso, { ...current, _revision: revision }));
     });
     if (found === undefined) {
       return false;
@@ -2601,11 +2622,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     for (const u of this._keyed(uniques)) {
       await this._claim(tx, col, u.key, { id }, u.field);
     }
-    await this._emit(
-      tx,
-      iso,
-      this._lifecycle('record-recovered', iso, next, { trashId, isSystem }),
-    );
+    const emit = this._emitter(tx, iso, revision);
+    await emit(this._lifecycle('record-recovered', iso, next, { trashId, isSystem }));
     return [id, revision, uniques];
   }
 
@@ -2636,9 +2654,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       found = { revision, uniques };
       await this._removeKeys(tx, uniques);
       await tx.remove(col, read);
-      await this._emit(
-        tx,
-        iso,
+      const emit = this._emitter(tx, iso, revision);
+      await emit(
         this._lifecycle(
           'record-removed',
           iso,
@@ -2648,7 +2665,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       );
       // A record that was in the trash has no pair any more.
       if (read.value['_trashId'] === undefined) {
-        await this._emit(tx, iso, this._pairEvent(iso, { ...read.value, _revision: revision }));
+        await emit(this._pairEvent(iso, { ...read.value, _revision: revision }));
       }
     });
     if (found === undefined) {
@@ -2760,16 +2777,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         for (const u of this._keyed(added)) {
           await this._claim(tx, col, u.key, { id }, u.field);
         }
-        await this._emit(
-          tx,
-          iso,
+        const emit = this._emitter(tx, iso, revision);
+        await emit(
           this._lifecycle('record-updated', iso, next, {
             before: this._opened(read.value),
             isSystem: true,
           }),
         );
         if (isLive && this._isFed()) {
-          await this._emit(tx, iso, this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
+          await emit(this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
         }
         found = { revision, uniques: [...removed, ...added] };
       });
@@ -3015,7 +3031,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     key: string,
     revision: unknown,
     next: EntityDocument,
-    events: readonly (OutboxEvent | undefined)[],
+    events: readonly (OutboxDraft | undefined)[],
   ): Promise<FedWrite> {
     const col = this._collection();
     const iso = this._isoOf(next);
@@ -3034,11 +3050,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
           return;
         }
         await tx.replace(col, read, next);
+        const emit = this._emitter(tx, iso, next['_revision'] as number);
         for (const e of events) {
-          await this._emit(tx, iso, e);
+          await emit(e);
         }
         if (isFed && next['_trashId'] === undefined) {
-          await this._emit(tx, iso, this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
+          await emit(this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
         }
       });
     } catch (e) {
@@ -3153,7 +3170,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * service holding its pairs clears its local and shared pair cache for it
    * (`EntityPairListener`); else `undefined`. Keyed by the record's URN, like every event.
    */
-  private _pairEvent(iso: readonly string[], doc: EntityDocument): OutboxEvent | undefined {
+  private _pairEvent(iso: readonly string[], doc: EntityDocument): OutboxDraft | undefined {
     return settings.get(RelationSettings).pairEvents
       ? this._event(entityNames.pairTopic(this.definition.fqn), iso, doc, {})
       : undefined;
@@ -3164,7 +3181,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return entityNames.eventTopic(this.definition.fqn, event);
   }
 
-  /** An outbox event about a record. */
+  /** An outbox event about a record, before it is written (`_emitter`). */
   private _event(
     topic: string,
     iso: readonly string[],
@@ -3172,7 +3189,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     extra: Partial<
       Pick<EntityEventData, 'trashId' | 'fields' | 'at' | 'by' | 'isSystem' | 'values'>
     >,
-  ): OutboxEvent {
+  ): OutboxDraft {
     const def = this.definition;
     const data: EntityEventData = {
       entity: def.fqn,
@@ -3188,7 +3205,6 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       key: this.urn(doc as T),
       data,
       dataVersion: 1,
-      createdAt: new Date().toISOString(),
     };
   }
 
@@ -3209,7 +3225,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       readonly before?: EntityDocument;
       readonly trashId?: string;
     },
-  ): OutboxEvent | undefined {
+  ): OutboxDraft | undefined {
     if (this._options.leyyoOwned === true) {
       return undefined;
     }
@@ -3279,12 +3295,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     return out;
   }
 
-  /** The events of the caller about a record (`events` of `insert` and `update`), as stored. */
+  /**
+   * The events of the caller about a record (`events` of `insert` and `update`), before they are
+   * written (`_emitter`), in the order given.
+   */
   private _ownEvents(
     doc: EntityDocument,
     events: readonly RecordOutboxEvent[] | undefined,
-  ): OutboxEvent[] {
-    const createdAt = new Date().toISOString();
+  ): OutboxDraft[] {
     return (events ?? []).map((e) => ({
       id: randomUUID(),
       topic: e.topic,
@@ -3292,23 +3310,29 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       key: this.urn(doc as T),
       data: structuredClone(e.data),
       dataVersion: e.dataVersion ?? 1,
-      createdAt,
     }));
   }
 
-  /** Writes the event to the outbox in the transaction of its record. */
-  private async _emit(
-    tx: StoreTransaction,
-    iso: readonly string[],
-    event: OutboxEvent | undefined,
-  ): Promise<void> {
-    if (event !== undefined) {
-      await tx.insert(
-        this._outboxCollection(),
-        this._eventKey(iso, event.id),
-        event as unknown as EntityDocument,
-      );
-    }
+  /**
+   * What writes the events of one write of a record to the outbox, in the transaction of the
+   * write, one call per event in the order the relay sends them: every event gets the same
+   * `createdAt` and the record's `revision` after the write, and `seq` 0, 1, 2, ... in the order
+   * of the calls. Made inside the transaction's work, so a retried transaction starts again at 0.
+   * The writes call it in this order: the lifecycle event, then the repository's other events
+   * (`portion-changed`, `entity.record-written`, `pair-changed`), then the caller's events in the
+   * order given. A missing draft (an event the write leaves out) takes no place.
+   */
+  private _emitter(tx: StoreTransaction, iso: readonly string[], revision: number): EventEmitter {
+    const createdAt = new Date().toISOString();
+    const col = this._outboxCollection();
+    let seq = 0;
+    return async (draft) => {
+      if (draft === undefined) {
+        return;
+      }
+      const event: OutboxEvent = { ...draft, createdAt, revision, seq: seq++ };
+      await tx.insert(col, this._eventKey(iso, event.id), event as unknown as EntityDocument);
+    };
   }
 
   private _outboxCollection(): StoreCollection {

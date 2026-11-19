@@ -93,7 +93,11 @@ describe('[1.1] schema', () => {
   test('[1.1.1] has the standard fields of the entity under its names', () => {
     const sdl = printSchema(runtime.schema);
     assert.ok(sdl.includes('  product(id: String!): Product\n'));
-    assert.ok(sdl.includes('  products(limit: Int! = 20, offset: Int! = 0): ProductHttpList\n'));
+    // The scalar of the paging arguments follows their bounds (Int with them, Float without).
+    assert.match(
+      sdl,
+      / {2}products\(limit: (Int|Float)! = 20, offset: (Int|Float)! = 0\): ProductHttpList\n/,
+    );
     assert.ok(sdl.includes('productsFilter('));
     assert.ok(sdl.includes('where: [FilterConditionInput!]'));
     assert.ok(sdl.includes('productPairs('));
@@ -106,6 +110,8 @@ describe('[1.1] schema', () => {
     ]) {
       assert.ok(sdl.includes(`  ${mutation}(`));
     }
+    assert.ok(sdl.includes('  country: CountryPair\n'));
+    assert.ok(sdl.includes('  markets: [CountryPair!]\n'));
     assert.ok(sdl.includes('  countryRecord: Country\n'));
     assert.ok(sdl.includes('  marketsRecord: [Country!]\n'));
     assert.ok(sdl.includes('  op: FilterOp!'));

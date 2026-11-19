@@ -284,7 +284,7 @@ export type SharedPairs = Record<string, Pair>;
 /** A key the writer retired stays closed to readers this long, in seconds. */
 const PAIR_GUARD_SECONDS = 60;
 
-const log = logger.named('leyyo.entity.relations');
+const log = logger.named('leyyo.entity.SharedPairCache');
 
 /**
  * The shared pair cache: the second level after the local pair cache, on the cache connection

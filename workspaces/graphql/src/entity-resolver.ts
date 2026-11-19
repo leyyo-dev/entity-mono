@@ -1,5 +1,6 @@
 import {
   arrayType,
+  defineValidator,
   DeveloperError,
   Field,
   fieldsOf,
@@ -28,11 +29,16 @@ import type { FilterCondition, FilterOrder, Pair } from '@leyyo/entity-types';
 import { graphqlEngine, GraphqlField, GraphqlMutation, GraphqlQuery } from '@leyyo/graphql';
 import { FilterConditionDto } from './filter-condition.dto.ts';
 import { FilterOrderDto } from './filter-order.dto.ts';
-import { PairDto } from './pair.dto.ts';
+import { pairTypes } from './pair-types.ts';
 
 /** The id of a record. */
 export interface IdInput {
   id: string;
+}
+
+/** The ids whose pairs are wanted (at most 1000). */
+export interface IdsInput {
+  ids: string[];
 }
 
 /** The id and the revision the caller read. */
@@ -58,6 +64,17 @@ export interface FilterInput extends PageInput {
   orderBy?: FilterOrder[];
 }
 
+/** The most ids of one `<name>PairsOf`, as `POST .../pairs` of `@leyyo/entity-http`. */
+const MAX_IDS = 1000;
+
+/** A list has at most this many items; more is a `ValidationError` of the input. */
+const MaxItems = defineValidator<number>({
+  fqn: 'leyyo.entity.graphql.MaxItems',
+  message: 'Must have at most {{max}} items',
+  check: (value, max) => (Array.isArray(value) && value.length > max ? { max } : undefined),
+  properties: { 'json-schema': (max) => ({ maxItems: max }) },
+});
+
 /** Names of an entity's fields: the entity's own, in camelCase, and its plural. */
 export interface EntityResolverOptions {
   /** `product` by default: the entity class's name in camelCase. */
@@ -75,6 +92,8 @@ export interface EntityResolverOptions {
  * | `list` | `products(limit, offset)` | a page of views |
  * | `filter` | `productsFilter(query, where, orderBy, limit, offset)` | a page of the views that match |
  * | `pairs` | `productPairs(query, limit, offset)` | a page of pairs |
+ * | `pairsOf` | `productPairsOf(ids)` | the pairs of the ids (at most 1000), in their order |
+ * | `pair` | `productPair(id)` | one pair |
  * | `create` | `createProduct(...)` | inserts |
  * | `replace` | `replaceProduct(id, revision, ...)` | replaces the declared fields |
  * | `patch` | `patchProduct(id, revision, ...)` | changes the given fields |
@@ -86,6 +105,8 @@ export interface EntityResolverShape {
   list(input: PageInput): Promise<HttpList<EntityDocument>>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   pairs(input: PairSearchInput): Promise<HttpList<Pair>>;
+  pairsOf(input: IdsInput): Promise<HttpList<Pair>>;
+  pair(input: IdInput): Promise<Pair>;
   create(input: EntityDocument): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
@@ -206,8 +227,65 @@ function withRelation(base: EntityResolverClass, field: EntityField): EntityReso
 }
 
 /**
- * The standard GraphQL fields of an entity, served from its repository, and a batch field per
- * relation that loads the related records (`customerRecord`). The resolver's type is the entity:
+ * Types a relation field as the pair it carries: `brand` (`{ id }` as stored, `JSON` as the
+ * entity's `@Field('object')` declares it) is `brand: BrandPair`, a relation of many
+ * `[BrandPair!]`. The views fill the pairs already (`repo.views`: one read per target entity
+ * through its pair source and the pair cache), so the field only hands them on, once for every
+ * parent of the operation, and reads nothing.
+ */
+function withPair(base: EntityResolverClass, field: EntityField): EntityResolverClass {
+  if (field.relation === undefined) {
+    return base;
+  }
+  const pair = toNode(pairTypes.of(field.relation.target));
+  const item = unionType(field.relation.isMany ? arrayType(pair) : pair, refType('undefined'));
+  const name = field.name;
+
+  class WithPair extends base {
+    /** The pairs the views filled the relation with, of every parent of the operation. */
+    @GraphqlField({ name, isBatch: true })
+    @Output(arrayType(item))
+    [`${name}Pair`](_input: unknown, ctx: HandlerContext): Promise<unknown[]> {
+      const parents = (graphqlEngine.parentsOf(ctx) ?? []) as EntityDocument[];
+      return Promise.resolve(parents.map((p) => p[name]));
+    }
+  }
+
+  return WithPair;
+}
+
+/**
+ * Types an enum field as the pair of its list: `category` (`{ id }` as stored, `JSON` as the
+ * entity's `@Field('object')` declares it) is `category: BikeCategoryPair`, an enum of many
+ * `[BikeCategoryPair!]`; `id` is the key, `name` its text. The views fill the pairs already, so the
+ * field only hands them on, once for every parent of the operation.
+ */
+function withEnumPair(base: EntityResolverClass, field: EntityField): EntityResolverClass {
+  if (field.enum === undefined) {
+    return base;
+  }
+  const pair = toNode(pairTypes.ofEnum(field.enum.keys));
+  const item = unionType(field.enum.isMany ? arrayType(pair) : pair, refType('undefined'));
+  const name = field.name;
+
+  class WithEnumPair extends base {
+    /** The pairs the views filled the enum with, of every parent of the operation. */
+    @GraphqlField({ name, isBatch: true })
+    @Output(arrayType(item))
+    [`${name}Pair`](_input: unknown, ctx: HandlerContext): Promise<unknown[]> {
+      const parents = (graphqlEngine.parentsOf(ctx) ?? []) as EntityDocument[];
+      return Promise.resolve(parents.map((p) => p[name]));
+    }
+  }
+
+  return WithEnumPair;
+}
+
+/**
+ * The standard GraphQL fields of an entity, served from its repository; per relation its field
+ * typed as the target's pair (`customer: CustomerPair`, filled by the views) and a batch field
+ * that loads the related records (`customerRecord`); per enum its field typed as the pair of its
+ * list (`category: BikeCategoryPair`). The resolver's type is the entity:
  *
  * ```ts
  * @GraphqlResolver(Product)
@@ -215,7 +293,8 @@ function withRelation(base: EntityResolverClass, field: EntityField): EntityReso
  * ```
  *
  * Own fields are added to the subclass; a standard one is changed by overriding its method.
- * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.graphql.missing-field-type`.
+ * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.graphql.missing-field-type`,
+ * `leyyo.entity.graphql.unnamed-enum` for an enum whose list has no FQN (`defineLiteral`).
  */
 export function EntityResolver(
   entity: AnyClass,
@@ -226,9 +305,14 @@ export function EntityResolver(
   const plural = options.plural ?? pluralOf(name);
   const pascal = name.charAt(0).toUpperCase() + name.slice(1);
   const repo = (): Repo => repositories.of(entity);
+  const pair = pairTypes.of(entity);
 
   class IdOnly {
     @Field('leyyo.core.PlainText') id!: string;
+  }
+
+  class Ids {
+    @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) ids!: string[];
   }
 
   class PairSearch extends PageQuery {
@@ -291,17 +375,44 @@ export function EntityResolver(
      */
     @GraphqlQuery(`${name}Pairs`)
     @Input(PairSearch)
-    @Output(generic(HttpList, PairDto))
+    @Output(generic(HttpList, pair))
     async pairs(input: PairSearchInput): Promise<HttpList<Pair>> {
       const r = repo();
+      // As `GET .../pairs`: the high and middle fields are searched, only the pair fields read.
+      const select = r.pairSelect();
       const page = await r.list(input.query === undefined ? {} : { query: input.query }, {
         limit: input.limit,
         offset: input.offset,
+        scope: 'suggest',
+        ...(select === undefined ? {} : { select }),
       });
       return HttpList.of(
         page.items.map((d) => r.pair(d)),
         page.pagination,
       );
+    }
+
+    /**
+     * The pairs of the ids, in their order, as `POST .../pairs`: read with the query filter, so a
+     * missing record, a trashed one or one the caller may not read is left out; `pagination` is
+     * empty.
+     */
+    @GraphqlQuery(`${name}PairsOf`)
+    @Input(Ids)
+    @Output(generic(HttpList, pair))
+    async pairsOf(input: IdsInput): Promise<HttpList<Pair>> {
+      const r = repo();
+      const docs = await r.getMany(input.ids);
+      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.pair(d)])));
+    }
+
+    /** One pair; a missing record is `RecordNotFoundError`, as `GET .../pairs/:id`. */
+    @GraphqlQuery(`${name}Pair`)
+    @Input(IdOnly)
+    @Output(pair)
+    async pair(input: IdInput): Promise<Pair> {
+      const r = repo();
+      return r.pair(await r.get(input.id));
     }
 
     /**
@@ -375,7 +486,7 @@ export function EntityResolver(
   }
 
   return [...entityMeta.of(entity).fields.values()].reduce<EntityResolverClass>(
-    withRelation,
+    (base, field) => withEnumPair(withPair(withRelation(base, field), field), field),
     Resolver,
   );
 }

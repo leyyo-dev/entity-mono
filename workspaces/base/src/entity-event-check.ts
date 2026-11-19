@@ -1,7 +1,7 @@
 import { logger } from '@leyyo/core';
 import type { EntityEventData, ExchangeEventData, SchemaEventData } from './outbox.ts';
 
-const log = logger.named('leyyo.entity.events');
+const log = logger.named('leyyo.entity.EntityEventCheck');
 
 /** Whether the value is a plain object (not `null`, not a list). */
 const isObject = (v: unknown): v is Record<string, unknown> =>

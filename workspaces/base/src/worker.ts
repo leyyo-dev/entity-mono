@@ -28,7 +28,7 @@ export interface EntityWorkerOptions extends BulkOptions {
   readonly purgesTrash?: boolean;
 }
 
-const log = logger.named('leyyo.entity.worker');
+const log = logger.named('leyyo.entity.EntityWorker');
 
 /** The events of a source whose deletes owners act on (`onDelete` other than `keep`). */
 const DELETE_EVENTS: readonly EntityEvent[] = [

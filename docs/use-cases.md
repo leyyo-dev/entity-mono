@@ -155,7 +155,8 @@ and turning a missing relation into a readable placeholder are written per route
 **What Leyyo offers.** Going in, only the first level's `id` is read, a value that has not the
 form of the target's ids is read as a code through `@Unique({ isCode: true })`, repeated ids are
 dropped, and a missing record fails the write with `RelationNotFoundError`. Going out never fails
-because of a relation: a missing one is named `?{id}` with `isDeleted: true`.
+because of a relation: a missing one is named `?{id}`, the same whether it never existed, was
+deleted or cannot be read, so the answer gives nothing away about other records.
 
 ```ts
 @Field('leyyo.core.PlainText') @Unique({ isCode: true }) code!: string;
@@ -732,6 +733,59 @@ export class ProductController extends EntityController(ProductApi, Product) {}
   `{ except }`.
 - Bodies are checked against the entity's `@Field`s before the repository sees them.
 - The portion routes take machine tokens only.
+
+## Pairs in GraphQL: one `Pair` interface, a pair type per entity (2026-11-19, todo [34])
+
+**Situation.** A bike list in the web shop shows the brand and the model of every bike, and the
+brand's name inside the model too. Over GraphQL the relation was `brand: JSON`: the front end got
+the filled pair but no type for it, so its codegen typed it `any`, and a combo of brands had no
+query for the pairs of the ids it holds.
+
+**In NestJS.** `@nestjs/graphql` resolves `brand` with a `@ResolveField` and a DataLoader that each
+team writes, and declares a `BrandSummary` object type by hand; a shared summary shape across
+entities is an interface each type has to repeat.
+
+**What Leyyo offers.** `EntityResolver(Bike)` types every relation as the pair the views fill it
+with: `brand: BrandPair`, `model: BikeModelPair` with its own `brand: BrandPair`, a relation of
+many `[BikeModelPair!]`. Every pair type implements `interface Pair { id name icon color bgColor
+url }`, so one front-end component and one fragment render any of them. The pair queries follow
+the REST routes: `bikePairs(query)`, `bikePairsOf(ids)` (at most 1000, in the order of the ids,
+records that are gone left out) and `bikePair(id)`.
+
+```graphql
+fragment short on Pair {
+  id
+  name
+  icon
+  color
+}
+
+{
+  bikes(limit: 20) {
+    items {
+      frameNumber
+      brand {
+        ...short
+      }
+      model {
+        ...short
+        brand {
+          ...short
+        }
+      }
+    }
+  }
+}
+```
+
+**What it brings.**
+
+- No extra read: the pairs come from the views, one read per target entity for the whole page
+  through the pair cache or the remote's `pairsOf`, never one per bike (20 bikes of 3 brands: the
+  page, one read of the models, one `pairsOf` call for the brands).
+- Codegen sees `BrandPair` and `Pair`; `brandRecord` still loads the full brand when a screen needs
+  it.
+- Portions stay inside the services: GraphQL shows only pairs.
 
 ## Record rules as query conditions (2026-11-15, moved here 2026-11-16)
 

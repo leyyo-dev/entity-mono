@@ -56,16 +56,3 @@ Found while writing `docs/use-cases.md`; the code is right, the docs follow it.
   2026-11-12 (`{ routes }`, `{ except }`). Its examples still write `@Field('text')`.
 - [32][mid] The README lists 5 workspaces; there are 17 (the store adapters, `document`, `sql` and
   `clickhouse` are missing).
-
-## GraphQL pairs (user, 2026-11-18)
-
-- [34][hot] Cover pairs in `@leyyo/entity-graphql` as `@leyyo/entity-http` does; portions stay out
-  of GraphQL (front ends never see a portion, only the pairs the views fill them with).
-  - Add `productPairsOf(ids)` (`pairsOf`, at most 1000 ids, in the order of the ids, deleted ones
-    reported as `entity-http` reports them) and `productPair(id)` (`pair`).
-  - Type a relation field as the pair it carries instead of `JSON`: `brand: BrandPair`, nested
-    relations with their own pair types (`country: CountryPair`), so a front end selects their
-    fields and its codegen gets the types; `brandRecord` stays for the full view.
-  - Update `docs/design.md` of leyyo/graphql-mono ("Entity resolvers"), the README, the use case
-    and the samples row (prd.7); keep it in line with graphql-mono [7] (subgraph), where a relation
-    to another service's entity becomes an entity reference.

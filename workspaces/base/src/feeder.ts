@@ -15,7 +15,7 @@ import { entities } from './search.ts';
 /** The events of an entity whose records change in search, besides `entity.record-written`. */
 const EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-recovered', 'record-removed'];
 
-const log = logger.named('leyyo.entity.search');
+const log = logger.named('leyyo.entity.EntitySearchFeeder');
 
 /**
  * Keeps the search documents of the records current (`docs/search.md`, section 4): for every

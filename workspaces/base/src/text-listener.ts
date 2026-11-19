@@ -38,7 +38,7 @@ export interface EntityTextListenerOptions {
   readonly within?: (entity: string, key: string, write: () => Promise<void>) => Promise<void>;
 }
 
-const log = logger.named('leyyo.entity.text-listener');
+const log = logger.named('leyyo.entity.EntityTextListener');
 
 /**
  * Takes the texts translated on the text server into the records (roadmap item [5] of this

@@ -7,6 +7,7 @@ export {
   type EntityResolverShape,
   type FilterInput,
   type IdInput,
+  type IdsInput,
   type PageInput,
   type PairSearchInput,
   type RevisionInput,
@@ -14,3 +15,4 @@ export {
 export { FilterConditionDto } from './filter-condition.dto.ts';
 export { FilterOrderDto } from './filter-order.dto.ts';
 export { PairDto } from './pair.dto.ts';
+export { pairTypes, type PairTypes } from './pair-types.ts';

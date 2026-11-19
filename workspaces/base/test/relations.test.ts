@@ -373,12 +373,12 @@ describe('[15.2] related values going in', () => {
 });
 
 describe('[15.3] related values going out', () => {
-  test('[15.3.1] a missing source is named ?{id} and deleted; an unreadable one only named', async () => {
+  test('[15.3.1] a missing source and an unreadable one are both named ?{id}, nothing more', async () => {
     const product = await products.insert({ name: 'Drill', supplier: { id: 's1' } });
     const ghost = { ...product, brand: { id: 'gone' }, supplier: { id: 's9' } };
     const [view] = await products.views([ghost]);
-    testMatch.same(view?.['brand'], { id: 'gone', name: '?gone', isDeleted: true });
-    testMatch.same(view?.['supplier'], { id: 's9', name: '?s9', isDeleted: true });
+    testMatch.same(view?.['brand'], { id: 'gone', name: '?gone' });
+    testMatch.same(view?.['supplier'], { id: 's9', name: '?s9' });
     isRemoteDown = true;
     try {
       const [other] = await products.views([{ ...product, supplier: { id: 's2' } }]);
@@ -538,9 +538,7 @@ describe('[15.6] another tenant', () => {
       const [view] = await products.views([{ ...product, tags: [{ id: red['id'] }] }]);
       assert.equal((view?.['brand'] as EntityDocument)['name'], 'Other Acme');
       // The tag of t1 is not a record of t2.
-      testMatch.same(view?.['tags'], [
-        { id: red['id'], name: `?${String(red['id'])}`, isDeleted: true },
-      ]);
+      testMatch.same(view?.['tags'], [{ id: red['id'], name: `?${String(red['id'])}` }]);
     } finally {
       tenant = 't1';
     }

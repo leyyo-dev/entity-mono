@@ -558,14 +558,14 @@ describe('[2.11] filled views', () => {
     );
   });
 
-  test('[2.11.2] a deleted source is reported, and the record keeps its portion', async () => {
+  test('[2.11.2] a deleted source is named by its id, never marked, and the record keeps its portion', async () => {
     const brand = await brands.insert({ name: 'Initech', country: { id: 'TR' } });
     const item = await products.insert({ name: 'Stapler', code: 'S1', brand: { id: brand['id'] } });
     await brands.trash(brand['id'] as string);
     const view = await products.viewOf(item);
-    testMatch.like(view['brand'], {
+    testMatch.same(view['brand'], {
       id: brand['id'],
-      isDeleted: true,
+      name: `?${String(brand['id'])}`,
       country: { id: 'TR', name: 'Türkiye' },
     });
     testMatch.same((await products.get(item['id'] as string))['brand'], {

@@ -155,7 +155,7 @@ const SYSTEM_FIELDS = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy']
 /** Nesting deeper than this is allowed but warned about. */
 const DEEP = 3;
 
-const log = logger.named('leyyo.entity');
+const log = logger.named('leyyo.entity.EntityMeta');
 
 /** The texts of an entity by group, each by key (`title`, `title#hint`); see `entityMeta.texts`. */
 export interface EntityTexts {

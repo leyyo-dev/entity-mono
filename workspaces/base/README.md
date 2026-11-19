@@ -88,7 +88,10 @@ npm install @leyyo/core @leyyo/entity
   entityLoops.add(new EntityWorker());
   entityLoops.add(new OutboxRelay({ broker: brokers.get('main') }));
   ```
-- The outbox relay sends the events oldest first. An unavailable broker or handler stops the
+- The outbox relay sends the events oldest first: by `createdAt`, then the record's `revision` of
+  the write, then `seq`, the event's place in its write (the lifecycle event, the repository's
+  other events, then the caller's events in the order given), so the events of one write go out
+  in the order they were written, also within one millisecond. An unavailable broker or handler stops the
   round; any other failure of an event counts an attempt and waits (`OutboxSettings.retryMs`,
   doubling up to 5 minutes, through `retryTool` of `@leyyo/util-retry`) while the others flow, the later events of its record behind it; after
   `OutboxSettings.maxAttempts` (10) it is parked (`parkedAt`) and logged as an error. Every pod

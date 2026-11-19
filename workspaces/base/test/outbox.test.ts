@@ -76,12 +76,19 @@ let countries: CountryRepo;
 let brands: BrandRepo;
 let broker: BrokerMemory;
 
-/** The events waiting in the outbox, oldest first. */
+/** The events waiting in the outbox, oldest first, in the order of the relay. */
 async function waiting(): Promise<OutboxEvent[]> {
   const records = await entityStores
     .get()
     .collection('outbox')
-    .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
+    .find({
+      orderBy: [
+        { path: 'createdAt', direction: 'asc' },
+        { path: 'revision', direction: 'asc' },
+        { path: 'seq', direction: 'asc' },
+      ],
+      isConsistent: true,
+    });
   return records.map((r) => r.value as unknown as OutboxEvent);
 }
 
@@ -399,6 +406,8 @@ describe('[6.4] relay without a broker', () => {
       data: { entity: 'test.outbox.Brand', id: key, revision: failed ? 1 : 2 },
       dataVersion: 1,
       createdAt: new Date(at).toISOString(),
+      revision: failed ? 1 : 2,
+      seq: 0,
       ...(failed ? { attempts: 1, failure: 'TypeError', retryAt: later } : {}),
     });
     // 1001 records, each with a failed event that waits and a later one behind it.
@@ -484,6 +493,8 @@ describe('[6.4] relay without a broker', () => {
       data: { entity: 'test.outbox.Brand', id: 'claimed', revision },
       dataVersion: 1,
       createdAt: new Date(at).toISOString(),
+      revision,
+      seq: 0,
     });
     const claimed = {
       ...event('claimed-1', now - 2000, 1),
@@ -630,25 +641,32 @@ describe('[6.6] events of the caller', () => {
       { events: [{ topic: 'com.acme.geo.country-added', data: { id: 'NO' } }] },
     );
     const events = await waiting();
-    // After the lifecycle event of the write, in the same transaction.
+    // After the lifecycle event of the write, in the same transaction; the order is kept per
+    // record (two records written in one millisecond go by revision).
     testMatch.same(
-      events.map((e) => e.topic),
+      events.filter((e) => e.key === countries.urn(country)).map((e) => [e.topic, e.seq]),
       [
-        'test.outbox.country.record-updated',
-        'com.acme.geo.country-renamed',
-        'com.acme.geo.audit-written',
-        'test.outbox.country.record-created',
-        'com.acme.geo.country-added',
+        ['test.outbox.country.record-updated', 0],
+        ['com.acme.geo.country-renamed', 1],
+        ['com.acme.geo.audit-written', 2],
+      ],
+    );
+    testMatch.same(
+      events.filter((e) => e.key === countries.urn(inserted)).map((e) => [e.topic, e.seq]),
+      [
+        ['test.outbox.country.record-created', 0],
+        ['com.acme.geo.country-added', 1],
       ],
     );
     testMatch.same(
       events
         .filter((e) => e.topic.startsWith('com.'))
+        .sort((a, b) => a.topic.localeCompare(b.topic))
         .map((e) => [e.topic, e.key, e.dataVersion, e.data]),
       [
-        ['com.acme.geo.country-renamed', countries.urn(country), 1, { id: 'TR', name: 'Türkiye' }],
         ['com.acme.geo.audit-written', countries.urn(country), 2, { by: 'u-1' }],
         ['com.acme.geo.country-added', countries.urn(inserted), 1, { id: 'NO' }],
+        ['com.acme.geo.country-renamed', countries.urn(country), 1, { id: 'TR', name: 'Türkiye' }],
       ],
     );
     // The relay publishes them like the record's own events.
@@ -684,6 +702,48 @@ describe('[6.6] events of the caller', () => {
       assert.equal((error as DeveloperError).code, 'leyyo.entity.invalid-event-topic', topic);
     }
     assert.notEqual((await countries.get('TR'))['name'], 'X');
+    testMatch.same(await waiting(), []);
+  });
+
+  test('[6.6.4] the events of writes in one millisecond go out in the order they were written', async () => {
+    await clear();
+    const got: [string, unknown][] = [];
+    const relay = new OutboxRelay({
+      batchSize: 100,
+      handlers: [
+        {
+          handle: (topic, data) => {
+            got.push([topic, topic.startsWith('com.') ? data : (data as EntityEventData).revision]);
+            return Promise.resolve();
+          },
+        },
+      ],
+    });
+    // Every event shares one `createdAt`: only the revision and the seq order them.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-19T10:00:00.000Z') });
+    const expected: [string, unknown][] = [];
+    try {
+      for (let write = 0; write < 5; write++) {
+        const events = Array.from({ length: 4 }, (_, i) => ({
+          topic: `com.acme.geo.step-${String(i)}`,
+          data: { write, step: i },
+        }));
+        const country = await countries.update('TR', { name: `T${String(write)}` }, { events });
+        expected.push(['test.outbox.country.record-updated', country['_revision']]);
+        expected.push(...events.map((e): [string, unknown] => [e.topic, e.data]));
+      }
+      const stored = await waiting();
+      assert.equal(new Set(stored.map((e) => e.createdAt)).size, 1);
+      testMatch.same(
+        stored.slice(0, 5).map((e) => e.seq),
+        [0, 1, 2, 3, 4],
+      );
+      assert.ok(stored.every((e) => typeof e.revision === 'number'));
+    } finally {
+      vi.useRealTimers();
+    }
+    assert.equal(await relay.runOnce(), 25);
+    testMatch.same(got, expected);
     testMatch.same(await waiting(), []);
   });
 });
