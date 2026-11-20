@@ -10,6 +10,7 @@ import {
   fieldGuard,
   ForbiddenError,
   GatewayTimeoutError,
+  Injectable,
   InternalServerError,
   permissionCheck,
   ServiceUnavailableError,
@@ -207,6 +208,7 @@ beforeAll(async () => {
       'snippets',
       'ledgers',
       'shapes',
+      'bike_models',
     ],
     'test',
   );
@@ -275,6 +277,46 @@ describe('[2.1] insert and read', () => {
       found.map((d) => d?.['code']),
       [undefined, 'RB1'],
     );
+  });
+
+  test('[2.1.5] a repository with a cache reads and clears it inside find and update (site card cache-aside)', async () => {
+    @Entity('velo.catalog.BikeModel', { mode: 'current' })
+    class BikeModel {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') name!: string;
+    }
+    // leyyo-sample-start: entity#7
+    @Injectable()
+    class BikeModelRepo extends Repo {
+      constructor() {
+        super(BikeModel, { collection: 'bike_models', cache: 'main' });
+      }
+    }
+    // models.find(id), models.update(id, changes): the cache is read and cleared inside
+    // leyyo-sample-end
+    const models = new BikeModelRepo();
+    const id = String((await models.insert({ name: 'Rondine' }))['id']);
+    const reads = vi.spyOn(StoreCollection.prototype, 'get');
+    // Concurrent reads of a key go to the store once, then the cache answers.
+    await Promise.all([models.find(id), models.find(id), models.find(id)]);
+    assert.equal((await models.find(id))?.['name'], 'Rondine');
+    assert.equal(reads.mock.calls.length, 1);
+    // A miss is cached too.
+    assert.equal(await models.find('corvelli-gheppio'), undefined);
+    assert.equal(await models.find('corvelli-gheppio'), undefined);
+    assert.equal(reads.mock.calls.length, 2);
+    // A write clears its key; the next read takes the new record from the store, once.
+    const updated = await models.update(id, { name: 'Rondine Pro' });
+    reads.mockClear();
+    assert.equal((await models.find(id))?.['name'], 'Rondine Pro');
+    assert.equal((await models.find(id))?.['name'], 'Rondine Pro');
+    assert.equal(reads.mock.calls.length, 1);
+    // A write is guarded by the revision.
+    await assert.rejects(
+      models.update(id, { name: 'Stale' }, { revision: (updated['_revision'] as number) - 1 }),
+      RevisionConflictError,
+    );
+    reads.mockRestore();
   });
 });
 

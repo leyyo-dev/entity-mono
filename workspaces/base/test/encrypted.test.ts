@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { randomBytes } from 'node:crypto';
-import { config, Field } from '@leyyo/core';
+import { config, Field, settings } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -18,7 +18,12 @@ import {
   type Repo,
 } from '@leyyo/entity';
 import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
-import { dataProtection, keyRing, ProtectedPayloadInvalidError } from '@leyyo/protect';
+import {
+  dataProtection,
+  keyRing,
+  ProtectedPayloadInvalidError,
+  ProtectSettings,
+} from '@leyyo/protect';
 import { MemoryKeyStore } from '@leyyo/protect/testing';
 
 interface Iban {
@@ -164,5 +169,49 @@ describe('[22.1] encrypted fields', () => {
       dataProtection.configure({ store: keys });
       await keyRing.refresh();
     }
+  });
+
+  test('[22.1.6] a payload is bound to its field and tenant; the cache keeps it (site card encrypted-fields)', async () => {
+    // leyyo-sample-start: entity#11
+    @Entity('velo.purchasing.Supplier', { isolation: ['tenant'] })
+    class Supplier {
+      @Field('leyyo.core.PlainText') name!: string;
+      @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
+    }
+    // leyyo-sample-end
+    const suppliers = repoOf(Supplier, { collection: 'suppliers', cache: 'main' });
+    const iban = 'TR469999900000000000001001';
+    const id = String((await suppliers.insert({ name: 'Zincirli Parça', iban }))['id']);
+    const stored = [...store.docs('suppliers').values()].find((d) => d.value['id'] === id);
+    assert.ok(stored !== undefined);
+    const payload = stored.value['iban'];
+    assert.equal(JSON.stringify(stored.value).includes('TR4699999'), false);
+    // Read twice: the second comes from the cache, which holds the payload, never the IBAN.
+    assert.equal((await suppliers.get(id))['iban'], iban);
+    assert.equal((await suppliers.get(id))['iban'], iban);
+    const cached = JSON.stringify([...memory.native.entries.values()]);
+    assert.equal(cached.includes('Zincirli'), true, 'the record is cached');
+    assert.equal(cached.includes('TR4699999'), false);
+    // Another field of the same tenant cannot read it.
+    const customer = String((await customers.insert({ name: 'Ada', iban: 'TR1' }))['id']);
+    const record = [...store.docs('customers').values()].find((d) => d.value['id'] === customer);
+    assert.ok(record !== undefined);
+    record.value['iban'] = payload;
+    await customers.clearCache();
+    assert.ok(
+      (await testTool.rejectionOf(customers.get(customer))) instanceof ProtectedPayloadInvalidError,
+    );
+    // Nor the same field of another tenant.
+    tenant = 't2';
+    const other = String((await suppliers.insert({ name: 'Other', iban: 'TR2' }))['id']);
+    const copy = [...store.docs('suppliers').values()].find((d) => d.value['id'] === other);
+    assert.ok(copy !== undefined);
+    copy.value['iban'] = payload;
+    await suppliers.clearCache();
+    assert.ok(
+      (await testTool.rejectionOf(suppliers.get(other))) instanceof ProtectedPayloadInvalidError,
+    );
+    // The keys rotate every 90 days.
+    assert.equal(settings.get(ProtectSettings).keyLifetimeMs, 90 * 24 * 60 * 60 * 1000);
   });
 });

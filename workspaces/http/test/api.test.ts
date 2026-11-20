@@ -1,14 +1,15 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { AUTH_CLAIMS, CALL_REQUEST, DeveloperError, Field, provider } from '@leyyo/core';
+import { AUTH_CLAIMS, CALL_REQUEST, container, DeveloperError, Field, provider } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { HttpApi, routesOf } from '@leyyo/common-http';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 import {
   Clonable,
   Entity,
   entityContext,
   Filterable,
+  pairSources,
   queryFilters,
   Relation,
   Repo,
@@ -20,6 +21,8 @@ import {
 } from '@leyyo/entity';
 import { EntityApi, EntityController } from '@leyyo/entity-http';
 import { Authenticate, authSchemes } from '@leyyo/security';
+import { Remote } from '@leyyo/http';
+import { FakeHttpClientProvider } from '@leyyo/http/testing';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @Entity('test.http.Country', { mode: 'current' })
@@ -270,6 +273,68 @@ describe('[1.3] lists and pairs', () => {
     const refused = await call('POST', '/report', { yaml: 'select: [code]' });
     testMatch.like(refused, { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
+
+  test('[1.3.5] one entity, its repository, contract and controller serve the whole API (site card entity-api)', async () => {
+    // leyyo-sample-start: entity#3
+    @Entity('velo.orders.Order')
+    class Order {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') @Filterable() status!: string;
+      @Field('leyyo.core.Integer') @Filterable() @Sortable() total!: number;
+      @Field('leyyo.core.PlainText') note!: string;
+    }
+
+    class OrderRepo extends Repo {
+      constructor() {
+        super(Order, { collection: 'orders' });
+      }
+    }
+    // leyyo-sample-end
+    // leyyo-sample-start: entity#4
+    @HttpApi('/orders')
+    class OrderApi extends EntityApi(Order) {}
+
+    @Controller()
+    class OrderController extends EntityController(OrderApi, Order) {}
+    // ?limit=500 → 100; filter by note → 422 FilterFieldError
+    // leyyo-sample-end
+    new OrderRepo();
+    httpServer.mount({ controllers: [OrderController] });
+    const orders = async (method: string, path: string, body?: unknown): Promise<Reply> => {
+      const reply = await http.inject({
+        method: method as 'GET',
+        path: `/shop/orders${path}`,
+        ...(body === undefined ? {} : { body }),
+      });
+      return { status: reply.status, body: (reply.body ?? {}) as Record<string, unknown> };
+    };
+    const created = await orders('POST', '', { status: 'placed', total: 2499, note: 'gift' });
+    assert.equal(created.status, 201);
+    const id = created.body['id'] as string;
+    const other = await orders('POST', '', { status: 'paid', total: 649, note: 'call first' });
+    assert.equal(other.status, 201);
+    testMatch.like(await orders('GET', `/${id}`), { status: 200, body: { id, total: 2499 } });
+    testMatch.like(await orders('PATCH', `/${id}?revision=1`, { status: 'paid' }), {
+      status: 200,
+      body: { status: 'paid' },
+    });
+    const page = await orders('GET', '?limit=500');
+    testMatch.same(page.body['pagination'], { limit: 100, offset: 0, total: 2 });
+    const filtered = await orders('POST', '/filter', {
+      where: [{ name: 'total', op: 'gt', values: [1000] }],
+      orderBy: [{ name: 'total', direction: 'desc' }],
+    });
+    testMatch.same(
+      (filtered.body['items'] as { id: string }[]).map((o) => o.id),
+      [id],
+    );
+    testMatch.like(
+      await orders('POST', '/filter', { where: [{ name: 'note', op: 'eq', values: ['gift'] }] }),
+      { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } },
+    );
+    assert.equal((await orders('DELETE', `/${id}`)).status, 204);
+    assert.equal((await orders('GET', `/${id}`)).status, 404);
+  });
 });
 
 describe('[1.4] portions', () => {
@@ -453,5 +518,103 @@ describe('[1.6] input from callers', () => {
   test('[1.6.4] an id no record can have is 404', async () => {
     assert.equal((await call('GET', '/a::b')).status, 404);
     assert.equal((await call('GET', '/pairs/a::b')).status, 404);
+  });
+});
+
+describe('[1.7] relations to another service', () => {
+  test('[1.7.1] views fill relations by id from a local repository and a @Remote, one read per target (site card relations)', async () => {
+    @Entity('velo.catalog.BikeModel', { mode: 'current' })
+    class BikeModel {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') name!: string;
+    }
+
+    @HttpApi('/bike-models')
+    class BikeModelApi extends EntityApi(BikeModel) {}
+
+    @Remote({ baseUrl: () => 'http://gw/catalog-service', timeoutMs: 1000 })
+    class BikeModelRemote extends BikeModelApi {}
+
+    @Entity('velo.branches.Branch', { mode: 'current' })
+    class Branch {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') name!: string;
+    }
+
+    // The models of the catalog service, by id; a test takes one away.
+    const catalog = new Map([
+      ['corvelli-rondine', 'Rondine'],
+      ['corvelli-gheppio', 'Gheppio'],
+    ]);
+    const fake = FakeHttpClientProvider.create().attach();
+    fake.answer = (request) => {
+      const { ids } = JSON.parse(FakeHttpClientProvider.textOf(request)) as { ids: string[] };
+      const known = ids.filter((i) => catalog.has(i));
+      const items = request.url.endsWith('/pairs')
+        ? known.map((i) => ({ id: i, name: catalog.get(i) }))
+        : known.map((i) => ({ id: i }));
+      return FakeHttpClientProvider.reply(200, { items, pagination: {} });
+    };
+    const branches = repoOf(Branch, { collection: 'branches', ids: 'given' });
+    await branches.insert({ id: 'velo-istanbul', name: 'Velo Kadıköy' });
+    try {
+      // leyyo-sample-start: entity#1
+      @Entity('velo.orders.OrderLine', { mode: 'current' })
+      class OrderLine {
+        @Field('object') @Relation(() => BikeModel) model!: { id: string };
+        @Field('object') @Relation(() => Branch) branch!: { id: string };
+        @Field('leyyo.core.Integer') quantity!: number;
+      }
+
+      // main.ts, once: the catalog's own entity, through its @Remote
+      pairSources.remote(BikeModel, container.get(BikeModelRemote));
+      // leyyo-sample-end
+      const lines = repoOf(OrderLine, { collection: 'order_lines' });
+      const docs = [
+        await lines.insert({
+          model: { id: 'corvelli-rondine' },
+          branch: { id: 'velo-istanbul' },
+          quantity: 2,
+        }),
+        await lines.insert({
+          model: { id: 'corvelli-rondine' },
+          branch: { id: 'velo-istanbul' },
+          quantity: 1,
+        }),
+        await lines.insert({
+          model: { id: 'corvelli-gheppio' },
+          branch: { id: 'velo-istanbul' },
+          quantity: 1,
+        }),
+      ];
+      // Only the ids are stored.
+      testMatch.same(docs[0]?.['model'], { id: 'corvelli-rondine' });
+      testMatch.same(docs[0]?.['branch'], { id: 'velo-istanbul' });
+      catalog.delete('corvelli-gheppio');
+      fake.sent.length = 0;
+      // leyyo-sample-start: entity#2
+      const views = await lines.views(docs);
+      // [{ model: { id: 'corvelli-rondine', name: 'Rondine' },
+      //    branch: { id: 'velo-istanbul', name: 'Velo Kadıköy' }, quantity: 2 }, ...]
+      // a model that is gone: { id: 'corvelli-gheppio', name: '?corvelli-gheppio' }
+      // leyyo-sample-end
+      testMatch.like(views, [
+        {
+          model: { id: 'corvelli-rondine', name: 'Rondine' },
+          branch: { id: 'velo-istanbul', name: 'Velo Kadıköy' },
+          quantity: 2,
+        },
+        { model: { id: 'corvelli-rondine', name: 'Rondine' }, quantity: 1 },
+        { model: { id: 'corvelli-gheppio', name: '?corvelli-gheppio' }, quantity: 1 },
+      ]);
+      // One call of the pair route for every model of the list.
+      testMatch.same(
+        fake.sent.map((r) => [r.method, r.url]),
+        [['POST', 'http://gw/catalog-service/bike-models/pairs']],
+      );
+    } finally {
+      pairSources.$testReset();
+      provider.$testClear('http-client');
+    }
   });
 });

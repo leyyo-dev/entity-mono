@@ -13,7 +13,7 @@ import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 import {
   Entity,
   entityContext,
@@ -231,6 +231,53 @@ describe('[6.2] relay', () => {
     );
     assert.equal(received[0]?.key, brands.urn(brand));
     testMatch.same(await waiting(), []);
+  });
+
+  test('[6.2.2] an insert writes its record-created with the record; the relay of the loops publishes it (site card outbox)', async () => {
+    @Entity('velo.orders.Order', { mode: 'current' })
+    class Order {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') status!: string;
+    }
+    const orders = repoOf(Order, { collection: 'orders', ids: 'given' });
+    const order = { id: 'order-000001', status: 'placed' };
+    await clear();
+    entityLoops.$testReset();
+    const received: BrokerMessage<EntityEventData>[] = [];
+    await broker.subscribe<EntityEventData>({
+      topics: ['velo.orders.order.record-created'],
+      purpose: 'outbox-sample',
+      fromBeginning: true,
+      handler: (m) => {
+        received.push(m);
+        return Promise.resolve();
+      },
+    });
+    // leyyo-sample-start: entity#5
+    await orders.insert(order); // velo.orders.order.record-created, in the record's transaction
+    // leyyo-sample-end
+    // The event waits in the outbox with its record; nothing is published yet.
+    testMatch.like(await waiting(), [
+      {
+        topic: 'velo.orders.order.record-created',
+        key: orders.urn(order),
+        data: { entity: 'velo.orders.Order', id: 'order-000001' },
+      },
+    ]);
+    testMatch.same(received, []);
+    // leyyo-sample-start: entity#6
+    entityLoops.add(new OutboxRelay({ broker: brokers.get('main') }));
+    // leyyo-sample-end
+    const [relay] = entityLoops.loops;
+    assert.ok(relay instanceof OutboxRelay);
+    assert.equal(await relay.runOnce(), 1);
+    await broker.drain();
+    testMatch.same(
+      received.map((m) => [m.topic, m.key, m.data.id]),
+      [['velo.orders.order.record-created', orders.urn(order), 'order-000001']],
+    );
+    testMatch.same(await waiting(), []);
+    entityLoops.$testReset();
   });
 });
 
