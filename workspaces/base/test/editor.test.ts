@@ -130,12 +130,12 @@ describe('[1.1] entity editor', () => {
 
   test('[1.1.4] reads the entity of Repo<T>, FQN.of and base classes', () => {
     const service = editorServiceOf({
-      'src/fqn.ts':
-        "import { defineFqnScope } from '@leyyo/core';\nexport const FQN = defineFqnScope('velo.catalog');\n",
+      'src/namespace.ts':
+        "import { defineNamespace } from '@leyyo/core';\nexport const FQN = defineNamespace('velo.catalog');\n",
       'src/part.ts': [
         "import { Field } from '@leyyo/core';",
         "import { Entity, Repo, Unique } from '@leyyo/entity';",
-        "import { FQN } from './fqn.ts';",
+        "import { FQN } from './namespace.ts';",
         'class Base {',
         "  @Field('leyyo.core.PlainText') sku!: string;",
         '}',

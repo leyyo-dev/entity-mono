@@ -36,7 +36,7 @@ const MODULES: Readonly<Record<string, string>> = {
     'export declare function Field(type?: unknown): D;',
     'export declare function Integer(): D;',
     'export declare function Email(): D;',
-    'export declare function defineFqnScope(prefix: string): { of(name: string): string };',
+    'export declare function defineNamespace(prefix: string): { of(name: string): string };',
     '',
   ].join('\n'),
   'node_modules/@leyyo/rule-validator/package.json':
