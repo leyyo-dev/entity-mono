@@ -32,7 +32,7 @@ const ProductStatusItems = ['draft', 'active', 'retired'] as const;
 
 // ── Global reference data ────────────────────────────────────────────────
 
-@Entity('com.acme.shop.Country', { mode: 'current' })
+@Entity('velo.shop.Country', { mode: 'current' })
 class Country {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('unknown') @I18n() @InPair('name') name!: Record<string, string>;
@@ -40,7 +40,7 @@ class Country {
   @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
 }
 
-@Entity('com.acme.shop.City', { mode: 'current' })
+@Entity('velo.shop.City', { mode: 'current' })
 class City {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
@@ -49,14 +49,14 @@ class City {
 
 // ── Data of a tenant ─────────────────────────────────────────────────────
 
-@Entity('com.acme.shop.Supplier', { isolation: ['tenant'], mode: 'current' })
+@Entity('velo.shop.Supplier', { isolation: ['tenant'], mode: 'current' })
 class Supplier {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @Unique() name!: string;
   @Field('object') @Relation(() => City, { inPortion: true }) city!: { id: string };
 }
 
-@Entity('com.acme.shop.Category', { isolation: ['tenant'], mode: 'current' })
+@Entity('velo.shop.Category', { isolation: ['tenant'], mode: 'current' })
 class Category {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
@@ -65,7 +65,7 @@ class Category {
   parent?: { id: string };
 }
 
-@Entity('com.acme.shop.Product', { isolation: ['tenant'], mode: 'current' })
+@Entity('velo.shop.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @Unique() code!: string;
@@ -79,13 +79,13 @@ class Product {
 
 // ── Facts: they keep history ─────────────────────────────────────────────
 
-@Entity('com.acme.shop.Order', { isolation: ['tenant'], mode: 'historical' })
+@Entity('velo.shop.Order', { isolation: ['tenant'], mode: 'historical' })
 class Order {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @Unique() number!: string;
 }
 
-@Entity('com.acme.shop.OrderLine', { isolation: ['tenant'], mode: 'historical' })
+@Entity('velo.shop.OrderLine', { isolation: ['tenant'], mode: 'historical' })
 class OrderLine {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Order, { onDelete: 'cascade' }) order!: { id: string };

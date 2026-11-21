@@ -24,7 +24,7 @@ export interface ReportQuery {
  * Reads reports written in YAML, a text form of `ReportRequest`:
  *
  * ```yaml
- * from: com.acme.shop.OrderLine
+ * from: velo.shop.OrderLine
  * select:
  *   - product.supplier         # a group: its field
  *   - total: sum(quantity)     # a value: its name, the function and the field

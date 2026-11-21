@@ -102,7 +102,7 @@ export interface ExchangeEventData {
 export interface RecordOutboxEvent {
   /**
    * The topic, the caller's own: dotted lowercase kebab-case, never starting with `leyyo.`
-   * (`com.acme.sales.place-order.completed`).
+   * (`velo.sales.place-order.completed`).
    */
   readonly topic: string;
   /** What the event says; JSON. */

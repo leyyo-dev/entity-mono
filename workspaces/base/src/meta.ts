@@ -187,7 +187,7 @@ export class EntityMeta {
       throw new DeveloperError('leyyo.entity.not-entity', `${cls.name} is not an entity`, {
         cls: cls.name,
         hint: 'Repositories, relations and views read the definition that @Entity puts on the class.',
-        fix: `Decorate the class with its FQN: @Entity('com.acme.sales.${cls.name}') class ${cls.name} { ... }, or pass an entity class instead.`,
+        fix: `Decorate the class with its FQN: @Entity('velo.sales.${cls.name}') class ${cls.name} { ... }, or pass an entity class instead.`,
       });
     }
     const options = entry.options as EntityOptions;

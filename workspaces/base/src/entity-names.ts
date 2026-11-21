@@ -18,7 +18,7 @@ const LEYYO_PREFIX = 'leyyo.';
 class EntityNames {
   /**
    * The FQN with each part in lowercase kebab-case:
-   * `com.acme.catalog.OrderLine` -> `com.acme.catalog.order-line`.
+   * `velo.catalog.OrderLine` -> `velo.catalog.order-line`.
    */
   key(fqn: string): string {
     return fqn
@@ -58,8 +58,8 @@ class EntityNames {
         topic: this.pairTopic(fqn),
         hint: 'The events of an entity go to topics named after its FQN ({entity}.pair-changed, {entity}.record-trashed); a topic is dotted lowercase kebab-case, and topics starting with leyyo. are kept for Leyyo itself.',
         fix: isLeyyo
-          ? `Name the entity after your own domain: @Entity('com.acme.sales.Product') instead of @Entity('${fqn}').`
-          : `Write each part of the FQN with letters and digits only, e.g. @Entity('com.acme.sales.OrderLine') instead of an FQN with _, $ or other signs.`,
+          ? `Name the entity after your own domain: @Entity('velo.sales.Product') instead of @Entity('${fqn}').`
+          : `Write each part of the FQN with letters and digits only, e.g. @Entity('velo.sales.OrderLine') instead of an FQN with _, $ or other signs.`,
       },
     );
   }
@@ -85,7 +85,7 @@ class EntityNames {
       {
         topic,
         hint: 'The outbox relay publishes the event on its topic; a broker takes dotted lowercase kebab-case topics, keeps leyyo. for Leyyo itself and .dlq for its dead letters.',
-        fix: "Name the topic after your own domain and the event, in the past tense: 'com.acme.sales.place-order.completed'.",
+        fix: "Name the topic after your own domain and the event, in the past tense: 'velo.sales.place-order.completed'.",
       },
     );
   }
@@ -112,7 +112,7 @@ class EntityNames {
 
   /**
    * The topic of the entity's pair changes, `{key}.pair-changed`:
-   * `com.acme.catalog.Brand` -> `com.acme.catalog.brand.pair-changed`.
+   * `velo.catalog.Brand` -> `velo.catalog.brand.pair-changed`.
    */
   pairTopic(fqn: string): string {
     return `${this.key(fqn)}${PAIR_CHANGED_SUFFIX}`;
@@ -120,7 +120,7 @@ class EntityNames {
 
   /**
    * The topic of an event that records of other entities act on, `{key}.{event}`:
-   * `com.acme.catalog.Brand`, `record-trashed` -> `com.acme.catalog.brand.record-trashed`.
+   * `velo.catalog.Brand`, `record-trashed` -> `velo.catalog.brand.record-trashed`.
    */
   eventTopic(fqn: string, event: EntityEvent): string {
     return `${this.key(fqn)}.${event}`;

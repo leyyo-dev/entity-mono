@@ -21,7 +21,7 @@ shape, so it is a second DTO and a mapping function, written and tested by hand 
 shape from the one class (`repo.view`, `repo.views`, `repo.pair`, `repo.pairs`, `repo.portion`).
 
 ```ts
-@Entity('com.acme.shop.Product', { isolation: ['tenant'], mode: 'current' })
+@Entity('velo.shop.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
   @Field('leyyo.core.PlainText') @InPair('name') @Filterable() @Sortable() title!: string;
   @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
@@ -51,7 +51,7 @@ entity.
 (`GET /products/pairs?query=`, `POST /products/pairs` with ids, `GET /products/pairs/:id`).
 
 ```ts
-@Entity('com.acme.Status', { pair: { color: (d) => (d.isActive ? '#2e7d32' : '#c62828') } })
+@Entity('velo.Status', { pair: { color: (d) => (d.isActive ? '#2e7d32' : '#c62828') } })
 class Status {
   @Field('unknown') @I18n() @InPair('name') title!: Record<string, string>;
   @Field('leyyo.core.PlainText | undefined') @InPair('icon') icon?: string;
@@ -252,7 +252,7 @@ filter", and cache keys and unique checks are not covered.
 never from parameters; a missing value fails the call with `IsolationMissingError`.
 
 ```ts
-@Entity('com.acme.shop.Product', { isolation: ['tenant'] })
+@Entity('velo.shop.Product', { isolation: ['tenant'] })
 class Product {
   /* ... */
 }
@@ -446,7 +446,7 @@ upgrade old documents step by step; after a deploy the worker upgrades the store
 idempotent batches (`entity.schema-outdated`).
 
 ```ts
-@Entity('com.acme.shop.Product', {
+@Entity('velo.shop.Product', {
   schema: 3,
   upgrades: {
     2: (d) => { d.brand = { id: d.brandId }; delete d.brandId; },
@@ -529,7 +529,7 @@ await runs.update(
   { status: 'completed' },
   {
     revision: run._revision,
-    events: [{ topic: 'com.acme.sales.place-order.completed', data: { id: run.id } }],
+    events: [{ topic: 'velo.sales.place-order.completed', data: { id: run.id } }],
   },
 );
 ```
@@ -559,7 +559,7 @@ rotate every 90 days, old values keep reading, and the ring itself is wrapped by
 the secrets of the deployment.
 
 ```ts
-@Entity('com.acme.billing.Customer', { isolation: ['tenant'] })
+@Entity('velo.billing.Customer', { isolation: ['tenant'] })
 class Customer {
   @Field('leyyo.core.PlainText') @Filterable() name!: string;
   @Field('leyyo.core.PlainText') @Encrypted() iban!: string;

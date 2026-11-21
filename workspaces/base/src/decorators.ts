@@ -247,7 +247,7 @@ const entityDef = builtin('leyyo.entity.Entity', () =>
 );
 
 /**
- * Makes the class an entity with an FQN: `@Entity('com.acme.sales.Product', { isolation: ['tenant'] })`.
+ * Makes the class an entity with an FQN: `@Entity('velo.sales.Product', { isolation: ['tenant'] })`.
  * @throws {DeveloperError} `leyyo.entity.invalid-isolation`, `invalid-mode`, `invalid-unknown-fields`,
  * `invalid-schema`, `invalid-upgrades`, `invalid-date-parts`, `invalid-trash-retention`.
  */

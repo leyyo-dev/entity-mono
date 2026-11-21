@@ -678,14 +678,14 @@ describe('[6.6] events of the caller', () => {
       { name: 'Türkiye' },
       {
         events: [
-          { topic: 'com.acme.geo.country-renamed', data: { id: 'TR', name: 'Türkiye' } },
-          { topic: 'com.acme.geo.audit-written', data: { by: 'u-1' }, dataVersion: 2 },
+          { topic: 'velo.geo.country-renamed', data: { id: 'TR', name: 'Türkiye' } },
+          { topic: 'velo.geo.audit-written', data: { by: 'u-1' }, dataVersion: 2 },
         ],
       },
     );
     const inserted = await countries.insert(
       { id: 'NO', name: 'Norway', region: { id: 'europe' } },
-      { events: [{ topic: 'com.acme.geo.country-added', data: { id: 'NO' } }] },
+      { events: [{ topic: 'velo.geo.country-added', data: { id: 'NO' } }] },
     );
     const events = await waiting();
     // After the lifecycle event of the write, in the same transaction; the order is kept per
@@ -694,26 +694,26 @@ describe('[6.6] events of the caller', () => {
       events.filter((e) => e.key === countries.urn(country)).map((e) => [e.topic, e.seq]),
       [
         ['test.outbox.country.record-updated', 0],
-        ['com.acme.geo.country-renamed', 1],
-        ['com.acme.geo.audit-written', 2],
+        ['velo.geo.country-renamed', 1],
+        ['velo.geo.audit-written', 2],
       ],
     );
     testMatch.same(
       events.filter((e) => e.key === countries.urn(inserted)).map((e) => [e.topic, e.seq]),
       [
         ['test.outbox.country.record-created', 0],
-        ['com.acme.geo.country-added', 1],
+        ['velo.geo.country-added', 1],
       ],
     );
     testMatch.same(
       events
-        .filter((e) => e.topic.startsWith('com.'))
+        .filter((e) => e.topic.startsWith('velo.'))
         .sort((a, b) => a.topic.localeCompare(b.topic))
         .map((e) => [e.topic, e.key, e.dataVersion, e.data]),
       [
-        ['com.acme.geo.audit-written', countries.urn(country), 2, { by: 'u-1' }],
-        ['com.acme.geo.country-added', countries.urn(inserted), 1, { id: 'NO' }],
-        ['com.acme.geo.country-renamed', countries.urn(country), 1, { id: 'TR', name: 'Türkiye' }],
+        ['velo.geo.audit-written', countries.urn(country), 2, { by: 'u-1' }],
+        ['velo.geo.country-added', countries.urn(inserted), 1, { id: 'NO' }],
+        ['velo.geo.country-renamed', countries.urn(country), 1, { id: 'TR', name: 'Türkiye' }],
       ],
     );
     // The relay publishes them like the record's own events.
@@ -732,7 +732,7 @@ describe('[6.6] events of the caller', () => {
         { name: 'Turkey' },
         {
           revision: (current['_revision'] as number) - 1,
-          events: [{ topic: 'com.acme.geo.country-renamed', data: { id: 'TR' } }],
+          events: [{ topic: 'velo.geo.country-renamed', data: { id: 'TR' } }],
         },
       ),
       (e: unknown) => e instanceof Error && e.name === 'RevisionConflictError',
@@ -742,7 +742,7 @@ describe('[6.6] events of the caller', () => {
 
   test('[6.6.3] a topic a broker refuses is a developer error, and nothing is written', async () => {
     await clear();
-    for (const topic of ['leyyo.geo.renamed', 'Geo.Renamed', 'geo', 'com.acme.geo.renamed.dlq']) {
+    for (const topic of ['leyyo.geo.renamed', 'Geo.Renamed', 'geo', 'velo.geo.renamed.dlq']) {
       const error = await testTool.rejectionOf(
         countries.update('TR', { name: 'X' }, { events: [{ topic, data: {} }] }),
       );
@@ -760,7 +760,10 @@ describe('[6.6] events of the caller', () => {
       handlers: [
         {
           handle: (topic, data) => {
-            got.push([topic, topic.startsWith('com.') ? data : (data as EntityEventData).revision]);
+            got.push([
+              topic,
+              topic.startsWith('velo.') ? data : (data as EntityEventData).revision,
+            ]);
             return Promise.resolve();
           },
         },
@@ -772,7 +775,7 @@ describe('[6.6] events of the caller', () => {
     try {
       for (let write = 0; write < 5; write++) {
         const events = Array.from({ length: 4 }, (_, i) => ({
-          topic: `com.acme.geo.step-${String(i)}`,
+          topic: `velo.geo.step-${String(i)}`,
           data: { write, step: i },
         }));
         const country = await countries.update('TR', { name: `T${String(write)}` }, { events });

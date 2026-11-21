@@ -48,7 +48,7 @@ npm install @leyyo/core @leyyo/entity
   `{ "leyyo.entity.RelationSettings": { "sharedPairCache": "pairs", "pairEvents": true } }`, with
   `CacheRedis.create('pairs').configure({ url })`. The writer retires its shared key; with
   `pairEvents` (off by default) an update of the pair, a trash and a remove leave
-  `{entity}.pair-changed` (`com.acme.catalog.brand.pair-changed`) in the outbox, and
+  `{entity}.pair-changed` (`velo.catalog.brand.pair-changed`) in the outbox, and
   `new EntityPairListener().start()` (it needs the pair topics of every local and remote pair
   source from the hub of `@leyyo/core`, which the application gives a broker:
   `hub.useTopics(brokerHubTopics(broker))`) clears the record from the local pair cache and from
@@ -99,7 +99,7 @@ npm install @leyyo/core @leyyo/entity
   60 s), so two relays never send one event at once and the events of a record keep their order.
 - A caller adds events of its own to a write, in the same transaction, keyed by the record's URN
   (`RecordOutboxEvent`): `repo.update(id, changes, { revision, events: [{ topic:
-'com.acme.sales.place-order.completed', data }] })`, the same for `insert`. A topic a broker
+'velo.sales.place-order.completed', data }] })`, the same for `insert`. A topic a broker
   refuses (not dotted kebab-case, `leyyo.`, `.dlq`) is `leyyo.entity.invalid-event-topic`.
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes, and
@@ -168,7 +168,7 @@ leyyo/protect-mono): every write protects its value (any JSON) with the purpose
 memory, views, hooks and upgrades see the clear value.
 
 ```ts
-@Entity('com.acme.billing.Customer', { isolation: ['tenant'] })
+@Entity('velo.billing.Customer', { isolation: ['tenant'] })
 class Customer {
   @Field('leyyo.core.PlainText') @Filterable() name!: string;
   @Field('leyyo.core.PlainText') @Encrypted() iban!: string;

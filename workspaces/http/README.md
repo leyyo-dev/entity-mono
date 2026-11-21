@@ -89,7 +89,7 @@ export class ProductRemote extends ProductApi {}
   fields of its portion (`inPortion`).
 - `POST /portions/find` takes `{ codes }` (the values of the entity's `@Unique({ isCode: true })`
   field) and answers the portions found, each with its code under the code field's name
-  (`{ id, code: 'ACME', ... }`), `pagination: {}`; an entity without a code field answers no
+  (`{ id, code: 'CORVELLI', ... }`), `pagination: {}`; an entity without a code field answers no
   items. A service that embeds the entity sends here what `POST /portions` did not find as an id,
   since only the owner knows the form of its ids.
 - The portion routes are for services only, never for front ends. `EntityController` puts

@@ -291,7 +291,7 @@ const log = logger.named('leyyo.entity.SharedPairCache');
  * named in `RelationSettings.sharedPairCache` (none when it is empty), shared by the pods of the
  * service under its own prefix. One key per record holds its pairs by language:
  * `<prefix>:<entity>:<isolation>:pair:<id>`, `<entity>` the FQN with every part in kebab-case
- * (`com.acme.shop.order-line`), `<isolation>` the values joined with `.` (`-` for a global
+ * (`velo.shop.order-line`), `<isolation>` the values joined with `.` (`-` for a global
  * entity), each encoded by `entityNames.keyPart`, so no value can stand for two. Missing records are never kept (a missing source is named `?{id}`).
  *
  * The writer retires the key after every write of the record (`retire`): the value goes and the

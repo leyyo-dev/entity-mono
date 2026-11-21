@@ -699,20 +699,11 @@ describe('[15.7] the shared pair cache and pair events', () => {
   });
 
   test('[15.7.5] the pair topic is the FQN with each part in lowercase kebab-case, then pair-changed', () => {
-    assert.equal(
-      entityNames.pairTopic('com.acme.catalog.Brand'),
-      'com.acme.catalog.brand.pair-changed',
-    );
-    assert.equal(
-      entityNames.pairTopic('com.acme.shop.OrderLine'),
-      'com.acme.shop.order-line.pair-changed',
-    );
-    assert.equal(
-      entityNames.pairTopic('com.acme.web.HTMLPage'),
-      'com.acme.web.html-page.pair-changed',
-    );
+    assert.equal(entityNames.pairTopic('velo.catalog.Brand'), 'velo.catalog.brand.pair-changed');
+    assert.equal(entityNames.pairTopic('velo.shop.OrderLine'), 'velo.shop.order-line.pair-changed');
+    assert.equal(entityNames.pairTopic('velo.web.HTMLPage'), 'velo.web.html-page.pair-changed');
     // The shared pair cache keys use the same form.
-    assert.equal(entityNames.key('com.acme.shop.OrderLine'), 'com.acme.shop.order-line');
+    assert.equal(entityNames.key('velo.shop.OrderLine'), 'velo.shop.order-line');
   });
 
   test('[15.7.6] with pairEvents: no event on an insert or an update outside the pair; one on a pair update, a trash and a remove', async () => {

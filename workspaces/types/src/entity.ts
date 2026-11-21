@@ -49,7 +49,7 @@ export type SysUser = [client: string | null, user?: string | null, actor?: stri
  * The identity of a record: the FQN of its entity and its id, plus its isolation values only for
  * an isolated entity (an id is unique within its isolation). The one-string URN is only a derived
  * key for event keys and logs, never stored.
- * @example `{ entity: 'com.acme.shop.Product', id: '42', isolation: { tenant: 't1' } }`
+ * @example `{ entity: 'velo.shop.Product', id: '42', isolation: { tenant: 't1' } }`
  */
 export interface RecordRef<I extends EntityId = string> {
   /** The FQN of the entity. */
@@ -64,7 +64,7 @@ export interface RecordRef<I extends EntityId = string> {
  * A polymorphic relation as stored: a record of any entity, e.g. what a notification is about.
  * It carries no isolation: a record relates only to records of its own isolation or to global ones.
  * Going out it is filled like a portion, with the pair of its record.
- * @example `subject: { entity: 'com.acme.shop.Order', id: '42' }`
+ * @example `subject: { entity: 'velo.shop.Order', id: '42' }`
  */
 export interface RecordPortion<I extends EntityId = string> {
   /** The FQN of the entity of the record. */
