@@ -21,11 +21,11 @@ shape, so it is a second DTO and a mapping function, written and tested by hand 
 shape from the one class (`repo.view`, `repo.views`, `repo.pair`, `repo.pairs`, `repo.portion`).
 
 ```ts
-@Entity('velo.shop.Product', { isolation: ['tenant'], mode: 'current' })
-class Product {
+@Entity('velo.catalog.Bike', { isolation: ['tenant'], mode: 'current' })
+class Bike {
   @Field('leyyo.core.PlainText') @InPair('name') @Filterable() @Sortable() title!: string;
   @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
-  @Field('object') @Enum(ProductStatusItems, { inPortion: true }) status!: { id: string };
+  @Field('object') @Enum(BikeStatusItems, { inPortion: true }) status!: { id: string };
 }
 ```
 
@@ -48,7 +48,7 @@ entity.
 
 **What Leyyo offers.** A pair has fixed keys, `id`, `name` and the optional `icon`, `color`,
 `bgColor`, `url`, all strings, and every entity serves the same pair routes
-(`GET /products/pairs?query=`, `POST /products/pairs` with ids, `GET /products/pairs/:id`).
+(`GET /bikes/pairs?query=`, `POST /bikes/pairs` with ids, `GET /bikes/pairs/:id`).
 
 ```ts
 @Entity('velo.Status', { pair: { color: (d) => (d.isActive ? '#2e7d32' : '#c62828') } })
@@ -66,7 +66,7 @@ class Status {
 
 ## Relations embedded as portions: reads without joins (2026-11-01)
 
-**Situation.** Lists filter and group by related data: products by the country of their supplier,
+**Situation.** Lists filter and group by related data: bikes by the country of their supplier,
 sales by brand. With foreign keys only, every such list is a join, and on a document store
 (Couchbase, MongoDB, Firestore, DynamoDB) there is no cheap join at all.
 
@@ -87,8 +87,8 @@ and `populate`, but what is copied into a subdocument, and keeping it current, i
 
 ## Historical or current, per edge, kept up to date by resumable jobs (2026-11-01, built 2026-11-02)
 
-**Situation.** Some embedded data must follow its source (a product follows the current group of
-its brand), some must not (a sale keeps the product group of the day it was sold). When a source
+**Situation.** Some embedded data must follow its source (a bike follows the current group of
+its brand), some must not (a sale keeps the bike group of the day it was sold). When a source
 changes, millions of owners may need an update, and a crash halfway must not leave a mess.
 
 **In NestJS.** A relational ORM avoids the copy by joining, so "current" is free there and
@@ -101,7 +101,7 @@ portion writes `{entity}.portion-changed` to the outbox; `EntityWorker` updates 
 batches selected by a condition the batch makes false, so every batch is idempotent.
 
 ```ts
-@Relation(() => Product, { mode: 'historical', onDelete: 'keep' }) product!: { id: string };
+@Relation(() => Bike, { mode: 'historical', onDelete: 'keep' }) bike!: { id: string };
 @Relation(() => Brand, { mode: 'current' }) brand!: { id: string };
 ```
 
@@ -115,12 +115,12 @@ batches selected by a condition the batch makes false, so every batch is idempot
   optimistic locks see the change.
 
 **Why it is shaped this way.** The mode belongs to the owner, not the source: one source is
-historical for a sale and current for a product. Batches are limited per second and in flight, so
+historical for a sale and current for a bike. Batches are limited per second and in flight, so
 a large fan-out is slow, never heavy.
 
 ## What a deleted source does: keep, mark, cascade (2026-11-01, built 2026-11-02)
 
-**Situation.** A product is deleted. The sales that sold it must keep it, the carts that hold it
+**Situation.** A bike is deleted. The sales that sold it must keep it, the carts that hold it
 should show "no longer sold", and its images should go with it. One global rule cannot say all
 three.
 
@@ -171,7 +171,7 @@ deleted or cannot be read, so the answer gives nothing away about other records.
 
 ## One read per target entity: batches, request memo, pair caches (2026-11-08)
 
-**Situation.** A page of 100 products with a supplier, a city and a country each is the classic
+**Situation.** A page of 100 bikes with a supplier, a city and a country each is the classic
 N+1: hundreds of reads for names. GraphQL makes it worse.
 
 **In NestJS.** `dataloader` per request, wired by hand per relation, or MikroORM's identity map
@@ -194,8 +194,8 @@ local pair cache (5 minutes) and, opt-in, in a shared pair cache on `@leyyo/cach
 
 ## Entities of another service as relation targets (2026-11-08)
 
-**Situation.** An order service stores products of a catalog service. It needs to check the
-product exists, embed its portion, and show its name, without copying the catalog's code or
+**Situation.** An order service stores bikes of a catalog service. It needs to check the
+bike exists, embed its portion, and show its name, without copying the catalog's code or
 database.
 
 **In NestJS.** An HTTP client per service, hand-written lookups, and a cache of names with its own
@@ -208,9 +208,9 @@ repository.
 
 ```ts
 @Remote({ baseUrl: () => config.get(ShopConfig).url })
-export class ProductRemote extends ProductApi {}
+export class BikeRemote extends BikeApi {}
 
-pairSources.remote(Product, inject(ProductRemote));
+pairSources.remote(Bike, inject(BikeRemote));
 ```
 
 **What it brings.**
@@ -252,8 +252,8 @@ filter", and cache keys and unique checks are not covered.
 never from parameters; a missing value fails the call with `IsolationMissingError`.
 
 ```ts
-@Entity('velo.shop.Product', { isolation: ['tenant'] })
-class Product {
+@Entity('velo.catalog.Bike', { isolation: ['tenant'] })
+class Bike {
   /* ... */
 }
 
@@ -333,7 +333,7 @@ each value gets a key document written in the record's transaction. Either way a
 ```ts
 @Field('leyyo.core.PlainText') @Unique() code!: string;
 
-const product = await products.findBy('code', 'foo'); // undefined when missing
+const bike = await bikes.findBy('code', 'foo'); // undefined when missing
 ```
 
 **What it brings.**
@@ -414,7 +414,7 @@ a date; `@Exchange` stores an amount in every currency of the application at the
 
 ## Translated record fields and texts by FQN (2026-11-01, 2026-11-10)
 
-**Situation.** A product name exists in several languages; labels of fields, actions and enum
+**Situation.** A bike's name exists in several languages; labels of fields, actions and enum
 values must be translated too, and a list should answer in the caller's language.
 
 **In NestJS.** `nestjs-i18n` translates keys (with typed keys, which Leyyo lacks); translated
@@ -427,7 +427,7 @@ language in views and pairs; labels live in `assets/i18n/{language}.json` under 
 **What it brings.**
 
 - One rule for every entity, with regional fallback (`tr-TR` to `tr`).
-- `entityMeta.texts(Product)` gives the labels for forms and documentation.
+- `entityMeta.texts(Bike)` gives the labels for forms and documentation.
 - With `TextSettings.shouldTakeResourceTexts`, texts translated on the text server flow back into
   the records.
 
@@ -446,7 +446,7 @@ upgrade old documents step by step; after a deploy the worker upgrades the store
 idempotent batches (`entity.schema-outdated`).
 
 ```ts
-@Entity('velo.shop.Product', {
+@Entity('velo.catalog.Bike', {
   schema: 3,
   upgrades: {
     2: (d) => { d.brand = { id: d.brandId }; delete d.brandId; },
@@ -597,7 +597,7 @@ events detected by reading the store, `BulkStalledError` when only concurrent wr
 ## Search fed from the outbox (2026-11-08)
 
 **Situation.** A list needs full-text search. Writing to Elasticsearch next to the database loses
-documents on failures, and a renamed brand stays under its old name in every product.
+documents on failures, and a renamed brand stays under its old name in every bike.
 
 **In NestJS.** `@nestjs/elasticsearch` gives the client; syncing documents, retries, ordering,
 tenants and relation renames are written by hand.
@@ -664,9 +664,9 @@ one, unique values are links to the document, and clears refused during an outag
 when the cache answers again.
 
 ```ts
-class ProductRepo extends Repo<Product> {
+class BikeRepo extends Repo<Bike> {
   constructor() {
-    super(Product, { collection: 'products', cache: 'main' });
+    super(Bike, { collection: 'bikes', cache: 'main' });
   }
 }
 ```
@@ -694,7 +694,7 @@ refused. `repo.report` groups and sums, from a request or YAML.
 
 ```yaml
 select:
-  - product.supplier
+  - bike.supplier
   - total: sum(quantity)
 where:
   - total: { gt: 100 } # names a value: HAVING
@@ -715,16 +715,16 @@ patch, remove, clone, pairs, portions. Each service writes them again, with smal
 **In NestJS.** `@nestjsx/crud` did this for TypeORM and is no longer maintained; `nestjs-query`
 covers GraphQL and REST with its own model.
 
-**What Leyyo offers.** `EntityApi(Product)` is an `@HttpApi` contract with the standard routes;
+**What Leyyo offers.** `EntityApi(Bike)` is an `@HttpApi` contract with the standard routes;
 `EntityController` serves it; the same contract is the `@Remote` client of other services.
-`EntityResolver(Product)` gives the GraphQL fields.
+`EntityResolver(Bike)` gives the GraphQL fields.
 
 ```ts
-@HttpApi('/products')
-export class ProductApi extends EntityApi(Product) {}
+@HttpApi('/bikes')
+export class BikeApi extends EntityApi(Bike) {}
 
 @Controller()
-export class ProductController extends EntityController(ProductApi, Product) {}
+export class BikeController extends EntityController(BikeApi, Bike) {}
 ```
 
 **What it brings.**

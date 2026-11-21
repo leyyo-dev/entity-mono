@@ -133,7 +133,7 @@ hook fails), next to today's fire-and-forget `emit`.
 
 - **Relation renames:** when a related record's portion changes, `{entity}.portion-changed` already
   updates the owners; their revision changes, so their documents are sent again. A renamed brand
-  is found under its new name in the products that point to it. (Accepted as stale in other
+  is found under its new name in the bikes that point to it. (Accepted as stale in other
   designs; here it comes for free.)
 - **Reindex:** `repo.reindex()` sends every document of a model again (a new index, changed
   levels); `searchIndexHook` creates the index when it is missing.
@@ -178,7 +178,7 @@ hook fails), next to today's fire-and-forget `emit`.
   `repo.reindex()`, `repo.searchDocument(doc)` and `repo.searchPair(isolation, id)` are public.
 - Hook levels (2026-11-08, as `docs/hooks.md` section 1.1 of leyyo/common-mono):
   `entities.hook(h, { override? })` is a default of every entity; `entities.hook(h, { models:
-[Product] })` gives those entities hooks of their own. An entity with hooks of its own sends its
+[Bike] })` gives those entities hooks of their own. An entity with hooks of its own sends its
   documents only to them and is searched through them; a default with `override: true` takes every
   entity and their own hooks are skipped then. `override` with `models` is refused
   (`leyyo.entity.invalid-hook`); a second hook that answers searches for the same entities too

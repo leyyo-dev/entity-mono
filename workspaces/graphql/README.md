@@ -44,23 +44,23 @@ npm install @leyyo/core @leyyo/common-http @leyyo/entity @leyyo/graphql @leyyo/e
 ```
 
 ```ts
-@GraphqlResolver(Product)
-export class ProductResolver extends EntityResolver(Product) {}
+@GraphqlResolver(Bike)
+export class BikeResolver extends EntityResolver(Bike) {}
 ```
 
-| Method    | Field                                                  | Does                                   |
-| --------- | ------------------------------------------------------ | -------------------------------------- |
-| `one`     | `product(id)`                                          | one view                               |
-| `list`    | `products(limit, offset)`                              | a page of views                        |
-| `filter`  | `productsFilter(query, where, orderBy, limit, offset)` | a page of the views that match         |
-| `pairs`   | `productPairs(query, limit, offset)`                   | a page of pairs                        |
-| `pairsOf` | `productPairsOf(ids)`                                  | the pairs of the ids, in their order   |
-| `pair`    | `productPair(id)`                                      | one pair                               |
-| `create`  | `createProduct(...)`                                   | inserts                                |
-| `replace` | `replaceProduct(id, revision, ...)`                    | replaces the declared fields           |
-| `patch`   | `patchProduct(id, revision, ...)`                      | changes the given fields               |
-| `remove`  | `removeProduct(id)`                                    | to the trash, or for good without one  |
-| `clone`   | `cloneProduct(id, ...)`                                | the clonable fields and the given ones |
+| Method    | Field                                               | Does                                   |
+| --------- | --------------------------------------------------- | -------------------------------------- |
+| `one`     | `bike(id)`                                          | one view                               |
+| `list`    | `bikes(limit, offset)`                              | a page of views                        |
+| `filter`  | `bikesFilter(query, where, orderBy, limit, offset)` | a page of the views that match         |
+| `pairs`   | `bikePairs(query, limit, offset)`                   | a page of pairs                        |
+| `pairsOf` | `bikePairsOf(ids)`                                  | the pairs of the ids, in their order   |
+| `pair`    | `bikePair(id)`                                      | one pair                               |
+| `create`  | `createProduct(...)`                                | inserts                                |
+| `replace` | `replaceProduct(id, revision, ...)`                 | replaces the declared fields           |
+| `patch`   | `patchProduct(id, revision, ...)`                   | changes the given fields               |
+| `remove`  | `removeProduct(id)`                                 | to the trash, or for good without one  |
+| `clone`   | `cloneProduct(id, ...)`                             | the clonable fields and the given ones |
 
 - A relation is typed as the pair the views fill it with: `brand: BrandPair`, a relation of many
   `[BrandPair!]`. Every pair type implements `interface Pair { id name icon color bgColor url }`
@@ -101,16 +101,16 @@ export class ProductResolver extends EntityResolver(Product) {}
   page, through the pair cache, the local repository or the remote's `pairsOf`. Six bikes of three
   brands with their models: the page (`find`, `count`), one `getMany` of the models and one
   `pairsOf` call for the three brands.
-- `productPairsOf(ids)` takes at most 1000 ids and leaves out records that are gone or hidden, as
-  `POST /products/pairs`; in the pair queries the nested relations of a pair are `null`.
+- `bikePairsOf(ids)` takes at most 1000 ids and leaves out records that are gone or hidden, as
+  `POST /bikes/pairs`; in the pair queries the nested relations of a pair are `null`.
 - `pairTypes.of(Brand)` gives the DTO class of `BrandPair`, for own fields.
 - A relation `brand` also gets `brandRecord`, the view of the brand, loaded with one `getMany`
-  for every product of the operation; a relation of many gives a list. It needs a local
+  for every bike of the operation; a relation of many gives a list. It needs a local
   repository of the target.
 - Portions never reach GraphQL; only the pairs the views fill them with.
 - The arguments of the mutations come from the entity class, so its `@Field`s are checked before
   the repository sees them; relations and enums need `@Field('object')` (or `'object[]'`) too,
   so a relation goes in as `{ id }`.
-- The names come from the entity class (`Product` → `product`, `products`); give others with
-  `EntityResolver(Product, { name, plural })`.
+- The names come from the entity class (`Bike` → `bike`, `bikes`); give others with
+  `EntityResolver(Bike, { name, plural })`.
 - Own fields go on the subclass; override a method to change a standard field.

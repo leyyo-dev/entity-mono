@@ -102,7 +102,7 @@ npm install @leyyo/core @leyyo/entity
 'velo.sales.place-order.completed', data }] })`, the same for `insert`. A topic a broker
   refuses (not dotted kebab-case, `leyyo.`, `.dlq`) is `leyyo.entity.invalid-event-topic`.
 - An entity of another service is read through its `@Remote`:
-  `pairSources.remote(Product, inject(ProductRemote))` (its `pairsOf` and `portionsOf` routes, and
+  `pairSources.remote(Bike, inject(BikeRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).
 - `entityContext.use({ client, user, actor, language, isolation })` tells the repositories where the
   caller is; `createdBy` / `updatedBy` are `[client, user?, actor?]`. With `@leyyo/caller`:
@@ -280,7 +280,7 @@ decides it); jobs and events without a token write them as the system.
 
 Fields marked `@Search('high' | 'middle')` go into a search document per record; an attached hook
 keeps them (`entities.hook(searchIndexHook(searches.get('main')))` over `@leyyo/search`, or a
-transport; `{ models: [Product] }` gives entities hooks of their own, `{ override: true }` a default
+transport; `{ models: [Bike] }` gives entities hooks of their own, `{ override: true }` a default
 that wins over them) and answers `list({ query })` and the pair search with ids. Documents go through the
 outbox (`entity.record-written`, `{entity}.record-trashed`, ...) and `new EntitySearchFeeder()`,
 which the application starts like `EntityWorker`; `repo.reindex()` sends them all again. The design is in

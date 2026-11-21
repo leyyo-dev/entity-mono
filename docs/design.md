@@ -104,10 +104,10 @@ Starting with a basic portion keeps the data future-proof: `brand: { id }` can b
 
 Every nested portion is either:
 
-| Mode         | When the source changes                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------- |
-| `historical` | nothing; the value stays as it was written (a sale keeps the product group of the day it was sold) |
-| `current`    | every document that embeds it is updated (a product follows the current group of its brand)        |
+| Mode         | When the source changes                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| `historical` | nothing; the value stays as it was written (a sale keeps the bike group of the day it was sold) |
+| `current`    | every document that embeds it is updated (a bike follows the current group of its brand)        |
 
 - The mode is set on the nested portion; the `id` leaf of the relation itself never changes and takes no mode.
 - There is no library default: the entity sets one, a field may override it. Typical: fact entities `historical`, master data `current`.
@@ -123,10 +123,10 @@ Every relation (an edge from an owner field to a source entity) carries two sett
 | `mode`     | a field of the source's portion changed: does the owner follow? | `historical`, `current`                     |
 | `onDelete` | the source was deleted: what happens to the owner?              | `keep` (default), `mark`, `cascade` (4.3.3) |
 
-They sit on the edge, not on the source, because one source answers differently to different owners: a deleted `Product` is kept by `Sale.product` (history), marked by `Cart.product` (show "no longer sold"), and cascades into `ProductImage.product` (a part of it). The owner entity's options give the defaults of its edges; a field overrides them.
+They sit on the edge, not on the source, because one source answers differently to different owners: a deleted `Bike` is kept by `Sale.bike` (history), marked by `Cart.bike` (show "no longer sold"), and cascades into `BikeImage.bike` (a part of it). The owner entity's options give the defaults of its edges; a field overrides them.
 
 ```ts
-@Relation(() => Product, { mode: 'historical', onDelete: 'keep' }) product!: ProductPortion;
+@Relation(() => Bike, { mode: 'historical', onDelete: 'keep' }) bike!: BikePortion;
 @Relation(() => Order, { mode: 'current', onDelete: 'cascade' }) order!: OrderPortion;
 ```
 
@@ -135,7 +135,7 @@ They sit on the edge, not on the source, because one source answers differently 
 `entityMeta.graph()` builds it from every entity definition (implemented; `edgesFrom`, `edgesTo`, `pathsTo`, `currentPathsTo`, `indexPathsOf`):
 
 - **Nodes** are entities; **edges** are relations with their owner field, `mode`, `onDelete`, `isMany`, `inPortion` and `cycleDepth`.
-- **Paths**: for each source, every place it is stored in another entity, nested ones included, with the settings along the way. `Country` is stored at `Brand.country` and, through Brand's portion, at `Product.brand.country`; that second path is `current` only when both hops are.
+- **Paths**: for each source, every place it is stored in another entity, nested ones included, with the settings along the way. `Country` is stored at `Brand.country` and, through Brand's portion, at `Bike.brand.country`; that second path is `current` only when both hops are.
 - Cycles are cut as the portions are (4.2), so the graph is finite.
 
 Everything that crosses entities reads it instead of walking decorators again:
@@ -150,13 +150,13 @@ Everything that crosses entities reads it instead of walking decorators again:
 
 #### 4.3.1 Propagation
 
-- **The mode belongs to the owner, not to the source.** One source can be embedded `historical` in one entity (a sale keeps the brand's country of its day) and `current` in another (a product follows it). The source only learns from the metadata which owners embed which of its fields.
-- **Paths.** From every entity definition a reverse index is built: for each source entity, the owner paths whose every hop is `current`, e.g. `Country` → `Brand.country`, `Product.brand.country`. A `historical` hop stops the path.
+- **The mode belongs to the owner, not to the source.** One source can be embedded `historical` in one entity (a sale keeps the brand's country of its day) and `current` in another (a bike follows it). The source only learns from the metadata which owners embed which of its fields.
+- **Paths.** From every entity definition a reverse index is built: for each source entity, the owner paths whose every hop is `current`, e.g. `Country` → `Brand.country`, `Bike.brand.country`. A `historical` hop stops the path.
 - **Trigger.** A write of the source that changes a field of its own portion (only ids, so rarely) emits `entity.portion-changed` through the outbox (4.3.5): `{ entity, id, revision, isolation?, fields }`. A change outside the portion emits nothing.
 - **Worker.** A consumer group per service handles the events. For each owner path it reads the source's current portion (not the event's copy, so an old event never writes an old value) and updates the owners in batches on the store:
 
   ```sql
-  UPDATE products SET brand.country = $portion, _revision = _revision + 1
+  UPDATE bikes SET brand.country = $portion, _revision = _revision + 1
   WHERE brand.id = $id AND brand.country != $portion
   LIMIT 1000 RETURNING META().id
   ```
@@ -189,7 +189,7 @@ A cascade gives every child the parent's trash id, so `recover` brings them all 
 Decided on 2026-11-01: by default the portions **stay** as they are (`onDelete: 'keep'`). Nothing is written to the owners; a deleted source is found when it is read:
 
 - pairs and the hydrator look the source up (through its cache, negative entries included) and report it as deleted;
-- a historical portion keeps meaning what it meant (a sale of a product that no longer exists).
+- a historical portion keeps meaning what it meant (a sale of a bike that no longer exists).
 
 A relation may ask for more (decided on 2026-11-01; built on 2026-11-02 with the workers of 4.3.6):
 
@@ -301,7 +301,7 @@ Built on 2026-11-08. `@Polymorphic()` (or `@Polymorphic({ isMany: true })`) is a
 
 ### 4.7 Models of another service
 
-Built on 2026-11-08. Every entity FQN has a **pair source** (`pairSources` of `@leyyo/entity`): the local repository, or, for an entity of another service, its `@Remote` (section 15), registered once: `pairSources.remote(Product, inject(ProductRemote))` (by class, or by FQN). A remote's `pairsOf` and `portionsOf` routes answer the same shapes as a local repository (`repo.pairs(ids)`, `repo.portions(ids)`), so a relation map works the same for a local and a remote target:
+Built on 2026-11-08. Every entity FQN has a **pair source** (`pairSources` of `@leyyo/entity`): the local repository, or, for an entity of another service, its `@Remote` (section 15), registered once: `pairSources.remote(Bike, inject(BikeRemote))` (by class, or by FQN). A remote's `pairsOf` and `portionsOf` routes answer the same shapes as a local repository (`repo.pairs(ids)`, `repo.portions(ids)`), so a relation map works the same for a local and a remote target:
 
 - going in, the remote's `portionsOf` gives the portions (cut to the shape the target class declares), then its `portionsByCode` those of the values it did not find as ids (4.4);
 - going out, its `pairsOf` gives the pairs, through the local and the shared pair cache (4.5; only for a remote given by class, whose isolation is known), which this service clears when it hears the owner's `{entity}.pair-changed`;
@@ -314,8 +314,8 @@ Built on 2026-11-08. Every entity FQN has a **pair source** (`pairSources` of `@
 Built on the field registry of `@leyyo/core` (`@Field`, `@Pii`, validators); every decorator is defined through `registry.define(...)`, in the `entity` category, and needs `@Entity` on its class.
 
 ```ts
-@Entity('velo.sales.Product', { isolation: ['tenant'], mode: 'historical' })
-class Product {
+@Entity('velo.catalog.Bike', { isolation: ['tenant'], mode: 'historical' })
+class Bike {
   @Field('text') @Filterable() @Sortable() name!: string;
   @Field('text') @Unique() code!: string;
   @Field('text') @Derived((d) => slug(d.name), { from: ['name'], when: 'insert' }) slug!: string;
@@ -398,7 +398,7 @@ Labels come from one file per language, `src/assets/i18n/{language}.json` (alway
 ```jsonc
 // src/assets/i18n/tr.json
 {
-  "velo.shop.Product": {
+  "velo.catalog.Bike": {
     "meta": { "title": "Ürün", "title#plural": "Ürünler" },
     "property": { "title": "Başlık", "title#hint": "Buraya başlığı girmelisiniz" },
     "actions": { "clone": "Kopyala", "clone#confirm": "Bu ürün kopyalansın mı?" },
@@ -414,11 +414,11 @@ Labels come from one file per language, `src/assets/i18n/{language}.json` (alway
 | an enum FQN           | one text per key                                                                      |
 | `<service-fqn>.error` | the error texts of the service, by error class name                                   |
 
-- The loader flattens every file to `key → text` of its language: `velo.shop.Region.europe`, `velo.shop.Product.property.title#hint`.
+- The loader flattens every file to `key → text` of its language: `velo.shop.Region.europe`, `velo.catalog.Bike.property.title#hint`.
 - `#` starts a variation, on any key: a property (`title#hint`, `title#placeholder`), an action (`clone#confirm`), the entity's own texts (`title#plural`), an enum value (`europe#short`) or an error (`OrderLockedError#hint`). A missing variation is missing; it never falls back to the plain text.
 - A regional language falls back to its base (`tr-TR` → `tr`); the language is the call's (`callLanguage` of `@leyyo/core`).
 - Enum values get their label as the name in views, own enum fields and enum portions at any depth alike: `region: { id: europe, name: Avrupa }`. The texts are found under the FQN of the value list, given by `defineLiteral(RegionItems, 'velo.shop.Region')` of `@leyyo/core`; a list without an FQN, or a value without a text, keeps the value as its name. The language is the entity context's (`entityContext.use({ language })`), else the call's. In GraphQL (`@leyyo/entity-graphql`) every list has its own pair type named after its FQN, `BikeCategoryPair` for `velo.catalog.BikeCategory`, implementing `interface Pair` with the key as `id: ID!` (not the GraphQL enum); an enum field is typed with it (`[BikeCategoryPair!]` for many), so a list served over GraphQL needs `defineLiteral` (else `leyyo.entity.graphql.unnamed-enum`). Each pair type may grow fields of its own later (decided 2026-11-19).
-- `entityMeta.texts(Product)` gives an entity's texts by group, `{ meta, property, actions }`, each by key (`title`, `title#hint`), in the entity context's language (else the call's); `@leyyo/common-i18n` reads the groups below the entity's FQN as keys `property.title`.
+- `entityMeta.texts(Bike)` gives an entity's texts by group, `{ meta, property, actions }`, each by key (`title`, `title#hint`), in the entity context's language (else the call's); `@leyyo/common-i18n` reads the groups below the entity's FQN as keys `property.title`.
 - The literals of the package and of `@leyyo/entity-types` get their FQNs with `defineLiteral` in `src/literals.ts` of `@leyyo/entity` (the literal files hold only their lists), so their texts are found by their lists too.
 - Reading the files is the job of `@leyyo/common-i18n` (leyyo/common-mono, built on 2026-11-02), which also takes texts from a text server and over the air. `@leyyo/entity` registers its guard with `import.meta.url`, so its `assets/i18n` is found, and registers the folder of `@leyyo/entity-types` too, which has no guard of its own (its only runtime code is its literal lists).
 - Stereotypes (`stereotypes` of `@leyyo/core`): an `@Entity` class is a `dto:entity`, a subclass of `Repo` a `repository` (over `service`, so an injectable repository stays a repository). `pair` and `portion` are types, not classes, so they have no stereotype.
@@ -564,7 +564,7 @@ Since 2026-11-08 (it was `[user, client?, actor?]`):
 - **Records of the old order** (built on 2026-11-08): before 4.1.54 the repositories wrote `[user, client?, actor?]` (in fact only `[user]` or `[null]`). `sysUserUpgrade()` of `@leyyo/entity` is a ready step of the schema upgrades (section 10) that turns them: `["u1"]` becomes `[null, "u1"]`, `[user, client, actor]` becomes `[client, user, actor]`, `[null]` stays. An application enables it per entity by raising the entity's schema with the step, lazily on read and in the stored records through `entity.schema-outdated`:
 
   ```ts
-  @Entity(FQN.of('Product'), { schema: 2, upgrades: { 2: sysUserUpgrade() } })
+  @Entity(FQN.of('Bike'), { schema: 2, upgrades: { 2: sysUserUpgrade() } })
   // an entity at schema 3 already: { schema: 4, upgrades: { 2: ..., 3: ..., 4: sysUserUpgrade() } }
   ```
 
@@ -594,14 +594,14 @@ There is one date format; the legacy `useIsoDate` switch is gone.
 ## 8. Isolation
 
 ```ts
-@Entity(FQN.of('Product'), { isolation: ['tenant'] }) // or ['region'], ['tenant', 'region'], none
+@Entity(FQN.of('Bike'), { isolation: ['tenant'] }) // or ['region'], ['tenant', 'region'], none
 ```
 
 - Values come from the call's context, never from parameters (`ctx.1.2`).
 - Written on insert, never changed afterwards; the field is a portion: `tenant: { id }`.
 - Added to every read, query, unique lookup and aggregation, to cache keys and to Couchbase key documents.
 - **Fails closed**: a missing context value fails the call; a query never runs without the condition.
-- Portions: an isolated entity may embed a global one (product → country), never the other way round, and never one of another isolation; checked at definition.
+- Portions: an isolated entity may embed a global one (bike → country), never the other way round, and never one of another isolation; checked at definition.
 - An isolation value is never empty and never holds `::` (2026-11-18, todo [25]): keys join the isolation values and the id with `::` (6.1), so `["a::b", "c"]` and `["a", "b::c"]` would share a key. A call whose context gives such a value fails with `IsolationMissingError` (fails closed, like a missing value), an event or a job that names one reads no record (`readIn`, `stateIn`), and a key is never built from one (`leyyo.entity.invalid-isolation`), as ids are refused (`RecordNotFoundError`).
 - Crossing it is explicit (built on 2026-11-18, todo [28]): `repo.across(options?)` is a read-only view over every isolation, or the isolations of `options.isolations` (each a map of isolation names to values, joined with OR; a name left out takes every value; an empty list reads nothing). It has `find`, `get`, `getMany`, `exists`, `list` and `pairs`, and no writes:
   - Every call asks `permissionCheck.has('across', <entity FQN>, { fallback: false })` of `@leyyo/core`: a security hook answers for `<entity FQN>:across`, and without one the call is refused, `AcrossDeniedError` (403). The view is made without a check, each call checks, since permissions belong to the call.
@@ -633,7 +633,7 @@ There is one date format; the legacy `useIsoDate` switch is gone.
 ## 10. Schema versions
 
 ```ts
-@Entity(FQN.of('Product'), {
+@Entity(FQN.of('Bike'), {
   schema: 3,
   upgrades: {
     2: (d) => { d.brand = { id: d.brandId }; delete d.brandId; },
@@ -659,7 +659,7 @@ There is one date format; the legacy `useIsoDate` switch is gone.
 
 ```ts
 @Injectable()
-class ProductRepo extends Repo<Product> {
+class BikeRepo extends Repo<Bike> {
   // db: a named connection and its collection; cache: a named cache channel
 }
 ```
@@ -769,11 +769,11 @@ No schema version in the key (section 10).
   ```yaml
   from: velo.shop.OrderLine # optional; must be the repository's entity
   select:
-    - product.supplier # a group
+    - bike.supplier # a group
     - total: sum(quantity) # a value
     - lines: count()
   where:
-    - product.status: { eq: active }
+    - bike.status: { eq: active }
     - total: { gt: 100 } # names a value: HAVING
   orderBy: [-total]
   limit: 20
@@ -781,7 +781,7 @@ No schema version in the key (section 10).
 
   `groupBy` defaults to the groups of `select`; an operator without values takes `true` (`{ not-null: true }`). Mistakes are `ReportSyntaxError` (422) with the problem.
 
-- **Columns** (built on 2026-11-06): fields of the records of a grouped relation that its portion does not hold, read from them like the names of groups (one `getMany` per column and step): `product.title` when `product` is grouped, through single relations too (`product.supplier.name`); a relation at the end gives its pair, an I18n field its text. In `groupBy` (and in YAML's `select` without an explicit `groupBy`) such a field is a column by itself; `columns` of the request asks for one explicitly, also for a field the portion holds (the current value instead of the stored one). With an explicit `groupBy`, the other fields of YAML's `select` are columns.
+- **Columns** (built on 2026-11-06): fields of the records of a grouped relation that its portion does not hold, read from them like the names of groups (one `getMany` per column and step): `bike.title` when `bike` is grouped, through single relations too (`bike.supplier.name`); a relation at the end gives its pair, an I18n field its text. In `groupBy` (and in YAML's `select` without an explicit `groupBy`) such a field is a column by itself; `columns` of the request asks for one explicitly, also for a field the portion holds (the current value instead of the stored one). With an explicit `groupBy`, the other fields of YAML's `select` are columns.
 - The store groups with `aggregate` of `@leyyo/document` (SQL++ `GROUP BY ... HAVING` on Couchbase), which also counts the groups for the paging.
 
 ## 15. HTTP layer
@@ -790,32 +790,32 @@ No schema version in the key (section 10).
 - `@leyyo/entity-http` gives an entity the standard routes of an `@HttpApi` contract (`@leyyo/common-http`), so the server (leyyo/server-mono) serves them and remotes (`@Remote` of leyyo/http-mono) call them without writing them again. A TC39 class decorator cannot add decorated methods to a class, so the routes come through `extends`:
 
   ```ts
-  @HttpApi('/products')
-  export class ProductApi extends EntityApi(Product) {}
+  @HttpApi('/bikes')
+  export class BikeApi extends EntityApi(Bike) {}
 
   @Controller()
-  export class ProductController extends EntityController(ProductApi, Product) {}
+  export class BikeController extends EntityController(BikeApi, Bike) {}
 
   @Remote({ baseUrl: () => config.get(ShopConfig).url })
-  export class ProductRemote extends ProductApi {}
+  export class BikeRemote extends BikeApi {}
   ```
 
-| Route                                | Method           | Does                                                                                         |
-| ------------------------------------ | ---------------- | -------------------------------------------------------------------------------------------- |
-| `GET /products/pairs?limit&offset`   | `pairs`          | a page of pairs                                                                              |
-| `POST /products/pairs`               | `pairsOf`        | the pairs of the ids in the body; `pagination: {}` (`pag.3.3`)                               |
-| `GET /products/pairs/:id`            | `pair`           | one pair                                                                                     |
-| `GET /products/portions/:id`         | `portion`        | one portion; services only (a service token, never public)                                   |
-| `POST /products/portions`            | `portionsOf`     | the portions of the ids in the body; services only                                           |
-| `POST /products/portions/find`       | `portionsByCode` | the portions of the codes in the body (`{ codes }`), each with its code; services only (4.4) |
-| `POST /products/filter?limit&offset` | `filter`         | body `FilterRequest`; only `filterable` / `sortable` fields                                  |
-| `GET /products?limit&offset`         | `list`           | `{ items, pagination }` of views                                                             |
-| `POST /products`                     | `create`         | insert; 201                                                                                  |
-| `GET /products/:id`                  | `one`            | one view                                                                                     |
-| `PUT /products/:id?revision`         | `replace`        | replaces the declared fields                                                                 |
-| `PATCH /products/:id?revision`       | `patch`          | changes the given fields                                                                     |
-| `DELETE /products/:id`               | `remove`         | to the trash, or for good without one; 204                                                   |
-| `POST /products/:id/clone`           | `clone`          | the clonable fields plus the body; 201                                                       |
+| Route                             | Method           | Does                                                                                         |
+| --------------------------------- | ---------------- | -------------------------------------------------------------------------------------------- |
+| `GET /bikes/pairs?limit&offset`   | `pairs`          | a page of pairs                                                                              |
+| `POST /bikes/pairs`               | `pairsOf`        | the pairs of the ids in the body; `pagination: {}` (`pag.3.3`)                               |
+| `GET /bikes/pairs/:id`            | `pair`           | one pair                                                                                     |
+| `GET /bikes/portions/:id`         | `portion`        | one portion; services only (a service token, never public)                                   |
+| `POST /bikes/portions`            | `portionsOf`     | the portions of the ids in the body; services only                                           |
+| `POST /bikes/portions/find`       | `portionsByCode` | the portions of the codes in the body (`{ codes }`), each with its code; services only (4.4) |
+| `POST /bikes/filter?limit&offset` | `filter`         | body `FilterRequest`; only `filterable` / `sortable` fields                                  |
+| `GET /bikes?limit&offset`         | `list`           | `{ items, pagination }` of views                                                             |
+| `POST /bikes`                     | `create`         | insert; 201                                                                                  |
+| `GET /bikes/:id`                  | `one`            | one view                                                                                     |
+| `PUT /bikes/:id?revision`         | `replace`        | replaces the declared fields                                                                 |
+| `PATCH /bikes/:id?revision`       | `patch`          | changes the given fields                                                                     |
+| `DELETE /bikes/:id`               | `remove`         | to the trash, or for good without one; 204                                                   |
+| `POST /bikes/:id/clone`           | `clone`          | the clonable fields plus the body; 201                                                       |
 
 - Route subsets (2026-11-12): `EntityApi(entity, { routes })` serves only the routes named by their methods (the literal `EntityRoute`), `{ except }` all but those; both together or an unknown name is `leyyo.entity.http.invalid-routes`. A route left out keeps its method on the class without the route decorators (a wrapper applies `@Get`, `@Input`, `@Status` only for the routes served), so `routesOf` does not list it, the server answers 404 and the API document leaves it out; the controller's override stays harmless. A service other services embed keeps `pairsOf`, `portionsOf` and `portionsByCode`.
 

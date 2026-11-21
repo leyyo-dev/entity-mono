@@ -44,14 +44,14 @@ npm install @leyyo/core @leyyo/common-http @leyyo/entity @leyyo/entity-http @ley
 ```
 
 ```ts
-@HttpApi('/products')
-export class ProductApi extends EntityApi(Product) {}
+@HttpApi('/bikes')
+export class BikeApi extends EntityApi(Bike) {}
 
 @Controller()
-export class ProductController extends EntityController(ProductApi, Product) {}
+export class BikeController extends EntityController(BikeApi, Bike) {}
 
 @Remote({ baseUrl: () => config.get(ShopConfig).url })
-export class ProductRemote extends ProductApi {}
+export class BikeRemote extends BikeApi {}
 ```
 
 | Route                       | Method           | Does                                                |
@@ -76,7 +76,7 @@ export class ProductRemote extends ProductApi {}
 - Own routes go on the subclass; override a method to change a standard route.
 - An entity may serve a subset of the standard routes, named by their methods (`EntityRoute`):
   `EntityApi(Country, { routes: ['pairs', 'pairsOf', 'pair', 'list', 'one'] })` serves only
-  those, `EntityApi(Product, { except: ['remove', 'clone'] })` all but those; not both. The other
+  those, `EntityApi(Bike, { except: ['remove', 'clone'] })` all but those; not both. The other
   methods stay on the class without a route, so the server answers 404 and a remote calling one
   fails. Another service that embeds the entity needs `pairsOf`, `portionsOf` and
   `portionsByCode`.
@@ -103,6 +103,6 @@ export class ProductRemote extends ProductApi {}
   machine token: its remote takes a `tokenProvider` of the client-credentials grant
   (`@Remote({ baseUrl, tokenProvider: oidcClientCredentials({ ... }) })` of `@leyyo/http`). The
   other routes keep the security the service gives its controller.
-- A remote (`ProductRemote extends ProductApi`) has `pairsOf`, `pair`, `portionsOf`,
+- A remote (`BikeRemote extends BikeApi`) has `pairsOf`, `pair`, `portionsOf`,
   `portionsByCode` and `portion` too, so another service reads the entity's pairs and portions
   through it, and resolves its codes.
