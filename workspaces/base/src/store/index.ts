@@ -22,7 +22,7 @@ export {
   type PooledConnectionRef,
 } from './pooled.ts';
 export {
-  StoreCheck,
+  type StoreCheck,
   storeCheck,
   type StoreAny,
   type StoreOr,

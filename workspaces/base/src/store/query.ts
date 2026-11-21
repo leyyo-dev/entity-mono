@@ -213,14 +213,69 @@ const SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * writes a path (`a.__proto__.x`).
  */
 export const FORBIDDEN_SEGMENTS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
-
 /** Checks queries before a driver sees them, so drivers can trust paths and values. */
-export class StoreCheck {
+export interface StoreCheck {
   /**
    * Checks a path: dotted segments of letters, digits and `_`, not starting with a digit, none of
    * them `__proto__`, `constructor` or `prototype`.
    * @throws {DeveloperError} `leyyo.entity.store.invalid-path`.
    */
+  path(path: string): string[];
+  /**
+   * Checks the conditions, the order and the window of a query.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`,
+   * `leyyo.entity.store.invalid-window`.
+   */
+  query(query: StoreQuery): void;
+  /**
+   * Checks a query of groups: its conditions, paths, value names (letters, digits and `_`, each
+   * once), functions, HAVING on known values with numbers only, sort keys and window.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`,
+   * `leyyo.entity.store.invalid-group`, `leyyo.entity.store.invalid-window`.
+   */
+  group(query: StoreGroupQuery): void;
+  /**
+   * Checks a part of the conditions; the conditions of an `any` need at least one, an `or` at
+   * least two branches, none empty.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`.
+   */
+  where(part: StoreWhere): void;
+  /**
+   * Checks one condition: a known operator, the number and the types of its values.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`.
+   * @see ISO 8601
+   */
+  condition(condition: StoreCondition): void;
+  /** Whether a `matches` value is a regular expression (`/.../`) rather than a `*` `?` pattern. */
+  isRegex(value: string): boolean;
+  /**
+   * A `*` `?` pattern as a `LIKE` pattern: `*` is `many`, `?` is `one` (`%` and `_` by default),
+   * every other character as `escape` gives it, so the wildcards of `LIKE` in the text match only
+   * themselves. Each dialect passes its own escape (and its `ESCAPE` character).
+   */
+  like(
+    value: string,
+    escape: (literal: string) => string,
+    wildcards?: { readonly many: string; readonly one: string },
+  ): string;
+  /**
+   * Whether the text matches a `matches` value: a regular expression between slashes, or a
+   * pattern of the whole text where `*` is any run of characters and `?` one character. A pattern
+   * is matched without a regular expression, in at most text × pattern steps (no backtracking
+   * blow-up, whatever the pattern).
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-condition` for an expression that does not compile.
+   */
+  test(value: string, text: string): boolean;
+  /**
+   * The regular expression of a `matches` value: `*` and `?` as wildcards of the whole string, or
+   * the expression between slashes. A store that matches in process uses `test`, which needs no
+   * expression for a pattern.
+   * @throws {DeveloperError} `leyyo.entity.store.invalid-condition` for an expression that does not compile.
+   */
+  pattern(value: string): RegExp;
+}
+
+class StoreCheckImpl implements StoreCheck {
   path(path: string): string[] {
     const segments = path.split('.');
     if (!segments.every((s) => SEGMENT.test(s) && !FORBIDDEN_SEGMENTS.includes(s))) {
@@ -237,11 +292,6 @@ export class StoreCheck {
     return segments;
   }
 
-  /**
-   * Checks the conditions, the order and the window of a query.
-   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`,
-   * `leyyo.entity.store.invalid-window`.
-   */
   query(query: StoreQuery): void {
     for (const part of query.where ?? []) {
       this.where(part);
@@ -270,12 +320,6 @@ export class StoreCheck {
     }
   }
 
-  /**
-   * Checks a query of groups: its conditions, paths, value names (letters, digits and `_`, each
-   * once), functions, HAVING on known values with numbers only, sort keys and window.
-   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`,
-   * `leyyo.entity.store.invalid-group`, `leyyo.entity.store.invalid-window`.
-   */
   group(query: StoreGroupQuery): void {
     this.query({
       ...(query.where === undefined ? {} : { where: query.where }),
@@ -376,11 +420,6 @@ export class StoreCheck {
     }
   }
 
-  /**
-   * Checks a part of the conditions; the conditions of an `any` need at least one, an `or` at
-   * least two branches, none empty.
-   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`.
-   */
   where(part: StoreWhere): void {
     if ('or' in part) {
       if (part.or.length < 2 || part.or.some((b) => b.length === 0)) {
@@ -418,11 +457,6 @@ export class StoreCheck {
     }
   }
 
-  /**
-   * Checks one condition: a known operator, the number and the types of its values.
-   * @throws {DeveloperError} `leyyo.entity.store.invalid-path`, `leyyo.entity.store.invalid-condition`.
-   * @see ISO 8601
-   */
   condition(condition: StoreCondition): void {
     this.path(condition.path);
     const { op } = condition;
@@ -488,16 +522,10 @@ export class StoreCheck {
     }
   }
 
-  /** Whether a `matches` value is a regular expression (`/.../`) rather than a `*` `?` pattern. */
   isRegex(value: string): boolean {
     return value.length > 1 && value.startsWith('/') && value.endsWith('/');
   }
 
-  /**
-   * A `*` `?` pattern as a `LIKE` pattern: `*` is `many`, `?` is `one` (`%` and `_` by default),
-   * every other character as `escape` gives it, so the wildcards of `LIKE` in the text match only
-   * themselves. Each dialect passes its own escape (and its `ESCAPE` character).
-   */
   like(
     value: string,
     escape: (literal: string) => string,
@@ -510,13 +538,6 @@ export class StoreCheck {
     return out;
   }
 
-  /**
-   * Whether the text matches a `matches` value: a regular expression between slashes, or a
-   * pattern of the whole text where `*` is any run of characters and `?` one character. A pattern
-   * is matched without a regular expression, in at most text × pattern steps (no backtracking
-   * blow-up, whatever the pattern).
-   * @throws {DeveloperError} `leyyo.entity.store.invalid-condition` for an expression that does not compile.
-   */
   test(value: string, text: string): boolean {
     if (this.isRegex(value)) {
       return this.pattern(value).test(text);
@@ -548,12 +569,6 @@ export class StoreCheck {
     return pi === p.length;
   }
 
-  /**
-   * The regular expression of a `matches` value: `*` and `?` as wildcards of the whole string, or
-   * the expression between slashes. A store that matches in process uses `test`, which needs no
-   * expression for a pattern.
-   * @throws {DeveloperError} `leyyo.entity.store.invalid-condition` for an expression that does not compile.
-   */
   pattern(value: string): RegExp {
     if (this.isRegex(value)) {
       try {
@@ -579,4 +594,4 @@ export class StoreCheck {
 }
 
 /** Checks queries before a driver sees them. */
-export const storeCheck = new StoreCheck();
+export const storeCheck: StoreCheck = new StoreCheckImpl();

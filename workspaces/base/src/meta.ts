@@ -84,7 +84,7 @@ export interface EntityField {
  * The pair of an entity, the same keys for every entity; each key comes from a field or a function.
  * A missing name falls back to the `name` field, else the id.
  */
-export interface PairSpec {
+interface PairSpec {
   /** The field of each pair key that comes from a field. */
   readonly fields: Readonly<Partial<Record<PairKey, string>>>;
   /** The function of each pair key that is computed. */
@@ -163,20 +163,51 @@ export interface EntityTexts {
   readonly property: Readonly<Record<string, string>>;
   readonly actions: Readonly<Record<string, string>>;
 }
-
 /** Reads entity definitions and the shapes of their portions. */
-export class EntityMeta {
-  private readonly _cache = new WeakMap<AnyClass, EntityDefinition>();
-
+export interface EntityMeta {
   /** Whether the class carries `@Entity`. */
-  isEntity(cls: AnyClass): boolean {
-    return registry.has(cls, defs.entity);
-  }
-
+  isEntity(cls: AnyClass): boolean;
   /**
    * The definition of an entity class.
    * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.missing-mode`.
    */
+  of(cls: AnyClass): EntityDefinition;
+  /**
+   * The portion of an entity: the fields besides `id` that other entities embed. A target that is
+   * already on the path stays `{ id }` once its relation's `cycleDepth` is used up.
+   */
+  portion(cls: AnyClass): PortionShape;
+  /**
+   * The dependency graph of the entities (all defined so far by default): relations and every
+   * place each entity is stored, nested portions included.
+   */
+  graph(classes?: readonly AnyClass[]): EntityGraph;
+  /**
+   * The texts of an entity from the files of `@leyyo/common-i18n`, under its FQN: `meta` (its own
+   * texts, `title`, `title#plural`), `property` (field labels, `title#hint`) and `actions` (action
+   * labels). The language is the entity context's, else the call's; a missing text is left out.
+   */
+  texts(cls: AnyClass, options?: { readonly language?: string }): EntityTexts;
+  /** The depth of a shape: 0 for a basic portion. */
+  depth(shape: PortionShape): number;
+  /**
+   * Checks every entity defined so far: targets are entities, isolations fit, derived and unique
+   * fields name existing fields, no field starts with `_`. Warns about plain `...Id` text fields and
+   * portions deeper than three levels. The repository calls it before the first use.
+   * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
+   * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`,
+   * `invalid-code`.
+   */
+  verify(classes?: readonly AnyClass[]): void;
+}
+
+class EntityMetaImpl implements EntityMeta {
+  private readonly _cache = new WeakMap<AnyClass, EntityDefinition>();
+
+  isEntity(cls: AnyClass): boolean {
+    return registry.has(cls, defs.entity);
+  }
+
   of(cls: AnyClass): EntityDefinition {
     const cached = this._cache.get(cls);
     if (cached !== undefined) {
@@ -232,27 +263,14 @@ export class EntityMeta {
     return definition;
   }
 
-  /**
-   * The portion of an entity: the fields besides `id` that other entities embed. A target that is
-   * already on the path stays `{ id }` once its relation's `cycleDepth` is used up.
-   */
   portion(cls: AnyClass): PortionShape {
     return this._shape(cls, [cls]);
   }
 
-  /**
-   * The dependency graph of the entities (all defined so far by default): relations and every
-   * place each entity is stored, nested portions included.
-   */
   graph(classes: readonly AnyClass[] = registry.classesBy(defs.entity)): EntityGraph {
     return new EntityGraph(classes, this);
   }
 
-  /**
-   * The texts of an entity from the files of `@leyyo/common-i18n`, under its FQN: `meta` (its own
-   * texts, `title`, `title#plural`), `property` (field labels, `title#hint`) and `actions` (action
-   * labels). The language is the entity context's, else the call's; a missing text is left out.
-   */
   texts(cls: AnyClass, options: { readonly language?: string } = {}): EntityTexts {
     const language = options.language ?? entityContext.language();
     const all = texts.entries(this.of(cls).fqn, language === undefined ? {} : { language });
@@ -270,19 +288,10 @@ export class EntityMeta {
     return out;
   }
 
-  /** The depth of a shape: 0 for a basic portion. */
   depth(shape: PortionShape): number {
     return Math.max(0, ...Object.values(shape).map((n) => 1 + this.depth(n.shape)));
   }
 
-  /**
-   * Checks every entity defined so far: targets are entities, isolations fit, derived and unique
-   * fields name existing fields, no field starts with `_`. Warns about plain `...Id` text fields and
-   * portions deeper than three levels. The repository calls it before the first use.
-   * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
-   * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`,
-   * `invalid-code`.
-   */
   verify(classes: readonly AnyClass[] = registry.classesBy(defs.entity)): void {
     for (const cls of classes) {
       this._verify(cls);
@@ -762,4 +771,4 @@ export class EntityMeta {
 }
 
 /** Reads entity definitions and the shapes of their portions. */
-export const entityMeta = new EntityMeta();
+export const entityMeta: EntityMeta = new EntityMetaImpl();

@@ -14,22 +14,38 @@ const MISSING = Symbol('missing');
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /**
  * The query AST evaluated in JavaScript, with the semantics of `StoreCondition`: the memory
  * store answers every query with it, and the base runs with it what a driver's store cannot (the
  * scan path of `StoreCollection`). Queries are checked before they get here.
  */
-class StoreMatcher {
+export interface StoreMatcher {
   /** Whether a record matches every part of the conditions. */
-  matches(value: StoreValue, where: readonly StoreWhere[]): boolean {
-    return where.every((part) => this._part(value, part));
-  }
-
+  matches(value: StoreValue, where: readonly StoreWhere[]): boolean;
   /**
    * The record with only the selected paths (`StoreQuery.select`): a path inside another one adds
    * nothing, a list or another value on the way is taken whole, a missing path is left out.
    */
+  project(value: StoreValue, select: readonly string[]): StoreValue;
+  /**
+   * The order of two records by the sort keys, in the collation of SQL++: missing, null,
+   * false, true, numbers, strings (by UTF-16 code unit), arrays, objects.
+   */
+  compare(a: StoreValue, b: StoreValue, orderBy: readonly StoreOrder[]): number;
+  /** The items of the window: `offset` skipped, at most `limit` kept. */
+  window<T>(items: readonly T[], offset?: unknown, limit?: number): T[];
+  /**
+   * The groups of the records (which already match the query's conditions): grouped, valued,
+   * kept by HAVING, sorted and cut to the window, with how many groups match in all.
+   */
+  group(values: readonly StoreValue[], query: StoreGroupQuery): StoreGroupResult;
+}
+
+class StoreMatcherImpl implements StoreMatcher {
+  matches(value: StoreValue, where: readonly StoreWhere[]): boolean {
+    return where.every((part) => this._part(value, part));
+  }
+
   project(value: StoreValue, select: readonly string[]): StoreValue {
     const out: Record<string, unknown> = {};
     for (const path of select) {
@@ -58,10 +74,6 @@ class StoreMatcher {
     return out;
   }
 
-  /**
-   * The order of two records by the sort keys, in the collation of SQL++: missing, null,
-   * false, true, numbers, strings (by UTF-16 code unit), arrays, objects.
-   */
   compare(a: StoreValue, b: StoreValue, orderBy: readonly StoreOrder[]): number {
     for (const order of orderBy) {
       const x = this._valueAt(a, order.path);
@@ -77,15 +89,10 @@ class StoreMatcher {
     return 0;
   }
 
-  /** The items of the window: `offset` skipped, at most `limit` kept. */
   window<T>(items: readonly T[], offset = 0, limit?: number): T[] {
     return items.slice(offset, limit === undefined ? undefined : offset + limit);
   }
 
-  /**
-   * The groups of the records (which already match the query's conditions): grouped, valued,
-   * kept by HAVING, sorted and cut to the window, with how many groups match in all.
-   */
   group(values: readonly StoreValue[], query: StoreGroupQuery): StoreGroupResult {
     const byKey = new Map<string, { keys: unknown[]; docs: StoreValue[] }>();
     for (const doc of values) {
@@ -280,4 +287,4 @@ class StoreMatcher {
 }
 
 /** The query AST evaluated in JavaScript. */
-export const storeMatcher = new StoreMatcher();
+export const storeMatcher: StoreMatcher = new StoreMatcherImpl();

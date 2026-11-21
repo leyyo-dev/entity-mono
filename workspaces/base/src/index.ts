@@ -71,7 +71,7 @@ export { FieldNotWritableError } from './errors/field-not-writable.error.ts';
 export { UnknownFieldError } from './errors/unknown-field.error.ts';
 export { EntityGraph, type GraphEdge, type GraphPath } from './graph.ts';
 export {
-  EntityMeta,
+  type EntityMeta,
   entityMeta,
   type DerivedField,
   type EntityDefinition,

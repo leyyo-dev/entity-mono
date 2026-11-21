@@ -17,20 +17,63 @@ interface HistoryFields {
   /** The `@Pii` and `@Encrypted` ones among them. */
   readonly protectedNames: ReadonlySet<string>;
 }
-
 /**
  * Protects and unprotects the `@Encrypted` fields of a record with `@leyyo/protect`: a field's
  * value (any JSON) is written as the payload of its JSON text, with the purpose
  * `entity.<FQN>.<field>` and one nested purpose per isolation value (`tenant=t1`).
  * @internal
  */
-class EncryptedFields {
+export interface EncryptedFields {
+  /** The encrypted fields of an entity; empty for most. */
+  namesOf(def: EntityDefinition): readonly string[];
+  /**
+   * Data protection is set up for an entity with encrypted fields: `@leyyo/protect` is loaded and
+   * has a key store.
+   * @throws {DeveloperError} `leyyo.entity.encrypted-without-protection`.
+   */
+  assertProtection(def: EntityDefinition): void;
+  /**
+   * The `@InHistory` fields of an entity, whose values its lifecycle events carry, and those of
+   * them that are `@Pii` (of `@leyyo/core`) or `@Encrypted`: their values are carried protected.
+   */
+  historyOf(cls: AnyClass, def: EntityDefinition): HistoryFields;
+  /**
+   * Data protection is set up for an entity whose lifecycle events carry protected values: an
+   * `@InHistory` field that is `@Pii` or `@Encrypted` needs `@leyyo/protect` with a key store, as
+   * an `@Encrypted` field does, so its value never leaves the service in clear.
+   * @throws {DeveloperError} `leyyo.entity.history-without-protection`.
+   */
+  assertHistoryProtection(cls: AnyClass, def: EntityDefinition): void;
+  /**
+   * The value of an `@InHistory` field as a lifecycle event carries it: the JSON text of the value
+   * protected with the purpose `entity.history.<FQN>.<field>` and one nested purpose per isolation
+   * value (`tenant=t1`), as `@Encrypted` does for the record.
+   */
+  protectHistory(
+    def: EntityDefinition,
+    iso: readonly string[],
+    field: string,
+    value: unknown,
+  ): string;
+  /** A copy of `doc` with its encrypted fields protected; `doc` itself without such fields. */
+  seal(def: EntityDefinition, doc: EntityDocument): EntityDocument;
+  /**
+   * A copy of `doc` with its encrypted fields unprotected. The isolation comes from the record's
+   * own isolation fields, else from `iso` (a record read without them, through `select`).
+   * @throws {ProtectedPayloadInvalidError} and the other errors of `@leyyo/protect` for a value that
+   * is not a payload of its field, its entity and its isolation.
+   */
+  open(def: EntityDefinition, doc: EntityDocument, iso?: () => readonly string[]): EntityDocument;
+  /** Forgets the protectors. Only for tests. */
+  $testReset(): void;
+}
+
+class EncryptedFieldsImpl implements EncryptedFields {
   /** The protector of each encrypted field, by `<FQN>.<field>`; as many as such fields. */
   private readonly _protectors = new Map<string, Protector>();
   private readonly _names = new WeakMap<EntityDefinition, readonly string[]>();
   private readonly _history = new WeakMap<EntityDefinition, HistoryFields>();
 
-  /** The encrypted fields of an entity; empty for most. */
   namesOf(def: EntityDefinition): readonly string[] {
     let names = this._names.get(def);
     if (names === undefined) {
@@ -40,11 +83,6 @@ class EncryptedFields {
     return names;
   }
 
-  /**
-   * Data protection is set up for an entity with encrypted fields: `@leyyo/protect` is loaded and
-   * has a key store.
-   * @throws {DeveloperError} `leyyo.entity.encrypted-without-protection`.
-   */
   assertProtection(def: EntityDefinition): void {
     const names = this.namesOf(def);
     if (names.length > 0 && this._protection()?.isConfigured !== true) {
@@ -61,10 +99,6 @@ class EncryptedFields {
     }
   }
 
-  /**
-   * The `@InHistory` fields of an entity, whose values its lifecycle events carry, and those of
-   * them that are `@Pii` (of `@leyyo/core`) or `@Encrypted`: their values are carried protected.
-   */
   historyOf(cls: AnyClass, def: EntityDefinition): HistoryFields {
     let found = this._history.get(def);
     if (found === undefined) {
@@ -83,12 +117,6 @@ class EncryptedFields {
     return found;
   }
 
-  /**
-   * Data protection is set up for an entity whose lifecycle events carry protected values: an
-   * `@InHistory` field that is `@Pii` or `@Encrypted` needs `@leyyo/protect` with a key store, as
-   * an `@Encrypted` field does, so its value never leaves the service in clear.
-   * @throws {DeveloperError} `leyyo.entity.history-without-protection`.
-   */
   assertHistoryProtection(cls: AnyClass, def: EntityDefinition): void {
     const names = [...this.historyOf(cls, def).protectedNames];
     if (names.length > 0 && this._protection()?.isConfigured !== true) {
@@ -105,11 +133,6 @@ class EncryptedFields {
     }
   }
 
-  /**
-   * The value of an `@InHistory` field as a lifecycle event carries it: the JSON text of the value
-   * protected with the purpose `entity.history.<FQN>.<field>` and one nested purpose per isolation
-   * value (`tenant=t1`), as `@Encrypted` does for the record.
-   */
   protectHistory(
     def: EntityDefinition,
     iso: readonly string[],
@@ -123,17 +146,10 @@ class EncryptedFields {
     return protector.protect(JSON.stringify(value));
   }
 
-  /** A copy of `doc` with its encrypted fields protected; `doc` itself without such fields. */
   seal(def: EntityDefinition, doc: EntityDocument): EntityDocument {
     return this._map(def, doc, undefined, (p, value) => p.protect(JSON.stringify(value)));
   }
 
-  /**
-   * A copy of `doc` with its encrypted fields unprotected. The isolation comes from the record's
-   * own isolation fields, else from `iso` (a record read without them, through `select`).
-   * @throws {ProtectedPayloadInvalidError} and the other errors of `@leyyo/protect` for a value that
-   * is not a payload of its field, its entity and its isolation.
-   */
   open(def: EntityDefinition, doc: EntityDocument, iso?: () => readonly string[]): EntityDocument {
     return this._map(
       def,
@@ -143,7 +159,6 @@ class EncryptedFields {
     );
   }
 
-  /** Forgets the protectors. Only for tests. */
   $testReset(): void {
     this._protectors.clear();
   }
@@ -215,7 +230,7 @@ class EncryptedFields {
  * The encrypted fields of the entities.
  * @internal
  */
-export const encryptedFields = new EncryptedFields();
+export const encryptedFields: EncryptedFields = new EncryptedFieldsImpl();
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.entity.encrypted-fields', () => {
