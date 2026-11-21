@@ -24,7 +24,7 @@ import {
   StoreCollection,
 } from '@leyyo/entity';
 
-// samet-define:literal
+// leyyo-define:literal
 const StatusItems = ['draft', 'active'] as const;
 defineLiteral(StatusItems, 'test.report.ProductStatus');
 

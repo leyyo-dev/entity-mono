@@ -1,4 +1,4 @@
-// samet-define:literal
+// leyyo-define:literal
 const ITEMS = ['high', 'middle'] as const;
 /**
  * How much a field weighs in search: the pair search (autosuggest) looks at `high` and `middle`

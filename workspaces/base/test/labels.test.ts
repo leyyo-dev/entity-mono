@@ -19,10 +19,10 @@ import {
   entityStores,
 } from '@leyyo/entity';
 
-// samet-define:literal
+// leyyo-define:literal
 const RegionItems = ['europe', 'asia'] as const;
 defineLiteral(RegionItems, 'test.labels.Region');
-// samet-define:literal
+// leyyo-define:literal
 const StatusItems = ['draft', 'active'] as const;
 
 @Entity('test.labels.Country', { mode: 'current' })

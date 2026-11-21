@@ -25,9 +25,9 @@ import {
   entityStores,
 } from '@leyyo/entity';
 
-// samet-define:literal
+// leyyo-define:literal
 const RegionItems = ['europe', 'asia', 'america'] as const;
-// samet-define:literal
+// leyyo-define:literal
 const ProductStatusItems = ['draft', 'active', 'retired'] as const;
 
 // ── Global reference data ────────────────────────────────────────────────

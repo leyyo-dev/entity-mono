@@ -1,4 +1,4 @@
-// samet-define:literal
+// leyyo-define:literal
 const ITEMS = ['name', 'icon', 'color', 'bgColor', 'url'] as const;
 /** A field of a pair besides its id: the same set for every entity. */
 export type PairKey = (typeof ITEMS)[number];

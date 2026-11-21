@@ -33,7 +33,7 @@ import {
   entityLoops,
 } from '@leyyo/entity';
 
-// samet-define:literal
+// leyyo-define:literal
 const RegionItems = ['europe', 'asia'] as const;
 
 @Entity('test.outbox.Country', { mode: 'current' })

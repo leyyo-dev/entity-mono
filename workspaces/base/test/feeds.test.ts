@@ -29,7 +29,7 @@ import { SearchMemory, searches } from '@leyyo/search';
 import { applySchema, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
-// samet-define:literal
+// leyyo-define:literal
 const RegionItems = ['europe', 'asia'] as const;
 
 @Entity('test.feeds.Country', { mode: 'current' })
