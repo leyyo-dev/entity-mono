@@ -41,7 +41,7 @@ export class EntityStoreHost {
           area: 'entity-store',
           name: c.name,
           open: () => c.connect(),
-          probe: () => (c.isConnected ? c.ping() : c.connect()),
+          probe: () => connections.probe(c),
           unavailable: () => new StoreUnavailableError({ store: c.name, op: 'down' }),
         }),
       ),
