@@ -37,7 +37,7 @@ system fields, schema versions and the lifecycle events of every record in a tra
 leyyo/document-mono and leyyo/cache-mono. Each workspace versions on its own.
 
 The design is in [`docs/design.md`](docs/design.md), the later phases in
-[`docs/todo.md`](docs/todo.md).
+`docs/todo.md` of leyyo/common-mono.
 
 | Workspace | Folder                | Package                  | What it is                                            |
 | --------- | --------------------- | ------------------------ | ----------------------------------------------------- |
