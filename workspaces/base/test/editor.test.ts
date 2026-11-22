@@ -58,8 +58,8 @@ const REPO = [
   '',
 ].join('\n');
 
-describe('[1.1] entity editor', () => {
-  test('[1.1.1] warns on names that are no field of the entity', () => {
+describe('[25.1] entity editor', () => {
+  test('[25.1.1] warns on names that are no field of the entity', () => {
     const service = editorServiceOf({ 'src/bike.ts': ENTITIES, 'src/bike.repo.ts': REPO });
     assert.deepEqual(findingsOf(editor, service, 'src/bike.ts'), [
       "leyyo.entity.field: velo.catalog.Bike has no field 'modle'; did you mean 'model'?",
@@ -76,7 +76,7 @@ describe('[1.1] entity editor', () => {
     ]);
   });
 
-  test('[1.1.2] completes field names by their use, through relations', () => {
+  test('[25.1.2] completes field names by their use, through relations', () => {
     const service = editorServiceOf({ 'src/bike.ts': ENTITIES, 'src/bike.repo.ts': REPO });
     const context = service.contextOf('src/bike.repo.ts');
     const names = (text: string, delta: number): string[] =>
@@ -111,7 +111,7 @@ describe('[1.1] entity editor', () => {
     assert.deepEqual(names('Repo } from', 1), []);
   });
 
-  test('[1.1.3] fixes a misspelt name with the closest field', () => {
+  test('[25.1.3] fixes a misspelt name with the closest field', () => {
     const service = editorServiceOf({ 'src/bike.ts': ENTITIES, 'src/bike.repo.ts': REPO });
     const at = service.at('src/bike.repo.ts', "'modl'");
     const fixes =
@@ -128,7 +128,7 @@ describe('[1.1] entity editor', () => {
     );
   });
 
-  test('[1.1.4] reads the entity of Repo<T>, FQN.of and base classes', () => {
+  test('[25.1.4] reads the entity of Repo<T>, FQN.of and base classes', () => {
     const service = editorServiceOf({
       'src/namespace.ts':
         "import { defineNamespace } from '@leyyo/core';\nexport const FQN = defineNamespace('velo.catalog');\n",
@@ -157,7 +157,7 @@ describe('[1.1] entity editor', () => {
     ]);
   });
 
-  test('[1.1.5] completes and checks the actions of an entity from its texts', () => {
+  test('[25.1.5] completes and checks the actions of an entity from its texts', () => {
     const service = editorServiceOf({
       'src/assets/i18n/en.json': JSON.stringify({
         'velo.catalog.Bike': {
@@ -200,7 +200,7 @@ describe('[1.1] entity editor', () => {
     assert.equal(fix?.changes[0]?.edits[0]?.newText, 'velo.catalog.Bike:reserve');
   });
 
-  test('[1.1.6] warns on a validator that refuses every value of the field type', () => {
+  test('[25.1.6] warns on a validator that refuses every value of the field type', () => {
     const service = editorServiceOf({
       'src/rental.ts': [
         "import { Email, Field, Integer } from '@leyyo/core';",
@@ -231,7 +231,7 @@ describe('[1.1] entity editor', () => {
     ]);
   });
 
-  test('[1.1.7] is declared for @leyyo/cli-ts in the package.json of @leyyo/entity', () => {
+  test('[25.1.7] is declared for @leyyo/cli-ts in the package.json of @leyyo/entity', () => {
     const http = fileURLToPath(new URL('../../http', import.meta.url));
     const found = editorEntries.declared(http).find((e) => e.pkg === '@leyyo/entity');
     assert.equal(found?.file.replaceAll(path.sep, '/').endsWith('/dist/editor/index.js'), true);
