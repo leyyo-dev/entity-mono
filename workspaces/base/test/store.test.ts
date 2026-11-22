@@ -35,8 +35,8 @@ afterEach(() => {
   entityContext.$testReset();
 });
 
-describe('[13.1] a store without transactions', () => {
-  test('[13.1.1] fails with a developer error on the first use, before any write', async () => {
+describe('a store without transactions', () => {
+  test('[entity-t387] fails with a developer error on the first use, before any write', async () => {
     await MemoryEntityStore.create().attach().connect();
     const store = entityStores.get('main') as MemoryEntityStore;
     Object.defineProperty(store, 'capabilities', {
@@ -57,8 +57,8 @@ describe('[13.1] a store without transactions', () => {
   });
 });
 
-describe('[13.2] patches applied in memory', () => {
-  test('[13.2.1] set creates paths and replaces a parent that is no object; unset removes', () => {
+describe('patches applied in memory', () => {
+  test('[entity-t388] set creates paths and replaces a parent that is no object; unset removes', () => {
     const value = { a: 1, b: { c: 2, d: 3 }, e: 'text' };
     const next = storePatcher.apply(value, {
       set: { 'b.c': 5, 'e.f': true, 'g.h': 'new' },
@@ -69,7 +69,7 @@ describe('[13.2] patches applied in memory', () => {
     testMatch.same(value, { a: 1, b: { c: 2, d: 3 }, e: 'text' });
   });
 
-  test('[13.2.2] a path into a prototype is refused, never walked', () => {
+  test('[entity-t389] a path into a prototype is refused, never walked', () => {
     for (const patch of [
       { set: { '__proto__.polluted': true } },
       { unset: ['constructor.prototype'] },
@@ -140,12 +140,12 @@ async function keyOf(call: () => unknown): Promise<unknown> {
   return undefined;
 }
 
-describe('[13.3] a store over a connection of another pool', () => {
+describe('a store over a connection of another pool', () => {
   afterEach(() => {
     pool.clear();
   });
 
-  test('[13.3.1] finds the connection by name (main by default), opens it and never closes it', async () => {
+  test('[entity-t390] finds the connection by name (main by default), opens it and never closes it', async () => {
     const main = new TestConnection();
     const other = new TestConnection();
     pool.set('main', main);
@@ -165,7 +165,7 @@ describe('[13.3] a store over a connection of another pool', () => {
     assert.equal(named.native, other);
   });
 
-  test('[13.3.2] takes a DI token or the connection itself', async () => {
+  test('[entity-t391] takes a DI token or the connection itself', async () => {
     const given = new TestConnection();
     const key = token<TestConnection>('test.entity.store.PooledConnection');
     container.provide(key, { useValue: given });
@@ -177,7 +177,7 @@ describe('[13.3] a store over a connection of another pool', () => {
     assert.equal(itself.isConnected, true);
   });
 
-  test('[13.3.3] native before connect and a connection of another class are developer errors', async () => {
+  test('[entity-t392] native before connect and a connection of another class are developer errors', async () => {
     pool.set('main', {});
     const store = new TestPooledStore();
     assert.equal(await keyOf(() => store.native), 'leyyo.entity.store.not-connected');
@@ -186,7 +186,7 @@ describe('[13.3] a store over a connection of another pool', () => {
     assert.equal(await keyOf(() => store.connect()), 'leyyo.entity.store.wrong-connection');
   });
 
-  test("[13.3.4] a connection that cannot open comes out through the adapter's mapping", async () => {
+  test("[entity-t393] a connection that cannot open comes out through the adapter's mapping", async () => {
     pool.set('main', new DownConnection());
     const store = new TestPooledStore();
     await assert.rejects(store.connect(), StoreUnavailableError);

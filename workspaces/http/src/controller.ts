@@ -27,8 +27,8 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
  * 201 on create and clone, 204 on delete (to the trash, or for good without one).
  *
  * The portion routes (`portionsOf`, `portionsByCode`, `portion`) are for services only: they
- * authenticate the call (`@Authenticate()` of `@leyyo/security`, the schemes of
- * `authSchemes.defaults`) and take only a machine token (`@RequireM2m()`, a user's token is 403),
+ * authenticate the call (`@Authenticate()` of `@leyyo/security`, the `defaultSchemes` of the
+ * security provider) and take only a machine token (`@RequireM2m()`, a user's token is 403),
  * which passes the permission rules of the class (`@AllowM2m()`).
  *
  * ```ts

@@ -26,8 +26,8 @@ import en from '../src/assets/i18n/en.json' with { type: 'json' };
 // Every exported literal value and error class has an en text (the leyyo `txt` rule).
 const texts = en as Record<string, Record<string, string> | undefined>;
 
-describe('[7.1] en texts', () => {
-  test('[7.1.1] every literal value has a text', () => {
+describe('en texts', () => {
+  test('[entity-t396] every literal value has a text', () => {
     const check = (fqn: string, items: readonly string[]): void => {
       // The list carries the FQN its texts are under.
       assert.equal(getFqn(items), fqn, fqn);
@@ -41,7 +41,7 @@ describe('[7.1] en texts', () => {
     check('leyyo.entity.EntityEvent', EntityEventItems);
   });
 
-  test('[7.1.2] every error class has a text', () => {
+  test('[entity-t397] every error class has a text', () => {
     const errors = texts['leyyo.entity.error'] ?? {};
     for (const cls of [
       AcrossDeniedError,
@@ -60,8 +60,8 @@ describe('[7.1] en texts', () => {
   });
 });
 
-describe('[7.2] reading', () => {
-  test('[7.2.1] @leyyo/common-i18n finds the texts of this package and of entity-types', () => {
+describe('reading', () => {
+  test('[entity-t398] @leyyo/common-i18n finds the texts of this package and of entity-types', () => {
     assert.equal(i18n.find('leyyo.entity.OnDelete', 'mark', { language: 'en' }), 'Mark as deleted');
     assert.equal(i18n.find('leyyo.entity.FilterOp', 'null', { language: 'en' }), 'is null');
     assert.equal(

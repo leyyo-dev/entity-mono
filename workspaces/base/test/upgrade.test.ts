@@ -124,8 +124,8 @@ afterAll(async () => {
   entityContext.$testReset();
 });
 
-describe('[11.1] upgrade of stored records', () => {
-  test('[11.1.1] a worker that starts asks for it, and a worker of the group upgrades every isolation', async () => {
+describe('upgrade of stored records', () => {
+  test('[entity-t406] a worker that starts asks for it, and a worker of the group upgrades every isolation', async () => {
     const worker = new EntityWorker({ batchSize: 2 });
     await worker.start();
     await settle();
@@ -154,7 +154,7 @@ describe('[11.1] upgrade of stored records', () => {
     testMatch.like(await raw('t1::d'), { title: 'D', code: 'd1', _revision: 1 });
   });
 
-  test('[11.1.2] once nothing is older, a worker that starts asks for nothing', async () => {
+  test('[entity-t407] once nothing is older, a worker that starts asks for nothing', async () => {
     await col.remove('t1::d');
     if (isKeyed()) {
       await col.remove('unique::code::t1::d1');
@@ -167,7 +167,7 @@ describe('[11.1] upgrade of stored records', () => {
   });
 });
 
-describe('[11.2] the old order of createdBy and updatedBy', () => {
+describe('the old order of createdBy and updatedBy', () => {
   const at = '2026-01-01T00:00:00.000Z';
   let notes: Repo;
   let memos: Repo;
@@ -213,7 +213,7 @@ describe('[11.2] the old order of createdBy and updatedBy', () => {
     });
   });
 
-  test('[11.2.1] reads turn the tuples of an older schema; the new schema is left as it is', async () => {
+  test('[entity-t408] reads turn the tuples of an older schema; the new schema is left as it is', async () => {
     testMatch.like(await notes.get('n1'), { createdBy: [null, 'u1'], updatedBy: [null] });
     testMatch.like(await notes.get('n2'), {
       createdBy: ['web', 'u1', 'admin'],
@@ -225,7 +225,7 @@ describe('[11.2] the old order of createdBy and updatedBy', () => {
     });
   });
 
-  test('[11.2.2] before keeps the tuples written from that moment on', async () => {
+  test('[entity-t409] before keeps the tuples written from that moment on', async () => {
     testMatch.like(await memos.get('m1'), {
       createdBy: [null, 'u1'],
       updatedBy: ['billing-service'],
@@ -233,7 +233,7 @@ describe('[11.2] the old order of createdBy and updatedBy', () => {
     assert.throws(() => sysUserUpgrade({ before: 'yesterday' }), DeveloperError);
   });
 
-  test('[11.2.3] the stored records are turned once by the upgrade of stored records', async () => {
+  test('[entity-t410] the stored records are turned once by the upgrade of stored records', async () => {
     assert.equal(await notes.upgradeStored(), 2);
     const notesCol = entityStores.get().collection('notes');
     testMatch.like((await notesCol.get('n1'))?.value, {

@@ -102,8 +102,8 @@ afterAll(() => {
   entityContext.$testReset();
 });
 
-describe('[10.1] reports', () => {
-  test('[10.1.1] a YAML report groups by a relation in a portion and names it', async () => {
+describe('reports', () => {
+  test('[entity-t354] a YAML report groups by a relation in a portion and names it', async () => {
     const report = await lines.report(`
 from: test.report.OrderLine
 select:
@@ -121,7 +121,7 @@ orderBy: [-total]
     });
   });
 
-  test('[10.1.2] a condition on a value filters the groups, the others the records', async () => {
+  test('[entity-t355] a condition on a value filters the groups, the others the records', async () => {
     const report = await lines.report(`
 select:
   - product.status
@@ -135,7 +135,7 @@ where:
     ]);
   });
 
-  test('[10.1.3] a request without groupBy is one row of all records, paged', async () => {
+  test('[entity-t356] a request without groupBy is one row of all records, paged', async () => {
     const report = await lines.report(
       {
         values: [
@@ -151,7 +151,7 @@ where:
     });
   });
 
-  test('[10.1.4] refuses fields that are not filterable, conditions on unknown values and YAML of another entity', async () => {
+  test('[entity-t357] refuses fields that are not filterable, conditions on unknown values and YAML of another entity', async () => {
     await assert.rejects(lines.report('select: [note]'), FilterFieldError);
     await assert.rejects(
       lines.report({ groupBy: ['product'], having: [{ name: 'quantity', op: 'gt', values: [1] }] }),
@@ -165,8 +165,8 @@ where:
   });
 });
 
-describe('[10.2] YAML', () => {
-  test('[10.2.1] reads groups, values, conditions with and without values, order and window', () => {
+describe('YAML', () => {
+  test('[entity-t358] reads groups, values, conditions with and without values, order and window', () => {
     testMatch.same(
       reportYaml.parse(`
 select: [product, { lines: count() }, { total: "sum( quantity )" }]
@@ -199,7 +199,7 @@ offset: 10
     );
   });
 
-  test('[10.2.2] says what is wrong with a report', () => {
+  test('[entity-t359] says what is wrong with a report', () => {
     const problem = (text: string): unknown => {
       try {
         reportYaml.parse(text);
@@ -222,8 +222,8 @@ offset: 10
   });
 });
 
-describe('[10.3] columns', () => {
-  test('[10.3.1] a field below a grouped relation that its portion does not hold is read from the records', async () => {
+describe('columns', () => {
+  test('[entity-t360] a field below a grouped relation that its portion does not hold is read from the records', async () => {
     const report = await lines.report(`
 select:
   - product
@@ -254,7 +254,7 @@ orderBy: [product]
     ]);
   });
 
-  test('[10.3.2] columns of a request: a relation at the end gives its pair; unknown fields are refused', async () => {
+  test('[entity-t361] columns of a request: a relation at the end gives its pair; unknown fields are refused', async () => {
     const report = await lines.report({
       groupBy: ['product'],
       columns: ['product.supplier'],
@@ -273,7 +273,7 @@ orderBy: [product]
     await assert.rejects(lines.report({ columns: ['product.title'] }), FilterFieldError);
   });
 
-  test('[10.3.3] with an explicit groupBy, the other fields of select are columns', () => {
+  test('[entity-t362] with an explicit groupBy, the other fields of select are columns', () => {
     testMatch.like(
       reportYaml.parse('select: [product, product.supplier]\ngroupBy: [product]').request,
       {
@@ -283,7 +283,7 @@ orderBy: [product]
     );
   });
 
-  test('[10.3.4] each target of the columns is read once per step, the columns at the same time', async () => {
+  test('[entity-t363] each target of the columns is read once per step, the columns at the same time', async () => {
     const spy = vi.spyOn(StoreCollection.prototype, 'getMany');
     const single = vi.spyOn(StoreCollection.prototype, 'get');
     await asl.$test({}, async () => {
@@ -312,8 +312,8 @@ select:
   });
 });
 
-describe('[10.4] requests from callers', () => {
-  test('[10.4.1] a column is a field its entity shows: filterable, in its pair or its portion', async () => {
+describe('requests from callers', () => {
+  test('[entity-t364] a column is a field its entity shows: filterable, in its pair or its portion', async () => {
     await assert.rejects(
       lines.report({
         groupBy: ['product'],
@@ -324,7 +324,7 @@ describe('[10.4] requests from callers', () => {
     );
   });
 
-  test('[10.4.2] the columns are read with the query filter of their entity', async () => {
+  test('[entity-t365] the columns are read with the query filter of their entity', async () => {
     queryFilters.use((q) =>
       q.entity === 'test.report.Product' && q.use === 'read'
         ? [{ path: 'id', op: 'eq', values: ['p1'] }]
@@ -346,7 +346,7 @@ describe('[10.4] requests from callers', () => {
     }
   });
 
-  test('[10.4.3] a request of the wrong shape is InvalidFilterError', async () => {
+  test('[entity-t366] a request of the wrong shape is InvalidFilterError', async () => {
     const refused = async (request: unknown): Promise<void> => {
       await assert.rejects(
         lines.report(request as never),

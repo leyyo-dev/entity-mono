@@ -33,7 +33,7 @@ class MemoryAdapter extends DocumentEntityStore<DocumentMemory> {
   }
 }
 
-describe('[2] on a memory document store', () => {
+describe('on a memory document store', () => {
   const create = async (name: string) => {
     entityStores.$testReset();
     documents.$testReset();
@@ -47,13 +47,13 @@ describe('[2] on a memory document store', () => {
   entityStoreUniqueSuite(2, 5, create);
 });
 
-describe('[3.1] setup', () => {
+describe('setup', () => {
   afterEach(() => {
     entityStores.$testReset();
     documents.$testReset();
   });
 
-  test('[3.1.1] finds the document store by its name, connects it and maps its errors', async () => {
+  test('[entity-t436] finds the document store by its name, connects it and maps its errors', async () => {
     const store = DocumentMemory.create('main').configure({}).attach();
     const adapter = MemoryAdapter.create().store('main').attach();
     assert.equal(adapter.isConnected, false);
@@ -67,7 +67,7 @@ describe('[3.1] setup', () => {
     await assert.rejects(adapter.collection('items').get('k'), StoreUnavailableError);
   });
 
-  test('[3.1.2] a missing name or a store of another kind is a developer error', async () => {
+  test('[entity-t437] a missing name or a store of another kind is a developer error', async () => {
     assert.equal(
       await testTool.rejectionCodeOf(() =>
         MemoryAdapter.create('none').store('missing').attach().connect(),
@@ -85,7 +85,7 @@ describe('[3.1] setup', () => {
   });
 });
 
-describe('[3.2] regular expressions of callers', () => {
+describe('regular expressions of callers', () => {
   @Entity('test.entity.document.Tag', { mode: 'current' })
   class Tag {
     @Field('leyyo.core.PlainText') id!: string;
@@ -100,7 +100,7 @@ describe('[3.2] regular expressions of callers', () => {
     repositories.$testReset();
   });
 
-  test('[3.2.1] a field of @Filterable({ isRegex: true }) takes one; another field does not', async () => {
+  test('[entity-t438] a field of @Filterable({ isRegex: true }) takes one; another field does not', async () => {
     const store = DocumentMemory.create('regex-doc').configure({}).attach();
     await MemoryAdapter.create().store(store).attach().connect();
     const tags = repoOf(Tag, { collection: 'tags', ids: 'given' });

@@ -43,7 +43,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
   };
 };
 
-describe.skipIf(!isSet)('[2] mysql', () => {
+describe.skipIf(!isSet)('mysql', () => {
   entityStoreSuite(2, create);
   entityStoreUniqueSuite(2, 5, create);
 });

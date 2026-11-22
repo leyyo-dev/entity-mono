@@ -120,8 +120,8 @@ afterAll(() => {
   settings.$testReset();
 });
 
-describe('[6.1] writes', () => {
-  test('[6.1.1] a change of a followed portion field writes an event with its record', async () => {
+describe('writes', () => {
+  test('[entity-t209] a change of a followed portion field writes an event with its record', async () => {
     await clear();
     const country = await countries.update('TR', { region: { id: 'asia' } });
     const events = await waiting();
@@ -145,7 +145,7 @@ describe('[6.1] writes', () => {
     assert.ok(!('isolation' in (events[1]?.data ?? {})));
   });
 
-  test('[6.1.2] a change outside the portion writes only the record-updated of its record', async () => {
+  test('[entity-t210] a change outside the portion writes only the record-updated of its record', async () => {
     await clear();
     await countries.update('TR', { name: 'Turkey' });
     const events = await waiting();
@@ -155,7 +155,7 @@ describe('[6.1] writes', () => {
     );
   });
 
-  test('[6.1.3] insert, trash and recover write their lifecycle events', async () => {
+  test('[entity-t211] insert, trash and recover write their lifecycle events', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Acme', country: { id: 'TR' } });
     testMatch.same(
@@ -182,7 +182,7 @@ describe('[6.1] writes', () => {
     testMatch.same((events[0].data as EntityEventData | undefined)?.isolation, { tenant: 't1' });
   });
 
-  test('[6.1.4] a delete nobody marks or cascades writes its record-trashed all the same', async () => {
+  test('[entity-t212] a delete nobody marks or cascades writes its record-trashed all the same', async () => {
     await countries.insert({ id: 'DE', name: 'Germany', region: { id: 'europe' } });
     await clear();
     await countries.trash('DE');
@@ -194,8 +194,8 @@ describe('[6.1] writes', () => {
   });
 });
 
-describe('[6.2] relay', () => {
-  test('[6.2.1] publishes the events in order, keyed by URN, and empties the outbox', async () => {
+describe('relay', () => {
+  test('[entity-t213] publishes the events in order, keyed by URN, and empties the outbox', async () => {
     await clear();
     const received: BrokerMessage<EntityEventData>[] = [];
     await broker.subscribe<EntityEventData>({
@@ -233,7 +233,7 @@ describe('[6.2] relay', () => {
     testMatch.same(await waiting(), []);
   });
 
-  test('[6.2.2] an insert writes its record-created with the record; the relay of the loops publishes it (site card outbox)', async () => {
+  test('[entity-t214] an insert writes its record-created with the record; the relay of the loops publishes it (site card outbox)', async () => {
     @Entity('velo.orders.Order', { mode: 'current' })
     class Order {
       @Field('leyyo.core.PlainText') id!: string;
@@ -281,13 +281,13 @@ describe('[6.2] relay', () => {
   });
 });
 
-describe('[6.3] settings', () => {
-  test('[6.3.1] the worker and the relay have their batch settings in code', () => {
+describe('settings', () => {
+  test('[entity-t215] the worker and the relay have their batch settings in code', () => {
     testMatch.like(settings.get(WorkerSettings), { batchSize: 500, pauseMs: 0 });
     testMatch.like(settings.get(OutboxSettings), { batchSize: 100, intervalMs: 1000 });
   });
 
-  test('[6.3.2] a relay without a batch size reads it from the settings at every round', async () => {
+  test('[entity-t216] a relay without a batch size reads it from the settings at every round', async () => {
     await clear();
     await countries.update('TR', { region: { id: 'asia' } });
     await countries.update('TR', { region: { id: 'europe' } });
@@ -301,8 +301,8 @@ describe('[6.3] settings', () => {
   });
 });
 
-describe('[6.4] relay without a broker', () => {
-  test('[6.4.1] hands the events to the handlers in order and empties the outbox', async () => {
+describe('relay without a broker', () => {
+  test('[entity-t217] hands the events to the handlers in order and empties the outbox', async () => {
     await clear();
     const got: string[] = [];
     const handler = (name: string) => ({
@@ -323,7 +323,7 @@ describe('[6.4] relay without a broker', () => {
     testMatch.same(await waiting(), []);
   });
 
-  test('[6.4.2] an event a handler rejects stays in the outbox for the next round', async () => {
+  test('[entity-t218] an event a handler rejects stays in the outbox for the next round', async () => {
     await clear();
     let isDown = true;
     const relay = new OutboxRelay({
@@ -345,7 +345,7 @@ describe('[6.4] relay without a broker', () => {
     testMatch.same(await waiting(), []);
   });
 
-  test('[6.4.3] a relay sends to a broker or to handlers, one of them', () => {
+  test('[entity-t219] a relay sends to a broker or to handlers, one of them', () => {
     let code: string | undefined;
     try {
       new OutboxRelay({ broker, handlers: [] });
@@ -355,7 +355,7 @@ describe('[6.4] relay without a broker', () => {
     assert.equal(code, 'leyyo.entity.outbox.invalid-target');
   });
 
-  test('[6.4.4] an event that fails waits and counts; the others flow, the later ones of its record wait', async () => {
+  test('[entity-t220] an event that fails waits and counts; the others flow, the later ones of its record wait', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Poison', country: { id: 'TR' } });
     const poisonId = brand['id'] as string;
@@ -397,7 +397,7 @@ describe('[6.4] relay without a broker', () => {
     assert.equal(got.length, 1);
   });
 
-  test('[6.4.5] after maxAttempts the event is parked and logged, and its record goes on', async () => {
+  test('[entity-t221] after maxAttempts the event is parked and logged, and its record goes on', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Doomed', country: { id: 'TR' } });
     const id = brand['id'] as string;
@@ -441,7 +441,7 @@ describe('[6.4] relay without a broker', () => {
     assert.equal((await waiting()).length, 1);
   });
 
-  test('[6.4.6] with more failed records than it holds, a round sends no event that may pass a failed one', async () => {
+  test('[entity-t222] with more failed records than it holds, a round sends no event that may pass a failed one', async () => {
     await clear();
     const col = entityStores.get().collection('outbox');
     const now = Date.now();
@@ -488,7 +488,7 @@ describe('[6.4] relay without a broker', () => {
     await clear();
   }, 60_000);
 
-  test('[6.4.7] two relays in the same round send each event once, the events of a record in order', async () => {
+  test('[entity-t223] two relays in the same round send each event once, the events of a record in order', async () => {
     await clear();
     const first = await brands.insert({ name: 'Twin', country: { id: 'TR' } });
     const firstId = first['id'] as string;
@@ -529,7 +529,7 @@ describe('[6.4] relay without a broker', () => {
     );
   });
 
-  test('[6.4.8] an event another relay claimed waits with the later ones of its record until the claim ends', async () => {
+  test('[entity-t224] an event another relay claimed waits with the later ones of its record until the claim ends', async () => {
     await clear();
     const col = entityStores.get().collection('outbox');
     const now = Date.now();
@@ -571,7 +571,7 @@ describe('[6.4] relay without a broker', () => {
     testMatch.same(await waiting(), []);
   });
 
-  test('[6.4.9] a failed event gives its claim back, so any relay tries it again', async () => {
+  test('[entity-t225] a failed event gives its claim back, so any relay tries it again', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Released', country: { id: 'TR' } });
     await clear();
@@ -591,8 +591,8 @@ describe('[6.4] relay without a broker', () => {
   });
 });
 
-describe('[6.5] lifecycle', () => {
-  test('[6.5.1] the host starts the loops added when ready and stops them in reverse order at the drain', async () => {
+describe('lifecycle', () => {
+  test('[entity-t226] the host starts the loops added when ready and stops them in reverse order at the drain', async () => {
     await clear();
     entityLoops.$testReset();
     const events: string[] = [];
@@ -646,7 +646,7 @@ describe('[6.5] lifecycle', () => {
     entityLoops.$testReset();
   });
 
-  test('[6.5.2] a failed stop is logged and the other loops still stop', async () => {
+  test('[entity-t227] a failed stop is logged and the other loops still stop', async () => {
     entityLoops.$testReset();
     const stopped: string[] = [];
     entityLoops.add({
@@ -670,8 +670,8 @@ describe('[6.5] lifecycle', () => {
   });
 });
 
-describe('[6.6] events of the caller', () => {
-  test('[6.6.1] update and insert write the events of the caller with the record, keyed by its URN', async () => {
+describe('events of the caller', () => {
+  test('[entity-t228] update and insert write the events of the caller with the record, keyed by its URN', async () => {
     await clear();
     const country = await countries.update(
       'TR',
@@ -723,7 +723,7 @@ describe('[6.6] events of the caller', () => {
     await countries.remove('NO');
   });
 
-  test('[6.6.2] a write that fails writes none of its events', async () => {
+  test('[entity-t229] a write that fails writes none of its events', async () => {
     await clear();
     const current = await countries.get('TR');
     await assert.rejects(
@@ -740,7 +740,7 @@ describe('[6.6] events of the caller', () => {
     testMatch.same(await waiting(), []);
   });
 
-  test('[6.6.3] a topic a broker refuses is a developer error, and nothing is written', async () => {
+  test('[entity-t230] a topic a broker refuses is a developer error, and nothing is written', async () => {
     await clear();
     for (const topic of ['leyyo.geo.renamed', 'Geo.Renamed', 'geo', 'velo.geo.renamed.dlq']) {
       const error = await testTool.rejectionOf(
@@ -752,7 +752,7 @@ describe('[6.6] events of the caller', () => {
     testMatch.same(await waiting(), []);
   });
 
-  test('[6.6.4] the events of writes in one millisecond go out in the order they were written', async () => {
+  test('[entity-t231] the events of writes in one millisecond go out in the order they were written', async () => {
     await clear();
     const got: [string, unknown][] = [];
     const relay = new OutboxRelay({

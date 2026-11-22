@@ -41,7 +41,7 @@ class RepairTicket {
   @Field('leyyo.core.PlainText | undefined') @Pii() @InHistory() customerEmail?: string;
 }
 
-// The same with no data protection set up (`[23.2]`).
+// The same with no data protection set up (entity-t176).
 @Entity('velo.workshop.Callback', { isolation: ['branch'] })
 class Callback {
   @Field('leyyo.core.PlainText') id!: string;
@@ -132,8 +132,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe('[23.1] lifecycle events', () => {
-  test('[23.1.1] an insert writes record-created with who, when and the @InHistory values; a @Pii value goes protected', async () => {
+describe('lifecycle events', () => {
+  test('[entity-t170] an insert writes record-created with who, when and the @InHistory values; a @Pii value goes protected', async () => {
     await clear();
     const before = new Date().toISOString();
     const ticket = await newTicket();
@@ -165,7 +165,7 @@ describe('[23.1] lifecycle events', () => {
     );
   });
 
-  test('[23.1.2] an update writes record-updated with the changed fields and the old and new values of the @InHistory ones', async () => {
+  test('[entity-t171] an update writes record-updated with the changed fields and the old and new values of the @InHistory ones', async () => {
     const ticket = await newTicket();
     await clear();
     const mechanic = veloPeople.find((p) => p.role === 'mechanic' && p.id !== ticket['mechanic']);
@@ -187,7 +187,7 @@ describe('[23.1] lifecycle events', () => {
     assert.equal(updated?.values?.['customerEmail'], undefined);
   });
 
-  test('[23.1.3] trash, recover and remove write their events as the caller', async () => {
+  test('[entity-t172] trash, recover and remove write their events as the caller', async () => {
     const ticket = await newTicket();
     const id = ticket['id'] as string;
     await clear();
@@ -205,7 +205,7 @@ describe('[23.1] lifecycle events', () => {
     );
   });
 
-  test('[23.1.4] a cascade and the trash purge write their events as the system', async () => {
+  test('[entity-t173] a cascade and the trash purge write their events as the system', async () => {
     const ticket = await newTicket();
     const id = ticket['id'] as string;
     const bikeId = (ticket['bike'] as { id: string }).id;
@@ -237,7 +237,7 @@ describe('[23.1] lifecycle events', () => {
     testMatch.like((await ticketEvents('record-removed'))[0], { id, isSystem: true });
   });
 
-  test('[23.1.5] setInternal and a ticket of another branch write theirs in their isolation', async () => {
+  test('[entity-t174] setInternal and a ticket of another branch write theirs in their isolation', async () => {
     branch = amsterdam?.id ?? 'velo-amsterdam';
     const ticket = await newTicket();
     await clear();
@@ -247,7 +247,7 @@ describe('[23.1] lifecycle events', () => {
     assert.equal(updated?.values, undefined);
   });
 
-  test('[23.1.6] a worker job writes record-updated as the system', async () => {
+  test('[entity-t175] a worker job writes record-updated as the system', async () => {
     const ticket = await newTicket();
     await clear();
     // A mark job of a relation (here called by hand): the owner's portion gets the trash id.
@@ -258,8 +258,8 @@ describe('[23.1] lifecycle events', () => {
   });
 });
 
-describe('[23.2] protection', () => {
-  test('[23.2.1] an @InHistory @Pii field without data protection is a developer error at the first use', async () => {
+describe('protection', () => {
+  test('[entity-t176] an @InHistory @Pii field without data protection is a developer error at the first use', async () => {
     dataProtection.$testReset();
     try {
       const callbacks = repositories
@@ -277,8 +277,8 @@ describe('[23.2] protection', () => {
   });
 });
 
-describe('[23.3] event data of another shape', () => {
-  test('[23.3.1] the worker, the search feeder and the pair listener skip it without a native error', async () => {
+describe('event data of another shape', () => {
+  test('[entity-t177] the worker, the search feeder and the pair listener skip it without a native error', async () => {
     const lines = logger.$testCapture();
     const topic = entityNames.eventTopic(veloFqns.bike, 'record-trashed');
     const handlers = [
@@ -309,8 +309,8 @@ describe('[23.3] event data of another shape', () => {
   });
 });
 
-describe('[23.4] entities of leyyo packages', () => {
-  test('[23.4.1] an entity a leyyo package ships writes no lifecycle events: a broker refuses its topics', async () => {
+describe('entities of leyyo packages', () => {
+  test('[entity-t178] an entity a leyyo package ships writes no lifecycle events: a broker refuses its topics', async () => {
     @Entity('leyyo.saga.VeloRun')
     class VeloRun {
       @Field('leyyo.core.PlainText') id!: string;

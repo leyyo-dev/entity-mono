@@ -78,8 +78,8 @@ afterAll(async () => {
   config.$testReset();
 });
 
-describe('[22.1] encrypted fields', () => {
-  test('[22.1.1] the store holds payloads, reads give the clear values', async () => {
+describe('encrypted fields', () => {
+  test('[entity-t134] the store holds payloads, reads give the clear values', async () => {
     const card = { country: 'TR', number: '4111' };
     const written = await customers.insert({
       name: 'Ada',
@@ -101,7 +101,7 @@ describe('[22.1] encrypted fields', () => {
     assert.equal(listed.items.find((r) => r['id'] === id)?.['iban'], 'TR330006100519786457841326');
   });
 
-  test('[22.1.2] an update of another field keeps the value; the cache never holds it in clear', async () => {
+  test('[entity-t135] an update of another field keeps the value; the cache never holds it in clear', async () => {
     const id = String(
       (await customers.insert({ name: 'Bob', iban: 'DE89370400440532013000' }))['id'],
     );
@@ -118,7 +118,7 @@ describe('[22.1] encrypted fields', () => {
     assert.equal((await customers.get(id))['iban'], 'DE02120300000000202051');
   });
 
-  test("[22.1.3] a tenant's payload moved to another tenant's record cannot be read", async () => {
+  test("[entity-t136] a tenant's payload moved to another tenant's record cannot be read", async () => {
     const id = String((await customers.insert({ name: 'Cem', iban: 'TR1' }))['id']);
     const payload = raw(id)?.['iban'];
     tenant = 't2';
@@ -131,7 +131,7 @@ describe('[22.1] encrypted fields', () => {
     assert.ok(error instanceof ProtectedPayloadInvalidError);
   });
 
-  test('[22.1.4] an encrypted field that is also filterable, unique or in a portion is a developer error', () => {
+  test('[entity-t137] an encrypted field that is also filterable, unique or in a portion is a developer error', () => {
     @Entity('test.encrypted.Wrong')
     class Wrong {
       @Field('leyyo.core.PlainText') id!: string;
@@ -147,7 +147,7 @@ describe('[22.1] encrypted fields', () => {
     ]);
   });
 
-  test('[22.1.5] an entity with encrypted fields without data protection is a developer error at start', async () => {
+  test('[entity-t138] an entity with encrypted fields without data protection is a developer error at start', async () => {
     @Entity('test.encrypted.Unprotected')
     class Unprotected {
       @Field('leyyo.core.PlainText') id!: string;
@@ -171,7 +171,7 @@ describe('[22.1] encrypted fields', () => {
     }
   });
 
-  test('[22.1.6] a payload is bound to its field and tenant; the cache keeps it (site card encrypted-fields)', async () => {
+  test('[entity-t139] a payload is bound to its field and tenant; the cache keeps it (site card encrypted-fields)', async () => {
     // leyyo-sample-start: entity#11
     @Entity('velo.purchasing.Supplier', { isolation: ['tenant'] })
     class Supplier {

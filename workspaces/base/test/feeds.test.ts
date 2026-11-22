@@ -187,8 +187,8 @@ afterEach(() => {
   searches.$testReset();
 });
 
-describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
-  test('[20.1.1] a portion refresh leaves one event per changed owner; an entity not followed none', async () => {
+describe('the bulk writes of the workers, for a followed entity', () => {
+  test('[entity-t159] a portion refresh leaves one event per changed owner; an entity not followed none', async () => {
     follow(Product);
     await countries.update('TR', { region: { id: 'asia' } });
     await settle();
@@ -201,7 +201,7 @@ describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
     testMatch.same(written.find((d) => d.id === 'p1')?.isolation, { tenant: 't1' });
   });
 
-  test('[20.1.2] a mark and its removal leave one event per owner of the source', async () => {
+  test('[entity-t160] a mark and its removal leave one event per owner of the source', async () => {
     follow(Product);
     const trashId = await brands.trash('b1');
     await settle();
@@ -214,7 +214,7 @@ describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
     assert.equal(((await products.get('p2'))['brand'] as EntityDocument)['_trashId'], undefined);
   });
 
-  test('[20.1.3] an exchange fill leaves one event per filled record', async () => {
+  test('[entity-t161] an exchange fill leaves one event per filled record', async () => {
     follow(Product);
     currencies = [...currencies, 'eur'];
     assert.equal(await products.requestExchange(), true);
@@ -223,7 +223,7 @@ describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
     testMatch.like((await products.get('p3'))['price'], { values: { usd: 2, eur: 1.75 } });
   });
 
-  test('[20.1.4] setInternal leaves an event; without a feed it leaves none', async () => {
+  test('[entity-t162] setInternal leaves an event; without a feed it leaves none', async () => {
     await products.setInternal('p4', '_auth', { owner: 'us.ada' });
     await settle();
     testMatch.same(written, []);
@@ -241,7 +241,7 @@ describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
     testMatch.same((await products.get('p4'))['_auth'], { owner: 'us.eve' });
   });
 
-  test('[20.1.5] the upgrade of stored records leaves one event per live record, none for the trash', async () => {
+  test('[entity-t163] the upgrade of stored records leaves one event per live record, none for the trash', async () => {
     follow(Item);
     await stored('t1', 'i1', { title: 'One' });
     await stored('t2', 'i2', { title: 'Two' });
@@ -254,8 +254,8 @@ describe('[20.1] the bulk writes of the workers, for a followed entity', () => {
   });
 });
 
-describe('[20.2] the bulk writes of the workers, for search', () => {
-  test('[20.2.1] an upgraded record is found in search by its new value', async () => {
+describe('the bulk writes of the workers, for search', () => {
+  test('[entity-t164] an upgraded record is found in search by its new value', async () => {
     const engine = SearchMemory.create().configure({}).attach();
     await engine.connect();
     entities.hook(searchIndexHook(engine, { index: 'entity_feeds' }));

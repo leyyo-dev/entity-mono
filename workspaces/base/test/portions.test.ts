@@ -114,8 +114,8 @@ afterAll(async () => {
   entityContext.$testReset();
 });
 
-describe('[12.1] date parts', () => {
-  test('[12.1.1] breaks a date into its UTC parts, with the ISO week', () => {
+describe('date parts', () => {
+  test('[entity-t236] breaks a date into its UTC parts, with the ISO week', () => {
     testMatch.same(datePartsTool.of('2026-11-06T09:30:00.000Z'), {
       dateKey: 20261106,
       year: 2026,
@@ -143,7 +143,7 @@ describe('[12.1] date parts', () => {
     assert.equal(datePartsTool.dayOf('2026-11-06T23:00:00.000-02:00'), '2026-11-07');
   });
 
-  test('[12.1.2] the repository writes them next to the date and the system dates, ignoring input', async () => {
+  test('[entity-t237] the repository writes them next to the date and the system dates, ignoring input', async () => {
     const sale = await sales.insert({
       id: 's1',
       saleDate: '2026-11-06T09:30:00.000Z',
@@ -157,7 +157,7 @@ describe('[12.1] date parts', () => {
     testMatch.like(moved['saleDateParts'], { dateKey: 20261107, dayOfWeek: 6 });
   });
 
-  test('[12.1.3] lists filter and group by the parts of a filterable date', async () => {
+  test('[entity-t238] lists filter and group by the parts of a filterable date', async () => {
     const found = await sales.list(
       { where: [{ name: 'saleDateParts.month', op: 'eq', values: [11] }] },
       { isConsistent: true },
@@ -173,7 +173,7 @@ describe('[12.1] date parts', () => {
     assert.equal(sorted.items.length, 1);
   });
 
-  test('[12.1.4] an entity cannot declare the parts of a date itself', () => {
+  test('[entity-t239] an entity cannot declare the parts of a date itself', () => {
     @Entity('test.portions.Bad', {})
     class Bad {
       @Field('leyyo.core.PlainText') @DateParts() day!: string;
@@ -185,8 +185,8 @@ describe('[12.1] date parts', () => {
   });
 });
 
-describe('[12.2] exchange portions', () => {
-  test('[12.2.1] stores the amount in every currency at the rates of the day of its date', async () => {
+describe('exchange portions', () => {
+  test('[entity-t240] stores the amount in every currency at the rates of the day of its date', async () => {
     const sale = await sales.insert({
       id: 's2',
       saleDate: '2026-11-06T12:00:00.000Z',
@@ -200,7 +200,7 @@ describe('[12.2] exchange portions', () => {
     });
   });
 
-  test('[12.2.2] keeps the values while the amount, the currency and the day stay', async () => {
+  test('[entity-t241] keeps the values while the amount, the currency and the day stay', async () => {
     const changed = await sales.update('s2', {
       total: { currency: { id: 'usd' }, amount: 100 },
     });
@@ -213,7 +213,7 @@ describe('[12.2] exchange portions', () => {
     testMatch.like(more['total'], { amount: 70, values: { try: 70, usd: 2 } });
   });
 
-  test('[12.2.3] refuses an unknown currency or amount, and a day without rates', async () => {
+  test('[entity-t242] refuses an unknown currency or amount, and a day without rates', async () => {
     await assert.rejects(
       sales.insert({
         id: 's3',
@@ -240,7 +240,7 @@ describe('[12.2] exchange portions', () => {
     );
   });
 
-  test('[12.2.4] a new currency is filled into stored amounts by a worker that starts', async () => {
+  test('[entity-t243] a new currency is filled into stored amounts by a worker that starts', async () => {
     currencies = [...currencies, 'gbp'];
     const worker = new EntityWorker({ purgesTrash: false });
     await worker.start();
@@ -258,7 +258,7 @@ describe('[12.2] exchange portions', () => {
     assert.equal(await sales.requestExchange(), false);
   });
 
-  test('[12.2.5] reports sum the amounts in one currency, by the parts of a date', async () => {
+  test('[entity-t244] reports sum the amounts in one currency, by the parts of a date', async () => {
     const report = await sales.report(
       `
 select:
@@ -272,8 +272,8 @@ select:
   });
 });
 
-describe('[12.3] trash purge', () => {
-  test('[12.3.1] removes what was trashed before the cutoff, with its cascade', async () => {
+describe('trash purge', () => {
+  test('[entity-t245] removes what was trashed before the cutoff, with its cascade', async () => {
     const worker = new EntityWorker({ purgesTrash: false });
     await worker.start();
     await baskets.insert({ id: 'b1' });
@@ -295,7 +295,7 @@ describe('[12.3] trash purge', () => {
     await worker.stop();
   });
 
-  test('[12.3.2] a record recovered or trashed again since stays', async () => {
+  test('[entity-t246] a record recovered or trashed again since stays', async () => {
     await baskets.insert({ id: 'b2' });
     const first = await baskets.trash('b2');
     await baskets.recover(first);

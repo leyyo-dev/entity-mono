@@ -73,9 +73,8 @@ afterAll(async () => {
 });
 
 /** The cases of one mode, as section `section` of the file. */
-function suite(section: number, m: (typeof MODES)[number]): void {
-  const id = `18.${String(section)}`;
-  describe(`[${id}] unique values on a store of mode ${m.mode}`, () => {
+function suite(_section: number, m: (typeof MODES)[number]): void {
+  describe(`unique values on a store of mode ${m.mode}`, () => {
     let items: Repo;
     let store: MemoryEntityStore;
     let first: EntityDocument;
@@ -87,20 +86,20 @@ function suite(section: number, m: (typeof MODES)[number]): void {
       first = await items.insert({ code: 'C1', group: 'g1', slot: 's1' });
     });
 
-    test(`[${id}.1] a taken value is refused with its field; another tenant or another group is free`, async () => {
+    test(`[entity-t399] a taken value is refused with its field; another tenant or another group is free`, async () => {
       assert.equal(await conflict(items.insert({ code: 'C1' })), 'code');
       assert.equal(await conflict(items.insert({ code: 'C2', group: 'g1', slot: 's1' })), 'slot');
       await items.insert({ code: 'C3', group: 'g2', slot: 's1' });
       await inTenant('t2', () => items.insert({ code: 'C1', group: 'g1', slot: 's1' }));
     });
 
-    test(`[${id}.2] key documents only where the store has no unique indexes`, () => {
+    test(`[entity-t400] key documents only where the store has no unique indexes`, () => {
       const keys = [...store.docs('items').keys()].filter((k) => k.startsWith('unique::'));
       assert.equal(keys.length > 0, !m.hasUniqueIndexes);
       assert.equal(store.uniques('items').size, m.hasUniqueIndexes ? 2 : 0);
     });
 
-    test(`[${id}.3] finds by a unique value`, async () => {
+    test(`[entity-t401] finds by a unique value`, async () => {
       assert.equal((await items.findBy('code', 'C1'))?.['id'], first['id']);
       assert.equal((await items.getBy('code', 'C1'))['id'], first['id']);
       assert.equal(await items.findBy('code', 'none'), undefined);
@@ -110,7 +109,7 @@ function suite(section: number, m: (typeof MODES)[number]): void {
       );
     });
 
-    test(`[${id}.4] an update to a taken value is refused; a changed value frees the old one`, async () => {
+    test(`[entity-t402] an update to a taken value is refused; a changed value frees the old one`, async () => {
       const other = await items.insert({ code: 'C4' });
       assert.equal(await conflict(items.update(other['id'] as string, { code: 'C1' })), 'code');
       assert.equal((await items.get(other['id'] as string))['code'], 'C4');
@@ -120,7 +119,7 @@ function suite(section: number, m: (typeof MODES)[number]): void {
       await items.insert({ code: 'C4' });
     });
 
-    test(`[${id}.5] the trash frees a value; a recover meets the taker, then comes back once it is gone`, async () => {
+    test(`[entity-t403] the trash frees a value; a recover meets the taker, then comes back once it is gone`, async () => {
       const lamp = await items.insert({ code: 'L1' });
       const trashId = await items.trash(lamp['id'] as string);
       assert.equal(await items.findBy('code', 'L1'), undefined);
@@ -133,14 +132,14 @@ function suite(section: number, m: (typeof MODES)[number]): void {
       await assert.rejects(items.recover(trashId), RecordNotFoundError);
     });
 
-    test(`[${id}.6] a removed record frees its values`, async () => {
+    test(`[entity-t404] a removed record frees its values`, async () => {
       const gone = await items.insert({ code: 'R1' });
       await items.remove(gone['id'] as string);
       assert.equal(await items.findBy('code', 'R1'), undefined);
       assert.equal((await items.insert({ code: 'R1' }))['code'], 'R1');
     });
 
-    test(`[${id}.7] finds by a value unique together with other fields`, async () => {
+    test(`[entity-t405] finds by a value unique together with other fields`, async () => {
       assert.equal((await items.findBy('slot', 's1', { group: 'g1' }))?.['id'], first['id']);
       assert.equal((await items.getBy('slot', 's1', { group: 'g1' }))['id'], first['id']);
       // Read again through the cache link.

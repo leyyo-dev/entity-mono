@@ -76,13 +76,13 @@ afterAll(async () => {
   entityContext.$testReset();
 });
 
-describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
-  test('[19.1.1] the store reports it; others keep the old layout', () => {
+describe('keys that start with the isolation (hasIsolationKeys)', () => {
+  test('[entity-t179] the store reports it; others keep the old layout', () => {
     assert.equal(store.hasIsolationKeys, true);
     assert.equal(MemoryEntityStore.create('plain').attach().hasIsolationKeys, false);
   });
 
-  test('[19.1.2] a record, its unique key and its id counter start with the isolation', async () => {
+  test('[entity-t180] a record, its unique key and its id counter start with the isolation', async () => {
     const item = await items.insert({ code: 'A' });
     assert.equal(item['id'], 1);
     testMatch.same(keysOf('items'), ['t1::eu::1', 't1::eu::unique::code::A']);
@@ -90,13 +90,13 @@ describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
     assert.equal((await items.findBy('code', 'A'))?.['id'], 1);
   });
 
-  test('[19.1.3] a global entity starts with _', async () => {
+  test('[entity-t181] a global entity starts with _', async () => {
     const country = await countries.insert({ code: 'TR' });
     testMatch.same(keysOf('countries'), [`_::${String(country['id'])}`, '_::unique::code::TR']);
     assert.equal((await countries.findBy('code', 'TR'))?.['id'], country['id']);
   });
 
-  test('[19.1.4] the trash record and the outbox events start with the isolation; recover and the relay find them', async () => {
+  test('[entity-t182] the trash record and the outbox events start with the isolation; recover and the relay find them', async () => {
     // The lifecycle events of the earlier writes go first.
     for (const key of keysOf('outbox')) {
       await store.collection('outbox').remove(key);
@@ -130,7 +130,7 @@ describe('[19.1] keys that start with the isolation (hasIsolationKeys)', () => {
     testMatch.same(keysOf('outbox'), []);
   });
 
-  test('[19.1.5] another isolation gets keys of its own', async () => {
+  test('[entity-t183] another isolation gets keys of its own', async () => {
     tenant = 't2';
     try {
       await items.insert({ code: 'A' });
@@ -151,7 +151,7 @@ class Note {
   @Field('leyyo.core.PlainText') text!: string;
 }
 
-describe('[19.2] cache keys of the isolation', () => {
+describe('cache keys of the isolation', () => {
   const inIsolation = async <R>(t: string, r: string, work: () => Promise<R>): Promise<R> => {
     const before = [tenant, region] as const;
     [tenant, region] = [t, r];
@@ -162,7 +162,7 @@ describe('[19.2] cache keys of the isolation', () => {
     }
   };
 
-  test('[19.2.1] values with dots never share the keys of another isolation', async () => {
+  test('[entity-t184] values with dots never share the keys of another isolation', async () => {
     await CacheMemory.create('keys').configure({}).attach().connect();
     const notes = repoOf(Note, { collection: 'notes', cache: 'keys', ids: 'given' });
     await inIsolation('acme.com', 'x', async () => {
@@ -175,7 +175,7 @@ describe('[19.2] cache keys of the isolation', () => {
     });
   });
 
-  test('[19.2.2] the isolation of the pair caches holds no . or :, so no two give one text', () => {
+  test('[entity-t185] the isolation of the pair caches holds no . or :, so no two give one text', () => {
     const pairs = [
       [
         ['acme.com', 'x'],
@@ -201,8 +201,8 @@ describe('[19.2] cache keys of the isolation', () => {
   });
 });
 
-describe('[19.3] isolation values with ::', () => {
-  test('[19.3.1] a value with :: is no isolation: a call fails closed, an event or a job finds nothing', async () => {
+describe('isolation values with ::', () => {
+  test('[entity-t186] a value with :: is no isolation: a call fails closed, an event or a job finds nothing', async () => {
     const notes = repositories.list().find((r) => r.definition.fqn === 'test.keys.Note');
     assert.ok(notes !== undefined);
     const before = [tenant, region] as const;

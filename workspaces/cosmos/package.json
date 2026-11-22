@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-cosmos",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "description": "Entity stores of @leyyo/entity on Azure Cosmos DB (NoSQL API), over @leyyo/document-cosmos: every collection in one container, one logical partition",
   "keywords": [
     "leyyo",
@@ -55,14 +55,14 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.0",
+    "@leyyo/core": "^2.0.77",
     "@leyyo/document": "^2.0.0",
     "@leyyo/document-cosmos": "^2.0.0",
     "@leyyo/entity": "^2.0.0",
     "@leyyo/entity-document": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.0",
+    "@leyyo/core": "^2.0.77",
     "@leyyo/document": "^2.0.0",
     "@leyyo/document-cosmos": "^2.0.0",
     "@leyyo/entity": "*",

@@ -184,8 +184,8 @@ afterAll(() => {
   entityContext.$testReset();
 });
 
-describe('[5.1] stored portions', () => {
-  test('[5.1.1] a product stores its supplier four levels deep, and the category twice up', () => {
+describe('stored portions', () => {
+  test('[entity-t154] a product stores its supplier four levels deep, and the category twice up', () => {
     testMatch.same(product['supplier'], {
       id: testMatch.anyOf(String),
       city: { id: 'IST', country: { id: 'TR', region: { id: 'europe' } } },
@@ -193,7 +193,7 @@ describe('[5.1] stored portions', () => {
     testMatch.same(product['category'], { id: 'c3', parent: { id: 'c2', parent: { id: 'c1' } } });
   });
 
-  test('[5.1.2] an order line stores the product as it was sold, its portion included', () => {
+  test('[entity-t155] an order line stores the product as it was sold, its portion included', () => {
     testMatch.same(line['product'], {
       id: product['id'],
       supplier: product['supplier'],
@@ -203,8 +203,8 @@ describe('[5.1] stored portions', () => {
   });
 });
 
-describe('[5.2] filled views', () => {
-  test('[5.2.1] every level gets its pair, in the caller language', async () => {
+describe('filled views', () => {
+  test('[entity-t156] every level gets its pair, in the caller language', async () => {
     const view = await lines.viewOf(line);
     testMatch.like(view['product'], {
       name: 'Keten Gömlek',
@@ -220,8 +220,8 @@ describe('[5.2] filled views', () => {
   });
 });
 
-describe('[5.3] dependency graph', () => {
-  test('[5.3.1] finds a country through every level, and stops following at a historical hop', () => {
+describe('dependency graph', () => {
+  test('[entity-t157] finds a country through every level, and stops following at a historical hop', () => {
     const paths = entityMeta
       .graph([Country, City, Supplier, Category, Product, Order, OrderLine])
       .pathsTo(Country)
@@ -235,7 +235,7 @@ describe('[5.3] dependency graph', () => {
     ]);
   });
 
-  test('[5.3.2] a deleted order takes its lines with it', () => {
+  test('[entity-t158] a deleted order takes its lines with it', () => {
     const edges = entityMeta.graph([Order, OrderLine]).edgesTo(Order);
     testMatch.same(
       edges.map((e) => `${e.owner.name}.${e.field} ${e.onDelete}`),

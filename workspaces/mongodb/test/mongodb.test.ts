@@ -35,7 +35,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
 };
 
 describe.skipIf(url === undefined)(
-  '[2] mongodb',
+  'mongodb',
   () => {
     entityStoreSuite(2, create);
     entityStoreUniqueSuite(2, 5, create);

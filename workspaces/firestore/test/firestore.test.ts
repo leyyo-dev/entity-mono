@@ -26,7 +26,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
 };
 
 describe.skipIf(host === undefined)(
-  '[2] firestore',
+  'firestore',
   () => {
     entityStoreSuite(2, create);
   },

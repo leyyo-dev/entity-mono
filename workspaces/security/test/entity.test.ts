@@ -9,8 +9,9 @@ import {
   defineEndpoint,
   defineHost,
   Field,
+  Output,
   PipelineSettings,
-  registry,
+  provider,
 } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -29,7 +30,10 @@ import {
   AuthorizeQuery,
   AuthorizeRecord,
   Owner,
+  PlainSecurityProvider,
   recordAccess,
+  SecuritySetup,
+  type RecordSubject,
 } from '@leyyo/security';
 import { securityEntity } from '@leyyo/security-entity';
 
@@ -38,10 +42,17 @@ const Api = hostDef.factory(() => hostDef.decorate());
 const getDef = defineEndpoint<string>({ fqn: 'security-entity-test.Get', context: 'http' });
 const Get = getDef.factory((path: string) => getDef.decorate(path));
 
-registry.get(Authenticate).setCallback((ctx) => {
-  ctx.set(AUTH_CLAIMS, (ctx.raw as Record<string, unknown> | undefined) ?? {});
-  return true;
-});
+/** The security provider of the test: the caller is the user of the token, with no ACL token. */
+class NoteSecurityProvider extends PlainSecurityProvider {
+  static override create(name?: string): SecuritySetup<NoteSecurityProvider> {
+    return new SecuritySetup(name, (o, n) => new NoteSecurityProvider(n, o.security));
+  }
+
+  // Own records and open ones.
+  override recordSubject(): RecordSubject {
+    return { user: 'u1' };
+  }
+}
 
 @Entity('security-entity-test.Note', { mode: 'current' })
 class Note {
@@ -63,6 +74,7 @@ let notes: NoteRepo;
 class NoteApi {
   @Get('/notes')
   @AuthorizeQuery('see')
+  @Output('string')
   async list(): Promise<string> {
     const page = await notes.list({}, { limit: 1, isConsistent: true });
     return `${page.items.map((n) => String(n['id'])).join(',')}/${String(page.pagination.total)}`;
@@ -70,12 +82,14 @@ class NoteApi {
 
   @Get('/notes/:id')
   @AuthorizeRecord('see')
+  @Output('string')
   async one(): Promise<string> {
     return (await notes.find('n2'))?.['id'] === undefined ? 'hidden' : 'found';
   }
 
   @Get('/notes/:id/write')
   @AuthorizeRecord('update')
+  @Output('string')
   async write(): Promise<string> {
     // A write of `@leyyo/entity` asks with `write`.
     const use: QueryUse = 'write';
@@ -85,6 +99,7 @@ class NoteApi {
 
   @Get('/notes/n1/update')
   @AuthorizeRecord('update')
+  @Output('string')
   async updateOwn(): Promise<string> {
     const note = await notes.update('n1', { acl: { allowTokens: ['x', 'y'] } });
     return String(note['_revision']);
@@ -92,6 +107,7 @@ class NoteApi {
 
   @Get('/notes/n2/update')
   @AuthorizeRecord('update')
+  @Output('string')
   async updateHidden(): Promise<string> {
     await notes.update('n2', { acl: { allowTokens: ['y'] } });
     return 'updated';
@@ -99,6 +115,7 @@ class NoteApi {
 
   @Get('/notes/n2/trash')
   @AuthorizeRecord('update')
+  @Output('string')
   async trashHidden(): Promise<string> {
     await notes.trash('n2');
     return 'trashed';
@@ -106,6 +123,7 @@ class NoteApi {
 
   @Get('/notes/n2/remove')
   @AuthorizeRecord('update')
+  @Output('string')
   async removeHidden(): Promise<string> {
     await notes.remove('n2');
     return 'removed';
@@ -113,6 +131,7 @@ class NoteApi {
 
   @Get('/notes/out')
   @AuthorizeRecord('update')
+  @Output('string')
   async insertOut(): Promise<string> {
     // No owner (the call has no entity user) and an ACL token the caller lacks.
     await notes.insert({ id: 'n9', acl: { allowTokens: ['x'] } });
@@ -121,6 +140,7 @@ class NoteApi {
 
   @Get('/notes/n1/out')
   @AuthorizeRecord('update')
+  @Output('string')
   async moveOut(): Promise<string> {
     await notes.update('n3', { owner: 'u2' });
     return 'moved';
@@ -128,12 +148,14 @@ class NoteApi {
 
   @Get('/notes/other-owner')
   @AuthorizeRecord('update')
+  @Output('string')
   async insertForOther(): Promise<string> {
     await notes.insert({ id: 'n8', owner: 'u2' });
     return 'inserted';
   }
 
   @Get('/all')
+  @Output('string')
   async all(): Promise<string> {
     return String((await notes.list({}, { isConsistent: true })).pagination.total);
   }
@@ -164,8 +186,20 @@ beforeAll(async () => {
   await notes.insert({ id: 'n2', owner: 'u2', acl: { allowTokens: ['x'] } });
   await notes.insert({ id: 'n3', owner: 'u1' });
   securityEntity.install();
-  // The caller is the user of the token, with no ACL token: own records and open ones.
-  recordAccess.useSubject(() => ({ user: 'u1' }));
+  // The claims of the call are its raw input.
+  NoteSecurityProvider.create()
+    .security({
+      defaultSchemes: ['test'],
+      schemes: {
+        test: {
+          extract: () => 'test',
+          verify: (_credential, ctx) => {
+            ctx.set(AUTH_CLAIMS, (ctx.raw as Record<string, unknown> | undefined) ?? {});
+          },
+        },
+      },
+    })
+    .attach();
 });
 
 afterAll(() => {
@@ -175,19 +209,20 @@ afterAll(() => {
   queryFilters.$testReset();
   entitySchema.$testReset();
   recordAccess.$testReset();
+  provider.$testClear('security');
 });
 
-describe('[1.1] record rules on repositories', () => {
-  test('[1.1.1] a list of @AuthorizeQuery reads only what the caller may see, paged', async () => {
+describe('record rules on repositories', () => {
+  test('[entity-t497] a list of @AuthorizeQuery reads only what the caller may see, paged', async () => {
     testMatch.like(await run('list', 'u1'), { ok: true, body: 'n1/2' });
     testMatch.like(await run('all', 'u1'), { ok: true, body: '3' });
   });
 
-  test('[1.1.2] a read of @AuthorizeRecord does not find a record the caller may not see', async () => {
+  test('[entity-t498] a read of @AuthorizeRecord does not find a record the caller may not see', async () => {
     testMatch.like(await run('one', 'u1'), { ok: true, body: 'hidden' });
   });
 
-  test('[1.1.3] installed once', () => {
+  test('[entity-t499] installed once', () => {
     assert.throws(
       () => {
         securityEntity.install();
@@ -197,8 +232,8 @@ describe('[1.1] record rules on repositories', () => {
   });
 });
 
-describe('[1.2] list indexes of the record ACL', () => {
-  test('[1.2.1] every record collection gets a list index per token list of the config', () => {
+describe('list indexes of the record ACL', () => {
+  test('[entity-t500] every record collection gets a list index per token list of the config', () => {
     const notesPlan = entitySchema.plan().find((c) => c.collection === 'notes');
     const lists = (notesPlan?.indexes ?? []).filter((i) => i.isList === true);
     testMatch.same(
@@ -216,25 +251,25 @@ describe('[1.2] list indexes of the record ACL', () => {
     );
   });
 
-  test('[1.2.2] the plan text marks them as list indexes', () => {
+  test('[entity-t501] the plan text marks them as list indexes', () => {
     const text = entitySchema.format(entitySchema.plan());
     assert.match(text, /ix_notes_acl_allow_tokens +list \(acl\.allowTokens\)/);
     assert.match(text, /ix_notes_auth_lineage +list \(_auth\.lineage\)/);
   });
 });
 
-describe('[1.3] record rules on writes', () => {
-  test('[1.3.1] a write of @AuthorizeRecord is filtered with its action', async () => {
+describe('record rules on writes', () => {
+  test('[entity-t502] a write of @AuthorizeRecord is filtered with its action', async () => {
     testMatch.like(await run('write', 'u1'), { ok: true, body: 'filtered' });
   });
 });
 
-describe('[1.4] record rules on writes through a repository', () => {
-  test('[1.4.1] an update of a record the caller may act on is stored', async () => {
+describe('record rules on writes through a repository', () => {
+  test('[entity-t503] an update of a record the caller may act on is stored', async () => {
     testMatch.like(await run('updateOwn', 'u1'), { ok: true, body: '2' });
   });
 
-  test('[1.4.2] an update, a trash and a remove of a hidden record do not find it', async () => {
+  test('[entity-t504] an update, a trash and a remove of a hidden record do not find it', async () => {
     for (const member of ['updateHidden', 'trashHidden', 'removeHidden']) {
       testMatch.like(await run(member, 'u1'), {
         ok: false,
@@ -246,7 +281,7 @@ describe('[1.4] record rules on writes through a repository', () => {
     testMatch.like(await run('all', 'u1'), { ok: true, body: '3' });
   });
 
-  test('[1.4.3] an insert outside the reach of the caller is refused and not stored', async () => {
+  test('[entity-t505] an insert outside the reach of the caller is refused and not stored', async () => {
     testMatch.like(await run('insertOut', 'u1'), {
       ok: false,
       status: 403,
@@ -255,7 +290,7 @@ describe('[1.4] record rules on writes through a repository', () => {
     testMatch.like(await run('all', 'u1'), { ok: true, body: '3' });
   });
 
-  test('[1.4.4] the caller cannot give a record to another owner', async () => {
+  test('[entity-t506] the caller cannot give a record to another owner', async () => {
     for (const member of ['moveOut', 'insertForOther']) {
       testMatch.like(await run(member, 'u1'), {
         ok: false,

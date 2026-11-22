@@ -1,14 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import {
-  AUTH_CLAIMS,
-  CALL_REQUEST,
-  callScope,
-  Field,
-  permissionCheck,
-  provider,
-} from '@leyyo/core';
+import { AUTH_CLAIMS, CALL_REQUEST, callScope, Field, provider } from '@leyyo/core';
 import { HttpApi } from '@leyyo/common-http';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
@@ -25,13 +18,14 @@ import { EntityApi, EntityController, type RevisionInput, type IdInput } from '@
 import {
   Authenticate,
   AuthorizeRecord,
-  authSchemes,
   Boundary,
   Classification,
   Contains,
   Owner,
   Parent,
+  PlainSecurityProvider,
   recordAccess,
+  SecuritySetup,
   type RecordSubject,
 } from '@leyyo/security';
 import { securityEntity } from '@leyyo/security-entity';
@@ -100,8 +94,23 @@ class DocController extends EntityController(DocApi, Doc) {
 let http: MemoryHttpProvider;
 let docs: DocRepo;
 let folders: FolderRepo;
-/** The permissions the hook grants in the test that runs. */
+/** The permissions the security provider grants in the test that runs. */
 let granted: string[] = [];
+
+/** The security provider of the test: the subjects below and the permissions of `granted`. */
+class DocSecurityProvider extends PlainSecurityProvider {
+  static override create(name?: string): SecuritySetup<DocSecurityProvider> {
+    return new SecuritySetup(name, (o, n) => new DocSecurityProvider(n, o.security));
+  }
+
+  override recordSubject(): RecordSubject | 'none' {
+    return SUBJECTS[sub() ?? ''] ?? 'none';
+  }
+
+  override hasPermission(action: string): boolean {
+    return granted.includes(action);
+  }
+}
 
 /** The callers as the record rules see them: an ACL token each, one location, two levels. */
 const SUBJECTS: Record<string, RecordSubject> = {
@@ -140,19 +149,25 @@ async function call(
 }
 
 beforeAll(async () => {
-  authSchemes.register('jwt', {
-    extract: (ctx) => ctx.find(CALL_REQUEST)?.headers['authorization']?.slice('Bearer '.length),
-    verify: (credential, ctx) => {
-      ctx.set(AUTH_CLAIMS, JSON.parse(credential) as Record<string, unknown>);
-    },
-  });
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({ user: sub });
   docs = new DocRepo();
   folders = new FolderRepo();
   securityEntity.install();
-  recordAccess.useSubject(() => SUBJECTS[sub() ?? ''] ?? 'none');
-  permissionCheck.use((action) => (granted.includes(action) ? true : undefined));
+  DocSecurityProvider.create()
+    .security({
+      // The claims are the JSON after `Bearer `.
+      schemes: {
+        jwt: {
+          extract: (ctx) =>
+            ctx.find(CALL_REQUEST)?.headers['authorization']?.slice('Bearer '.length),
+          verify: (credential, ctx) => {
+            ctx.set(AUTH_CLAIMS, JSON.parse(credential) as Record<string, unknown>);
+          },
+        },
+      },
+    })
+    .attach();
   http = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
   httpServer.mount({ controllers: [DocController] });
 });
@@ -179,7 +194,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  authSchemes.$testReset();
+  provider.$testClear('security');
   httpServer.$testReset();
   provider.$testClear('http-server');
   entityStores.$testReset();
@@ -188,11 +203,10 @@ afterAll(() => {
   queryFilters.$testReset();
   entitySchema.$testReset();
   recordAccess.$testReset();
-  permissionCheck.$testReset();
 });
 
-describe('[4.1] record rules on writes', () => {
-  test('[4.1.1] a caller the ACL hides a record from cannot patch, replace or delete it (404)', async () => {
+describe('record rules on writes', () => {
+  test('[entity-t484] a caller the ACL hides a record from cannot patch, replace or delete it (404)', async () => {
     await seed();
     testMatch.like(await call('PATCH', '/d1', 'u1', { title: 'mine' }), { status: 404 });
     testMatch.like(
@@ -209,7 +223,7 @@ describe('[4.1] record rules on writes', () => {
     testMatch.like(await call('DELETE', '/d1', 'u2'), { status: 204 });
   });
 
-  test('[4.1.2] the record markers are not writable for a caller without set-marker', async () => {
+  test('[entity-t485] the record markers are not writable for a caller without set-marker', async () => {
     await seed();
     for (const change of [{ ownerId: 'u1' }, { level: 'secret' }, { locationId: 'l2' }]) {
       testMatch.like(await call('PATCH', '/d2', 'u1', change), {
@@ -226,7 +240,7 @@ describe('[4.1] record rules on writes', () => {
     });
   });
 
-  test('[4.1.3] set-marker opens them, inside the reach of the caller', async () => {
+  test('[entity-t486] set-marker opens them, inside the reach of the caller', async () => {
     await seed();
     granted = ['set-marker'];
     testMatch.like(await call('PATCH', '/d2', 'u1', { ownerId: 'u1' }), {
@@ -240,7 +254,7 @@ describe('[4.1] record rules on writes', () => {
     });
   });
 
-  test('[4.1.4] an insert gets the caller as its owner; another owner needs set-marker', async () => {
+  test('[entity-t487] an insert gets the caller as its owner; another owner needs set-marker', async () => {
     await seed();
     testMatch.like(
       await call('POST', '', 'u1', { id: 'd9', title: 'n', level: 'public', locationId: 'l1' }),
@@ -253,7 +267,7 @@ describe('[4.1] record rules on writes', () => {
     assert.equal(await docs.find('d8'), undefined);
   });
 
-  test('[4.1.5] an insert outside the boundaries or classifications of the caller is refused', async () => {
+  test('[entity-t488] an insert outside the boundaries or classifications of the caller is refused', async () => {
     await seed();
     for (const outside of [{ locationId: 'l2' }, { level: 'secret', locationId: 'l1' }]) {
       testMatch.like(await call('POST', '', 'u1', { id: 'd8', title: 'n', ...outside }), {
@@ -264,7 +278,7 @@ describe('[4.1] record rules on writes', () => {
     assert.equal(await docs.find('d8'), undefined);
   });
 
-  test('[4.1.6] an insert under a parent the caller may not see is refused like a missing one', async () => {
+  test('[entity-t489] an insert under a parent the caller may not see is refused like a missing one', async () => {
     await seed();
     const doc = { title: 'n', level: 'public', locationId: 'l1' };
     testMatch.like(await call('POST', '', 'u1', { id: 'd8', ...doc, folderId: 'f1' }), {
@@ -277,7 +291,7 @@ describe('[4.1] record rules on writes', () => {
     });
   });
 
-  test('[4.1.7] a job without a caller writes the markers as the system', async () => {
+  test('[entity-t490] a job without a caller writes the markers as the system', async () => {
     await seed();
     testMatch.like(await docs.update('d2', { ownerId: 'u3', locationId: 'l9' }), {
       ownerId: 'u3',

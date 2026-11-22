@@ -89,8 +89,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe('[1.1] schema', () => {
-  test('[1.1.1] has the standard fields of the entity under its names', () => {
+describe('schema', () => {
+  test('[entity-t439] has the standard fields of the entity under its names', () => {
     const sdl = printSchema(runtime.schema);
     assert.ok(sdl.includes('  product(id: String!): Product\n'));
     // The scalar of the paging arguments follows their bounds (Int with them, Float without).
@@ -118,7 +118,7 @@ describe('[1.1] schema', () => {
     assert.ok(sdl.includes('NOT_EQ'));
   });
 
-  test('[1.1.2] relations and enums need @Field to be served', () => {
+  test('[entity-t440] relations and enums need @Field to be served', () => {
     @Entity('test.graphql.Loose', { mode: 'current' })
     class Loose {
       @Field('leyyo.core.PlainText') id!: string;
@@ -135,8 +135,8 @@ describe('[1.1] schema', () => {
   });
 });
 
-describe('[1.2] operations', () => {
-  test('[1.2.1] creates, reads, patches, clones and removes a record', async () => {
+describe('operations', () => {
+  test('[entity-t441] creates, reads, patches, clones and removes a record', async () => {
     const created = await run(
       'mutation ($name: String!) { createProduct(name: $name, price: 10, country: { id: "TR" }) { id name price } }',
       { name: 'Tea' },
@@ -176,7 +176,7 @@ describe('[1.2] operations', () => {
     assert.equal(typeof gone.errors?.[0]?.message, 'string');
   });
 
-  test('[1.2.2] lists, filters and pairs with paging', async () => {
+  test('[entity-t442] lists, filters and pairs with paging', async () => {
     await run('mutation { createProduct(name: "Coffee", price: 30) { id } }');
     await run('mutation { createProduct(name: "Cocoa", price: 20) { id } }');
     const list = await run('{ products(limit: 1) { items { name } pagination { limit total } } }');
@@ -197,7 +197,7 @@ describe('[1.2] operations', () => {
     );
   });
 
-  test('[1.2.3] loads the records of a relation once for every parent', async () => {
+  test('[entity-t443] loads the records of a relation once for every parent', async () => {
     await run(
       'mutation { createProduct(name: "Bread", country: { id: "DE" }, markets: [{ id: "TR" }, { id: "DE" }]) { id } }',
     );

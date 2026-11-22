@@ -37,6 +37,8 @@ class Bike {
 - `entityMeta.of(cls)` and `entityMeta.portion(cls)` give the same metadata to every other layer
   (HTTP, GraphQL, search, indexes, the build manifest).
 
+**entity-u39**
+
 ## A pair looks the same for every entity (2026-11-01, built 2026-11-08)
 
 **Situation.** Every list on screen needs a short label for related records: a combo box, a chip,
@@ -64,6 +66,8 @@ class Status {
 - `I18n` names come out in the caller's language; enum values get their label as the name.
 - A missing related record still shows: `{ id: '55', name: '?55' }` instead of a failed page.
 
+**entity-u40**
+
 ## Relations embedded as portions: reads without joins (2026-11-01)
 
 **Situation.** Lists filter and group by related data: bikes by the country of their supplier,
@@ -84,6 +88,8 @@ and `populate`, but what is copied into a subdocument, and keeping it current, i
 - Starting with `{ id }` keeps data future-proof: a portion can grow nested ids without breaking
   readers.
 - Cycles are cut by definition (`cycleDepth`), so the shape is fixed and indexable.
+
+**entity-u41**
 
 ## Historical or current, per edge, kept up to date by resumable jobs (2026-11-01, built 2026-11-02)
 
@@ -118,6 +124,8 @@ batches selected by a condition the batch makes false, so every batch is idempot
 historical for a sale and current for a bike. Batches are limited per second and in flight, so
 a large fan-out is slow, never heavy.
 
+**entity-u42**
+
 ## What a deleted source does: keep, mark, cascade (2026-11-01, built 2026-11-02)
 
 **Situation.** A bike is deleted. The sales that sold it must keep it, the carts that hold it
@@ -142,6 +150,8 @@ dependency graph that every cross-entity feature reads.
 
 **Why it is shaped this way.** `restrict` and `detach` are left out: the first makes a delete
 depend on millions of owners, the second loses data that `recover` cannot bring back.
+
+**entity-u43**
 
 ## Related values going in and out (2026-11-08)
 
@@ -169,6 +179,8 @@ deleted or cannot be read, so the answer gives nothing away about other records.
 - A code that looks like an id is refused at create (`InvalidCodeError`), so the two never clash.
 - A down service or a deleted record shows as `?55` instead of an error page.
 
+**entity-u44**
+
 ## One read per target entity: batches, request memo, pair caches (2026-11-08)
 
 **Situation.** A page of 100 bikes with a supplier, a city and a country each is the classic
@@ -191,6 +203,8 @@ local pair cache (5 minutes) and, opt-in, in a shared pair cache on `@leyyo/cach
   entity.
 - A write retires the shared key (`retire`), so a read that started before the write cannot put
   the old pair back.
+
+**entity-u45**
 
 ## Entities of another service as relation targets (2026-11-08)
 
@@ -219,6 +233,8 @@ pairSources.remote(Bike, inject(BikeRemote));
 - The remote's pairs go through the same local and shared pair caches, cleared by its pair events.
 - The portion routes take a machine token only, so users never read portions directly.
 
+**entity-u46**
+
 ## Polymorphic relations (2026-11-08)
 
 **Situation.** A notification, a comment or an audit entry points to "any record": an order, an
@@ -238,6 +254,8 @@ the record exists going in, fills its pair going out, and filters by `about.enti
 
 - One field instead of two loose columns and a resolver.
 - The same rules as other relations: id or code going in, `?{id}` going out.
+
+**entity-u47**
 
 ## Multi-tenancy that fails closed (2026-11-01)
 
@@ -271,6 +289,8 @@ entityContext.use({ isolation: { tenant: () => caller.tenantId } });
   tenants never meet in one key.
 - Crossing the isolation is explicit: `repo.across()`, permission-checked and logged (below).
 
+**entity-u48**
+
 ## Keys that start with the isolation, for Cosmos DB partitions (2026-11-13, todo [6])
 
 **Situation.** Cosmos DB keeps a transaction inside one logical partition. A repository writes a
@@ -289,6 +309,8 @@ partition. Built offline; it has not been run on a Cosmos DB account yet (todo [
 
 - Each tenant gets its own logical partition, and a record's transaction stays inside it.
 - Off by default, so existing stores keep their keys.
+
+**entity-u49**
 
 ## Trash as an operation, with recover and purge (2026-11-01, purge 2026-11-06)
 
@@ -316,6 +338,8 @@ await orders.recover(trashId); // the same records, nothing more
 - Trashing clears the cache keys, links and unique keys; a trashed record never blocks a new one.
 - A recover that would break a unique value recovers nothing and reports the conflict.
 
+**entity-u50**
+
 ## Unique fields on every store (2026-11-01, unique indexes 2026-11-12)
 
 **Situation.** Codes, emails and order numbers must be unique within a tenant. Couchbase, Firestore,
@@ -341,6 +365,8 @@ const bike = await bikes.findBy('code', 'foo'); // undefined when missing
 - The same guarantee and the same error on ten stores.
 - `getBy` / `findBy` with a typed field name instead of generated `getByCode` methods.
 - A trashed record frees its value; a recover checks it again.
+
+**entity-u51**
 
 ## System fields, optimistic lock and fields a write may not change (2026-11-01, 2026-11-10)
 
@@ -370,6 +396,8 @@ await orders.update(id, { note: 'gift' }, { revision: 3 });
 - Record markers of `@leyyo/security` (`@Owner`, `@Parent`, ...) need their own permission,
   `set-marker`, so correcting a code never lets someone take a record over.
 
+**entity-u52**
+
 ## Validation inside the repository (2026-11-12)
 
 **Situation.** HTTP bodies are validated, but a cron job, a queue consumer or a migration script
@@ -386,6 +414,8 @@ fails with `ValidationError` (422) with the path of each value.
 
 - One set of rules on the `@Field`s, applied on every write path.
 - Jobs and consumers cannot store data an HTTP call could not.
+
+**entity-u53**
 
 ## Derived fields, date parts and exchange amounts (2026-11-06)
 
@@ -412,6 +442,8 @@ a date; `@Exchange` stores an amount in every currency of the application at the
 - Amounts stay historical: later rates do not change a past sale.
 - A new currency is filled into stored records by the worker (`entity.exchange-outdated`).
 
+**entity-u54**
+
 ## Translated record fields and texts by FQN (2026-11-01, 2026-11-10)
 
 **Situation.** A bike's name exists in several languages; labels of fields, actions and enum
@@ -430,6 +462,8 @@ language in views and pairs; labels live in `assets/i18n/{language}.json` under 
 - `entityMeta.texts(Bike)` gives the labels for forms and documentation.
 - With `TextSettings.shouldTakeResourceTexts`, texts translated on the text server flow back into
   the records.
+
+**entity-u55**
 
 ## Lazy schema upgrades, then in the background (2026-11-06)
 
@@ -462,6 +496,8 @@ idempotent batches (`entity.schema-outdated`).
 - Code never writes a version higher than its own, so an old pod cannot turn data back.
 - Ready steps such as `sysUserUpgrade()` ship with the library.
 
+**entity-u56**
+
 ## An index plan from the entity (2026-11-12)
 
 **Situation.** Every filterable field, every isolation path and every unique field needs an
@@ -481,6 +517,8 @@ as a deploy step, with `--dry-run`.
 - Stable names (`ix_products_brand_id`), cut with a hash past PostgreSQL's 63 characters.
 - Packages add their own paths (`entitySchema.useListPaths`), as `@leyyo/security-entity` does for
   the record ACL.
+
+**entity-u57**
 
 ## A transactional outbox (2026-11-02, claims 2026-11-15)
 
@@ -509,6 +547,12 @@ entityLoops.add(relay); // started at @OnReady, stopped at @OnDrain
 - Without a broker the relay hands events to handlers in the process
   (`new OutboxRelay({ handlers: [...] })`).
 - Every write leaves its lifecycle event (2026-11-18, below), so every write is a transaction.
+
+**entity-u58** entity-t209, entity-t211, entity-t213, entity-t217, entity-t223
+
+**entity-e520** entity-t210, entity-t212, entity-t218, entity-t220, entity-t221, entity-t222, entity-t224, entity-t225, entity-t216, entity-t182
+
+**entity-d521** entity-t219
 
 ## Events of the caller in the record's transaction (2026-11-18)
 
@@ -542,6 +586,12 @@ await runs.update(
 - A topic a broker would refuse fails the write at once (`leyyo.entity.invalid-event-topic`),
   never later in the relay.
 
+**entity-u59** entity-t228
+
+**entity-e522** entity-t229, entity-t231
+
+**entity-d523** entity-t230
+
 ## Encrypted fields with keys that rotate (2026-11-18)
 
 **Situation.** A customer's IBAN or a card's number must not be readable by whoever gets a copy of
@@ -574,6 +624,8 @@ class Customer {
   pair or in a portion, and an entity with encrypted fields but no data protection, are developer
   errors.
 
+**entity-u60**
+
 ## Workers that are safe to run twice (2026-11-02)
 
 **Situation.** Propagation, cascades, schema upgrades and currency fills all touch many records,
@@ -593,6 +645,12 @@ events detected by reading the store, `BulkStalledError` when only concurrent wr
   running.
 - Event handlers read the store past the cache, so a stale cache never leaks into owners or
   search.
+
+**entity-u61** entity-t411, entity-t412, entity-t413, entity-t414
+
+**entity-e524** entity-t416, entity-t418, entity-t420, entity-t421, entity-t159, entity-t163, entity-t177
+
+**entity-d525** entity-t419
 
 ## Search fed from the outbox (2026-11-08)
 
@@ -623,6 +681,12 @@ entities.hook(searchIndexHook(engine));
 **Why it is shaped this way.** Search answers ids, never lists: the store stays the source of
 truth for filters, security and paging.
 
+**entity-u62** entity-t367, entity-t371, entity-t380, entity-t164
+
+**entity-e526** entity-t372, entity-t373, entity-t374, entity-t375, entity-t382, entity-t383, entity-t384
+
+**entity-d527** entity-t368, entity-t379
+
 ## A ClickHouse replica for reports and BI (2026-11-13)
 
 **Situation.** Analysts want the records in ClickHouse. ClickHouse has no transactions, so it
@@ -647,6 +711,12 @@ await mirror.copyAll(); // once, for records written before the mirror
 - A replica fed by change data capture from the record's own transaction, not dual writes.
 - `doc JSON` gives typed subcolumns per path without DDL per field.
 - Columns such as `sale_date_year` and `total_usd` make BI queries plain.
+
+**entity-u63** entity-t429, entity-t430, entity-t431, entity-t432, entity-t426
+
+**entity-e528** entity-t428, entity-t427
+
+**entity-d529** entity-t433, entity-t425
 
 ## Cache-aside with negative cache, single flight and a revision guard (2026-11-01, 2026-11-15)
 
@@ -678,6 +748,8 @@ class BikeRepo extends Repo<Bike> {
 - Any cache failure is a miss: Redis down slows the service, never breaks it.
 - `repo.clearCache(...)` and the hub's `entity.clear-cache` clear by hand when needed.
 
+**entity-u64**
+
 ## Filters from callers, checked; reports in YAML (2026-11-06, 2026-11-14)
 
 **Situation.** A list endpoint takes filters from the browser. Passing field names and operators to
@@ -707,6 +779,8 @@ orderBy: [-total]
 - Mistakes are `InvalidFilterError` (422), never a server error.
 - Reports group by relations and name the groups like views do.
 
+**entity-u65**
+
 ## Standard HTTP routes and GraphQL fields from the entity (2026-11-12)
 
 **Situation.** Every entity needs the same dozen routes: list, filter, one, create, replace,
@@ -733,6 +807,8 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
   `{ except }`.
 - Bodies are checked against the entity's `@Field`s before the repository sees them.
 - The portion routes take machine tokens only.
+
+**entity-u66**
 
 ## Pairs in GraphQL: one `Pair` interface, a pair type per entity (2026-11-19, todo [34])
 
@@ -787,6 +863,8 @@ fragment short on Pair {
   it.
 - Portions stay inside the services: GraphQL shows only pairs.
 
+**entity-u67**
+
 ## Record rules as query conditions (2026-11-15, moved here 2026-11-16)
 
 **Situation.** "A user sees only the vouchers of their branch." Filtering after the query breaks
@@ -816,6 +894,8 @@ list(): Promise<ListResponse<Voucher>> {
 - A hidden record is a 404, indistinguishable from a missing one.
 - A route with a rule but no installed filter fails at start, never silently.
 
+**entity-u68**
+
 ## Ten stores behind one entity layer, with a shared suite (2026-11-07)
 
 **Situation.** A team starts on MongoDB, a customer demands PostgreSQL, another runs Couchbase.
@@ -843,6 +923,8 @@ CouchbaseEntityStore.create().store('main').attach(); // the entity store `main`
 - Every condition, order and group runs in the database; the scan fallback of Firestore and
   DynamoDB is bounded (`DocumentScanLimitError`).
 
+**entity-u69**
+
 ## Loops in the application lifecycle (2026-11-16)
 
 **Situation.** The relay, the worker, the search feeder and the pair listener must start when the
@@ -859,6 +941,10 @@ reverse.
 
 - The relay, added last, stops sending before the handlers it feeds stop.
 - A failed stop is logged and the others still stop.
+
+**entity-u70** entity-t226, entity-t214
+
+**entity-e530** entity-t227
 
 ## Field names checked in the editor (2026-11-18)
 
@@ -891,6 +977,8 @@ await bikes.list({ where: [{ name: 'modle', op: 'eq', values: ['Trail'] }] });
 - The rules are those of the repository (`ALWAYS_LISTABLE`, the date parts, `@Unique`), so the
   editor never warns about what runs.
 
+**entity-u71**
+
 ## Lifecycle hooks, observers and notifications (planned, todo [23])
 
 **Situation.** Teams want to run code around a record's life (`afterInsert` sends a welcome mail)
@@ -910,6 +998,8 @@ repository may override the protected `beforeInsert`, `afterInsert`, `beforeUpda
 
 - No hook ever acts on a write that rolled back.
 - A hook that must not be lost goes through the outbox, like record events.
+
+**entity-u72**
 
 ## Lifecycle events for a history service (2026-11-18)
 
@@ -951,6 +1041,12 @@ class RepairTicket {
 - One outbox row per record write: the cost of a history; consumers subscribe to the topics they
   need, so the portion workers, the search feeder and the ClickHouse mirror are not woken by them.
 
+**entity-u73** entity-t170, entity-t171, entity-t172
+
+**entity-e531** entity-t173, entity-t174, entity-t175, entity-t177, entity-t178
+
+**entity-d532** entity-t176
+
 ## Explicit reads across isolations: `repo.across()` (2026-11-18)
 
 **Situation.** The operations team of the rental fleet looks at the e-bikes of every branch, or
@@ -978,11 +1074,15 @@ const low = await fleet.list({ where: [{ name: 'batteryPercent', op: 'lt', value
 - Crossing the isolation is visible in the code, permission-checked and logged.
 - The query filter of the call (the record rules) still applies; only the isolation is crossed.
 
+**entity-u74**
+
 ## A trash component (planned, todo [24])
 
 **What Leyyo plans.** A workspace of its own for the trash (decided 2026-11-16), which also
 purges the search tombstones by age and orders the search writes of one record across processes
 (external versioning per engine or a lock per record).
+
+**entity-u75**
 
 ## At parity with NestJS
 
@@ -991,3 +1091,5 @@ purges the search tombstones by age and orders the search writes of one record a
 - `native` access to the underlying driver, as a raw connection in Nest.
 - Index and DDL management for relational databases: the ORMs' migrations remain the stronger
   tool there; Leyyo's entity layer keeps JSON documents and does not replace them.
+
+**entity-u76**

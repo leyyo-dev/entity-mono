@@ -192,8 +192,8 @@ afterAll(async () => {
   settings.$testReset();
 });
 
-describe('[15.1] identity', () => {
-  test('[15.1.1] a record is named by its entity and id, the isolation only when it has one', async () => {
+describe('identity', () => {
+  test('[entity-t259] a record is named by its entity and id, the isolation only when it has one', async () => {
     const country = await countries.get('TR');
     testMatch.same(countries.ref(country), { entity: 'test.relations.Country', id: 'TR' });
     testMatch.same(brands.ref(acme), {
@@ -204,7 +204,7 @@ describe('[15.1] identity', () => {
     assert.ok(!('urn' in brands.view(acme)));
   });
 
-  test('[15.1.2] a polymorphic relation stores { entity, id } only, filtered by both', async () => {
+  test('[entity-t260] a polymorphic relation stores { entity, id } only, filtered by both', async () => {
     const note = await notes.insert({
       text: 'Check the brand',
       about: { entity: 'test.relations.Brand', id: acme['id'], name: 'dropped' },
@@ -234,7 +234,7 @@ describe('[15.1] identity', () => {
     );
   });
 
-  test('[15.1.3] a polymorphic relation names a known entity of its isolation or a global one', async () => {
+  test('[entity-t261] a polymorphic relation names a known entity of its isolation or a global one', async () => {
     await assert.rejects(
       notes.insert({ text: 'x', about: { entity: 'test.relations.Nope', id: '1' } }),
       InvalidPortionError,
@@ -253,7 +253,7 @@ describe('[15.1] identity', () => {
     );
   });
 
-  test('[15.1.4] views fill a polymorphic relation with the pair of its record', async () => {
+  test('[entity-t262] views fill a polymorphic relation with the pair of its record', async () => {
     const note = await notes.insert({
       text: 'Two links',
       links: [
@@ -269,8 +269,8 @@ describe('[15.1] identity', () => {
   });
 });
 
-describe('[15.2] related values going in', () => {
-  test('[15.2.1] a single value is one object and a list an array; empty ones are removed or []', async () => {
+describe('related values going in', () => {
+  test('[entity-t263] a single value is one object and a list an array; empty ones are removed or []', async () => {
     await assert.rejects(
       products.insert({ name: 'A', brand: [{ id: acme['id'] }] }),
       InvalidPortionError,
@@ -289,7 +289,7 @@ describe('[15.2] related values going in', () => {
     testMatch.same(product['labels'], []);
   });
 
-  test('[15.2.2] a list keeps its order and drops repeated ids; a name sent along is dropped', async () => {
+  test('[entity-t264] a list keeps its order and drops repeated ids; a name sent along is dropped', async () => {
     const product = await products.insert({
       name: 'Kettle',
       brand: { id: acme['id'], name: 'Not Acme' },
@@ -301,7 +301,7 @@ describe('[15.2] related values going in', () => {
     testMatch.same(product['labels'], [{ id: 'sale' }, { id: 'new' }]);
   });
 
-  test('[15.2.3] a value without the form of the target id is a code; what is stored is the id', async () => {
+  test('[entity-t265] a value without the form of the target id is a code; what is stored is the id', async () => {
     const product = await products.insert({
       name: 'Lamp',
       brand: { id: 'GLX' },
@@ -315,7 +315,7 @@ describe('[15.2] related values going in', () => {
     );
   });
 
-  test('[15.2.4] a code in the form of the id is refused when written', async () => {
+  test('[entity-t266] a code in the form of the id is refused when written', async () => {
     await assert.rejects(
       brands.insert({ name: 'Bad', code: '9b2f6f3e-8f0e-4c3b-9a55-0c7f2a1d4e11' }),
       InvalidCodeError,
@@ -324,7 +324,7 @@ describe('[15.2] related values going in', () => {
     await assert.rejects(tags.update(red['id'] as number, { code: '7' }), InvalidCodeError);
   });
 
-  test('[15.2.5] a code is a text unique on its own, one per entity, of an entity whose ids have a form', () => {
+  test('[entity-t267] a code is a text unique on its own, one per entity, of an entity whose ids have a form', () => {
     assert.equal(
       testTool.codeOf(() => {
         @Entity('test.relations.BadWith')
@@ -367,13 +367,13 @@ describe('[15.2] related values going in', () => {
     );
   });
 
-  test('[15.2.6] a relation to an entity without a repository or a remote is a developer error', async () => {
+  test('[entity-t268] a relation to an entity without a repository or a remote is a developer error', async () => {
     await assert.rejects(products.insert({ name: 'X', maker: { id: 'm1' } }), DeveloperError);
   });
 });
 
-describe('[15.3] related values going out', () => {
-  test('[15.3.1] a missing source and an unreadable one are both named ?{id}, nothing more', async () => {
+describe('related values going out', () => {
+  test('[entity-t269] a missing source and an unreadable one are both named ?{id}, nothing more', async () => {
     const product = await products.insert({ name: 'Drill', supplier: { id: 's1' } });
     const ghost = { ...product, brand: { id: 'gone' }, supplier: { id: 's9' } };
     const [view] = await products.views([ghost]);
@@ -389,8 +389,8 @@ describe('[15.3] related values going out', () => {
   });
 });
 
-describe('[15.4] one read per target', () => {
-  test('[15.4.1] reads of the same tick are joined into one store read', async () => {
+describe('one read per target', () => {
+  test('[entity-t270] reads of the same tick are joined into one store read', async () => {
     const one = await brands.insert({ name: 'One' });
     const two = await brands.insert({ name: 'Two' });
     const reads = vi.spyOn(StoreCollection.prototype, 'getMany');
@@ -409,7 +409,7 @@ describe('[15.4] one read per target', () => {
     assert.equal((await brands.getMany([one['id'] as string, two['id'] as string])).length, 2);
   });
 
-  test('[15.4.2] a target is read in parts of RelationSettings.partSize', async () => {
+  test('[entity-t271] a target is read in parts of RelationSettings.partSize', async () => {
     settings.$testSet(RelationSettings, { partSize: 2 });
     try {
       const reads = vi.spyOn(StoreCollection.prototype, 'getMany');
@@ -424,7 +424,7 @@ describe('[15.4] one read per target', () => {
     }
   });
 
-  test('[15.4.3] a write reads each target once, ids and codes, every target at the same time', async () => {
+  test('[entity-t272] a write reads each target once, ids and codes, every target at the same time', async () => {
     const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
     const product = await products.insert({
       name: 'Toaster',
@@ -438,7 +438,7 @@ describe('[15.4] one read per target', () => {
     testMatch.same(remoteCalls.at(-1), { route: 'portionsOf', ids: ['s2'] });
   });
 
-  test('[15.4.4] views read each target once for all the records, through the local pair cache', async () => {
+  test('[entity-t273] views read each target once for all the records, through the local pair cache', async () => {
     const a = await products.insert({
       name: 'A',
       brand: { id: acme['id'] },
@@ -483,7 +483,7 @@ describe('[15.4] one read per target', () => {
     reads.mockRestore();
   });
 
-  test('[15.4.5] the call memo keeps what was read for the rest of the call; a write forgets it', async () => {
+  test('[entity-t274] the call memo keeps what was read for the rest of the call; a write forgets it', async () => {
     const conn = cache.get('main');
     const gets = vi.spyOn(conn, 'get');
     await asl.$test({}, async () => {
@@ -502,8 +502,8 @@ describe('[15.4] one read per target', () => {
   });
 });
 
-describe('[15.5] who wrote', () => {
-  test('[15.5.1] createdBy is [client, user, actor], trailing empty slots and an actor equal to the user left out', async () => {
+describe('who wrote', () => {
+  test('[entity-t275] createdBy is [client, user, actor], trailing empty slots and an actor equal to the user left out', async () => {
     const written = async (): Promise<unknown> =>
       (await countries.insert({ id: `C${String(Date.now())}${String(Math.random())}`, name: 'x' }))[
         'createdBy'
@@ -528,8 +528,8 @@ describe('[15.5] who wrote', () => {
   });
 });
 
-describe('[15.6] another tenant', () => {
-  test('[15.6.1] the pair cache keeps the pairs of each isolation apart', async () => {
+describe('another tenant', () => {
+  test('[entity-t276] the pair cache keeps the pairs of each isolation apart', async () => {
     tenant = 't2';
     try {
       const brand = await brands.insert({ name: 'Other Acme', code: 'ACME' });
@@ -545,7 +545,7 @@ describe('[15.6] another tenant', () => {
   });
 });
 
-describe('[15.7] the shared pair cache and pair events', () => {
+describe('the shared pair cache and pair events', () => {
   const listener = new EntityPairListener();
   /** What another pod has: an empty local pair cache for the record (the shared one is kept). */
   const forgetLocal = async (entity: string, id: string, isolation?: Record<string, string>) => {
@@ -581,7 +581,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     await pairs.close();
   });
 
-  test('[15.7.1] views read the local pair cache, then the shared one, then the source; remotes too', async () => {
+  test('[entity-t277] views read the local pair cache, then the shared one, then the source; remotes too', async () => {
     // Earlier tests left the supplier and its country in the local pair cache.
     await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
     await forgetLocal('test.relations.Country', 'TR');
@@ -603,7 +603,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     reads.mockRestore();
   });
 
-  test('[15.7.2] a write retires the shared key; a read right after it does not put it back', async () => {
+  test('[entity-t278] a write retires the shared key; a read right after it does not put it back', async () => {
     await brands.update(brand['id'] as string, { name: 'Shared 2' });
     assert.equal(await pairs.get(key), undefined);
     const [view] = await products.views([product]);
@@ -611,7 +611,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     assert.equal(await pairs.get(key), undefined);
   });
 
-  test('[15.7.3] with pairEvents, a change of a pair field, a trash and a remove leave {entity}.pair-changed', async () => {
+  test('[entity-t279] with pairEvents, a change of a pair field, a trash and a remove leave {entity}.pair-changed', async () => {
     const handled: [string, OutboxEvent['data']][] = [];
     const relay = new OutboxRelay({
       handlers: [
@@ -650,7 +650,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     );
   });
 
-  test('[15.7.4] the listener is a broadcast consumer; an event clears the local pair cache of the pod', async () => {
+  test('[entity-t280] the listener is a broadcast consumer; an event clears the local pair cache of the pod', async () => {
     settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
     const broker = BrokerMemory.create('pairs').configure({}).attach();
     await broker.connect();
@@ -698,7 +698,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     }
   });
 
-  test('[15.7.5] the pair topic is the FQN with each part in lowercase kebab-case, then pair-changed', () => {
+  test('[entity-t281] the pair topic is the FQN with each part in lowercase kebab-case, then pair-changed', () => {
     assert.equal(entityNames.pairTopic('velo.catalog.Brand'), 'velo.catalog.brand.pair-changed');
     assert.equal(entityNames.pairTopic('velo.shop.OrderLine'), 'velo.shop.order-line.pair-changed');
     assert.equal(entityNames.pairTopic('velo.web.HTMLPage'), 'velo.web.html-page.pair-changed');
@@ -706,7 +706,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     assert.equal(entityNames.key('velo.shop.OrderLine'), 'velo.shop.order-line');
   });
 
-  test('[15.7.6] with pairEvents: no event on an insert or an update outside the pair; one on a pair update, a trash and a remove', async () => {
+  test('[entity-t282] with pairEvents: no event on an insert or an update outside the pair; one on a pair update, a trash and a remove', async () => {
     assert.equal(new RelationSettings().pairEvents, false);
     settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
     const handled: OutboxEvent[] = [];
@@ -751,7 +751,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     );
   });
 
-  test('[15.7.7] the listener subscribes to the pair topics of the local and remote sources, also of one added after start', async () => {
+  test('[entity-t283] the listener subscribes to the pair topics of the local and remote sources, also of one added after start', async () => {
     const broker = BrokerMemory.create('pair-topics').configure({}).attach();
     await broker.connect();
     const subscribe = vi.spyOn(broker, 'subscribe');
@@ -806,7 +806,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     testMatch.same(onBroker.topics, []);
   });
 
-  test('[15.7.8] an event clears the local entry and the key of this service in its shared pair cache', async () => {
+  test('[entity-t284] an event clears the local entry and the key of this service in its shared pair cache', async () => {
     settings.$testSet(RelationSettings, { sharedPairCache: 'pairs', pairEvents: true });
     const fresh = await brands.insert({ name: 'Fresh' });
     const owner = await products.insert({ name: 'F', brand: { id: fresh['id'] } });
@@ -851,7 +851,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     }
   });
 
-  test('[15.7.9] an event retires the shared key before it clears the local one, so a read between them brings nothing old back', async () => {
+  test('[entity-t285] an event retires the shared key before it clears the local one, so a read between them brings nothing old back', async () => {
     settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
     const late = await brands.insert({ name: 'Late' });
     const owner = await products.insert({ name: 'L', brand: { id: late['id'] } });
@@ -877,7 +877,7 @@ describe('[15.7] the shared pair cache and pair events', () => {
     assert.equal(await name(), 'Late 2');
   });
 
-  test('[15.7.10] a corrupt or foreign value in the shared pair cache is a miss; the key is dropped and written again', async () => {
+  test('[entity-t286] a corrupt or foreign value in the shared pair cache is a miss; the key is dropped and written again', async () => {
     settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
     for (const bad of ['{not json', '[1,2]', 'null']) {
       const broken = await brands.insert({ name: 'Broken' });
@@ -896,8 +896,8 @@ describe('[15.7] the shared pair cache and pair events', () => {
   });
 });
 
-describe('[15.8] codes of a remote target', () => {
-  test('[15.8.1] a value the remote does not find as an id is sent as a code; what is stored is the id', async () => {
+describe('codes of a remote target', () => {
+  test('[entity-t287] a value the remote does not find as an id is sent as a code; what is stored is the id', async () => {
     remoteCalls.length = 0;
     const product = await products.insert({ name: 'Coded', supplier: { id: 'SUP' } });
     testMatch.same(product['supplier'], { id: 's1', country: { id: 'TR' } });
@@ -907,7 +907,7 @@ describe('[15.8] codes of a remote target', () => {
     ]);
   });
 
-  test('[15.8.2] an id found as an id asks for no codes; a value with :: is only a code', async () => {
+  test('[entity-t288] an id found as an id asks for no codes; a value with :: is only a code', async () => {
     remoteCalls.length = 0;
     await products.insert({ name: 'By id', supplier: { id: 's2' } });
     testMatch.same(remoteCalls, [{ route: 'portionsOf', ids: ['s2'] }]);
@@ -917,7 +917,7 @@ describe('[15.8] codes of a remote target', () => {
     testMatch.same(remoteCalls, [{ route: 'portionsByCode', ids: ['PA::RTS'] }]);
   });
 
-  test('[15.8.3] a value found neither way fails the write; a remote without the route takes ids only', async () => {
+  test('[entity-t289] a value found neither way fails the write; a remote without the route takes ids only', async () => {
     await assert.rejects(
       products.insert({ name: 'X', supplier: { id: 'NOPE' } }),
       RelationNotFoundError,

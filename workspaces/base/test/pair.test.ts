@@ -74,15 +74,15 @@ afterAll(() => {
   entityContext.$testReset();
 });
 
-describe('[4.1] pair spec', () => {
-  test('[4.1.1] takes keys from fields and functions; name falls back to the name field', () => {
+describe('pair spec', () => {
+  test('[entity-t232] takes keys from fields and functions; name falls back to the name field', () => {
     testMatch.same(entityMeta.of(Status).pair.fields, { name: 'title', icon: 'icon' });
     testMatch.same(Object.keys(entityMeta.of(Status).pair.computed), ['color']);
     testMatch.same(entityMeta.of(Tag).pair.fields, { name: 'name' });
     testMatch.same(entityMeta.of(Person).pair.fields, {});
   });
 
-  test('[4.1.2] refuses a key given twice, an unknown key and a field that is not a text', () => {
+  test('[entity-t233] refuses a key given twice, an unknown key and a field that is not a text', () => {
     assert.equal(
       testTool.codeOf(() => {
         @Entity('test.pair.Twice', { pair: { icon: () => 'x' } })
@@ -110,8 +110,8 @@ describe('[4.1] pair spec', () => {
   });
 });
 
-describe('[4.2] pairs', () => {
-  test('[4.2.1] fills the fixed keys; texts in the caller language; empty keys are left out', async () => {
+describe('pairs', () => {
+  test('[entity-t234] fills the fixed keys; texts in the caller language; empty keys are left out', async () => {
     const active = await statuses.insert({
       id: 'on',
       title: { tr: 'Açık', en: 'On' },
@@ -132,7 +132,7 @@ describe('[4.2] pairs', () => {
     testMatch.same(statuses.pair(passive), { id: 'off', name: 'Kapalı', color: '#c62828' });
   });
 
-  test('[4.2.2] a computed name, a name field, or the id', async () => {
+  test('[entity-t235] a computed name, a name field, or the id', async () => {
     const ada = await people.insert({ id: 'p1', first: 'Ada', last: 'Lovelace' });
     testMatch.same(people.pair(ada), { id: 'p1', name: 'Ada Lovelace' });
     const tag = await tags.insert({ id: 't1', name: 'Sale' });

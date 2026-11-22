@@ -40,7 +40,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
 };
 
 describe.skipIf(url === undefined)(
-  '[2] couchbase',
+  'couchbase',
   () => {
     entityStoreSuite(2, create);
   },

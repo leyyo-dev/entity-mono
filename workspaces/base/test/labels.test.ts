@@ -93,16 +93,16 @@ afterAll(() => {
   root.remove();
 });
 
-describe('[9.1] stereotypes', () => {
-  test('[9.1.1] an entity is a dto:entity, a repository a repository even when injectable', () => {
+describe('stereotypes', () => {
+  test('[entity-t187] an entity is a dto:entity, a repository a repository even when injectable', () => {
     testMatch.like(stereotypes.of(Product), { kind: 'dto', sub: 'entity' });
     assert.equal(stereotypes.of(ProductRepo)?.kind, 'repository');
     assert.equal(stereotypes.of(CountryRepo)?.kind, 'repository');
   });
 });
 
-describe('[9.2] enum labels', () => {
-  test('[9.2.1] a view names enum values by their texts in the caller language, nested and listed', async () => {
+describe('enum labels', () => {
+  test('[entity-t188] a view names enum values by their texts in the caller language, nested and listed', async () => {
     const view = await products.viewOf(product);
     testMatch.like(view['country'], { region: { id: 'europe', name: 'Avrupa' } });
     testMatch.same(view['markets'], [
@@ -111,7 +111,7 @@ describe('[9.2] enum labels', () => {
     ]);
   });
 
-  test('[9.2.2] without a text, or a list without an FQN, the value is the name', async () => {
+  test('[entity-t189] without a text, or a list without an FQN, the value is the name', async () => {
     language = 'de';
     const view = await products.viewOf(product);
     testMatch.same(view['markets'], [
@@ -123,8 +123,8 @@ describe('[9.2] enum labels', () => {
   });
 });
 
-describe('[9.3] entity texts', () => {
-  test('[9.3.1] an entity has its meta, property and actions texts in the caller language', () => {
+describe('entity texts', () => {
+  test('[entity-t190] an entity has its meta, property and actions texts in the caller language', () => {
     testMatch.same(entityMeta.texts(Product), {
       meta: { title: 'Ürün', 'title#plural': 'Ürünler' },
       property: { status: 'Durum', 'status#hint': 'Satışta mı' },

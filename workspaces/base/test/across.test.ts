@@ -89,8 +89,8 @@ afterAll(() => {
   permissionCheck.$testReset();
 });
 
-describe('[24.1] reads across isolations', () => {
-  test('[24.1.1] with the permission, find, get, getMany, exists and pairs read the records of every branch', async () => {
+describe('reads across isolations', () => {
+  test('[entity-t122] with the permission, find, get, getMany, exists and pairs read the records of every branch', async () => {
     granted = [`${veloFqns.rental}:across`];
     const across = rentals.across();
     const [other = ''] = byBranch.get(amsterdam) ?? [];
@@ -115,7 +115,7 @@ describe('[24.1] reads across isolations', () => {
     });
   });
 
-  test('[24.1.2] list pages through the branches of the view, with filters and sorts', async () => {
+  test('[entity-t123] list pages through the branches of the view, with filters and sorts', async () => {
     granted = [`${veloFqns.rental}:across`];
     const all = await rentals.across().list({}, { limit: 100 });
     assert.equal(all.pagination.total, 6);
@@ -139,7 +139,7 @@ describe('[24.1] reads across isolations', () => {
     assert.ok(error instanceof FilterFieldError);
   });
 
-  test('[24.1.3] every call is logged with the caller and what it read', async () => {
+  test('[entity-t124] every call is logged with the caller and what it read', async () => {
     granted = [`${veloFqns.rental}:across`];
     const lines = logger.$testCapture();
     const [id = ''] = byBranch.get(kobenhavn) ?? [];
@@ -155,8 +155,8 @@ describe('[24.1] reads across isolations', () => {
   });
 });
 
-describe('[24.2] refusals', () => {
-  test('[24.2.1] without the permission, or without a security hook, every read is refused', async () => {
+describe('refusals', () => {
+  test('[entity-t125] without the permission, or without a security hook, every read is refused', async () => {
     const across = rentals.across();
     for (const call of [() => across.find('x'), () => across.list(), () => across.pairs(['x'])]) {
       const error = await testTool.rejectionOf(call());
@@ -176,7 +176,7 @@ describe('[24.2] refusals', () => {
     }
   });
 
-  test('[24.2.2] a global entity, a foreign isolation name and an id of a counter without its isolation are developer errors', async () => {
+  test('[entity-t126] a global entity, a foreign isolation name and an id of a counter without its isolation are developer errors', async () => {
     granted = [`${veloFqns.repairTicket}:across`];
     const codeOf = (work: () => unknown): string | undefined => {
       try {

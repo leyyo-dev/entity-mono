@@ -130,8 +130,8 @@ function textOf(op: StoreCondition['op'], values?: readonly StoreScalar[]): stri
   return builder.compare('x', values === undefined ? { op } : { op, values });
 }
 
-describe('[3.1] the operator switch of SqlBuilder', () => {
-  test('[3.1.1] every operator has a text from the hooks', () => {
+describe('the operator switch of SqlBuilder', () => {
+  test('[entity-t507] every operator has a text from the hooks', () => {
     // A key per operator: the compiler refuses the object when an operator is missing.
     const ops: Record<StoreCondition['op'], readonly StoreScalar[]> = {
       null: [],
@@ -174,7 +174,7 @@ describe('[3.1] the operator switch of SqlBuilder', () => {
     }
   });
 
-  test('[3.1.2] a negated operator is the NOT of its operator under the same type guard', () => {
+  test('[entity-t508] a negated operator is the NOT of its operator under the same type guard', () => {
     assert.equal(textOf('starts', ['a']), '[string(x): starts(x, $1)]');
     assert.equal(textOf('not-starts', ['a']), '[string(x): NOT (starts(x, $1))]');
     assert.equal(textOf('not-matches', ['a*']), '[string(x): NOT (matches(x, $1))]');
@@ -192,19 +192,19 @@ describe('[3.1] the operator switch of SqlBuilder', () => {
     assert.equal(textOf('not-null'), '(valued(x))');
   });
 
-  test('[3.1.3] ordered operators compare numbers as numbers and strings as text', () => {
+  test('[entity-t509] ordered operators compare numbers as numbers and strings as text', () => {
     assert.equal(textOf('gt', [5]), '[number(x): n(x) > $1]');
     assert.equal(textOf('lte', ['m']), '[string(x): s(x) <= $1]');
     assert.equal(textOf('not-between', [1, 9]), '[number(x): n(x) NOT BETWEEN $1 AND $2]');
     assert.equal(textOf('between', ['a', 'f']), '[string(x): s(x) BETWEEN $1 AND $2]');
   });
 
-  test('[3.1.4] exists asks every key once, in order', () => {
+  test('[entity-t510] exists asks every key once, in order', () => {
     assert.equal(textOf('exists', ['a', 'b', 'a']), '[object(x): keys(x, a|b)]');
     assert.equal(textOf('not-exists', ['a']), '[object(x): NOT (keys(x, a))]');
   });
 
-  test('[3.1.5] without an own guard, a condition is a CASE that is false for another type', () => {
+  test('[entity-t511] without an own guard, a condition is a CASE that is false for another type', () => {
     const builder = new HookBuilder(new TestDialect(), 'v');
     assert.equal(
       builder.compare('x', { op: 'contains', values: ['a'] }),

@@ -59,7 +59,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
   };
 };
 
-describe.skipIf(!isSet)('[2] clickhouse', () => {
+describe.skipIf(!isSet)('clickhouse', () => {
   entityStoreSuite(2, create);
   entityStoreUniqueSuite(2, 5, create);
 });
@@ -72,13 +72,13 @@ class Sale {
   @Field('leyyo.core.PlainText | undefined') note?: string;
 }
 
-describe('[3.1] setup without a server', () => {
+describe('setup without a server', () => {
   afterEach(() => {
     entityStores.$testReset();
     columnars.$testReset();
   });
 
-  test('[3.1.1] the database is not there before connecting; no transactions, no unique indexes', () => {
+  test('[entity-t422] the database is not there before connecting; no transactions, no unique indexes', () => {
     const store = ClickhouseEntityStore.create('early').attach();
     assert.equal(store.isConnected, false);
     assert.equal(store.tech, 'clickhouse');
@@ -87,7 +87,7 @@ describe('[3.1] setup without a server', () => {
     testMatch.same(store.capabilities, { hasUniqueIndexes: false, hasTransactions: false });
   });
 
-  test('[3.1.2] a missing name or a token of something else is a developer error', async () => {
+  test('[entity-t423] a missing name or a token of something else is a developer error', async () => {
     assert.equal(
       await testTool.rejectionCodeOf(() =>
         ClickhouseEntityStore.create('none').database('missing').attach().connect(),
@@ -104,7 +104,7 @@ describe('[3.1] setup without a server', () => {
     );
   });
 
-  test('[3.1.3] a plain column has a snake_case name of its own, a path and one type', async () => {
+  test('[entity-t424] a plain column has a snake_case name of its own, a path and one type', async () => {
     const col = ClickhouseEntityStore.create('cols').attach().collection('items');
     for (const column of [
       { name: 'Bad', path: 'a', type: 'UInt8' },
@@ -116,7 +116,7 @@ describe('[3.1] setup without a server', () => {
     }
   });
 
-  test('[3.1.4] a transaction is refused', async () => {
+  test('[entity-t425] a transaction is refused', async () => {
     const store = ClickhouseEntityStore.create('tx').attach();
     assert.equal(
       await testTool.rejectionCodeOf(() => store.transaction(() => Promise.resolve())),
@@ -125,8 +125,8 @@ describe('[3.1] setup without a server', () => {
   });
 });
 
-describe('[3.2] plain columns of an entity', () => {
-  test('[3.2.1] the date parts and the exchange values, snake_case', () => {
+describe('plain columns of an entity', () => {
+  test('[entity-t426] the date parts and the exchange values, snake_case', () => {
     const columns = clickhouseColumns.of(entityMeta.of(Sale), ['try', 'usd']);
     const names = columns.map((c) => `${c.name} ${c.type} ${c.path}`);
     assert.ok(names.includes('sale_date_year UInt16 saleDateParts.year'));
@@ -140,13 +140,13 @@ describe('[3.2] plain columns of an entity', () => {
     assert.equal(columns.length, 9 * 2 + 3 + 2);
   });
 
-  test('[3.2.2] no currencies, no value columns', () => {
+  test('[entity-t427] no currencies, no value columns', () => {
     const columns = clickhouseColumns.of(entityMeta.of(Sale));
     assert.equal(columns.filter((c) => c.name.startsWith('total_')).length, 3);
   });
 });
 
-describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', () => {
+describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => {
   const table = `sales_${String(process.pid)}_${String(Date.now())}`;
   let database: ColumnarClickhouse;
   let sales: Repo;
@@ -191,11 +191,11 @@ describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', 
     recordFeeds.$testReset();
   }, 120_000);
 
-  test('[4.1.1] copies only the repositories of other stores', () => {
+  test('[entity-t428] copies only the repositories of other stores', () => {
     testMatch.same(mirror.repositories, [sales]);
   });
 
-  test('[4.1.2] creates the table with the plain columns', async () => {
+  test('[entity-t429] creates the table with the plain columns', async () => {
     await mirror.ensureTables();
     await mirror.ensureTables();
     const columns = await database.execute<{ name: string; type: string }>(
@@ -208,7 +208,7 @@ describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', 
     assert.equal(byName.get('doc'), 'JSON');
   }, 60_000);
 
-  test('[4.1.3] a written record is copied with its date parts and exchange values', async () => {
+  test('[entity-t430] a written record is copied with its date parts and exchange values', async () => {
     await mirror.start();
     assert.equal(recordFeeds.isFollowed('test.clickhouse.Sale'), true);
     await sales.insert({
@@ -234,7 +234,7 @@ describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', 
     assert.equal((await rows())[0]?.['created_at_year'], new Date().getUTCFullYear());
   }, 60_000);
 
-  test('[4.1.4] an update is copied again, a trash removes the copy, a recover brings it back', async () => {
+  test('[entity-t431] an update is copied again, a trash removes the copy, a recover brings it back', async () => {
     await sales.update('s1', { note: 'second' });
     await relay.runOnce();
     assert.equal((await rows())[0]?.['note'], 'second');
@@ -249,7 +249,7 @@ describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', 
     );
   }, 60_000);
 
-  test('[4.1.5] copyAll copies the records written before; a stop stops the events', async () => {
+  test('[entity-t432] copyAll copies the records written before; a stop stops the events', async () => {
     await mirror.stop();
     assert.equal(recordFeeds.isFollowed('test.clickhouse.Sale'), false);
     await sales.insert({
@@ -272,7 +272,7 @@ describe.skipIf(!isSet)('[4.1] mirror: change data capture through the outbox', 
     );
   }, 60_000);
 
-  test('[4.1.6] a mirror into a store of another kind is a developer error', async () => {
+  test('[entity-t433] a mirror into a store of another kind is a developer error', async () => {
     await MemoryEntityStore.create('other').attach().connect();
     const wrong = new ClickhouseEntityMirror({ store: 'other', entities: [Sale] });
     testMatch.same(wrong.repositories, [sales]);

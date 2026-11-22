@@ -50,7 +50,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
   };
 };
 
-describe.skipIf(!isSet)('[2] postgres', () => {
+describe.skipIf(!isSet)('postgres', () => {
   entityStoreSuite(2, create);
   entityStoreUniqueSuite(2, 5, create);
 });
@@ -65,13 +65,13 @@ sqlSetupSuite({
   },
 });
 
-describe('[3.2] error mapping', () => {
+describe('error mapping', () => {
   afterEach(() => {
     entityStores.$testReset();
     sqls.$testReset();
   });
 
-  test('[3.2.1] only a duplicate is StoreExistsError; a failed integrity rule passes through as it is', () => {
+  test('[entity-t494] only a duplicate is StoreExistsError; a failed integrity rule passes through as it is', () => {
     const store = PostgresEntityStore.create('mapped').attach();
     const params = { collection: 'items', key: 'a' };
     const taken = store.mapError(
@@ -100,7 +100,7 @@ describe('[3.2] error mapping', () => {
   });
 });
 
-describe.skipIf(!isSet)('[4.1] transactions on a server', () => {
+describe.skipIf(!isSet)('transactions on a server', () => {
   afterEach(async () => {
     await sqls.get('tx-db').close();
     entityStores.$testReset();
@@ -115,7 +115,7 @@ describe.skipIf(!isSet)('[4.1] transactions on a server', () => {
     return store;
   };
 
-  test('[4.1.1] a COMMIT that the server answers with ROLLBACK is an error, never a success', async () => {
+  test('[entity-t495] a COMMIT that the server answers with ROLLBACK is an error, never a success', async () => {
     const store = await open();
     const error = await testTool.rejectionOf(
       store.inTransaction(async (session) => {
@@ -127,7 +127,7 @@ describe.skipIf(!isSet)('[4.1] transactions on a server', () => {
     assert.ok(error instanceof SqlDatabaseError);
   });
 
-  test('[4.1.2] the errors of the work come out as they were thrown; those of the database mapped', async () => {
+  test('[entity-t496] the errors of the work come out as they were thrown; those of the database mapped', async () => {
     const store = await open();
     const own = new TypeError('own');
     await assert.rejects(

@@ -77,8 +77,8 @@ afterAll(() => {
   entityContext.$testReset();
 });
 
-describe('[16.1] resource texts', () => {
-  test('[16.1.1] off by default: nothing is listened to', async () => {
+describe('resource texts', () => {
+  test('[entity-t394] off by default: nothing is listened to', async () => {
     const channel = new FakeChannel();
     const listener = new EntityTextListener({ channel });
     await listener.start();
@@ -86,7 +86,7 @@ describe('[16.1] resource texts', () => {
     await listener.stop();
   });
 
-  test('[16.1.2] a changed resource is written into the I18n fields of its record', async () => {
+  test('[entity-t395] a changed resource is written into the I18n fields of its record', async () => {
     settings.$testSet(TextSettings, { shouldTakeResourceTexts: true });
     await products.insert({ id: '42', name: { tr: 'Eski', en: 'Old' }, sku: 'A-1' });
     const channel = new FakeChannel();

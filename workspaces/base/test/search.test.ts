@@ -122,8 +122,8 @@ afterEach(() => {
   tenant = 't1';
 });
 
-describe('[14.1] model', () => {
-  test('[14.1.1] the levels of the fields become the paths of the search document', () => {
+describe('model', () => {
+  test('[entity-t367] the levels of the fields become the paths of the search document', () => {
     testMatch.same(entityMeta.of(Product).search, {
       high: ['name'],
       middle: ['code', 'brand.name'],
@@ -131,7 +131,7 @@ describe('[14.1] model', () => {
     testMatch.same(entityMeta.of(Tag).search, { high: [], middle: [] });
   });
 
-  test('[14.1.2] a search text needs @Search fields and a hook that answers', async () => {
+  test('[entity-t368] a search text needs @Search fields and a hook that answers', async () => {
     await assert.rejects(tags.list({ query: 'x' }), FilterFieldError);
     await assert.rejects(
       products.list({ query: 'x' }),
@@ -141,7 +141,7 @@ describe('[14.1] model', () => {
     );
   });
 
-  test('[14.1.3] only one attached hook answers searches', async () => {
+  test('[entity-t369] only one attached hook answers searches', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine));
     entities.hook({ announced: () => undefined });
@@ -157,7 +157,7 @@ describe('[14.1] model', () => {
 
 /** The flow of a search index: writes, searches, isolation, trash, recover, remove, reindex. */
 function searchFlow(prefix: string, makeEngine: () => SearchBase): void {
-  test(`[${prefix}.1] writes reach the index through the outbox and are found by their texts`, async () => {
+  test(`[entity-t370] writes reach the index through the outbox and are found by their texts`, async () => {
     const engine = await openEngine(makeEngine());
     entities.hook(searchIndexHook(engine, { index: `entity_search_${prefix.replace('.', '_')}` }));
     const acme = await brands.insert({ name: 'Acme' });
@@ -210,12 +210,12 @@ function searchFlow(prefix: string, makeEngine: () => SearchBase): void {
   });
 }
 
-describe('[14.2] memory index', () => {
+describe('memory index', () => {
   searchFlow('14.2', () => SearchMemory.create().configure({}).attach());
 });
 
-describe('[14.3] documents', () => {
-  test('[14.3.1] carry the relations as search pairs and a hook gets them awaited', async () => {
+describe('documents', () => {
+  test('[entity-t371] carry the relations as search pairs and a hook gets them awaited', async () => {
     const got: EntitySearchDocument[] = [];
     const hook: EntityHook = {
       documentUpserted: (d) => {
@@ -242,7 +242,7 @@ describe('[14.3] documents', () => {
     await settle();
   });
 
-  test('[14.3.2] a failing hook rejects, so the broker retries the event', async () => {
+  test('[entity-t372] a failing hook rejects, so the broker retries the event', async () => {
     entities.hook({ documentUpserted: () => Promise.reject(new Error('down')) });
     const product = await products.insert({ name: 'Saw' });
     await assert.rejects(
@@ -259,7 +259,7 @@ describe('[14.3] documents', () => {
     await settle();
   });
 
-  test('[14.3.3] an older revision never replaces a newer one in the index', async () => {
+  test('[entity-t373] an older revision never replaces a newer one in the index', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     const hook = searchIndexHook(engine, { index: 'entity_search_revisions' });
     const base = {
@@ -281,7 +281,7 @@ describe('[14.3] documents', () => {
     testMatch.same(result, { ids: ['p1'], more: false });
   });
 
-  test('[14.3.4] a record that left search keeps a tombstone: a late document does not bring it back, a newer revision or a new insert does', async () => {
+  test('[entity-t374] a record that left search keeps a tombstone: a late document does not bring it back, a newer revision or a new insert does', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     const hook = searchIndexHook(engine, { index: 'entity_search_tombstones' });
     const key = { entity: 'test.search.Product', id: 'p2', isolation: { tenant: 't1' } };
@@ -320,7 +320,7 @@ describe('[14.3] documents', () => {
     testMatch.same(await ids('reborn'), ['p2']);
   });
 
-  test('[14.3.5] two documents of a record in flight are written one after another, so the older never lands last', async () => {
+  test('[entity-t375] two documents of a record in flight are written one after another, so the older never lands last', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     const hook = searchIndexHook(engine, { index: 'entity_search_in_turn' });
     const base = {
@@ -360,7 +360,7 @@ describe('[14.3] documents', () => {
 // otherwise.
 const meili = testTool.envOf('SEARCH_MEILI');
 
-describe.skipIf(meili['url'] === undefined)('[14.4] Meilisearch', () => {
+describe.skipIf(meili['url'] === undefined)('Meilisearch', () => {
   searchFlow('14.4', () =>
     SearchMeili.create()
       .configure({ url: meili['url'] ?? '', apiKey: meili['apiKey'] })
@@ -368,7 +368,7 @@ describe.skipIf(meili['url'] === undefined)('[14.4] Meilisearch', () => {
   );
 });
 
-describe('[14.5] hook levels', () => {
+describe('hook levels', () => {
   /** A hook that records the ids of the documents it gets. */
   const recorder = (): { hook: EntityHook; ids: string[] } => {
     const ids: string[] = [];
@@ -384,7 +384,7 @@ describe('[14.5] hook levels', () => {
     };
   };
 
-  test('[14.5.1] a model with hooks of its own sends only to them, the others to the defaults', async () => {
+  test('[entity-t376] a model with hooks of its own sends only to them, the others to the defaults', async () => {
     const all = recorder();
     const mine = recorder();
     entities.hook(all.hook);
@@ -399,7 +399,7 @@ describe('[14.5] hook levels', () => {
     await settle();
   });
 
-  test('[14.5.2] a default with override takes every model and skips their own hooks', async () => {
+  test('[entity-t377] a default with override takes every model and skips their own hooks', async () => {
     const all = recorder();
     const mine = recorder();
     const over = recorder();
@@ -417,7 +417,7 @@ describe('[14.5] hook levels', () => {
     await settle();
   });
 
-  test('[14.5.3] each model is searched in the index of its own hooks, else of the defaults', async () => {
+  test('[entity-t378] each model is searched in the index of its own hooks, else of the defaults', async () => {
     const shared = await openEngine(SearchMemory.create('shared').configure({}).attach());
     const own = await openEngine(SearchMemory.create('own').configure({}).attach());
     entities.hook(searchIndexHook(shared, { index: 'entity_search_shared' }));
@@ -437,7 +437,7 @@ describe('[14.5] hook levels', () => {
     await settle();
   });
 
-  test('[14.5.4] override is for the defaults, and a model has one answering hook', async () => {
+  test('[entity-t379] override is for the defaults, and a model has one answering hook', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     assert.equal(
       testTool.codeOf(() => {
@@ -461,8 +461,8 @@ describe('[14.5] hook levels', () => {
   });
 });
 
-describe('[14.6] without a broker', () => {
-  test('[14.6.1] the relay hands the events to a feeder of the process', async () => {
+describe('without a broker', () => {
+  test('[entity-t380] the relay hands the events to a feeder of the process', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine, { index: 'entity_search_local' }));
     const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
@@ -475,8 +475,8 @@ describe('[14.6] without a broker', () => {
   });
 });
 
-describe('[14.7] relations of a search document', () => {
-  test('[14.7.1] are read once per target over every field, all targets at the same time', async () => {
+describe('relations of a search document', () => {
+  test('[entity-t381] are read once per target over every field, all targets at the same time', async () => {
     const kits = repo(Kit, 'products');
     const [a, b, c] = await Promise.all(
       ['A', 'B', 'C'].map((name) => brands.insert({ name: `Brand ${name}` })),
@@ -513,8 +513,8 @@ describe('[14.7] relations of a search document', () => {
   });
 });
 
-describe('[14.8] late events', () => {
-  test('[14.8.1] a record-trashed that comes again after the recover leaves the live record in search', async () => {
+describe('late events', () => {
+  test('[entity-t382] a record-trashed that comes again after the recover leaves the live record in search', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine, { index: 'entity_search_late' }));
     const product = await products.insert({ name: 'Late anvil' });
@@ -540,7 +540,7 @@ describe('[14.8] late events', () => {
     testMatch.same(await found('anvil'), []);
   });
 
-  test('[14.8.2] a cache that missed the retire of a write never feeds the older copy', async () => {
+  test('[entity-t383] a cache that missed the retire of a write never feeds the older copy', async () => {
     const got: EntitySearchDocument[] = [];
     entities.hook({
       documentUpserted: (d) => {
@@ -571,7 +571,7 @@ describe('[14.8] late events', () => {
     await settle();
   });
 
-  test('[14.8.3] an insert whose "not found" stayed in the cache is fed; a store behind the event is tried again', async () => {
+  test('[entity-t384] an insert whose "not found" stayed in the cache is fed; a store behind the event is tried again', async () => {
     const got: EntitySearchDocument[] = [];
     entities.hook({
       documentUpserted: (d) => {

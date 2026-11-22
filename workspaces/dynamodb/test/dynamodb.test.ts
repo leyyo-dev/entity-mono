@@ -31,7 +31,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
 };
 
 describe.skipIf(endpoint === undefined)(
-  '[2] dynamodb',
+  'dynamodb',
   () => {
     entityStoreSuite(2, create);
   },

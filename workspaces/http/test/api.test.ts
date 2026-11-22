@@ -20,7 +20,7 @@ import {
   entityStores,
 } from '@leyyo/entity';
 import { EntityApi, EntityController } from '@leyyo/entity-http';
-import { Authenticate, authSchemes } from '@leyyo/security';
+import { Authenticate, PlainSecurityProvider } from '@leyyo/security';
 import { Remote } from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
@@ -95,12 +95,19 @@ async function call(
 
 beforeAll(async () => {
   // The scheme of a bare @Authenticate() (jwt): the claims are the JSON after `Bearer `.
-  authSchemes.register('jwt', {
-    extract: (ctx) => ctx.find(CALL_REQUEST)?.headers['authorization']?.slice('Bearer '.length),
-    verify: (credential, ctx) => {
-      ctx.set(AUTH_CLAIMS, JSON.parse(credential) as Record<string, unknown>);
-    },
-  });
+  PlainSecurityProvider.create()
+    .security({
+      schemes: {
+        jwt: {
+          extract: (ctx) =>
+            ctx.find(CALL_REQUEST)?.headers['authorization']?.slice('Bearer '.length),
+          verify: (credential, ctx) => {
+            ctx.set(AUTH_CLAIMS, JSON.parse(credential) as Record<string, unknown>);
+          },
+        },
+      },
+    })
+    .attach();
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({ user: () => 'u1' });
   const countries = new CountryRepo();
@@ -113,7 +120,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  authSchemes.$testReset();
+  provider.$testClear('security');
   httpServer.$testReset();
   provider.$testClear('http-server');
   entityStores.$testReset();
@@ -121,8 +128,8 @@ afterAll(() => {
   entityContext.$testReset();
 });
 
-describe('[1.1] contract', () => {
-  test('[1.1.1] has the routes in an order where static paths match first', () => {
+describe('contract', () => {
+  test('[entity-t455] has the routes in an order where static paths match first', () => {
     testMatch.same(
       routesOf(ProductApi, '/products').map((r) => `${r.method} ${r.path}`),
       [
@@ -145,7 +152,7 @@ describe('[1.1] contract', () => {
     );
   });
 
-  test('[1.1.2] relations and enums need @Field to be served', () => {
+  test('[entity-t456] relations and enums need @Field to be served', () => {
     @Entity('test.http.Loose', { mode: 'current' })
     class Loose {
       @Relation(() => Country) country!: unknown;
@@ -154,10 +161,10 @@ describe('[1.1] contract', () => {
   });
 });
 
-describe('[1.2] records', () => {
+describe('records', () => {
   let id: string;
 
-  test('[1.2.1] creates with 201 and answers the view', async () => {
+  test('[entity-t457] creates with 201 and answers the view', async () => {
     const reply = await call('POST', '', { name: 'Bike', code: 'B1', country: { id: 'TR' } });
     assert.equal(reply.status, 201);
     testMatch.like(reply.body, { name: 'Bike', code: 'B1', country: { id: 'TR' } });
@@ -170,7 +177,7 @@ describe('[1.2] records', () => {
     assert.equal(reply.body['urn'], undefined);
   });
 
-  test('[1.2.2] checks field types before the repository and maps its errors', async () => {
+  test('[entity-t458] checks field types before the repository and maps its errors', async () => {
     assert.equal((await call('POST', '', { code: 'B2' })).status, 422);
     const taken = await call('POST', '', { name: 'Other', code: 'B1' });
     testMatch.like(taken, {
@@ -184,7 +191,7 @@ describe('[1.2] records', () => {
     });
   });
 
-  test('[1.2.3] reads one; a missing one is 404', async () => {
+  test('[entity-t459] reads one; a missing one is 404', async () => {
     testMatch.like((await call('GET', `/${id}`)).body, { id, name: 'Bike' });
     testMatch.like(await call('GET', '/nope'), {
       status: 404,
@@ -192,25 +199,25 @@ describe('[1.2] records', () => {
     });
   });
 
-  test('[1.2.4] patches with the revision; a stale one is 409', async () => {
+  test('[entity-t460] patches with the revision; a stale one is 409', async () => {
     const reply = await call('PATCH', `/${id}?revision=1`, { name: 'Blue Bike' });
     testMatch.like(reply, { status: 200, body: { name: 'Blue Bike', code: 'B1' } });
     assert.equal((await call('PATCH', `/${id}?revision=1`, { name: 'X' })).status, 409);
   });
 
-  test('[1.2.5] replaces the declared fields', async () => {
+  test('[entity-t461] replaces the declared fields', async () => {
     const reply = await call('PUT', `/${id}`, { name: 'Bike', code: 'B1' });
     assert.equal(reply.status, 200);
     assert.equal(reply.body['country'], undefined);
   });
 
-  test('[1.2.6] clones the clonable fields with the body', async () => {
+  test('[entity-t462] clones the clonable fields with the body', async () => {
     const reply = await call('POST', `/${id}/clone`, { code: 'B9' });
     testMatch.like(reply, { status: 201, body: { name: 'Bike', code: 'B9' } });
     assert.notEqual(reply.body['id'], id);
   });
 
-  test('[1.2.7] deletes with 204', async () => {
+  test('[entity-t463] deletes with 204', async () => {
     const created = await call('POST', '', { name: 'Lamp', code: 'L1' });
     const lamp = created.body['id'] as string;
     assert.equal((await call('DELETE', `/${lamp}`)).status, 204);
@@ -218,15 +225,15 @@ describe('[1.2] records', () => {
   });
 });
 
-describe('[1.3] lists and pairs', () => {
-  test('[1.3.1] lists a page with the paging used', async () => {
+describe('lists and pairs', () => {
+  test('[entity-t464] lists a page with the paging used', async () => {
     const reply = await call('GET', '?limit=1');
     assert.equal(reply.status, 200);
     assert.equal((reply.body['items'] as unknown[]).length, 1);
     testMatch.same(reply.body['pagination'], { limit: 1, offset: 0, total: 2 });
   });
 
-  test('[1.3.2] filters by the body and refuses fields that are not filterable', async () => {
+  test('[entity-t465] filters by the body and refuses fields that are not filterable', async () => {
     const reply = await call('POST', '/filter?limit=10', {
       where: [{ name: 'name', op: 'eq', values: ['Bike'] }],
       orderBy: [{ name: 'name', direction: 'asc' }],
@@ -242,7 +249,7 @@ describe('[1.3] lists and pairs', () => {
     testMatch.like(refused, { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 
-  test('[1.3.3] answers pairs: a page, by ids and one', async () => {
+  test('[entity-t466] answers pairs: a page, by ids and one', async () => {
     const page = await call('GET', '/pairs');
     testMatch.same(
       (page.body['items'] as { name: string }[]).map((p) => p.name),
@@ -257,7 +264,7 @@ describe('[1.3] lists and pairs', () => {
     testMatch.same((await call('GET', `/pairs/${first}`)).body, { id: first, name: 'Bike' });
   });
 
-  test('[1.3.4] reports from a request or from YAML', async () => {
+  test('[entity-t467] reports from a request or from YAML', async () => {
     const byRequest = await call('POST', '/report', {
       groupBy: ['name'],
       values: [{ as: 'count', fn: 'count' }],
@@ -274,7 +281,7 @@ describe('[1.3] lists and pairs', () => {
     testMatch.like(refused, { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 
-  test('[1.3.5] one entity, its repository, contract and controller serve the whole API (site card entity-api)', async () => {
+  test('[entity-t468] one entity, its repository, contract and controller serve the whole API (site card entity-api)', async () => {
     // leyyo-sample-start: entity#3
     @Entity('velo.orders.Order')
     class Order {
@@ -337,7 +344,7 @@ describe('[1.3] lists and pairs', () => {
   });
 });
 
-describe('[1.4] portions', () => {
+describe('portions', () => {
   let id: string;
 
   beforeAll(async () => {
@@ -345,7 +352,7 @@ describe('[1.4] portions', () => {
     id = created.body['id'] as string;
   });
 
-  test('[1.4.1] answers the portions of the ids without paging', async () => {
+  test('[entity-t469] answers the portions of the ids without paging', async () => {
     const reply = await call('POST', '/portions', { ids: [id, 'nope'] }, SERVICE);
     testMatch.same(reply, {
       status: 200,
@@ -353,7 +360,7 @@ describe('[1.4] portions', () => {
     });
   });
 
-  test('[1.4.2] answers one portion; a missing one is 404', async () => {
+  test('[entity-t470] answers one portion; a missing one is 404', async () => {
     const reply = await call('GET', `/portions/${id}`, undefined, SERVICE);
     testMatch.same(reply, { status: 200, body: { id, country: { id: 'TR' } } });
     testMatch.like(await call('GET', '/portions/nope', undefined, SERVICE), {
@@ -362,7 +369,7 @@ describe('[1.4] portions', () => {
     });
   });
 
-  test('[1.4.3] answers the portions of the codes, each with its code, without paging', async () => {
+  test('[entity-t471] answers the portions of the codes, each with its code, without paging', async () => {
     const reply = await call('POST', '/portions/find', { codes: ['nope', 'D1', 'D1'] }, SERVICE);
     testMatch.same(reply, {
       status: 200,
@@ -371,7 +378,7 @@ describe('[1.4] portions', () => {
     assert.equal((await call('POST', '/portions/find', { ids: [id] }, SERVICE)).status, 422);
   });
 
-  test('[1.4.4] are for services only: no token is 401, a user token 403', async () => {
+  test('[entity-t472] are for services only: no token is 401, a user token 403', async () => {
     const routes: readonly (readonly [string, string, unknown])[] = [
       ['POST', '/portions', { ids: [id] }],
       ['POST', '/portions/find', { codes: ['D1'] }],
@@ -386,12 +393,12 @@ describe('[1.4] portions', () => {
     }
   });
 
-  test('[1.4.5] the other routes keep the security of the service', async () => {
+  test('[entity-t473] the other routes keep the security of the service', async () => {
     assert.equal((await call('GET', `/${id}`)).status, 200);
     assert.equal((await call('POST', '/pairs', { ids: [id] }, USER)).status, 200);
   });
 
-  test('[1.4.6] a controller authenticated as a whole keeps the checks of the portion routes', () => {
+  test('[entity-t474] a controller authenticated as a whole keeps the checks of the portion routes', () => {
     assert.doesNotThrow(() => {
       @Controller()
       @Authenticate()
@@ -401,13 +408,13 @@ describe('[1.4] portions', () => {
   });
 });
 
-describe('[1.5] route subsets', () => {
+describe('route subsets', () => {
   @HttpApi('/products')
   class ReadOnlyProductApi extends EntityApi(Product, {
     except: ['create', 'replace', 'patch', 'remove', 'clone'],
   }) {}
 
-  test('[1.5.1] routes serves only the routes named', () => {
+  test('[entity-t475] routes serves only the routes named', () => {
     testMatch.same(
       routesOf(CountryApi).map((r) => `${r.method} ${r.path}`),
       [
@@ -420,7 +427,7 @@ describe('[1.5] route subsets', () => {
     );
   });
 
-  test('[1.5.2] except serves every route but the ones named', () => {
+  test('[entity-t476] except serves every route but the ones named', () => {
     testMatch.same(
       routesOf(ReadOnlyProductApi).map((r) => r.member),
       [
@@ -438,7 +445,7 @@ describe('[1.5] route subsets', () => {
     );
   });
 
-  test('[1.5.3] a controller of a subset serves only its routes; the others are 404', async () => {
+  test('[entity-t477] a controller of a subset serves only its routes; the others are 404', async () => {
     const one = await http.inject({ method: 'GET', path: '/shop/countries/TR' });
     assert.equal(one.status, 200);
     testMatch.like(one.body, { id: 'TR', name: 'Türkiye' });
@@ -451,7 +458,7 @@ describe('[1.5] route subsets', () => {
     assert.equal((await http.inject({ method: 'DELETE', path: '/shop/countries/TR' })).status, 404);
   });
 
-  test('[1.5.4] unknown routes, or routes and except together, are a developer error', () => {
+  test('[entity-t478] unknown routes, or routes and except together, are a developer error', () => {
     assert.equal(
       testTool.codeOf(() => EntityApi(Country, { routes: ['list', 'search' as 'list'] })),
       'leyyo.entity.http.invalid-routes',
@@ -463,8 +470,8 @@ describe('[1.5] route subsets', () => {
   });
 });
 
-describe('[1.6] input from callers', () => {
-  test('[1.6.1] pairs by ids are read with the query filter, like one pair', async () => {
+describe('input from callers', () => {
+  test('[entity-t479] pairs by ids are read with the query filter, like one pair', async () => {
     const page = await call('GET', '/pairs');
     const ids = (page.body['items'] as { id: string }[]).map((p) => p.id);
     const [first] = ids;
@@ -482,7 +489,7 @@ describe('[1.6] input from callers', () => {
     }
   });
 
-  test('[1.6.2] more than 1000 ids or codes are refused with 4xx', async () => {
+  test('[entity-t480] more than 1000 ids or codes are refused with 4xx', async () => {
     const ids = Array.from({ length: 1001 }, (_, i) => `x${String(i)}`);
     for (const [path, body] of [
       ['/pairs', { ids }],
@@ -496,7 +503,7 @@ describe('[1.6] input from callers', () => {
     assert.equal((await call('POST', '/pairs', { ids: ids.slice(0, 1000) })).status, 200);
   });
 
-  test('[1.6.3] a filter or a report of the wrong shape is 4xx, never 500', async () => {
+  test('[entity-t481] a filter or a report of the wrong shape is 4xx, never 500', async () => {
     for (const [path, body] of [
       ['/filter', { where: [{ name: 'name', op: 'like', values: ['B'] }] }],
       ['/filter', { where: [{ name: 'name', op: 'eq', values: ['B', 'C'] }] }],
@@ -515,14 +522,14 @@ describe('[1.6] input from callers', () => {
     }
   });
 
-  test('[1.6.4] an id no record can have is 404', async () => {
+  test('[entity-t482] an id no record can have is 404', async () => {
     assert.equal((await call('GET', '/a::b')).status, 404);
     assert.equal((await call('GET', '/pairs/a::b')).status, 404);
   });
 });
 
-describe('[1.7] relations to another service', () => {
-  test('[1.7.1] views fill relations by id from a local repository and a @Remote, one read per target (site card relations)', async () => {
+describe('relations to another service', () => {
+  test('[entity-t483] views fill relations by id from a local repository and a @Remote, one read per target (site card relations)', async () => {
     @Entity('velo.catalog.BikeModel', { mode: 'current' })
     class BikeModel {
       @Field('leyyo.core.PlainText') id!: string;

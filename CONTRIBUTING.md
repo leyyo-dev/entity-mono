@@ -96,15 +96,15 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 ## Tests
 
-- Vitest; tests live in each package's `test/` folder as `*.test.ts`, with hierarchical ids
-  (`[1.1.2] ...`).
+- Vitest; tests live in each package's `test/` folder as `*.test.ts`, named by their id
+  (`[entity-t12] ...`, numbers from `commands/next-id.cjs` of leyyo/common-mono).
 - `describe`/`test` are imported from `vitest` (never `it`); assertions use `node:assert`
   (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
   where it has no form (`same`, `like`, `error`, `anyOf`, `text`, `someOf`). Never Vitest's
   `expect`; ESLint asks for `test` and for an assertion in every test.
 - Test runs are quiet: console output shows only for failing tests.
 - `@leyyo/entity/testing` has `repoOf(cls, options)` for a repository without methods of its own
-  and `drainOutbox(relay, between?)`; the `[3.1]` setup suite of the SQL stores, which only the
+  and `drainOutbox(relay, between?)`; the setup suite of the SQL stores, which only the
   tests of this repository share, is in the root's `test/` folder.
 - The shared test helpers come from the registry: `testTool` of `@leyyo/core/testing` (config
   sources, `codeOf` / `rejectionOf`, `settle`, `lifecycle`, `envOf` for the server keys),

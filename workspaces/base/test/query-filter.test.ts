@@ -72,8 +72,8 @@ const mine: QueryFilterAnswer = [
   },
 ];
 
-describe('[18.1] query filters', () => {
-  test('[18.1.1] a list gets the conditions in its query: paging and total stay right', async () => {
+describe('query filters', () => {
+  test('[entity-t247] a list gets the conditions in its query: paging and total stay right', async () => {
     answer = mine;
     const page = await notes.list({}, { limit: 1, isConsistent: true });
     testMatch.same(page.pagination, { limit: 1, offset: 0, total: 2 });
@@ -88,7 +88,7 @@ describe('[18.1] query filters', () => {
     testMatch.like(asked[0], { cls: Note, entity: 'test.query-filter.Note', use: 'list' });
   });
 
-  test('[18.1.2] reads by id leave out a record the call may not read', async () => {
+  test('[entity-t248] reads by id leave out a record the call may not read', async () => {
     answer = mine;
     testMatch.like(await notes.find('n1'), { id: 'n1' });
     assert.equal(await notes.find('n3'), undefined);
@@ -104,7 +104,7 @@ describe('[18.1] query filters', () => {
     );
   });
 
-  test('[18.1.3] none reads nothing; no answer restricts nothing', async () => {
+  test('[entity-t249] none reads nothing; no answer restricts nothing', async () => {
     answer = 'none';
     testMatch.same(await notes.list({}, { isConsistent: true }), {
       items: [],
@@ -120,7 +120,7 @@ describe('[18.1] query filters', () => {
     testMatch.like(await notes.find('n3'), { id: 'n3' });
   });
 
-  test('[18.1.4] a report counts only what the call may read', async () => {
+  test('[entity-t250] a report counts only what the call may read', async () => {
     answer = mine;
     const report = await notes.report(
       { values: [{ as: 'n', fn: 'count' }] },
@@ -130,7 +130,7 @@ describe('[18.1] query filters', () => {
     assert.equal(asked[0]?.use, 'report');
   });
 
-  test('[18.1.5] the filter is set once', () => {
+  test('[entity-t251] the filter is set once', () => {
     assert.throws(
       () => {
         queryFilters.use(() => undefined);
@@ -140,8 +140,8 @@ describe('[18.1] query filters', () => {
   });
 });
 
-describe('[18.2] query filters on writes', () => {
-  test('[18.2.1] update, replace and setInternal do not find a record the call may not write', async () => {
+describe('query filters on writes', () => {
+  test('[entity-t252] update, replace and setInternal do not find a record the call may not write', async () => {
     answer = mine;
     await assert.rejects(notes.update('n3', { size: 30 }), RecordNotFoundError);
     await assert.rejects(
@@ -161,7 +161,7 @@ describe('[18.2] query filters on writes', () => {
     assert.equal((await notes.find('n3'))?.['_auth'], undefined);
   });
 
-  test('[18.2.2] trash and remove do not find a record the call may not write', async () => {
+  test('[entity-t253] trash and remove do not find a record the call may not write', async () => {
     answer = mine;
     await assert.rejects(notes.trash('n3'), RecordNotFoundError);
     await assert.rejects(notes.remove('n3'), RecordNotFoundError);
@@ -169,14 +169,14 @@ describe('[18.2] query filters on writes', () => {
     testMatch.like(await notes.find('n3'), { id: 'n3' });
   });
 
-  test('[18.2.3] upsert of a record the call may not write is not found', async () => {
+  test('[entity-t254] upsert of a record the call may not write is not found', async () => {
     answer = mine;
     await assert.rejects(notes.upsert('n3', { size: 30 }), RecordNotFoundError);
     answer = undefined;
     testMatch.like(await notes.find('n3'), { size: 3 });
   });
 
-  test('[18.2.4] an insert the call could not see is refused, as it would be stored', async () => {
+  test('[entity-t255] an insert the call could not see is refused, as it would be stored', async () => {
     answer = mine;
     await assert.rejects(
       notes.insert({ id: 'n4', owner: 'u3', shared: false, size: 4 }),
@@ -194,7 +194,7 @@ describe('[18.2] query filters on writes', () => {
     await notes.remove('n5');
   });
 
-  test('[18.2.5] an update that moves a record out of the reach of the call is refused', async () => {
+  test('[entity-t256] an update that moves a record out of the reach of the call is refused', async () => {
     answer = mine;
     await assert.rejects(notes.update('n1', { owner: 'u3' }), RecordOutOfReachError);
     testMatch.like(await notes.update('n1', { size: 10 }), { size: 10 });
@@ -202,7 +202,7 @@ describe('[18.2] query filters on writes', () => {
     testMatch.like(await notes.find('n1'), { owner: 'u1', size: 10 });
   });
 
-  test('[18.2.6] recover of a trash whose record the call may not write is not found', async () => {
+  test('[entity-t257] recover of a trash whose record the call may not write is not found', async () => {
     const trashId = await notes.trash('n2');
     answer = [{ path: 'owner', op: 'eq', values: ['u1'] }];
     await assert.rejects(notes.recover(trashId), RecordNotFoundError);
@@ -212,7 +212,7 @@ describe('[18.2] query filters on writes', () => {
     testMatch.like(await notes.find('n2'), { id: 'n2' });
   });
 
-  test('[18.2.7] none writes nothing; no answer restricts nothing', async () => {
+  test('[entity-t258] none writes nothing; no answer restricts nothing', async () => {
     answer = 'none';
     await assert.rejects(notes.update('n1', { size: 11 }), RecordNotFoundError);
     await assert.rejects(

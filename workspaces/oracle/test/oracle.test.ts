@@ -46,13 +46,13 @@ const create: EntityStoreSuiteFactory = async (name) => {
   };
 };
 
-describe.skipIf(!isSet)('[2] oracle', () => {
+describe.skipIf(!isSet)('oracle', () => {
   entityStoreSuite(2, create);
   entityStoreUniqueSuite(2, 5, create);
 });
 
-describe.skipIf(!isSet)('[4.1] what is particular to Oracle', () => {
-  test('[4.1.1] an empty string is a string, not NULL; a path never steps into an array', async () => {
+describe.skipIf(!isSet)('what is particular to Oracle', () => {
+  test('[entity-t493] an empty string is a string, not NULL; a path never steps into an array', async () => {
     const target = await create(`oracle_${String(process.pid)}_${String(Date.now())}`);
     const col = target.collection;
     try {

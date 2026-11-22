@@ -27,16 +27,16 @@ export interface SqlSetupTarget {
   readonly resetDatabases: () => void;
 }
 
-/** The `[3.1]` tests of a SQL entity store without a server. */
+/** The setup tests of a SQL entity store without a server. */
 export function sqlSetupSuite(target: SqlSetupTarget): void {
   const { create } = target;
-  describe('[3.1] setup without a server', () => {
+  describe('setup without a server', () => {
     afterEach(() => {
       entityStores.$testReset();
       target.resetDatabases();
     });
 
-    test('[3.1.1] the database is not there before connecting', () => {
+    test('[entity-t80] the database is not there before connecting', () => {
       const store = create('early').attach();
       assert.equal(store.isConnected, false);
       assert.throws(() => store.native, DeveloperError);
@@ -47,7 +47,7 @@ export function sqlSetupSuite(target: SqlSetupTarget): void {
       });
     });
 
-    test('[3.1.2] a missing name or a token of something else is a developer error', async () => {
+    test('[entity-t81] a missing name or a token of something else is a developer error', async () => {
       assert.equal(
         await testTool.rejectionCodeOf(() =>
           create('none')
@@ -70,7 +70,7 @@ export function sqlSetupSuite(target: SqlSetupTarget): void {
       );
     });
 
-    test('[3.1.3] a schema is an identifier', () => {
+    test('[entity-t82] a schema is an identifier', () => {
       assert.throws(() => create('bad').schema('a-b').attach(), DeveloperError);
       assert.equal(create('own').schema('docs').attach().collection('x').table, target.tables[1]);
     });

@@ -2,7 +2,7 @@ import { describe } from 'vitest';
 import { MemoryEntityStore, entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity/testing';
 import { entityStores } from '@leyyo/entity';
 
-describe('[14] memory store', () => {
+describe('memory store', () => {
   const create = async (name: string) => {
     entityStores.$testReset();
     const store = MemoryEntityStore.create(name.replaceAll('_', '-')).attach();

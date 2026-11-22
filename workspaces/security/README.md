@@ -51,12 +51,22 @@ npm install @leyyo/core @leyyo/entity @leyyo/security @leyyo/security-entity
 ## Setup
 
 ```ts
-import { recordAccess } from '@leyyo/security';
 import { securityEntity } from '@leyyo/security-entity';
 
 securityEntity.install();
-// The caller as the record rules see it, from the IAM snapshot of the user.
-recordAccess.useSubject(({ action, cls, markers }) => iamClient.subject(action, cls));
+```
+
+The caller as the record rules see it comes from `recordSubject({ action, cls, markers })` of the
+security provider the application attaches (see `@leyyo/security`), usually the provider of the
+product's IAM client, from the IAM snapshot of the user:
+
+```ts
+class AcmeSecurityProvider extends JwtSecurityProvider {
+  // ...its static create (see the README of @leyyo/security)
+  override recordSubject({ action, cls }: RecordQuestion): Promise<RecordSubject> {
+    return iamClient.subject(action, cls);
+  }
+}
 ```
 
 ## Use

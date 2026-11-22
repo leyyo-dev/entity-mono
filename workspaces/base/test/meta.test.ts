@@ -56,8 +56,8 @@ class Region {
   @Relation(() => Region, { inPortion: true, cycleDepth: 1 }) parent!: unknown;
 }
 
-describe('[1.1] definitions', () => {
-  test('[1.1.1] reads the options with their defaults and sets the FQN', () => {
+describe('definitions', () => {
+  test('[entity-t191] reads the options with their defaults and sets the FQN', () => {
     const def = entityMeta.of(Product);
     assert.equal(getFqn(Product), 'test.entity.Product');
     assert.equal(def.fqn, 'test.entity.Product');
@@ -69,7 +69,7 @@ describe('[1.1] definitions', () => {
     assert.equal(entityMeta.isEntity(Date), false);
   });
 
-  test('[1.1.2] reads the flags, unique and derived fields', () => {
+  test('[entity-t192] reads the flags, unique and derived fields', () => {
     const fields = entityMeta.of(Product).fields;
     testMatch.same(fields.get('name')?.flags, {
       isFilterable: true,
@@ -87,7 +87,7 @@ describe('[1.1] definitions', () => {
     assert.equal(entityMeta.of(Country).fields.get('name')?.flags.isI18n, true);
   });
 
-  test('[1.1.3] relations take the field mode, else the entity mode', () => {
+  test('[entity-t193] relations take the field mode, else the entity mode', () => {
     const fields = entityMeta.of(Product).fields;
     testMatch.like(fields.get('brand')?.relation, {
       target: Brand,
@@ -101,7 +101,7 @@ describe('[1.1] definitions', () => {
     });
   });
 
-  test('[1.1.4] a class without @Entity has no definition', () => {
+  test('[entity-t194] a class without @Entity has no definition', () => {
     assert.equal(
       testTool.codeOf(() => entityMeta.of(Date)),
       'leyyo.entity.not-entity',
@@ -109,8 +109,8 @@ describe('[1.1] definitions', () => {
   });
 });
 
-describe('[1.2] portions', () => {
-  test('[1.2.1] a portion holds only the relations and enums marked inPortion', () => {
+describe('portions', () => {
+  test('[entity-t195] a portion holds only the relations and enums marked inPortion', () => {
     testMatch.same(entityMeta.portion(Brand), {
       country: { kind: 'relation', target: Country, mode: 'current', isMany: false, shape: {} },
     });
@@ -126,25 +126,25 @@ describe('[1.2] portions', () => {
     testMatch.same(entityMeta.portion(Country), {});
   });
 
-  test('[1.2.2] a cycle stays a basic portion by default', () => {
+  test('[entity-t196] a cycle stays a basic portion by default', () => {
     testMatch.same(entityMeta.portion(Category)['parent']?.shape, {});
   });
 
-  test('[1.2.3] cycleDepth expands the same entity that many more levels', () => {
+  test('[entity-t197] cycleDepth expands the same entity that many more levels', () => {
     const parent = entityMeta.portion(Region)['parent'];
     testMatch.same(parent?.shape['parent']?.shape, {});
     assert.equal(entityMeta.depth(entityMeta.portion(Region)), 2);
   });
 
-  test('[1.2.4] valid entities pass the verification', () => {
+  test('[entity-t198] valid entities pass the verification', () => {
     assert.doesNotThrow(() => {
       entityMeta.verify([Country, Brand, Product, Category, Region]);
     });
   });
 });
 
-describe('[1.3] rules', () => {
-  test('[1.3.1] checks the entity options when the class is decorated', () => {
+describe('rules', () => {
+  test('[entity-t199] checks the entity options when the class is decorated', () => {
     const define =
       (options: object): (() => unknown) =>
       () => {
@@ -172,7 +172,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.2] a relation or enum needs a mode on the field or the entity', () => {
+  test('[entity-t200] a relation or enum needs a mode on the field or the entity', () => {
     @Entity('test.entity.NoMode')
     class NoMode {
       @Enum(['a']) kind!: unknown;
@@ -183,7 +183,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.3] a relation targets an entity', () => {
+  test('[entity-t201] a relation targets an entity', () => {
     @Entity('test.entity.ToDate', { mode: 'current' })
     class ToDate {
       @Relation(() => Date) when!: unknown;
@@ -196,7 +196,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.4] an entity embeds only global entities or its own isolation', () => {
+  test('[entity-t202] an entity embeds only global entities or its own isolation', () => {
     @Entity('test.entity.Global', { mode: 'current' })
     class Global {
       @Relation(() => Product) product!: unknown;
@@ -230,7 +230,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.5] fields starting with _ belong to the repository', () => {
+  test('[entity-t203] fields starting with _ belong to the repository', () => {
     @Entity('test.entity.Reserved')
     class Reserved {
       @Field('leyyo.core.Integer') _revision!: number;
@@ -243,7 +243,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.6] derived and unique fields name other declared fields', () => {
+  test('[entity-t204] derived and unique fields name other declared fields', () => {
     @Entity('test.entity.BadDerived')
     class BadDerived {
       @Field('leyyo.core.PlainText') @Derived(() => 'x', { from: ['missing'] }) slug!: string;
@@ -276,7 +276,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.7] field decorators check their options', () => {
+  test('[entity-t205] field decorators check their options', () => {
     assert.equal(
       testTool.codeOf(() => Relation(() => Country, { cycleDepth: -1 })),
       'leyyo.entity.invalid-cycle-depth',
@@ -291,7 +291,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.8] warns about a plain text field whose name ends with Id', () => {
+  test('[entity-t206] warns about a plain text field whose name ends with Id', () => {
     const lines = logger.$testCapture();
     @Entity('test.entity.Loose')
     class Loose {
@@ -303,7 +303,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.9] system and isolation fields are never relations or enums', () => {
+  test('[entity-t207] system and isolation fields are never relations or enums', () => {
     @Entity('test.entity.SystemRelation', { mode: 'current' })
     class SystemRelation {
       @Relation(() => Country) createdBy!: unknown;
@@ -326,7 +326,7 @@ describe('[1.3] rules', () => {
     );
   });
 
-  test('[1.3.10] mark needs a current relation; cascade a single one and an owner with a trash', () => {
+  test('[entity-t208] mark needs a current relation; cascade a single one and an owner with a trash', () => {
     @Entity('test.entity.MarkHistorical', { mode: 'historical' })
     class MarkHistorical {
       @Relation(() => Country, { onDelete: 'mark' }) country!: unknown;

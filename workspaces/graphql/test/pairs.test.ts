@@ -174,8 +174,8 @@ function block(sdl: string, head: string): string {
   return sdl.slice(start, sdl.indexOf('}', start) + 1);
 }
 
-describe('[2.1] schema', () => {
-  test('[2.1.1] one interface Pair, a pair type per entity, relations typed as their pairs', () => {
+describe('schema', () => {
+  test('[entity-t444] one interface Pair, a pair type per entity, relations typed as their pairs', () => {
     const sdl = printSchema(runtime.schema);
     assert.equal(
       block(sdl, 'interface Pair'),
@@ -202,8 +202,8 @@ describe('[2.1] schema', () => {
   });
 });
 
-describe('[2.2] pairs', () => {
-  test('[2.2.1] pairsOf answers the pairs of the ids in their order, without missing ones', async () => {
+describe('pairs', () => {
+  test('[entity-t445] pairsOf answers the pairs of the ids in their order, without missing ones', async () => {
     const [first, second, third] = bikeIds;
     const result = await run(
       'query ($ids: [String!]!) { bikePairsOf(ids: $ids) { items { id name } pagination { limit total } } }',
@@ -222,7 +222,7 @@ describe('[2.2] pairs', () => {
     });
   });
 
-  test('[2.2.2] pairsOf takes at most 1000 ids', async () => {
+  test('[entity-t446] pairsOf takes at most 1000 ids', async () => {
     const ids = Array.from({ length: 1001 }, (_, i) => `bike-${String(i)}`);
     const result = await run(
       'query ($ids: [String!]!) { bikePairsOf(ids: $ids) { items { id } } }',
@@ -234,7 +234,7 @@ describe('[2.2] pairs', () => {
     assert.equal(result.errors?.length, 1);
   });
 
-  test('[2.2.3] pair answers one pair; a missing record is an error', async () => {
+  test('[entity-t447] pair answers one pair; a missing record is an error', async () => {
     const one = await run('query ($id: String!) { bikePair(id: $id) { __typename id name } }', {
       id: bikeIds[0],
     });
@@ -246,7 +246,7 @@ describe('[2.2] pairs', () => {
     assert.equal(gone.errors?.length, 1);
   });
 
-  test('[2.2.4] a relation is its pair, nested relations too; one fragment reads any pair', async () => {
+  test('[entity-t448] a relation is its pair, nested relations too; one fragment reads any pair', async () => {
     const result = await run(
       `query ($id: String!) {
         bike(id: $id) {
@@ -270,7 +270,7 @@ describe('[2.2] pairs', () => {
     });
   });
 
-  test('[2.2.5] a related record that is gone is named by its id, like one that never existed', async () => {
+  test('[entity-t449] a related record that is gone is named by its id, like one that never existed', async () => {
     const [, , last] = BRANDS;
     remoteBrands.delete(last?.id ?? '');
     try {
@@ -286,7 +286,7 @@ describe('[2.2] pairs', () => {
   });
 });
 
-describe('[2.3] reads', () => {
+describe('reads', () => {
   beforeEach(() => {
     // Spies of this test only: the config restores the mocks after each test.
     for (const method of READS) {
@@ -295,7 +295,7 @@ describe('[2.3] reads', () => {
     remoteCalls.length = 0;
   });
 
-  test('[2.3.1] N bikes of M brands: one page, one read per target entity, none per bike', async () => {
+  test('[entity-t450] N bikes of M brands: one page, one read per target entity, none per bike', async () => {
     const result = await run(
       '{ bikes(limit: 10) { items { brand { name } model { name brand { name } } fits { name } } } }',
     );
@@ -316,7 +316,7 @@ describe('[2.3] reads', () => {
     );
   });
 
-  test('[2.3.2] the full record of a relation is one more read per field for all the parents', async () => {
+  test('[entity-t451] the full record of a relation is one more read per field for all the parents', async () => {
     const result = await run(
       '{ bikes(limit: 10) { items { model { name } modelRecord { id } } } }',
     );
@@ -330,8 +330,8 @@ describe('[2.3] reads', () => {
   });
 });
 
-describe('[2.4] enums', () => {
-  test('[2.4.1] an enum list has its own pair type with the key as ID', () => {
+describe('enums', () => {
+  test('[entity-t452] an enum list has its own pair type with the key as ID', () => {
     const sdl = printSchema(runtime.schema);
     assert.equal(
       block(sdl, 'type BikeCategoryPair implements Pair'),
@@ -344,7 +344,7 @@ describe('[2.4] enums', () => {
     assert.equal(pairTypes.ofEnum(BikeCategoryItems), pairTypes.ofEnum(BikeCategoryItems));
   });
 
-  test('[2.4.2] enum fields answer the pairs the views fill', async () => {
+  test('[entity-t453] enum fields answer the pairs the views fill', async () => {
     const result = await run(
       `query ($id: String!) {
         bike(id: $id) {
@@ -364,7 +364,7 @@ describe('[2.4] enums', () => {
     testMatch.same(bike['model'], { category: { id: 'road' } });
   });
 
-  test('[2.4.3] an enum list without an FQN is a developer error', () => {
+  test('[entity-t454] an enum list without an FQN is a developer error', () => {
     assert.throws(() => pairTypes.ofEnum(['a', 'b']), DeveloperError);
   });
 });

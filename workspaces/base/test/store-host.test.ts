@@ -17,8 +17,8 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-describe('[21.1] health checks of the entity stores', () => {
-  test('[21.1.1] every store gets a non-critical check in healthChecks of the core', async () => {
+describe('health checks of the entity stores', () => {
+  test('[entity-t385] every store gets a non-critical check in healthChecks of the core', async () => {
     const infra = testTool.infra();
     MemoryEntityStore.create().attach();
     const host = new EntityStoreHost();
@@ -34,7 +34,7 @@ describe('[21.1] health checks of the entity stores', () => {
     }
   });
 
-  test('[21.1.2] after a reset of the core the host registers the check again', async () => {
+  test('[entity-t386] after a reset of the core the host registers the check again', async () => {
     for (let round = 0; round < 2; round++) {
       const infra = testTool.infra();
       MemoryEntityStore.create('again').attach();

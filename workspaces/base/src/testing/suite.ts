@@ -29,8 +29,7 @@ export type EntityStoreSuiteFactory = (name: string) => Promise<EntityStoreSuite
  * answer queries (a primary index where the store needs one); the suite closes the store at the
  * end, after `dispose`.
  */
-export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory): void {
-  const n = String(file);
+export function entityStoreSuite(_file: number, create: EntityStoreSuiteFactory): void {
   let target: EntityStoreSuiteTarget | undefined;
   let col: StoreCollection;
 
@@ -50,8 +49,8 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
     await col.store.close();
   }, SETUP_MS);
 
-  describe(`[${n}.1] keys and values`, () => {
-    test(`[${n}.1.1] inserts, reads and checks a record`, async () => {
+  describe(`keys and values`, () => {
+    test(`[entity-t83] inserts, reads and checks a record`, async () => {
       const cas = await col.insert('k1', { a: 1, nested: { b: 'x' } });
       assert.equal(typeof cas, 'string');
       const found = await col.get('k1');
@@ -62,11 +61,11 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       assert.equal(await col.exists('nope'), false);
     });
 
-    test(`[${n}.1.2] refuses a second insert of a key`, async () => {
+    test(`[entity-t84] refuses a second insert of a key`, async () => {
       await assert.rejects(col.insert('k1', { a: 2 }), StoreExistsError);
     });
 
-    test(`[${n}.1.3] reads many records in their order`, async () => {
+    test(`[entity-t85] reads many records in their order`, async () => {
       await col.insert('k2', { a: 2 });
       const found = await col.getMany(['k2', 'nope', 'k1']);
       testMatch.same(
@@ -75,7 +74,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       );
     });
 
-    test(`[${n}.1.4] replaces with the current CAS and refuses a stale one`, async () => {
+    test(`[entity-t86] replaces with the current CAS and refuses a stale one`, async () => {
       const read = await col.get('k2');
       const cas = await col.replace('k2', { a: 3 }, { cas: read?.cas ?? '' });
       testMatch.same((await col.get('k2'))?.value, { a: 3 });
@@ -87,33 +86,33 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       await assert.rejects(col.replace('nope', { a: 1 }), StoreMissingError);
     });
 
-    test(`[${n}.1.5] upserts a new and an existing record`, async () => {
+    test(`[entity-t87] upserts a new and an existing record`, async () => {
       await col.upsert('k3', { a: 1 });
       await col.upsert('k3', { a: 2 });
       testMatch.same((await col.get('k3'))?.value, { a: 2 });
     });
 
-    test(`[${n}.1.6] patches fields; removing a missing one is fine`, async () => {
+    test(`[entity-t88] patches fields; removing a missing one is fine`, async () => {
       await col.patch('k1', { set: { 'nested.c': true, d: [1] }, unset: ['a', 'gone', 'x.y'] });
       testMatch.same((await col.get('k1'))?.value, { nested: { b: 'x', c: true }, d: [1] });
       await assert.rejects(col.patch('nope', { set: { a: 1 } }), StoreMissingError);
       await assert.rejects(col.patch('k1', { set: { a: 1 } }, { cas: '1' }), StoreChangedError);
     });
 
-    test(`[${n}.1.7] removes a record; a missing one is refused`, async () => {
+    test(`[entity-t89] removes a record; a missing one is refused`, async () => {
       await col.remove('k3');
       assert.equal(await col.exists('k3'), false);
       await assert.rejects(col.remove('k3'), StoreMissingError);
     });
 
-    test(`[${n}.1.8] counts up a counter from its start`, async () => {
+    test(`[entity-t90] counts up a counter from its start`, async () => {
       assert.equal(await col.increment('ctr', { initial: 100 }), 100);
       assert.equal(await col.increment('ctr'), 101);
       assert.equal(await col.increment('ctr', { delta: 5 }), 106);
     });
   });
 
-  describe(`[${n}.2] queries`, () => {
+  describe(`queries`, () => {
     beforeAll(async () => {
       await col.upsert('q:a', {
         t: 'q',
@@ -131,7 +130,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
 
     const q = { path: 't', op: 'eq', values: ['q'] } as const;
 
-    test(`[${n}.2.1] null, undefined and booleans`, async () => {
+    test(`[entity-t91] null, undefined and booleans`, async () => {
       testMatch.same(await keys(q, { path: 'z', op: 'null' }), ['q:a']);
       testMatch.same(await keys(q, { path: 'b', op: 'not-null' }), ['q:a', 'q:b']);
       testMatch.same(await keys(q, { path: 'b', op: 'undefined' }), ['q:c', 'q:d']);
@@ -140,7 +139,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       testMatch.same(await keys(q, { path: 'b', op: 'false' }), ['q:b']);
     });
 
-    test(`[${n}.2.2] equality skips missing fields, also for not-eq`, async () => {
+    test(`[entity-t92] equality skips missing fields, also for not-eq`, async () => {
       testMatch.same(await keys(q, { path: 'n', op: 'eq', values: [2] }), ['q:b']);
       testMatch.same(await keys(q, { path: 'b', op: 'not-eq', values: [true] }), ['q:b']);
       testMatch.same(await keys(q, { path: 'n', op: 'not-eq', values: [2] }), [
@@ -150,7 +149,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       ]);
     });
 
-    test(`[${n}.2.3] comparisons match only the value's type`, async () => {
+    test(`[entity-t93] comparisons match only the value's type`, async () => {
       testMatch.same(await keys(q, { path: 'n', op: 'gt', values: [1] }), ['q:b', 'q:c']);
       testMatch.same(await keys(q, { path: 'n', op: 'gte', values: [2] }), ['q:b', 'q:c']);
       testMatch.same(await keys(q, { path: 'n', op: 'lt', values: [2] }), ['q:a']);
@@ -160,7 +159,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       testMatch.same(await keys(q, { path: 'n', op: 'gte', values: ['0'] }), ['q:d']);
     });
 
-    test(`[${n}.2.4] string operators`, async () => {
+    test(`[entity-t94] string operators`, async () => {
       testMatch.same(await keys(q, { path: 's', op: 'starts', values: ['b'] }), ['q:b']);
       testMatch.same(await keys(q, { path: 's', op: 'not-starts', values: ['b'] }), [
         'q:a',
@@ -179,7 +178,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       testMatch.same(await keys(q, { path: 's', op: 'starts', values: ['a_'] }), []);
     });
 
-    test(`[${n}.2.5] patterns: wildcards over the whole string, or a regular expression`, async () => {
+    test(`[entity-t95] patterns: wildcards over the whole string, or a regular expression`, async () => {
       testMatch.same(await keys(q, { path: 's', op: 'matches', values: ['b*a'] }), ['q:b']);
       testMatch.same(await keys(q, { path: 's', op: 'matches', values: ['?pple'] }), ['q:a']);
       // A regular expression only where the repository allows it (`@Filterable({ isRegex: true })`).
@@ -190,7 +189,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       testMatch.same(await keys(q, { path: 's', op: 'not-matches', values: ['*a*'] }), ['q:c']);
     });
 
-    test(`[${n}.2.6] lists of values`, async () => {
+    test(`[entity-t96] lists of values`, async () => {
       testMatch.same(await keys(q, { path: 's', op: 'in', values: ['apple', 'cherry'] }), [
         'q:a',
         'q:c',
@@ -201,7 +200,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       ]);
     });
 
-    test(`[${n}.2.7] arrays and objects`, async () => {
+    test(`[entity-t97] arrays and objects`, async () => {
       testMatch.same(await keys(q, { path: 'tags', op: 'empty-array' }), ['q:b']);
       testMatch.same(await keys(q, { path: 'tags', op: 'not-empty-array' }), ['q:a', 'q:c']);
       testMatch.same(await keys(q, { path: 'tags', op: 'includes', values: ['x', 'y'] }), ['q:a']);
@@ -222,7 +221,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       testMatch.same(await keys(q, { path: 'o.k', op: 'eq', values: [1] }), ['q:a']);
     });
 
-    test(`[${n}.2.8] orders, pages and counts`, async () => {
+    test(`[entity-t98] orders, pages and counts`, async () => {
       const found = await col.find({
         where: [q, { path: 'n', op: 'gte', values: [1] }],
         orderBy: [{ path: 'n', direction: 'desc' }],
@@ -241,7 +240,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       );
     });
 
-    test(`[${n}.2.9] creates an index once`, async () => {
+    test(`[entity-t99] creates an index once`, async () => {
       const index = {
         name: `ix_${col.name}_t_n`,
         fields: ['t', 'n'],
@@ -251,7 +250,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       await col.ensureIndex(index);
     });
 
-    test(`[${n}.2.10] any: one element of a list matches every condition, also nested`, async () => {
+    test(`[entity-t100] any: one element of a list matches every condition, also nested`, async () => {
       await col.upsert('l:a', {
         t: 'l',
         lines: [
@@ -292,7 +291,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       await assert.rejects(col.find({ where: [{ any: 'lines', where: [] }] }), DeveloperError);
     });
 
-    test(`[${n}.2.11] groups with values over numbers, HAVING, order, window and total`, async () => {
+    test(`[entity-t101] groups with values over numbers, HAVING, order, window and total`, async () => {
       await col.upsert('g:1', { t: 'g', c: 'x', n: 1, k: 'a' });
       await col.upsert('g:2', { t: 'g', c: 'x', n: 4 });
       await col.upsert('g:3', { t: 'g', c: 'y', n: 2 });
@@ -366,7 +365,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       );
     });
 
-    test(`[${n}.2.12] or: branches of AND lists, also with any and nested or`, async () => {
+    test(`[entity-t102] or: branches of AND lists, also with any and nested or`, async () => {
       await col.upsert('o:a', { t: 'o', owner: 'u1', lines: [{ sku: 'a' }] });
       await col.upsert('o:b', { t: 'o', owner: 'u2', shared: true });
       await col.upsert('o:c', { t: 'o', owner: 'u2', lines: [{ sku: 'b' }], s: 'xyz' });
@@ -412,7 +411,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       await assert.rejects(col.find({ where: [{ or: [[owner('u1')], []] }] }), DeveloperError);
     });
 
-    test(`[${n}.2.13] select: only the paths asked for; lists whole, missing paths left out`, async () => {
+    test(`[entity-t103] select: only the paths asked for; lists whole, missing paths left out`, async () => {
       await col.upsert('p:a', {
         t: 'p',
         name: 'A',
@@ -437,7 +436,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       await assert.rejects(col.find({ select: ['bad path'] }), DeveloperError);
     });
 
-    test(`[${n}.2.14] select: nulls and types kept, nested paths, a shorter path wins`, async () => {
+    test(`[entity-t104] select: nulls and types kept, nested paths, a shorter path wins`, async () => {
       await col.upsert('s:a', {
         t: 's',
         k: 1,
@@ -491,7 +490,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       );
     });
 
-    test(`[${n}.2.15] a list index over the elements is made once; intersects and includes answer`, async () => {
+    test(`[entity-t105] a list index over the elements is made once; intersects and includes answer`, async () => {
       await col.upsert('a:a', { t: 'a', acl: { tokens: ['r~1', 'r~2'] } });
       await col.upsert('a:b', { t: 'a', acl: { tokens: ['r~3'] } });
       await col.upsert('a:c', { t: 'a', acl: {} });
@@ -518,7 +517,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       ]);
     });
 
-    test(`[${n}.2.16] a pattern's % _ and \\ match only themselves, * and ? any text`, async () => {
+    test(`[entity-t106] a pattern's % _ and \\ match only themselves, * and ? any text`, async () => {
       await col.upsert('w:a', { t: 'w', s: 'a%b' });
       await col.upsert('w:b', { t: 'w', s: 'axxb' });
       await col.upsert('w:c', { t: 'w', s: 'a_b' });
@@ -540,8 +539,8 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
     });
   });
 
-  describe(`[${n}.3] transactions`, () => {
-    test(`[${n}.3.1] commits every write of the work`, async (ctx) => {
+  describe(`transactions`, () => {
+    test(`[entity-t107] commits every write of the work`, async (ctx) => {
       // A replica without transactions (ClickHouse) is written by one writer, never in one.
       if (!col.store.capabilities.hasTransactions) {
         ctx.skip();
@@ -561,7 +560,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       testMatch.same((await col.get('k2'))?.value, { a: 'tx' });
     });
 
-    test(`[${n}.3.2] a failing write rolls back the others and comes out as it was`, async (ctx) => {
+    test(`[entity-t108] a failing write rolls back the others and comes out as it was`, async (ctx) => {
       if (!col.store.capabilities.hasTransactions) {
         ctx.skip();
       }
@@ -583,7 +582,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       assert.equal(await col.exists('t1'), true);
     });
 
-    test(`[${n}.3.3] a failed transaction keeps the writes others made meanwhile`, async (ctx) => {
+    test(`[entity-t109] a failed transaction keeps the writes others made meanwhile`, async (ctx) => {
       if (!col.store.capabilities.hasTransactions) {
         ctx.skip();
       }
@@ -606,7 +605,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       assert.equal(await col.exists('o2'), true);
     });
 
-    test(`[${n}.3.4] an error of the work's own comes out as it was thrown, never as a store error`, async (ctx) => {
+    test(`[entity-t110] an error of the work's own comes out as it was thrown, never as a store error`, async (ctx) => {
       if (!col.store.capabilities.hasTransactions) {
         ctx.skip();
       }
@@ -626,8 +625,8 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
     });
   });
 
-  describe(`[${n}.4] checks and failures`, () => {
-    test(`[${n}.4.1] refuses invalid keys, paths and conditions`, async () => {
+  describe(`checks and failures`, () => {
+    test(`[entity-t111] refuses invalid keys, paths and conditions`, async () => {
       await assert.rejects(col.get(''), DeveloperError);
       await assert.rejects(col.find({ where: [{ path: 'a b', op: 'null' }] }), DeveloperError);
       await assert.rejects(col.find({ where: [{ path: 'a', op: 'eq' }] }), DeveloperError);
@@ -639,12 +638,12 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       await assert.rejects(col.increment('c', { delta: 0 }), DeveloperError);
     });
 
-    test(`[${n}.4.2] answers a ping while connected`, async () => {
+    test(`[entity-t112] answers a ping while connected`, async () => {
       await assert.doesNotReject(col.store.ping());
     });
 
     test(
-      `[${n}.4.3] fails with StoreUnavailableError once closed`,
+      `[entity-t113] fails with StoreUnavailableError once closed`,
       async () => {
         await target?.dispose?.();
         target = { collection: col };
@@ -655,7 +654,7 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
       SETUP_MS,
     );
 
-    test(`[${n}.4.4] refuses paths through __proto__, constructor or prototype`, async () => {
+    test(`[entity-t114] refuses paths through __proto__, constructor or prototype`, async () => {
       for (const segment of ['__proto__', 'constructor', 'prototype']) {
         await assert.rejects(
           col.patch('k1', { set: { [`${segment}.polluted`]: 1 } }),
@@ -679,11 +678,10 @@ export function entityStoreSuite(file: number, create: EntityStoreSuiteFactory):
  * refuse them.
  */
 export function entityStoreUniqueSuite(
-  file: number,
-  section: number,
+  _file: number,
+  _section: number,
   create: EntityStoreSuiteFactory,
 ): void {
-  const id = `${String(file)}.${String(section)}`;
   let target: EntityStoreSuiteTarget | undefined;
   let col: StoreCollection;
   const hasUnique = (): boolean => col.store.capabilities.hasUniqueIndexes;
@@ -696,7 +694,7 @@ export function entityStoreUniqueSuite(
     return error.params['index'];
   };
 
-  describe(`[${id}] unique indexes`, () => {
+  describe(`unique indexes`, () => {
     beforeAll(async () => {
       target = await create(`unique_${String(process.pid)}_${String(Date.now())}`);
       col = target.collection;
@@ -713,7 +711,7 @@ export function entityStoreUniqueSuite(
     const code = (): string => `ux_${col.name}_code`;
     const scopeSku = (): string => `ux_${col.name}_scope_sku`;
 
-    test(`[${id}.1] a second record with the values fails with the index; missing values and records outside the condition do not count`, async (ctx) => {
+    test(`[entity-t115] a second record with the values fails with the index; missing values and records outside the condition do not count`, async (ctx) => {
       if (!hasUnique()) {
         ctx.skip();
       }
@@ -733,7 +731,7 @@ export function entityStoreUniqueSuite(
       await col.insert('t', { code: 'x', trashedAt: '2026-11-07' });
     });
 
-    test(`[${id}.2] replace, patch and upsert are checked too`, async (ctx) => {
+    test(`[entity-t116] replace, patch and upsert are checked too`, async (ctx) => {
       if (!hasUnique()) {
         ctx.skip();
       }
@@ -745,7 +743,7 @@ export function entityStoreUniqueSuite(
       await col.replace('e', { code: 'y', more: true });
     });
 
-    test(`[${id}.3] a transaction that breaks it writes nothing`, async (ctx) => {
+    test(`[entity-t117] a transaction that breaks it writes nothing`, async (ctx) => {
       if (!hasUnique() || !col.store.capabilities.hasTransactions) {
         ctx.skip();
       }
@@ -763,7 +761,7 @@ export function entityStoreUniqueSuite(
       testMatch.same(await col.getMany(['g1', 'g2']), [undefined, undefined]);
     });
 
-    test(`[${id}.4] several fields are unique together`, async (ctx) => {
+    test(`[entity-t118] several fields are unique together`, async (ctx) => {
       if (!hasUnique()) {
         ctx.skip();
       }
@@ -774,7 +772,7 @@ export function entityStoreUniqueSuite(
       assert.equal(await indexOf(col.insert('j', { scope: 1, sku: 'z' })), scopeSku());
     });
 
-    test(`[${id}.5] a removed record frees its values`, async (ctx) => {
+    test(`[entity-t119] a removed record frees its values`, async (ctx) => {
       if (!hasUnique()) {
         ctx.skip();
       }
@@ -782,7 +780,7 @@ export function entityStoreUniqueSuite(
       await col.insert('b', { code: 'x' });
     });
 
-    test(`[${id}.6] an index the records already break is not made`, async (ctx) => {
+    test(`[entity-t120] an index the records already break is not made`, async (ctx) => {
       if (!hasUnique()) {
         ctx.skip();
       }
@@ -795,7 +793,7 @@ export function entityStoreUniqueSuite(
       await col.insert('m', { dup: 1 });
     });
 
-    test(`[${id}.7] a store without unique indexes refuses one`, async (ctx) => {
+    test(`[entity-t121] a store without unique indexes refuses one`, async (ctx) => {
       if (hasUnique()) {
         ctx.skip();
       }

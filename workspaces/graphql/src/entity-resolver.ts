@@ -7,6 +7,7 @@ import {
   generic,
   getFqn,
   Input,
+  NoInput,
   OmitType,
   Output,
   PartialType,
@@ -206,7 +207,8 @@ function withRelation(base: EntityResolverClass, field: EntityField): EntityReso
     /** The records of the relation of every parent of the operation, in their order. */
     @GraphqlField({ name, isBatch: true })
     @Output(arrayType(item))
-    async [name](_input: unknown, ctx: HandlerContext): Promise<unknown[]> {
+    @NoInput()
+    async [name](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {
       const parents = (graphqlEngine.parentsOf(ctx) ?? []) as EntityDocument[];
       const ids = [...new Set(parents.flatMap((p) => idsOf(p[field.name])))];
       const r: Repo = repositories.of(relation.target);
@@ -245,7 +247,8 @@ function withPair(base: EntityResolverClass, field: EntityField): EntityResolver
     /** The pairs the views filled the relation with, of every parent of the operation. */
     @GraphqlField({ name, isBatch: true })
     @Output(arrayType(item))
-    [`${name}Pair`](_input: unknown, ctx: HandlerContext): Promise<unknown[]> {
+    @NoInput()
+    [`${name}Pair`](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {
       const parents = (graphqlEngine.parentsOf(ctx) ?? []) as EntityDocument[];
       return Promise.resolve(parents.map((p) => p[name]));
     }
@@ -272,7 +275,8 @@ function withEnumPair(base: EntityResolverClass, field: EntityField): EntityReso
     /** The pairs the views filled the enum with, of every parent of the operation. */
     @GraphqlField({ name, isBatch: true })
     @Output(arrayType(item))
-    [`${name}Pair`](_input: unknown, ctx: HandlerContext): Promise<unknown[]> {
+    @NoInput()
+    [`${name}Pair`](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {
       const parents = (graphqlEngine.parentsOf(ctx) ?? []) as EntityDocument[];
       return Promise.resolve(parents.map((p) => p[name]));
     }

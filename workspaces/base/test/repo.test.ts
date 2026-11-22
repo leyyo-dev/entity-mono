@@ -240,8 +240,8 @@ afterAll(async () => {
   entityContext.$testReset();
 });
 
-describe('[2.1] insert and read', () => {
-  test('[2.1.1] fills the id, isolation, derived fields, portions and system fields', () => {
+describe('insert and read', () => {
+  test('[entity-t290] fills the id, isolation, derived fields, portions and system fields', () => {
     assert.equal(typeof bike['id'], 'string');
     testMatch.like(bike, {
       tenant: { id: 't1' },
@@ -256,14 +256,14 @@ describe('[2.1] insert and read', () => {
     assert.match(String(bike['createdAt']), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   });
 
-  test('[2.1.2] reads through the cache: the store once, then the cache', async () => {
+  test('[entity-t291] reads through the cache: the store once, then the cache', async () => {
     const reads = vi.spyOn(StoreCollection.prototype, 'get');
     testMatch.same(await products.find(bike['id'] as string), bike);
     testMatch.same(await products.find(bike['id'] as string), bike);
     assert.equal(reads.mock.calls.length, 1);
   });
 
-  test('[2.1.3] remembers a missing record and get throws for it', async () => {
+  test('[entity-t292] remembers a missing record and get throws for it', async () => {
     const reads = vi.spyOn(StoreCollection.prototype, 'get');
     assert.equal(await products.find('nope'), undefined);
     assert.equal(await products.exists('nope'), false);
@@ -271,7 +271,7 @@ describe('[2.1] insert and read', () => {
     await assert.rejects(products.get('nope'), RecordNotFoundError);
   });
 
-  test('[2.1.4] reads many records in their order', async () => {
+  test('[entity-t293] reads many records in their order', async () => {
     const found = await products.getMany(['nope', bike['id'] as string]);
     testMatch.same(
       found.map((d) => d?.['code']),
@@ -279,7 +279,7 @@ describe('[2.1] insert and read', () => {
     );
   });
 
-  test('[2.1.5] a repository with a cache reads and clears it inside find and update (site card cache-aside)', async () => {
+  test('[entity-t294] a repository with a cache reads and clears it inside find and update (site card cache-aside)', async () => {
     @Entity('velo.catalog.BikeModel', { mode: 'current' })
     class BikeModel {
       @Field('leyyo.core.PlainText') id!: string;
@@ -320,12 +320,12 @@ describe('[2.1] insert and read', () => {
   });
 });
 
-describe('[2.2] isolation', () => {
-  test('[2.2.1] another tenant does not see the record', async () => {
+describe('isolation', () => {
+  test('[entity-t295] another tenant does not see the record', async () => {
     assert.equal(await inTenant('t2', () => products.find(bike['id'] as string)), undefined);
   });
 
-  test('[2.2.2] a call without a tenant fails closed', async () => {
+  test('[entity-t296] a call without a tenant fails closed', async () => {
     await assert.rejects(
       inTenant(undefined, () => products.find(bike['id'] as string)),
       IsolationMissingError,
@@ -333,8 +333,8 @@ describe('[2.2] isolation', () => {
   });
 });
 
-describe('[2.3] unique fields', () => {
-  test('[2.3.1] refuses a taken value and finds by it', async () => {
+describe('unique fields', () => {
+  test('[entity-t297] refuses a taken value and finds by it', async () => {
     await assert.rejects(products.insert({ name: 'Other', code: 'RB1' }), UniqueConflictError);
     assert.equal((await products.findBy('code', 'RB1'))?.['id'], bike['id']);
     assert.equal((await products.getBy('code', 'RB1'))['id'], bike['id']);
@@ -342,7 +342,7 @@ describe('[2.3] unique fields', () => {
     await assert.rejects(products.findBy('name', 'Red Bike'), DeveloperError);
   });
 
-  test('[2.3.2] the same value is free in another tenant', async () => {
+  test('[entity-t298] the same value is free in another tenant', async () => {
     const other = await inTenant('t2', async () => {
       const brand = await brands.insert({ name: 'Acme', country: { id: 'TR' } });
       return products.insert({ name: 'Red Bike', code: 'RB1', brand: { id: brand['id'] } });
@@ -350,7 +350,7 @@ describe('[2.3] unique fields', () => {
     testMatch.same(other['tenant'], { id: 't2' });
   });
 
-  test('[2.3.3] a link holds the full key of the record, has no entry of not found, and is read in one command', async () => {
+  test('[entity-t299] a link holds the full key of the record, has no entry of not found, and is read in one command', async () => {
     await inTenant('t3', async () => {
       assert.equal(await products.findBy('code', 'NEW1'), undefined);
       const added = await products.insert({ name: 'New One', code: 'NEW1' });
@@ -366,8 +366,8 @@ describe('[2.3] unique fields', () => {
   });
 });
 
-describe('[2.4] updates', () => {
-  test('[2.4.1] keeps insert-only derived fields, raises the revision and refuses a stale one', async () => {
+describe('updates', () => {
+  test('[entity-t300] keeps insert-only derived fields, raises the revision and refuses a stale one', async () => {
     const next = await products.update(
       bike['id'] as string,
       { name: 'Blue Bike' },
@@ -386,7 +386,7 @@ describe('[2.4] updates', () => {
     assert.equal((await products.get(bike['id'] as string))['name'], 'Blue Bike');
   });
 
-  test('[2.4.2] moves a unique value to its new key', async () => {
+  test('[entity-t301] moves a unique value to its new key', async () => {
     await products.update(bike['id'] as string, { code: 'RB2' });
     assert.equal(await products.findBy('code', 'RB1'), undefined);
     assert.equal((await products.findBy('code', 'RB2'))?.['id'], bike['id']);
@@ -394,7 +394,7 @@ describe('[2.4] updates', () => {
     await products.remove(reuse['id'] as string);
   });
 
-  test('[2.4.3] refuses another value of repository fields, takes the same, and rejects unknown ones', async () => {
+  test('[entity-t302] refuses another value of repository fields, takes the same, and rejects unknown ones', async () => {
     await assert.rejects(
       products.update(bike['id'] as string, { createdBy: ['x'], _revision: 99 }),
       FieldNotWritableError,
@@ -411,7 +411,7 @@ describe('[2.4] updates', () => {
     );
   });
 
-  test('[2.4.4] replace removes the declared fields it leaves out', async () => {
+  test('[entity-t303] replace removes the declared fields it leaves out', async () => {
     const next = await products.replace(bike['id'] as string, {
       name: 'Bike',
       code: 'RB2',
@@ -423,13 +423,13 @@ describe('[2.4] updates', () => {
     testMatch.same(next['tenant'], { id: 't1' });
   });
 
-  test('[2.4.5] a missing record cannot be updated', async () => {
+  test('[entity-t304] a missing record cannot be updated', async () => {
     await assert.rejects(products.update('nope', { name: 'x' }), RecordNotFoundError);
   });
 });
 
-describe('[2.5] portions', () => {
-  test('[2.5.1] refuses missing relations, unknown enum keys and plain values', async () => {
+describe('portions', () => {
+  test('[entity-t305] refuses missing relations, unknown enum keys and plain values', async () => {
     await assert.rejects(
       products.insert({ name: 'A', code: 'A1', brand: { id: 'nope' } }),
       RelationNotFoundError,
@@ -445,8 +445,8 @@ describe('[2.5] portions', () => {
   });
 });
 
-describe('[2.6] trash', () => {
-  test('[2.6.1] trashes, frees the unique value and recovers when it is free again', async () => {
+describe('trash', () => {
+  test('[entity-t306] trashes, frees the unique value and recovers when it is free again', async () => {
     const item = await products.insert({ name: 'Lamp', code: 'L1' });
     const trashId = await products.trash(item['id'] as string);
     assert.equal(await products.find(item['id'] as string), undefined);
@@ -460,8 +460,8 @@ describe('[2.6] trash', () => {
   });
 });
 
-describe('[2.7] lists', () => {
-  test('[2.7.1] filters by filterable fields within the tenant, without trashed records', async () => {
+describe('lists', () => {
+  test('[entity-t307] filters by filterable fields within the tenant, without trashed records', async () => {
     const found = await products.list(
       { where: [{ name: 'name', op: 'eq', values: ['Lamp'] }] },
       { isConsistent: true },
@@ -473,7 +473,7 @@ describe('[2.7] lists', () => {
     testMatch.same(found.pagination, { limit: 20, offset: 0, total: 1 });
   });
 
-  test('[2.7.2] corrects the window and refuses other fields', async () => {
+  test('[entity-t308] corrects the window and refuses other fields', async () => {
     const page = await products.list(
       { orderBy: [{ name: 'name', direction: 'asc' }] },
       { limit: 1000, offset: -5, isConsistent: true },
@@ -491,8 +491,8 @@ describe('[2.7] lists', () => {
   });
 });
 
-describe('[2.8] projections', () => {
-  test('[2.8.1] views, pairs and portions', async () => {
+describe('projections', () => {
+  test('[entity-t309] views, pairs and portions', async () => {
     const country = await countries.get('TR');
     testMatch.same(countries.view(country), {
       id: 'TR',
@@ -522,8 +522,8 @@ describe('[2.8] projections', () => {
   });
 });
 
-describe('[2.9] schema versions and failures', () => {
-  test('[2.9.1] upgrades an old document when it is read', async () => {
+describe('schema versions and failures', () => {
+  test('[entity-t310] upgrades an old document when it is read', async () => {
     await entityStores
       .get()
       .collection('products')
@@ -537,7 +537,7 @@ describe('[2.9] schema versions and failures', () => {
     testMatch.like(await products.get('old'), { label: 'From v1', _schema: 2 });
   });
 
-  test('[2.9.2] reads the store when the cache is down', async () => {
+  test('[entity-t311] reads the store when the cache is down', async () => {
     const conn = cache.get('main');
     await conn.close();
     assert.equal((await products.get(bike['id'] as string))['code'], 'RB2');
@@ -545,8 +545,8 @@ describe('[2.9] schema versions and failures', () => {
   });
 });
 
-describe('[2.10] hooks', () => {
-  test('[2.10.1] before hooks change the record, after hooks see the stored one', async () => {
+describe('hooks', () => {
+  test('[entity-t312] before hooks change the record, after hooks see the stored one', async () => {
     @Entity('test.repo.Note')
     class Note {
       @Field('leyyo.core.PlainText') id!: string;
@@ -574,8 +574,8 @@ describe('[2.10] hooks', () => {
   });
 });
 
-describe('[2.11] filled views', () => {
-  test("[2.11.1] fills nested portions with their sources' pairs, one read per target", async () => {
+describe('filled views', () => {
+  test("[entity-t313] fills nested portions with their sources' pairs, one read per target", async () => {
     const brand = await brands.insert({ name: 'Globex', country: { id: 'TR' } });
     const a = await products.insert({ name: 'Kettle', code: 'K1', brand: { id: brand['id'] } });
     const b = await products.insert({ name: 'Toaster', code: 'T1', brand: { id: brand['id'] } });
@@ -600,7 +600,7 @@ describe('[2.11] filled views', () => {
     );
   });
 
-  test('[2.11.2] a deleted source is named by its id, never marked, and the record keeps its portion', async () => {
+  test('[entity-t314] a deleted source is named by its id, never marked, and the record keeps its portion', async () => {
     const brand = await brands.insert({ name: 'Initech', country: { id: 'TR' } });
     const item = await products.insert({ name: 'Stapler', code: 'S1', brand: { id: brand['id'] } });
     await brands.trash(brand['id'] as string);
@@ -617,7 +617,7 @@ describe('[2.11] filled views', () => {
   });
 });
 
-describe('[2.12] fields a write may not change', () => {
+describe('fields a write may not change', () => {
   let permissions: string[] = [];
   let accounts: AccountRepo;
 
@@ -635,7 +635,7 @@ describe('[2.12] fields a write may not change', () => {
     permissionCheck.$testReset();
   });
 
-  test('[2.12.1] update refuses another value of a system or immutable field, and takes the same', async () => {
+  test('[entity-t315] update refuses another value of a system or immutable field, and takes the same', async () => {
     const a = await accounts.insert({ id: 'A1', number: 'N-1', holder: 'Ada' });
     assert.equal(a['number'], 'N-1');
     await assert.rejects(accounts.update('A1', { number: 'N-2' }), FieldNotWritableError);
@@ -653,7 +653,7 @@ describe('[2.12] fields a write may not change', () => {
     ]);
   });
 
-  test('[2.12.2] replace keeps an immutable field left out, and the permission set-immutable opens it', async () => {
+  test('[entity-t316] replace keeps an immutable field left out, and the permission set-immutable opens it', async () => {
     await accounts.insert({ id: 'A2', number: 'N-1', holder: 'Bob' });
     testMatch.like(await accounts.replace('A2', { holder: 'Bob B.' }), { number: 'N-1' });
     permissions = ['test.repo.Account:set-immutable'];
@@ -667,7 +667,7 @@ describe('[2.12] fields a write may not change', () => {
     permissions = [];
   });
 
-  test('[2.12.3] upsert inserts a missing record with its immutable fields and updates an existing one without them', async () => {
+  test('[entity-t317] upsert inserts a missing record with its immutable fields and updates an existing one without them', async () => {
     testMatch.like(await accounts.upsert('A3', { number: 'N-1', holder: 'Cem' }), {
       id: 'A3',
       number: 'N-1',
@@ -677,7 +677,7 @@ describe('[2.12] fields a write may not change', () => {
     await assert.rejects(products.upsert('x', { name: 'X' }), DeveloperError);
   });
 
-  test('[2.12.4] an immutable value a pipe changes is refused, also when it was sent as stored', async () => {
+  test('[entity-t318] an immutable value a pipe changes is refused, also when it was sent as stored', async () => {
     const ledgers = new LedgerRepo();
     await ledgers.insert({ id: 'L1', number: 'N-1' });
     // Stored before the trimming pipe existed.
@@ -697,7 +697,7 @@ describe('[2.12] fields a write may not change', () => {
   });
 });
 
-describe('[2.13] clearing the cache', () => {
+describe('clearing the cache', () => {
   /** How many times a read of the record reaches the store. */
   async function storeReads(work: () => Promise<unknown>): Promise<number> {
     const reads = vi.spyOn(StoreCollection.prototype, 'get');
@@ -709,7 +709,7 @@ describe('[2.13] clearing the cache', () => {
   }
   const id = (): string => bike['id'] as string;
 
-  test('[2.13.1] the ids of an isolation go: the next read takes the record from the store', async () => {
+  test('[entity-t319] the ids of an isolation go: the next read takes the record from the store', async () => {
     await products.find(id());
     assert.equal(await storeReads(() => products.find(id())), 0);
     await products.clearCache({ isolation: { tenant: 't1' }, ids: [id()] });
@@ -717,7 +717,7 @@ describe('[2.13] clearing the cache', () => {
     assert.equal(await storeReads(() => products.find(id())), 0);
   });
 
-  test('[2.13.2] without ids every record of the entity goes, of one isolation when given', async () => {
+  test('[entity-t320] without ids every record of the entity goes, of one isolation when given', async () => {
     await products.find(id());
     await products.clearCache({ isolation: { tenant: 't2' } });
     assert.equal(await storeReads(() => products.find(id())), 0);
@@ -727,13 +727,13 @@ describe('[2.13] clearing the cache', () => {
     assert.equal(await storeReads(() => products.find(id())), 1);
   });
 
-  test('[2.13.3] ids need every isolation value, and a given isolation needs all of its values', async () => {
+  test('[entity-t321] ids need every isolation value, and a given isolation needs all of its values', async () => {
     await assert.rejects(products.clearCache({ ids: [id()] }), IsolationMissingError);
     await assert.rejects(products.clearCache({ isolation: {} }), IsolationMissingError);
     await assert.rejects(products.clearCache({ isolation: {}, ids: [] }), IsolationMissingError);
   });
 
-  test('[2.13.4] the hub clears the records of the entity; another service or a wrong shape changes nothing', async () => {
+  test('[entity-t322] the hub clears the records of the entity; another service or a wrong shape changes nothing', async () => {
     await products.find(id());
     await entityCacheClearer.$testApply(
       { service: 'another-service', entity: 'test.repo.Product', ids: [id()] },
@@ -769,8 +769,8 @@ class MemoRepo extends Repo {
   }
 }
 
-describe('[2.14] users of the connections', () => {
-  test('[2.14.1] a repository is a user of its store and its cache', async () => {
+describe('users of the connections', () => {
+  test('[entity-t323] a repository is a user of its store and its cache', async () => {
     const unavailable = (): Error => new ServiceUnavailableError();
     const open = (): Promise<void> => Promise.resolve();
     const store = await connections.open({ area: 'entity-store', name: 'main', open, unavailable });
@@ -785,7 +785,7 @@ describe('[2.14] users of the connections', () => {
   });
 });
 
-describe('[2.15] FQNs that give topics', () => {
+describe('FQNs that give topics', () => {
   const errorOf = (call: () => unknown): DeveloperError | undefined => {
     try {
       call();
@@ -799,7 +799,7 @@ describe('[2.15] FQNs that give topics', () => {
     portionsOf: () => Promise.resolve({ items: [] }),
   };
 
-  test('[2.15.1] an FQN with signs a topic does not take is refused when its repository is made', () => {
+  test('[entity-t324] an FQN with signs a topic does not take is refused when its repository is made', () => {
     @Entity('test.repo.order_line')
     class OddLine {
       @Field('leyyo.core.PlainText') id!: string;
@@ -818,7 +818,7 @@ describe('[2.15] FQNs that give topics', () => {
     );
   });
 
-  test('[2.15.2] an FQN starting with leyyo. is refused, for a repository and a remote', () => {
+  test('[entity-t325] an FQN starting with leyyo. is refused, for a repository and a remote', () => {
     @Entity('leyyo.repo.Own')
     class Own {
       @Field('leyyo.core.PlainText') id!: string;
@@ -844,7 +844,7 @@ describe('[2.15] FQNs that give topics', () => {
     assert.ok(!pairSources.entities().includes('leyyo.repo.Remote'));
   });
 
-  test('[2.15.3] an entity a leyyo package ships may start with leyyo. (leyyoOwned)', () => {
+  test('[entity-t326] an entity a leyyo package ships may start with leyyo. (leyyoOwned)', () => {
     @Entity('leyyo.repo.Shipped', { softDelete: false })
     class Shipped {
       @Field('leyyo.core.PlainText') id!: string;
@@ -859,8 +859,8 @@ describe('[2.15] FQNs that give topics', () => {
   });
 });
 
-describe('[2.16] values checked by their @Field', () => {
-  test('[2.16.1] insert and update refuse a value of the wrong type, as the HTTP layer does', async () => {
+describe('values checked by their @Field', () => {
+  test('[entity-t327] insert and update refuse a value of the wrong type, as the HTTP layer does', async () => {
     const memos = repositories.find(Memo) ?? new MemoRepo();
     await assert.rejects(memos.insert({ id: 'v1', text: { a: 1 } }), ValidationError);
     assert.equal(await memos.find('v1'), undefined);
@@ -869,7 +869,7 @@ describe('[2.16] values checked by their @Field', () => {
     assert.equal((await memos.get('v1'))['text'], 'fine');
   });
 
-  test('[2.16.2] the error names the field; values are cast as in HTTP; null still clears', async () => {
+  test('[entity-t328] the error names the field; values are cast as in HTTP; null still clears', async () => {
     const memos = repositories.find(Memo) ?? new MemoRepo();
     await memos.insert({ id: 'v2', text: 42 });
     assert.equal((await memos.get('v2'))['text'], '42');
@@ -894,8 +894,8 @@ class OrderRepo extends Repo {
   }
 }
 
-describe('[2.17] filters on the elements of lists', () => {
-  test('[2.17.1] lines[].sku matches a record with one such element', async () => {
+describe('filters on the elements of lists', () => {
+  test('[entity-t329] lines[].sku matches a record with one such element', async () => {
     const orders = repositories.find(Order) ?? new OrderRepo();
     await orders.insert({
       id: 'o1',
@@ -917,7 +917,7 @@ describe('[2.17] filters on the elements of lists', () => {
     testMatch.same(await ids([{ name: 'lines[].qty', op: 'gt', values: [3] }]), ['o2']);
   });
 
-  test('[2.17.2] only filters go through lists, by a filterable field, never ending in []', async () => {
+  test('[entity-t330] only filters go through lists, by a filterable field, never ending in []', async () => {
     const orders = repositories.find(Order) ?? new OrderRepo();
     await assert.rejects(
       orders.list({ orderBy: [{ name: 'lines[].sku', direction: 'asc' }] }),
@@ -938,8 +938,8 @@ describe('[2.17] filters on the elements of lists', () => {
   });
 });
 
-describe('[2.18] projected reads', () => {
-  test('[2.18.1] select reads only the paths asked for, with the id', async () => {
+describe('projected reads', () => {
+  test('[entity-t331] select reads only the paths asked for, with the id', async () => {
     const page = await products.list(
       { where: [{ name: 'name', op: 'eq', values: ['Lamp'] }] },
       { isConsistent: true, select: ['name', 'brand.id', 'code'] },
@@ -948,7 +948,7 @@ describe('[2.18] projected reads', () => {
     assert.equal(page.pagination.total, 1);
   });
 
-  test('[2.18.2] a record of an older schema is read whole, upgraded, then cut', async () => {
+  test('[entity-t332] a record of an older schema is read whole, upgraded, then cut', async () => {
     await entityStores
       .get()
       .collection('products')
@@ -966,7 +966,7 @@ describe('[2.18] projected reads', () => {
     testMatch.same(page.items, [{ id: 'old2', label: 'From v1 too' }]);
   });
 
-  test('[2.18.3] pairSelect names the fields of a pair; a computed pair key reads all', () => {
+  test('[entity-t333] pairSelect names the fields of a pair; a computed pair key reads all', () => {
     testMatch.same(brands.pairSelect(), ['id', 'name']);
     @Entity('test.repo.Person', {
       pair: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
@@ -985,8 +985,8 @@ describe('[2.18] projected reads', () => {
   });
 });
 
-describe('[2.19] internal fields', () => {
-  test('[2.19.1] setInternal writes a field callers never set; updates keep it, views hide it', async () => {
+describe('internal fields', () => {
+  test('[entity-t334] setInternal writes a field callers never set; updates keep it, views hide it', async () => {
     const lamp = await products.insert({
       name: 'Desk Lamp',
       code: 'DL1',
@@ -1021,7 +1021,7 @@ describe('[2.19] internal fields', () => {
     assert.equal((await products.get(id))['_auth'], undefined);
   });
 
-  test('[2.19.2] only internal fields of other packages, on live records', async () => {
+  test('[entity-t335] only internal fields of other packages, on live records', async () => {
     for (const name of ['_revision', '_trashId', 'name', '_Auth']) {
       await assert.rejects(
         products.setInternal(String(bike['id']), name, 1),
@@ -1047,7 +1047,7 @@ class SnippetRepo extends Repo {
   }
 }
 
-describe('[2.20] filters from callers', () => {
+describe('filters from callers', () => {
   const snippets = (): Repo => repositories.find(Snippet) ?? new SnippetRepo();
   const ids = async (where: unknown): Promise<unknown[]> =>
     (await snippets().list({ where } as never, { isConsistent: true })).items
@@ -1060,7 +1060,7 @@ describe('[2.20] filters from callers', () => {
     await snippets().insert({ id: 's3', title: 'a_b', body: 'gamma' });
   });
 
-  test('[2.20.1] a filter of the wrong shape, operator, values, name or direction is InvalidFilterError', async () => {
+  test('[entity-t336] a filter of the wrong shape, operator, values, name or direction is InvalidFilterError', async () => {
     const refused = async (request: unknown): Promise<void> => {
       await assert.rejects(
         snippets().list(request as never),
@@ -1089,7 +1089,7 @@ describe('[2.20] filters from callers', () => {
     await refused('title');
   });
 
-  test('[2.20.2] matches takes a short * ? pattern; a regular expression only on a field that allows it', async () => {
+  test('[entity-t337] matches takes a short * ? pattern; a regular expression only on a field that allows it', async () => {
     // The wildcards of LIKE in a pattern match only themselves.
     testMatch.same(await ids([{ name: 'title', op: 'matches', values: ['a%b'] }]), ['s1']);
     testMatch.same(await ids([{ name: 'title', op: 'matches', values: ['a_b'] }]), ['s3']);
@@ -1117,7 +1117,7 @@ describe('[2.20] filters from callers', () => {
     );
   });
 
-  test('[2.20.3] the window is corrected into range, never refused', async () => {
+  test('[entity-t338] the window is corrected into range, never refused', async () => {
     const page = async (limit: number, offset: number): Promise<unknown> =>
       (await snippets().list({}, { limit, offset })).pagination;
     testMatch.like(await page(0, -5), { limit: 1, offset: 0 });
@@ -1125,7 +1125,7 @@ describe('[2.20] filters from callers', () => {
     testMatch.like(await page(Number.NaN, Number.NaN), { limit: 20, offset: 0 });
   });
 
-  test('[2.20.4] an id no record can have is a missing record, not a developer error', async () => {
+  test('[entity-t339] an id no record can have is a missing record, not a developer error', async () => {
     for (const id of ['a::b', '']) {
       assert.equal(await snippets().find(id), undefined);
       await assert.rejects(snippets().get(id), RecordNotFoundError);
@@ -1139,7 +1139,7 @@ describe('[2.20] filters from callers', () => {
     ]);
   });
 
-  test('[2.20.5] a regular expression that repeats a repeated or alternated group is refused', async () => {
+  test('[entity-t340] a regular expression that repeats a repeated or alternated group is refused', async () => {
     for (const pattern of ['/(a+)+$/', '/(a*)*b/', '/(a|aa)+/', '/((ab)+)*/', '/(?:x+){2,}/']) {
       await assert.rejects(
         ids([{ name: 'body', op: 'matches', values: [pattern] }]),
@@ -1158,8 +1158,8 @@ describe('[2.20] filters from callers', () => {
   });
 });
 
-describe('[2.21] reads that race', () => {
-  test('[2.21.1] a read that fails while it waits for another read leaves no rejection unhandled', async () => {
+describe('reads that race', () => {
+  test('[entity-t341] a read that fails while it waits for another read leaves no rejection unhandled', async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (e: unknown): void => {
       unhandled.push(e);
@@ -1196,7 +1196,7 @@ describe('[2.21] reads that race', () => {
     }
   });
 
-  test('[2.21.2] a "not found" read before an insert never hides the inserted record', async () => {
+  test('[entity-t342] a "not found" read before an insert never hides the inserted record', async () => {
     // The read finds nothing; another pod inserts the record before the read caches that.
     vi.spyOn(StoreCollection.prototype, 'get').mockImplementationOnce(async () => {
       await countries.insert({ id: 'QQ', name: { en: 'Late' } });
@@ -1228,7 +1228,7 @@ describe('[2.21] reads that race', () => {
     return () => warned.mock.calls.map((c) => String(c[0])).join('');
   };
 
-  test('[2.21.3] a cached record or link target that cannot be read is a miss, with a warning', async () => {
+  test('[entity-t343] a cached record or link target that cannot be read is a miss, with a warning', async () => {
     const lines = linesOf();
     const id = bike['id'] as string;
     // Earlier tests change the record; it is taken as it is now.
@@ -1242,7 +1242,7 @@ describe('[2.21] reads that race', () => {
     assert.equal(lines().split('a cached record cannot be read').length, 4);
   });
 
-  test('[2.21.4] a record that cannot be read next to a joined read that fails leaves no rejection unhandled', async () => {
+  test('[entity-t344] a record that cannot be read next to a joined read that fails leaves no rejection unhandled', async () => {
     linesOf();
     const unhandled: unknown[] = [];
     const onUnhandled = (e: unknown): void => {
@@ -1277,7 +1277,7 @@ describe('[2.21] reads that race', () => {
     }
   });
 
-  test('[2.21.5] a read after a write never joins a store read that started before it', async () => {
+  test('[entity-t345] a read after a write never joins a store read that started before it', async () => {
     const made = await products.insert({
       name: 'Flight',
       code: 'FL1',
@@ -1316,7 +1316,7 @@ describe('[2.21] reads that race', () => {
   });
 });
 
-describe('[2.22] field rules of the caller', () => {
+describe('field rules of the caller', () => {
   const snippets = (): Repo => repositories.find(Snippet) ?? new SnippetRepo();
   const asked: { previous: unknown; input: unknown }[] = [];
 
@@ -1337,7 +1337,7 @@ describe('[2.22] field rules of the caller', () => {
     fieldGuard.$testReset();
   });
 
-  test('[2.22.1] a write of a caller asks the rules with the record as it was', async () => {
+  test('[entity-t346] a write of a caller asks the rules with the record as it was', async () => {
     await asl.run('http', async () => {
       await snippets().insert({ id: 'rule-1', title: 'one', body: 'first' });
       await snippets().update('rule-1', { title: 'uno' });
@@ -1355,7 +1355,7 @@ describe('[2.22] field rules of the caller', () => {
     assert.equal((await snippets().get('rule-1'))['body'], 'first');
   });
 
-  test('[2.22.2] work of the system writes without the rules', async () => {
+  test('[entity-t347] work of the system writes without the rules', async () => {
     asked.length = 0;
     await snippets().update('rule-1', { body: 'by the system' });
     testMatch.same(asked, []);
@@ -1363,7 +1363,7 @@ describe('[2.22] field rules of the caller', () => {
   });
 });
 
-describe('[2.23] schema versions in a rolling deploy', () => {
+describe('schema versions in a rolling deploy', () => {
   let olds: ShapeOldRepo;
   let news: ShapeNewRepo;
 
@@ -1372,7 +1372,7 @@ describe('[2.23] schema versions in a rolling deploy', () => {
     news = new ShapeNewRepo();
   });
 
-  test('[2.23.1] a write of a pod on the old schema clears the copy a pod on the new schema reads', async () => {
+  test('[entity-t348] a write of a pod on the old schema clears the copy a pod on the new schema reads', async () => {
     await olds.insert({ id: 'S1', title: 'A' });
     testMatch.like(await news.get('S1'), { label: 'A' });
     testMatch.like(await olds.get('S1'), { title: 'A' });
@@ -1380,7 +1380,7 @@ describe('[2.23] schema versions in a rolling deploy', () => {
     testMatch.like(await news.get('S1'), { label: 'B' });
   });
 
-  test('[2.23.2] an older cached shape is upgraded; a newer one is a miss, read from the store', async () => {
+  test('[entity-t349] an older cached shape is upgraded; a newer one is a miss, read from the store', async () => {
     await olds.insert({ id: 'S2', title: 'C' });
     testMatch.like(await olds.get('S2'), { title: 'C' });
     const reads = vi.spyOn(StoreCollection.prototype, 'get');
@@ -1396,7 +1396,7 @@ describe('[2.23] schema versions in a rolling deploy', () => {
   });
 });
 
-describe('[2.24] invalidations lost while the cache is down', () => {
+describe('invalidations lost while the cache is down', () => {
   afterAll(() => {
     settings.$testReset();
   });
@@ -1414,7 +1414,7 @@ describe('[2.24] invalidations lost while the cache is down', () => {
     return id;
   };
 
-  test('[2.24.1] a write whose retire failed is retired again once the cache answers', async () => {
+  test('[entity-t350] a write whose retire failed is retired again once the cache answers', async () => {
     settings.$testSet(EntityCacheSettings, { replayIntervalMs: 0 });
     const id = await cached('LI1');
     vi.spyOn(cache.get('main'), 'retire').mockRejectedValueOnce(new CacheUnavailableError());
@@ -1424,7 +1424,7 @@ describe('[2.24] invalidations lost while the cache is down', () => {
     });
   });
 
-  test('[2.24.2] at most lostMax keys wait; the oldest are dropped and counted', async () => {
+  test('[entity-t351] at most lostMax keys wait; the oldest are dropped and counted', async () => {
     settings.$testSet(EntityCacheSettings, { replayIntervalMs: 0, lostMax: 1 });
     const first = await cached('LI2');
     const second = await cached('LI3');
@@ -1449,7 +1449,7 @@ describe('[2.24] invalidations lost while the cache is down', () => {
     });
   });
 
-  test('[2.24.3] a cache that times out (504) is skipped like one that is down; the write goes on', async () => {
+  test('[entity-t352] a cache that times out (504) is skipped like one that is down; the write goes on', async () => {
     settings.$testSet(EntityCacheSettings, { replayIntervalMs: 0 });
     const id = await cached('LI4');
     // A timeout of a command (CacheTimeoutError of newer @leyyo/cache) is a GatewayTimeoutError.
@@ -1463,7 +1463,7 @@ describe('[2.24] invalidations lost while the cache is down', () => {
     });
   });
 
-  test('[2.24.4] any failure of the cache is skipped (a busy, failing or conflicting cache, a library error); a DeveloperError is not', async () => {
+  test('[entity-t353] any failure of the cache is skipped (a busy, failing or conflicting cache, a library error); a DeveloperError is not', async () => {
     settings.$testSet(EntityCacheSettings, { replayIntervalMs: 0 });
     const id = await cached('LI5');
     // The quota, server and conflict errors of newer @leyyo/cache extend these core classes.

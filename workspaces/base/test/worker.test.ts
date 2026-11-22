@@ -154,8 +154,8 @@ afterAll(async () => {
   entityContext.$testReset();
 });
 
-describe('[8.1] propagation', () => {
-  test('[8.1.1] a changed portion reaches every owner that follows it, in every tenant', async () => {
+describe('propagation', () => {
+  test('[entity-t411] a changed portion reaches every owner that follows it, in every tenant', async () => {
     await countries.insert({ id: 'TR', region: { id: 'europe' } });
     const made: EntityDocument[] = [];
     for (const t of ['t1', 't2']) {
@@ -183,8 +183,8 @@ describe('[8.1] propagation', () => {
   });
 });
 
-describe('[8.2] mark', () => {
-  test('[8.2.1] a trashed source marks its owners, and recover takes the mark away', async () => {
+describe('mark', () => {
+  test('[entity-t412] a trashed source marks its owners, and recover takes the mark away', async () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
@@ -202,8 +202,8 @@ describe('[8.2] mark', () => {
   });
 });
 
-describe('[8.3] cascade', () => {
-  test('[8.3.1] the lines follow their order to the trash, back, and away', async () => {
+describe('cascade', () => {
+  test('[entity-t413] the lines follow their order to the trash, back, and away', async () => {
     tenant = 't1';
     const order = await orders.insert({});
     const made: EntityDocument[] = [];
@@ -238,8 +238,8 @@ describe('[8.3] cascade', () => {
   });
 });
 
-describe('[8.4] lists', () => {
-  test('[8.4.1] a changed portion reaches its elements in lists, two lists deep; the others stay', async () => {
+describe('lists', () => {
+  test('[entity-t414] a changed portion reaches its elements in lists, two lists deep; the others stay', async () => {
     tenant = 't1';
     await countries.insert({ id: 'DE', region: { id: 'europe' } });
     await countries.insert({ id: 'FR', region: { id: 'europe' } });
@@ -263,7 +263,7 @@ describe('[8.4] lists', () => {
     ]);
   });
 
-  test('[8.4.2] a trashed source marks only its own element of a list, and recover unmarks it', async () => {
+  test('[entity-t415] a trashed source marks only its own element of a list, and recover unmarks it', async () => {
     tenant = 't1';
     const shop = await shops.insert({ countries: [{ id: 'FR' }, { id: 'DE' }] });
     const trashId = await countries.trash('FR');
@@ -280,7 +280,7 @@ describe('[8.4] lists', () => {
     ]);
   });
 
-  test('[8.4.3] an owner of a list portion written meanwhile is read again and refreshed', async () => {
+  test('[entity-t416] an owner of a list portion written meanwhile is read again and refreshed', async () => {
     tenant = 't1';
     const shop = await shops.insert({ countries: [{ id: 'FR' }] });
     const mall = await malls.insert({ shops: [{ id: shop['id'] }] });
@@ -315,8 +315,8 @@ describe('[8.4] lists', () => {
   });
 });
 
-describe('[8.5] topics', () => {
-  test('[8.5.1] the worker needs a portion topic only for a current path, delete topics only when an owner acts', async () => {
+describe('topics', () => {
+  test('[entity-t417] the worker needs a portion topic only for a current path, delete topics only when an owner acts', async () => {
     await hub.whenSynced();
     const topics = hub.topics;
     // The shared topics.
@@ -361,8 +361,8 @@ describe('[8.5] topics', () => {
   });
 });
 
-describe('[8.6] stale events, stalls and stops', () => {
-  test('[8.6.1] a record-trashed that comes again after the recover leaves the owners unmarked', async () => {
+describe('stale events, stalls and stops', () => {
+  test('[entity-t418] a record-trashed that comes again after the recover leaves the owners unmarked', async () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
@@ -384,7 +384,7 @@ describe('[8.6] stale events, stalls and stops', () => {
     });
   });
 
-  test('[8.6.2] a bulk job that only meets concurrent writes fails with BulkStalledError, without the store key', async () => {
+  test('[entity-t419] a bulk job that only meets concurrent writes fails with BulkStalledError, without the store key', async () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
@@ -402,7 +402,7 @@ describe('[8.6] stale events, stalls and stops', () => {
     assert.ok(!params.includes(product['id'] as string));
   });
 
-  test('[8.6.3] stop ends a running purge between two records; the rest of the trash waits', async () => {
+  test('[entity-t420] stop ends a running purge between two records; the rest of the trash waits', async () => {
     tenant = 't1';
     for (let i = 0; i < 3; i++) {
       await orders.trash((await orders.insert({}))['id'] as string);
@@ -432,7 +432,7 @@ describe('[8.6] stale events, stalls and stops', () => {
     }
   });
 
-  test('[8.6.4] a portion event reads its source from the store, never an older cached copy', async () => {
+  test('[entity-t421] a portion event reads its source from the store, never an older cached copy', async () => {
     tenant = 't1';
     await countries.insert({ id: 'NL', region: { id: 'europe' } });
     const brand = await brands.insert({ country: { id: 'NL' } });

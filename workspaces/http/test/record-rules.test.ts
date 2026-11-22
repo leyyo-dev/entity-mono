@@ -9,9 +9,10 @@ import {
   Field,
   inject,
   Injectable,
+  Output,
   provider,
 } from '@leyyo/core';
-import { Get, Post } from '@leyyo/common-http';
+import { Get, HttpList, Post } from '@leyyo/common-http';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import {
   Entity,
@@ -27,16 +28,19 @@ import {
   Authenticate,
   AuthorizeQuery,
   AuthorizeRecord,
-  authSchemes,
   Boundary,
+  PlainSecurityProvider,
   recordAccess,
+  SecuritySetup,
+  type AuthScheme,
   type RecordSubject,
 } from '@leyyo/security';
 import { securityEntity } from '@leyyo/security-entity';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
-// The record rules of a whole service set up once: `securityEntity.install()` and the subject
-// source, which can be set only once in a process, so they have a file of their own.
+// The record rules of a whole service set up once: `securityEntity.install()` and the security
+// provider that gives the subject, which can be set only once in a process, so they have a file
+// of their own.
 
 /** The branches of the callers, as the IAM of the product would give them. */
 const BRANCHES: Record<string, string[]> = {
@@ -54,6 +58,25 @@ const iam = {
   subject: (): RecordSubject => ({ user: sub(), boundaries: [{ branch: BRANCHES[sub()] ?? [] }] }),
 };
 
+/** The scheme of a bare @Authenticate() (jwt): the claims are the JSON after `Bearer `. */
+const jwt: AuthScheme = {
+  extract: (ctx) => ctx.find(CALL_REQUEST)?.headers['authorization']?.slice('Bearer '.length),
+  verify: (credential, ctx) => {
+    ctx.set(AUTH_CLAIMS, JSON.parse(credential) as Record<string, unknown>);
+  },
+};
+
+/** The security provider of the service: the caller's branches, from its IAM. */
+class WorkshopSecurityProvider extends PlainSecurityProvider {
+  static override create(name?: string): SecuritySetup<WorkshopSecurityProvider> {
+    return new SecuritySetup(name, (o, n) => new WorkshopSecurityProvider(n, o.security));
+  }
+
+  override recordSubject(): RecordSubject {
+    return iam.subject();
+  }
+}
+
 let http: MemoryHttpProvider;
 
 async function call(
@@ -70,19 +93,15 @@ async function call(
 }
 
 beforeAll(async () => {
-  authSchemes.register('jwt', {
-    extract: (ctx) => ctx.find(CALL_REQUEST)?.headers['authorization']?.slice('Bearer '.length),
-    verify: (credential, ctx) => {
-      ctx.set(AUTH_CLAIMS, JSON.parse(credential) as Record<string, unknown>);
-    },
-  });
+  // Without a subject first: the start check below fails.
+  PlainSecurityProvider.create().security({ schemes: { jwt } }).attach();
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({ user: () => sub() || undefined });
   http = MemoryHttpProvider.create().http({ contextPath: 'workshop' }).attach();
 });
 
 afterAll(() => {
-  authSchemes.$testReset();
+  provider.$testClear('security');
   httpServer.$testReset();
   provider.$testClear('http-server');
   entityStores.$testReset();
@@ -93,8 +112,8 @@ afterAll(() => {
   recordAccess.$testReset();
 });
 
-describe('[5.1] record rules of a service', () => {
-  test('[5.1.1] a boundary marker, the install and a list of @AuthorizeQuery read only the branches of the caller (site card record-rules)', async () => {
+describe('record rules of a service', () => {
+  test('[entity-t491] a boundary marker, the install and a list of @AuthorizeQuery read only the branches of the caller (site card record-rules)', async () => {
     // leyyo-sample-start: entity#8
     @Entity('velo.workshop.RepairTicket')
     class RepairTicket {
@@ -117,6 +136,7 @@ describe('[5.1] record rules of a service', () => {
       // leyyo-sample-start: entity#10
       @Get('/repair-tickets')
       @AuthorizeQuery('see')
+      @Output(HttpList.type(RepairTicket))
       list() {
         return this.tickets.list();
       }
@@ -124,6 +144,7 @@ describe('[5.1] record rules of a service', () => {
 
       @Post('/repair-tickets/elsewhere')
       @AuthorizeRecord('create')
+      @Output(RepairTicket)
       async elsewhere(): Promise<EntityDocument> {
         return this.tickets.insert({ branchId: 'velo-berlin' });
       }
@@ -134,11 +155,12 @@ describe('[5.1] record rules of a service', () => {
       testTool.codeOf(() => {
         recordAccess.verify();
       }),
-      'leyyo.security.record.no-subject',
+      'leyyo.security.provider.missing-hook',
     );
+    provider.$testClear('security');
     // leyyo-sample-start: entity#9
     securityEntity.install();
-    recordAccess.useSubject(() => iam.subject()); // the caller's branches, from your IAM
+    WorkshopSecurityProvider.create().security({ schemes: { jwt } }).attach();
     // leyyo-sample-end
     recordAccess.verify();
     const tickets = container.get(RepairTicketRepo);

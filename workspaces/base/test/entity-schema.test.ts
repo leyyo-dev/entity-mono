@@ -101,8 +101,8 @@ afterAll(async () => {
   entityContext.$testReset();
 });
 
-describe('[17.1] the plan', () => {
-  test('[17.1.1] groups the collections per store, shared ones once, in the order of the repositories', () => {
+describe('the plan', () => {
+  test('[entity-t140] groups the collections per store, shared ones once, in the order of the repositories', () => {
     const plan = entitySchema.plan();
     testMatch.same(
       plan.map((c) => `${c.store}/${c.collection}`),
@@ -131,7 +131,7 @@ describe('[17.1] the plan', () => {
     ]);
   });
 
-  test('[17.1.2] a record collection gets unique, filter, related id and trash indexes, isolation first', () => {
+  test('[entity-t141] a record collection gets unique, filter, related id and trash indexes, isolation first', () => {
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'main', 'brands')?.indexes, [
       {
@@ -160,7 +160,7 @@ describe('[17.1] the plan', () => {
     ]);
   });
 
-  test('[17.1.3] a store without unique indexes gets none; the repository keeps key documents', () => {
+  test('[entity-t142] a store without unique indexes gets none; the repository keeps key documents', () => {
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'archive', 'notes')?.indexes, [
       { name: 'ix_notes_trash_id', fields: ['_trashId'] },
@@ -180,14 +180,14 @@ describe('[17.1] the plan', () => {
     ]);
   });
 
-  test('[17.1.4] a long name is cut and ends with a hash, the same every time', () => {
+  test('[entity-t143] a long name is cut and ends with a hash, the same every time', () => {
     const name = planned(entitySchema.plan(), 'main', LONG)?.indexes[0]?.name ?? '';
     assert.equal(name.length, 63);
     assert.match(name, /^ix_gadgets_with_a_rather_long_collection_name_some_rat_[0-9a-f]{8}$/);
     assert.equal(planned(entitySchema.plan(), 'main', LONG)?.indexes[0]?.name, name);
   });
 
-  test('[17.1.5] stores limit the plan', () => {
+  test('[entity-t144] stores limit the plan', () => {
     testMatch.same(
       entitySchema.plan({ stores: ['archive'] }).map((c) => c.collection),
       ['notes', 'trashes', 'outbox'],
@@ -195,7 +195,7 @@ describe('[17.1] the plan', () => {
     testMatch.same(entitySchema.plan({ stores: ['none'] }), []);
   });
 
-  test('[17.1.6] reads as lines per store, collection and index', () => {
+  test('[entity-t145] reads as lines per store, collection and index', () => {
     const text = entitySchema.format(entitySchema.plan({ stores: ['main'] }));
     assert.ok(text.includes('store main (memory)\n'));
     assert.ok(text.includes('  collection trashes  [test.schema.Brand, test.schema.Product]\n'));
@@ -209,8 +209,8 @@ describe('[17.1] the plan', () => {
   });
 });
 
-describe('[17.2] the task', () => {
-  test('[17.2.1] --dry-run prints the plan after the bootstrap stage and changes nothing', async () => {
+describe('the task', () => {
+  test('[entity-t146] --dry-run prints the plan after the bootstrap stage and changes nothing', async () => {
     const written = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     tasks.$testRequest('entity.schema', ['--dry-run']);
     const run = lifecycle();
@@ -225,7 +225,7 @@ describe('[17.2] the task', () => {
     assert.equal(main.isConnected, false);
   });
 
-  test('[17.2.2] a run creates the collections and indexes of the stores given, again without harm', async () => {
+  test('[entity-t147] a run creates the collections and indexes of the stores given, again without harm', async () => {
     const written = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     tasks.$testRequest('entity.schema', ['--store', 'main']);
     await lifecycle().start();
@@ -242,7 +242,7 @@ describe('[17.2] the task', () => {
     assert.equal(archive.native.has('notes'), false);
   });
 
-  test('[17.2.3] an unknown argument fails the run with a developer error', async () => {
+  test('[entity-t148] an unknown argument fails the run with a developer error', async () => {
     tasks.$testRequest('entity.schema', ['--force']);
     const error = await testTool.rejectionOf(lifecycle().start());
     assert.ok(error instanceof DeveloperError);
@@ -255,13 +255,13 @@ describe('[17.2] the task', () => {
   });
 });
 
-describe('[17.3] apply', () => {
+describe('apply', () => {
   beforeAll(async () => {
     await main.connect();
     await archive.connect();
   });
 
-  test('[17.3.1] the unique index keeps the values, with no key documents; the other store keeps them with key documents', async () => {
+  test('[entity-t149] the unique index keeps the values, with no key documents; the other store keeps them with key documents', async () => {
     const applied = await entitySchema.apply();
     testMatch.same(applied, entitySchema.plan());
     assert.equal(archive.native.has('notes'), true);
@@ -281,7 +281,7 @@ describe('[17.3] apply', () => {
     assert.ok([...archive.docs('notes').keys()].includes('unique::title::n1'));
   });
 
-  test('[17.3.2] records that already break a unique index stop the run; the index is not made', async () => {
+  test('[entity-t150] records that already break a unique index stop the run; the index is not made', async () => {
     @Entity('test.schema.Code', { mode: 'current' })
     class Code {
       @Field('leyyo.core.PlainText') id!: string;
@@ -301,12 +301,12 @@ describe('[17.3] apply', () => {
   });
 });
 
-describe('[17.4] list paths', () => {
+describe('list paths', () => {
   afterEach(() => {
     entitySchema.$testReset();
   });
 
-  test('[17.4.1] every record collection gets a list index per path of useListPaths, once', () => {
+  test('[entity-t151] every record collection gets a list index per path of useListPaths, once', () => {
     entitySchema.useListPaths('test.acl', ['_auth.allowTokens', '_auth.denyTokens']);
     entitySchema.useListPaths('test.other', ['_auth.allowTokens']);
     const plan = entitySchema.plan();
@@ -325,7 +325,7 @@ describe('[17.4] list paths', () => {
     );
   });
 
-  test('[17.4.2] an owner adds its paths once; a path is a record path', () => {
+  test('[entity-t152] an owner adds its paths once; a path is a record path', () => {
     entitySchema.useListPaths('test.acl', ['_auth.lineage']);
     assert.throws(
       () => {
@@ -338,7 +338,7 @@ describe('[17.4] list paths', () => {
     }, DeveloperError);
   });
 
-  test('[17.4.3] apply makes the list indexes; a list index takes one field, no unique, no where', async () => {
+  test('[entity-t153] apply makes the list indexes; a list index takes one field, no unique, no where', async () => {
     entitySchema.useListPaths('test.acl', ['_auth.allowTokens']);
     await entitySchema.apply({ stores: ['archive'] });
     const col = archive.collection('notes');

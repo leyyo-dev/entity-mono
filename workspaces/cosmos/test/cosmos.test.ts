@@ -42,7 +42,7 @@ const create: EntityStoreSuiteFactory = async (name) => {
 };
 
 describe.skipIf(endpoint === undefined)(
-  '[2] cosmos',
+  'cosmos',
   () => {
     entityStoreSuite(2, create);
     // The store has no unique indexes: the suite checks that it refuses them.
@@ -51,12 +51,12 @@ describe.skipIf(endpoint === undefined)(
   120_000,
 );
 
-describe('[3.1] partitions per isolation, without an account', () => {
+describe('partitions per isolation, without an account', () => {
   afterEach(() => {
     entityStores.$testReset();
   });
 
-  test('[3.1.1] keys start with the isolation only with isolationKeys(true)', () => {
+  test('[entity-t434] keys start with the isolation only with isolationKeys(true)', () => {
     assert.equal(CosmosEntityStore.create('plain').attach().hasIsolationKeys, false);
     assert.equal(
       CosmosEntityStore.create('iso').isolationKeys(true).attach().hasIsolationKeys,
@@ -64,7 +64,7 @@ describe('[3.1] partitions per isolation, without an account', () => {
     );
   });
 
-  test('[3.1.2] the partition is the first segment of the key: the first isolation value', () => {
+  test('[entity-t435] the partition is the first segment of the key: the first isolation value', () => {
     const of = (key: string): string => cosmosEntityPartitions.of(key);
     assert.equal(of('t1::eu::42'), 't1');
     assert.equal(of('t1::eu::unique::code::A'), 't1');

@@ -44,8 +44,8 @@ const summary = (source: object): string[] =>
     .map((p) => `${p.owner.name}.${p.path} ${p.isCurrent ? 'current' : 'historical'} ${p.onDelete}`)
     .sort();
 
-describe('[3.1] edges', () => {
-  test('[3.1.1] takes the settings from the field, else the entity, else keep', () => {
+describe('edges', () => {
+  test('[entity-t165] takes the settings from the field, else the entity, else keep', () => {
     testMatch.same(
       graph.edgesFrom(Product).map((e) => [e.field, e.mode, e.onDelete, e.isMany]),
       [
@@ -63,7 +63,7 @@ describe('[3.1] edges', () => {
     );
   });
 
-  test('[3.1.2] mark needs a portion that follows its source', () => {
+  test('[entity-t166] mark needs a portion that follows its source', () => {
     assert.equal(
       testTool.codeOf(() => {
         @Entity('test.graph.BadMark', { mode: 'historical' })
@@ -81,8 +81,8 @@ describe('[3.1] edges', () => {
   });
 });
 
-describe('[3.2] paths', () => {
-  test('[3.2.1] finds a source in nested portions; a historical hop stops following it', () => {
+describe('paths', () => {
+  test('[entity-t167] finds a source in nested portions; a historical hop stops following it', () => {
     testMatch.same(summary(Country), [
       'Brand.country current mark',
       'Product.brand.country current mark',
@@ -104,14 +104,14 @@ describe('[3.2] paths', () => {
     assert.equal(graph.pathsTo(Country).find((p) => p.path === 'markets')?.isMany, true);
   });
 
-  test('[3.2.2] a cycle is cut like the portion', () => {
+  test('[entity-t168] a cycle is cut like the portion', () => {
     testMatch.same(summary(Category), [
       'Category.parent current keep',
       'Category.parent.parent current keep',
     ]);
   });
 
-  test('[3.2.3] gives the id paths an owner needs indexes on', () => {
+  test('[entity-t169] gives the id paths an owner needs indexes on', () => {
     testMatch.same(graph.indexPathsOf(Product).sort(), [
       'brand.country.id',
       'brand.id',
