@@ -1,3 +1,4 @@
+import { classOfNode, fieldsOf, resolveType, type AnyClass, type TypeNode } from '@leyyo/core';
 import {
   FilterOpItems,
   ReportFnItems,
@@ -9,6 +10,8 @@ import {
 } from '@leyyo/entity-types';
 import { InvalidFilterError } from './errors/invalid-filter.error.ts';
 import {
+  FIELD_TYPE_OPS,
+  FIELD_TYPE_VALUES,
   FILTER_ARITY,
   FORBIDDEN_SEGMENTS,
   HAVING_OPS,
@@ -16,6 +19,7 @@ import {
   STRING_OPS,
   VALUE_NAME,
   storeCheck,
+  type FilterFieldType,
 } from './store/query.ts';
 
 /**
@@ -42,8 +46,25 @@ const FILTER_LIMITS = Object.freeze({
 /** A dotted field name (its `[]` left out: the repository checks where they stand). */
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 
-/** Whether `matches` may take a regular expression on the field (`@Filterable({ isRegex: true })`). */
-type RegexPolicy = (name: string) => boolean;
+/** What the repository knows of the fields a filter names. */
+export interface FilterFieldPolicy {
+  /** Whether `matches` may take a regular expression on the field (`@Filterable({ isRegex: true })`). */
+  isRegex(name: string): boolean;
+  /** The type of the field at the dotted path, when its `@Field` says it; see `FilterCheck.typeOf`. */
+  typeOf(name: string): FilterFieldType | undefined;
+}
+
+/** The JSON Schema types of the core types, as the operators see them. */
+const SCHEMA_TYPES: Readonly<Record<string, FilterFieldType>> = {
+  string: 'text',
+  number: 'number',
+  integer: 'number',
+  boolean: 'boolean',
+  array: 'array',
+  object: 'object',
+};
+/** The names a nullable field adds to its type (`string | null`, `object[] | undefined`). */
+const EMPTY_NAMES: readonly string[] = ['null', 'undefined'];
 
 /**
  * Checks a list filter or a report from a caller before the repository builds its query (the
@@ -52,6 +73,9 @@ type RegexPolicy = (name: string) => boolean;
  * grouped is the repository's own check (`FilterFieldError`).
  */
 class FilterCheck {
+  /** The types `typeOf` found, per class and path. */
+  private readonly _types = new WeakMap<AnyClass, Map<string, FilterFieldType | undefined>>();
+
   /**
    * Checks a `FilterRequest`.
    * @throws {InvalidFilterError}
@@ -59,7 +83,7 @@ class FilterCheck {
   request(
     entity: string,
     request: unknown,
-    isRegex: RegexPolicy,
+    fields: FilterFieldPolicy,
   ): asserts request is FilterRequest {
     const fail: (problem: string) => never = this._fail(entity);
     if (!this._isRecord(request)) {
@@ -69,7 +93,7 @@ class FilterCheck {
     if (query !== undefined && typeof query !== 'string') {
       fail('query is a text');
     }
-    this.conditions(entity, request['where'], 'where', isRegex);
+    this.conditions(entity, request['where'], 'where', fields);
     this.orders(entity, request['orderBy']);
   }
 
@@ -81,11 +105,11 @@ class FilterCheck {
     entity: string,
     list: unknown,
     part: string,
-    isRegex: RegexPolicy,
+    fields: FilterFieldPolicy,
     aliases: ReadonlySet<string> = new Set(),
   ): asserts list is FilterCondition[] | undefined {
     for (const item of this._list(entity, list, part, FILTER_LIMITS.conditions)) {
-      this.condition(entity, item, isRegex, aliases);
+      this.condition(entity, item, fields, aliases);
     }
   }
 
@@ -97,7 +121,7 @@ class FilterCheck {
   condition(
     entity: string,
     condition: unknown,
-    isRegex: RegexPolicy,
+    fields: FilterFieldPolicy,
     aliases: ReadonlySet<string> = new Set(),
   ): asserts condition is FilterCondition {
     const fail: (problem: string) => never = this._fail(entity);
@@ -150,9 +174,38 @@ class FilterCheck {
         fail(`${filterOp} takes numbers or texts of one type`);
       }
     }
-    if (filterOp.endsWith('matches')) {
-      this._pattern(entity, name, list[0] as string, isRegex);
+    const type = fields.typeOf(name);
+    if (type !== undefined) {
+      if (!FIELD_TYPE_OPS[type].has(filterOp)) {
+        fail(`${name} is a field of type ${type}: it takes no ${filterOp}`);
+      }
+      const valueType = FIELD_TYPE_VALUES[type];
+      if (valueType !== undefined && !list.every((v) => typeof v === valueType)) {
+        fail(`${name} is a field of type ${type}: ${filterOp} takes values of type ${valueType}`);
+      }
     }
+    if (filterOp.endsWith('matches')) {
+      this._pattern(entity, name, list[0] as string, fields);
+    }
+  }
+
+  /**
+   * The type of the field at a filter's path (`name`, `address.city`, `tags[].id`), from the
+   * `@Field` types of the class and of the DTO classes on the way: `text` for texts (dates too, as
+   * ISO 8601 text), `number`, `boolean`, `array` and `object`; `null` and `undefined` of a nullable
+   * field are left out. `undefined` when no `@Field` says it (`unknown`, a union of several types,
+   * a path the classes don't declare): then only the values themselves are checked.
+   */
+  typeOf(cls: AnyClass, name: string): FilterFieldType | undefined {
+    let known = this._types.get(cls);
+    if (known === undefined) {
+      known = new Map();
+      this._types.set(cls, known);
+    }
+    if (!known.has(name)) {
+      known.set(name, this._typeOf(cls, name));
+    }
+    return known.get(name);
   }
 
   /**
@@ -180,7 +233,11 @@ class FilterCheck {
    * value is a HAVING) and its sort keys.
    * @throws {InvalidFilterError}
    */
-  report(entity: string, request: unknown, isRegex: RegexPolicy): asserts request is ReportRequest {
+  report(
+    entity: string,
+    request: unknown,
+    fields: FilterFieldPolicy,
+  ): asserts request is ReportRequest {
     const fail: (problem: string) => never = this._fail(entity);
     if (!this._isRecord(request)) {
       fail('the report is an object');
@@ -216,8 +273,8 @@ class FilterCheck {
         this.name(entity, name);
       }
     }
-    this.conditions(entity, request['where'], 'where', isRegex, aliases);
-    this.conditions(entity, request['having'], 'having', isRegex, aliases);
+    this.conditions(entity, request['where'], 'where', fields, aliases);
+    this.conditions(entity, request['having'], 'having', fields, aliases);
     this.orders(entity, request['orderBy']);
   }
 
@@ -243,7 +300,7 @@ class FilterCheck {
   }
 
   /** The value of `matches`: a short `*` `?` pattern, or an expression where the field allows it. */
-  private _pattern(entity: string, name: string, value: string, isRegex: RegexPolicy): void {
+  private _pattern(entity: string, name: string, value: string, fields: FilterFieldPolicy): void {
     const fail: (problem: string) => never = this._fail(entity);
     if (value.length > FILTER_LIMITS.pattern) {
       fail(`a pattern of matches has at most ${String(FILTER_LIMITS.pattern)} characters`);
@@ -251,7 +308,7 @@ class FilterCheck {
     if (!storeCheck.isRegex(value)) {
       return;
     }
-    if (!isRegex(name)) {
+    if (!fields.isRegex(name)) {
       fail(`${name} takes no regular expression; use * and ? instead`);
     }
     try {
@@ -317,6 +374,94 @@ class FilterCheck {
       hasClosedRepeat = undefined;
     }
     return false;
+  }
+
+  private _typeOf(cls: AnyClass, name: string): FilterFieldType | undefined {
+    let owner: AnyClass | undefined = cls;
+    let node: TypeNode | undefined;
+    for (const segment of name.split('.')) {
+      if (node !== undefined) {
+        const plain = this._plain(node);
+        owner = plain?.kind === 'ref' ? classOfNode(plain) : undefined;
+      }
+      if (owner === undefined) {
+        return undefined;
+      }
+      const field = segment.replace(/\[\]$/, '');
+      node = fieldsOf(owner).find((f) => f.name === field)?.node;
+      if (node !== undefined && segment.endsWith('[]')) {
+        const plain = this._plain(node);
+        node = plain?.kind === 'array' ? plain.item : undefined;
+      }
+      if (node === undefined) {
+        return undefined;
+      }
+    }
+    return node === undefined ? undefined : this._kind(node);
+  }
+
+  /** The type of a node, as the operators see it; see `typeOf`. */
+  private _kind(node: TypeNode): FilterFieldType | undefined {
+    const plain = this._plain(node);
+    switch (plain?.kind) {
+      case 'array':
+      case 'tuple':
+        return 'array';
+      case 'literal':
+        return typeof plain.value === 'string'
+          ? 'text'
+          : typeof plain.value === 'number'
+            ? 'number'
+            : typeof plain.value === 'boolean'
+              ? 'boolean'
+              : undefined;
+      case 'union': {
+        const kinds = new Set(plain.items.map((n) => this._kind(n)));
+        const [only] = kinds;
+        return kinds.size === 1 ? only : undefined;
+      }
+      case 'ref':
+        return this._refKind(plain);
+      // An intersection of DTOs, or a field of null or undefined only: no one type to check.
+      case 'intersection':
+      case undefined:
+        return undefined;
+    }
+  }
+
+  private _refKind(node: TypeNode & { kind: 'ref' }): FilterFieldType | undefined {
+    if (classOfNode(node) !== undefined) {
+      return 'object';
+    }
+    try {
+      const schema = resolveType(node.name).properties?.['json-schema']?.(node.args, {
+        direction: 'input',
+      });
+      const type = schema?.['type'];
+      return typeof type === 'string' ? SCHEMA_TYPES[type] : undefined;
+    } catch {
+      // A name no registry knows: nothing to say of its operators.
+      return undefined;
+    }
+  }
+
+  /** The node without the `null` and `undefined` of a nullable field. */
+  private _plain(node: TypeNode): TypeNode | undefined {
+    if (node.kind !== 'union') {
+      return this._isEmpty(node) ? undefined : node;
+    }
+    const items = node.items.filter((n) => !this._isEmpty(n));
+    if (items.length === 1) {
+      return items[0];
+    }
+    return items.length === 0 ? undefined : { kind: 'union', items };
+  }
+
+  private _isEmpty(node: TypeNode): boolean {
+    return (
+      (node.kind === 'literal' && node.value === null) ||
+      (node.kind === 'ref' && EMPTY_NAMES.includes(node.name) && node.args.length === 0)
+    );
   }
 
   /** The items of an optional array part, at most `max` of them. */

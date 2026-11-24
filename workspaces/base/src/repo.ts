@@ -81,7 +81,7 @@ import { RecordBehindError } from './errors/record-behind.error.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 import { UniqueConflictError } from './errors/unique-conflict.error.ts';
 import { UnknownFieldError } from './errors/unknown-field.error.ts';
-import { filterCheck } from './filter-check.ts';
+import { filterCheck, type FilterFieldPolicy } from './filter-check.ts';
 import type { EntityGraph, GraphPath } from './graph.ts';
 import {
   entityMeta,
@@ -655,14 +655,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * A page of the live records that match the filter, with the paging really used. The filter may
-   * come from a caller as it is: its parts, operators, values and names are checked first
-   * (`matches` takes a `*` `?` pattern of at most 100 characters, a regular expression only on a
+   * come from a caller as it is: its parts, operators, values and names are checked first, the
+   * operators and values against the `@Field` type of their field (`@Filterable`; `matches` takes a `*` `?` pattern of at most 100 characters, a regular expression only on a
    * field of `@Filterable({ isRegex: true })`).
    * @throws {InvalidFilterError} For a filter that is not well formed.
    * @throws {FilterFieldError} For a field that is not filterable or sortable, or a search text.
    */
   async list(request: FilterRequest = {}, window: ListWindow = {}): Promise<ListResponse<T>> {
-    filterCheck.request(this.definition.fqn, request, (name) => this._isRegexField(name));
+    filterCheck.request(this.definition.fqn, request, this._fieldPolicy());
     const iso = this._iso();
     return this._list(this._baseWhere(iso), request, window, iso);
   }
@@ -835,7 +835,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     request: FilterRequest,
     window: ListWindow,
   ): Promise<ListResponse<T>> {
-    filterCheck.request(this.definition.fqn, request, (name) => this._isRegexField(name));
+    filterCheck.request(this.definition.fqn, request, this._fieldPolicy());
     this._acrossAllowed('list', scope, {
       fields: [
         ...new Set([
@@ -990,7 +990,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     } else {
       request = input;
     }
-    filterCheck.report(def.fqn, request, (name) => this._isRegexField(name));
+    filterCheck.report(def.fqn, request, this._fieldPolicy());
     const shape = this._ownShape();
     const nodeAt = (path: string): PortionNode | undefined => {
       let current: PortionShape = shape;
@@ -4505,6 +4505,14 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         offset === undefined || !Number.isFinite(offset)
           ? 0
           : Math.min(LIMIT.maxOffset, Math.max(0, Math.trunc(offset))),
+    };
+  }
+
+  /** What `filterCheck` asks of the fields of a filter: regular expressions and types. */
+  private _fieldPolicy(): FilterFieldPolicy {
+    return {
+      isRegex: (name) => this._isRegexField(name),
+      typeOf: (name) => filterCheck.typeOf(this.cls, name),
     };
   }
 

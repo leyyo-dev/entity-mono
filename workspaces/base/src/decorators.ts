@@ -321,8 +321,13 @@ const inPairDef = fieldDef<{ readonly key: PairKey }>('InPair', (o) => {
 });
 
 /**
- * The field may be used in the conditions of a list filter. `matches` takes a `*` `?` pattern of
- * at most 100 characters; a regular expression (`/.../`) only with `@Filterable({ isRegex: true })`.
+ * The field may be used in the conditions of a list filter. A condition takes only the operators
+ * and the values of the field's `@Field` type (the leyyo rule `pag.2.5`): a text `starts`, `gt` or
+ * `in` with texts, a number `gt` or `in` with numbers, a boolean `true` or `false`, an array
+ * `includes` or `intersects`, an object `exists`; others are `InvalidFilterError`. A field of
+ * `unknown` or of a union of several types has its values checked only. `matches` takes a `*` `?`
+ * pattern of at most 100 characters; a regular expression (`/.../`) only with
+ * `@Filterable({ isRegex: true })`.
  */
 export const Filterable = filterableDef.factory((options?: FilterableOptions) =>
   filterableDef.decorate(options),

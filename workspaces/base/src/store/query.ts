@@ -207,6 +207,78 @@ export const ORDER_OPS: ReadonlySet<FilterOp> = new Set([
   'not-between',
 ]);
 
+/**
+ * The type of a filtered field as its operators see it (the leyyo rule `pag.2.5`): `text`,
+ * `number` and `boolean` values, `array` lists and `object` maps.
+ */
+export type FilterFieldType = 'text' | 'number' | 'boolean' | 'array' | 'object';
+
+/** The operators of every type. */
+const COMMON_OPS: readonly FilterOp[] = [
+  'eq',
+  'not-eq',
+  'null',
+  'not-null',
+  'undefined',
+  'not-undefined',
+];
+/** The operators of texts and numbers. */
+const ORDERED_OPS: readonly FilterOp[] = [
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'between',
+  'not-between',
+  'in',
+  'not-in',
+];
+
+/**
+ * The operators each type of field takes (the leyyo rule `pag.2.5`): every type `eq`, `null`,
+ * `undefined`; texts and numbers `gt`, `gte`, `lt`, `lte`, `between`, `in`; texts `starts`,
+ * `ends`, `matches`, `contains`; booleans `true`, `false`; arrays `includes`, `intersects`,
+ * `empty-array`; objects `exists`; each with its `not-`. The same table as `OPS_OF` of
+ * `httpListFilter` in `@leyyo/common-http` (which has no `matches`, no arrays and no objects), so
+ * both paths take the same operators on a field.
+ */
+export const FIELD_TYPE_OPS: Readonly<Record<FilterFieldType, ReadonlySet<FilterOp>>> = {
+  text: new Set([
+    ...COMMON_OPS,
+    ...ORDERED_OPS,
+    'starts',
+    'not-starts',
+    'ends',
+    'not-ends',
+    'matches',
+    'not-matches',
+    'contains',
+    'not-contains',
+  ]),
+  number: new Set([...COMMON_OPS, ...ORDERED_OPS]),
+  boolean: new Set([...COMMON_OPS, 'true', 'false']),
+  array: new Set([
+    ...COMMON_OPS,
+    'includes',
+    'not-includes',
+    'intersects',
+    'not-intersects',
+    'empty-array',
+    'not-empty-array',
+  ]),
+  object: new Set([...COMMON_OPS, 'exists', 'not-exists']),
+};
+
+/**
+ * The JavaScript type of the values a condition on a field of the type takes; the values of an
+ * array (its items) and of an object (its keys, already texts) are not bound to one type.
+ */
+export const FIELD_TYPE_VALUES: Readonly<Partial<Record<FilterFieldType, string>>> = {
+  text: 'string',
+  number: 'number',
+  boolean: 'boolean',
+};
+
 const SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /**
  * Segments that would reach the prototype of an object when a store or the memory store walks or

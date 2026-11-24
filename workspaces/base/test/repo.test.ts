@@ -6,9 +6,11 @@ import {
   connections,
   definePipe,
   DeveloperError,
+  Dto,
   Field,
   fieldGuard,
   ForbiddenError,
+  Fqn,
   GatewayTimeoutError,
   Injectable,
   InternalServerError,
@@ -1154,6 +1156,125 @@ describe('filters from callers', () => {
         undefined,
         pattern,
       );
+    }
+  });
+});
+
+@Fqn('test.repo.GaugePart')
+@Dto()
+class GaugePart {
+  @Field('number') qty!: number;
+}
+
+@Entity('test.repo.Gauge', { mode: 'current' })
+class Gauge {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() status!: string;
+  @Field('leyyo.core.Integer | null') @Filterable() level!: number | null;
+  @Field('boolean | undefined') @Filterable() isOn?: boolean;
+  @Field('date') @Filterable() seenAt!: Date;
+  @Field('string[]') @Filterable() tags!: string[];
+  @Field('object') @Filterable() meta!: Record<string, unknown>;
+  @Field('test.repo.GaugePart[]') @Filterable() parts!: GaugePart[];
+  @Field('unknown') @Filterable() extra!: unknown;
+  @Field('string | number') @Filterable() mixed!: string | number;
+}
+
+class GaugeRepo extends Repo {
+  constructor() {
+    super(Gauge, { collection: 'gauges', ids: 'given' });
+  }
+}
+
+describe('operators against the types of fields', () => {
+  const gauges = (): Repo => repositories.find(Gauge) ?? new GaugeRepo();
+  const list = (where: unknown): Promise<unknown> => gauges().list({ where } as never);
+
+  test('[entity-t533] a field takes only the operators of its type (the pag rule)', async () => {
+    const refused: unknown[] = [
+      [{ name: 'status', op: 'true' }],
+      [{ name: 'status', op: 'includes', values: ['a'] }],
+      [{ name: 'status', op: 'exists', values: ['a'] }],
+      [{ name: 'level', op: 'starts', values: ['1'] }],
+      [{ name: 'level', op: 'contains', values: ['1'] }],
+      [{ name: 'level', op: 'empty-array' }],
+      [{ name: 'isOn', op: 'gt', values: [true] }],
+      [{ name: 'isOn', op: 'in', values: [true] }],
+      [{ name: 'tags', op: 'gt', values: ['a'] }],
+      [{ name: 'tags', op: 'starts', values: ['a'] }],
+      [{ name: 'meta', op: 'includes', values: ['a'] }],
+      [{ name: 'meta', op: 'lt', values: ['a'] }],
+      [{ name: 'parts[].qty', op: 'ends', values: ['1'] }],
+    ];
+    for (const where of refused) {
+      await assert.rejects(list(where), InvalidFilterError, JSON.stringify(where));
+    }
+    await assert.rejects(
+      gauges().report({
+        groupBy: ['status'],
+        values: [{ as: 'n', fn: 'count' }],
+        where: [{ name: 'level', op: 'starts', values: ['1'] }],
+      }),
+      InvalidFilterError,
+    );
+    const taken: unknown[] = [
+      [{ name: 'status', op: 'gt', values: ['a'] }],
+      [{ name: 'status', op: 'in', values: ['a', 'b'] }],
+      [{ name: 'status', op: 'matches', values: ['a*'] }],
+      [{ name: 'level', op: 'between', values: [1, 9] }],
+      [{ name: 'level', op: 'null' }],
+      [{ name: 'isOn', op: 'false' }],
+      [{ name: 'tags', op: 'intersects', values: ['a'] }],
+      [{ name: 'tags', op: 'not-empty-array' }],
+      [{ name: 'meta', op: 'exists', values: ['a'] }],
+      [{ name: 'parts[].qty', op: 'gte', values: [1] }],
+    ];
+    for (const where of taken) {
+      testMatch.like(await list(where), { items: [] }, JSON.stringify(where));
+    }
+  });
+
+  test('[entity-t534] the values of a condition have the type of the field', async () => {
+    const refused: unknown[] = [
+      [{ name: 'status', op: 'eq', values: [1] }],
+      [{ name: 'status', op: 'in', values: ['a', 1] }],
+      [{ name: 'level', op: 'eq', values: ['1'] }],
+      [{ name: 'level', op: 'in', values: [1, '2'] }],
+      [{ name: 'isOn', op: 'eq', values: ['true'] }],
+      [{ name: 'seenAt', op: 'gt', values: [1_700_000_000_000] }],
+      [{ name: 'parts[].qty', op: 'eq', values: ['1'] }],
+    ];
+    for (const where of refused) {
+      await assert.rejects(list(where), InvalidFilterError, JSON.stringify(where));
+    }
+    const taken: unknown[] = [
+      [{ name: 'seenAt', op: 'gt', values: ['2026-01-01T00:00:00.000Z'] }],
+      [{ name: 'isOn', op: 'not-eq', values: [true] }],
+      [{ name: 'tags', op: 'includes', values: ['a', 'b'] }],
+    ];
+    for (const where of taken) {
+      testMatch.like(await list(where), { items: [] }, JSON.stringify(where));
+    }
+  });
+
+  test('[entity-t535] a field whose @Field gives no one type is checked by its values only', async () => {
+    const refused: unknown[] = [
+      [{ name: 'extra', op: 'starts', values: [1] }],
+      [{ name: 'mixed', op: 'gt', values: [1, 'a'] }],
+    ];
+    for (const where of refused) {
+      await assert.rejects(list(where), InvalidFilterError, JSON.stringify(where));
+    }
+    const taken: unknown[] = [
+      [{ name: 'extra', op: 'gt', values: [1] }],
+      [{ name: 'extra', op: 'starts', values: ['x'] }],
+      [{ name: 'mixed', op: 'eq', values: [1] }],
+      [{ name: 'mixed', op: 'eq', values: ['a'] }],
+      [{ name: 'meta.size', op: 'gt', values: [1] }],
+      [{ name: 'meta.size', op: 'starts', values: ['1'] }],
+    ];
+    for (const where of taken) {
+      testMatch.like(await list(where), { items: [] }, JSON.stringify(where));
     }
   });
 });
