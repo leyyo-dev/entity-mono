@@ -760,9 +760,10 @@ backtracks).
 stores and reports are hand-written.
 
 **What Leyyo offers.** `repo.list(request, window)` checks the `FilterRequest` first: only
-`@Filterable` and `@Sortable` fields, operators by type, bounded counts, regular expressions only
-on `@Filterable({ isRegex: true })` and never with nested repeats; the window is corrected, never
-refused. `repo.report` groups and sums, from a request or YAML.
+`@Filterable` and `@Sortable` fields, operators and values by the `@Field` type of the field (the
+same operators as `httpListFilter` of `@leyyo/common-http`), bounded counts, regular expressions
+only on `@Filterable({ isRegex: true })` and never with nested repeats; the window is corrected,
+never refused. `repo.report` groups and sums, from a request or YAML.
 
 ```yaml
 select:
@@ -776,10 +777,12 @@ orderBy: [-total]
 **What it brings.**
 
 - One filter contract (`pag`) for every entity and every store, run natively in the database.
-- Mistakes are `InvalidFilterError` (422), never a server error.
+- Mistakes are `InvalidFilterError` (422), never a server error: `starts` on a number or a number
+  for a text field is refused before it reaches the store.
+- The entity path and `httpListFilter` take the same operators on a field.
 - Reports group by relations and name the groups like views do.
 
-**entity-u65**
+**entity-u65** entity-t533, entity-t534, entity-t535
 
 ## Standard HTTP routes and GraphQL fields from the entity (2026-11-12)
 

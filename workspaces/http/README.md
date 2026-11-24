@@ -85,7 +85,9 @@ export class BikeRemote extends BikeApi {}
   `POST /portions/find` take at most 1000 ids or codes; more is a `ValidationError` of the input.
 - The bodies of `POST /filter` and `POST /report` are typed (`where`, `having`: `{ name, op, values }`,
   `op` one of `FilterOpItems`; `orderBy`: `{ name, direction }`, `asc` or `desc`; `values`:
-  `{ as, fn, name }`); the repository checks the rest and answers `InvalidFilterError` (422). A portion is the record as other entities embed it: `{ id }` and the
+  `{ as, fn, name }`); the repository checks the rest, each condition against the `@Field` type
+  of its field (a number takes no `starts`, a text no number values; see "List filters" of
+  `@leyyo/entity`), and answers `InvalidFilterError` (422). A portion is the record as other entities embed it: `{ id }` and the
   fields of its portion (`inPortion`).
 - `POST /portions/find` takes `{ codes }` (the values of the entity's `@Unique({ isCode: true })`
   field) and answers the portions found, each with its code under the code field's name
