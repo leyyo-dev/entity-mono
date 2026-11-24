@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-sql",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "description": "Entity stores on the SQL databases of @leyyo/sql: a (key, value, cas) table per collection, the shared part of the PostgreSQL, MySQL, MSSQL and Oracle adapters",
   "keywords": [
     "leyyo",
@@ -10,13 +10,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/entity-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/entity-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/entity-mono/issues"
+    "url": "https://github.com/leyyo-dev/entity-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/entity-mono.git",
+    "url": "git+https://github.com/leyyo-dev/entity-mono.git",
     "directory": "workspaces/sql"
   },
   "license": "ISC",

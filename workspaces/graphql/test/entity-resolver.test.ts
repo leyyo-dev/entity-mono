@@ -93,10 +93,11 @@ describe('schema', () => {
   test('[entity-t439] has the standard fields of the entity under its names', () => {
     const sdl = printSchema(runtime.schema);
     assert.ok(sdl.includes('  product(id: String!): Product\n'));
-    // The scalar of the paging arguments follows their bounds (Int with them, Float without).
+    // The scalar of the paging arguments follows their bounds (Int with them, Float without);
+    // the bounds are printed as the descriptions of the arguments.
     assert.match(
       sdl,
-      / {2}products\(limit: (Int|Float)! = 20, offset: (Int|Float)! = 0\): ProductHttpList\n/,
+      / {2}products\(\n(?: {4}""".*"""\n)? {4}limit: (Int|Float)! = 20\n\n?(?: {4}""".*"""\n)? {4}offset: (Int|Float)! = 0\n {2}\): ProductHttpList\n/,
     );
     assert.ok(sdl.includes('productsFilter('));
     assert.ok(sdl.includes('where: [FilterConditionInput!]'));

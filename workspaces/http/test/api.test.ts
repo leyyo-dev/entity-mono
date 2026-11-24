@@ -445,7 +445,7 @@ describe('route subsets', () => {
     );
   });
 
-  test('[entity-t477] a controller of a subset serves only its routes; the others are 404', async () => {
+  test('[entity-t477] a controller of a subset serves only its routes; the others are 405 or 404', async () => {
     const one = await http.inject({ method: 'GET', path: '/shop/countries/TR' });
     assert.equal(one.status, 200);
     testMatch.like(one.body, { id: 'TR', name: 'Türkiye' });
@@ -454,8 +454,12 @@ describe('route subsets', () => {
       path: '/shop/countries',
       body: { id: 'DE', name: 'Germany' },
     });
-    assert.equal(create.status, 404);
-    assert.equal((await http.inject({ method: 'DELETE', path: '/shop/countries/TR' })).status, 404);
+    // A path served for another method answers 405 with `Allow` (RFC 9110 15.5.6); a path
+    // without any route of the subset answers 404.
+    assert.equal(create.status, 405);
+    assert.equal((await http.inject({ method: 'DELETE', path: '/shop/countries/TR' })).status, 405);
+    const clone = await http.inject({ method: 'POST', path: '/shop/countries/TR/clone', body: {} });
+    assert.equal(clone.status, 404);
   });
 
   test('[entity-t478] unknown routes, or routes and except together, are a developer error', () => {

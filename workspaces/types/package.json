@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-types",
-  "version": "2.0.14",
+  "version": "2.0.15",
   "description": "Entity types of the Leyyo platform, for Node.js and front ends alike: portions, pairs, system users and lists",
   "keywords": [
     "leyyo",
@@ -10,13 +10,13 @@
     "x-js-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/entity-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/entity-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/entity-mono/issues"
+    "url": "https://github.com/leyyo-dev/entity-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/entity-mono.git",
+    "url": "git+https://github.com/leyyo-dev/entity-mono.git",
     "directory": "workspaces/types"
   },
   "license": "ISC",
