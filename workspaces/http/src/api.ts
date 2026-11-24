@@ -195,28 +195,31 @@ export type EntityApiClass = new () => EntityApiShape;
  */
 function routesOn(fqn: string, options: EntityApiOptions): ReadonlySet<EntityRoute> {
   const { routes, except } = options;
-  const fail = (message: string, params: Record<string, unknown>, fix: string): never => {
-    throw new DeveloperError('leyyo.entity.http.invalid-routes', message, {
-      entity: fqn,
-      ...params,
-      hint: `The standard routes of an entity are named by their methods: ${EntityRouteItems.join(', ')}.`,
-      fix,
-    });
-  };
   if (routes !== undefined && except !== undefined) {
-    fail(
+    throw new DeveloperError(
+      'leyyo.entity.http.invalid-routes',
       `${fqn}: give the routes it serves or the ones it does not, not both`,
-      { routes, except },
-      "Keep one of them: EntityApi(Product, { routes: ['list', 'one'] }) or EntityApi(Product, { except: ['remove'] }).",
+      {
+        entity: fqn,
+        routes,
+        except,
+        hint: 'routes lists the standard routes the entity serves and except the ones it leaves out; given together, they can say opposite things about one route.',
+        fix: "Keep one of them: EntityApi(Product, { routes: ['list', 'one'] }) or EntityApi(Product, { except: ['remove'] }).",
+      },
     );
   }
   const named = routes ?? except ?? [];
   const unknown = named.filter((r) => !(EntityRouteItems as readonly string[]).includes(r));
   if (unknown.length > 0) {
-    fail(
+    throw new DeveloperError(
+      'leyyo.entity.http.invalid-routes',
       `${fqn}: ${unknown.join(', ')} is not a standard route`,
-      { unknown },
-      `Name routes by their methods, e.g. EntityApi(Product, { routes: ['list', 'one'] }); add an own route on the subclass instead.`,
+      {
+        entity: fqn,
+        unknown,
+        hint: `The standard routes of an entity are named by their methods: ${EntityRouteItems.join(', ')}.`,
+        fix: "Name routes by their methods, e.g. EntityApi(Product, { routes: ['list', 'one'] }); add an own route on the subclass instead.",
+      },
     );
   }
   return new Set(routes ?? EntityRouteItems.filter((r) => !named.includes(r)));

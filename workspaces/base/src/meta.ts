@@ -394,18 +394,30 @@ class EntityMetaImpl implements EntityMeta {
           },
         );
       }
-      for (const name of [...(field.derived?.from ?? []), ...(field.unique?.with ?? [])]) {
+      for (const name of field.derived?.from ?? []) {
         if (!declared.has(name) || name === field.name) {
           throw new DeveloperError(
-            field.derived === undefined
-              ? 'leyyo.entity.invalid-unique'
-              : 'leyyo.entity.invalid-derived',
-            `${def.fqn}.${field.name}: a derived or unique field names other declared fields, not ${name}`,
+            'leyyo.entity.invalid-derived',
+            `${def.fqn}.${field.name}: a derived field is computed from other declared fields, not ${name}`,
             {
               ...params,
               refers: name,
-              hint: 'from of @Derived and with of @Unique list the other fields the value depends on; each must exist on the entity.',
-              fix: `Fix the name in from / with to a declared field of ${def.fqn} other than ${field.name}, or declare that field.`,
+              hint: 'from of @Derived lists the other fields the value is computed from; a write of one of them computes it again, so each must exist on the entity.',
+              fix: `Fix the name in from to a declared field of ${def.fqn} other than ${field.name}, or declare that field.`,
+            },
+          );
+        }
+      }
+      for (const name of field.unique?.with ?? []) {
+        if (!declared.has(name) || name === field.name) {
+          throw new DeveloperError(
+            'leyyo.entity.invalid-unique',
+            `${def.fqn}.${field.name}: a unique field is unique together with other declared fields, not ${name}`,
+            {
+              ...params,
+              refers: name,
+              hint: 'with of @Unique lists the other fields the value is unique together with; each must exist on the entity.',
+              fix: `Fix the name in with to a declared field of ${def.fqn} other than ${field.name}, or declare that field.`,
             },
           );
         }

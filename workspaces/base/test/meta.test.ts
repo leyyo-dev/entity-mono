@@ -276,6 +276,36 @@ describe('rules', () => {
     );
   });
 
+  test('[entity-t536] a field both derived and unique names the faulty option by its key', () => {
+    @Entity('test.entity.DerivedBadUnique', { isolation: ['tenant'] })
+    class DerivedBadUnique {
+      @Field('leyyo.core.PlainText') name!: string;
+      @Field('leyyo.core.PlainText')
+      @Derived(() => 'x', { from: ['name'] })
+      @Unique({ with: ['tenant', 'nope'] })
+      slug!: string;
+    }
+    @Entity('test.entity.UniqueBadDerived', { isolation: ['tenant'] })
+    class UniqueBadDerived {
+      @Field('leyyo.core.PlainText')
+      @Derived(() => 'x', { from: ['missing'] })
+      @Unique({ with: ['tenant'] })
+      slug!: string;
+    }
+    assert.equal(
+      testTool.codeOf(() => {
+        entityMeta.verify([DerivedBadUnique]);
+      }),
+      'leyyo.entity.invalid-unique',
+    );
+    assert.equal(
+      testTool.codeOf(() => {
+        entityMeta.verify([UniqueBadDerived]);
+      }),
+      'leyyo.entity.invalid-derived',
+    );
+  });
+
   test('[entity-t205] field decorators check their options', () => {
     assert.equal(
       testTool.codeOf(() => Relation(() => Country, { cycleDepth: -1 })),

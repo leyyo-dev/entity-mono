@@ -398,73 +398,69 @@ class StoreCheckImpl implements StoreCheck {
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.offset === undefined ? {} : { offset: query.offset }),
     });
-    const fail = (
-      reason: string,
-      params: Record<string, unknown>,
-      hint: string,
-      fix: string,
-    ): never => {
-      throw new DeveloperError('leyyo.entity.store.invalid-group', reason, {
-        ...params,
-        hint,
-        fix,
-      });
-    };
     query.groupBy.forEach((p) => this.path(p));
     if (query.values.length === 0 && query.groupBy.length === 0) {
-      fail(
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-group',
         'a query of groups has a groupBy or a value',
-        {},
-        'Groups are made by groupBy paths and measured by values; a query with neither returns nothing.',
-        "Add a groupBy path or a value: { groupBy: ['status'], values: [{ as: 'total', fn: 'count' }] }.",
+        {
+          hint: 'Groups are made by groupBy paths and measured by values; a query with neither returns nothing.',
+          fix: "Add a groupBy path or a value: { groupBy: ['status'], values: [{ as: 'total', fn: 'count' }] }.",
+        },
       );
     }
     const names = new Set<string>();
     for (const value of query.values) {
       if (!VALUE_NAME.test(value.as) || names.has(value.as)) {
-        fail(
+        throw new DeveloperError(
+          'leyyo.entity.store.invalid-group',
           'a value has a name of its own: letters, digits and _',
-          { as: value.as },
-          'The name of a value is a column of the result and is used by HAVING and orderBy, so it is unique and plain.',
-          "Give each value a distinct name of letters, digits and _: { as: 'total_amount', fn: 'sum', path: 'amount' }.",
+          {
+            as: value.as,
+            hint: 'The name of a value is a column of the result and is used by HAVING and orderBy, so it is unique and plain.',
+            fix: "Give each value a distinct name of letters, digits and _: { as: 'total_amount', fn: 'sum', path: 'amount' }.",
+          },
         );
       }
       names.add(value.as);
       if (!(ReportFnItems as readonly string[]).includes(value.fn)) {
-        fail(
+        throw new DeveloperError(
+          'leyyo.entity.store.invalid-group',
           `unknown function ${value.fn}`,
-          { as: value.as, fn: value.fn },
-          'Every driver translates the same few aggregate functions.',
-          "Use one of count, sum, avg, min, max: { as: 'total', fn: 'sum', path: 'amount' }.",
+          {
+            as: value.as,
+            fn: value.fn,
+            hint: 'Every driver translates the same few aggregate functions.',
+            fix: "Use one of count, sum, avg, min, max: { as: 'total', fn: 'sum', path: 'amount' }.",
+          },
         );
       }
       if (value.path !== undefined) {
         this.path(value.path);
       } else if (value.fn !== 'count') {
-        fail(
-          'only count takes no path',
-          { as: value.as, fn: value.fn },
-          'count counts records; sum, avg, min and max work on the numbers of a field.',
-          `Name the field: { as: '${value.as}', fn: '${value.fn}', path: 'amount' }.`,
-        );
+        throw new DeveloperError('leyyo.entity.store.invalid-group', 'only count takes no path', {
+          as: value.as,
+          fn: value.fn,
+          hint: 'count counts records; sum, avg, min and max work on the numbers of a field.',
+          fix: `Name the field: { as: '${value.as}', fn: '${value.fn}', path: 'amount' }.`,
+        });
       }
     }
     for (const having of query.having ?? []) {
       if (!names.has(having.as)) {
-        fail(
-          'a HAVING names a value',
-          { as: having.as },
-          'HAVING filters the groups by one of their values, named by its as.',
-          "Use the as of a value of the query: { having: [{ as: 'total', op: 'gt', values: [10] }] }.",
-        );
+        throw new DeveloperError('leyyo.entity.store.invalid-group', 'a HAVING names a value', {
+          as: having.as,
+          hint: 'HAVING filters the groups by one of their values, named by its as.',
+          fix: "Use the as of a value of the query: { having: [{ as: 'total', op: 'gt', values: [10] }] }.",
+        });
       }
       if (!HAVING_OPS.has(having.op)) {
-        fail(
-          'a HAVING compares numbers',
-          { as: having.as, op: having.op },
-          'The values of groups are numbers, so HAVING takes comparisons with numbers only.',
-          "Use eq, not-eq, gt, gte, lt, lte, between, not-between, null or not-null with numbers: { as: 'total', op: 'gte', values: [10] }.",
-        );
+        throw new DeveloperError('leyyo.entity.store.invalid-group', 'a HAVING compares numbers', {
+          as: having.as,
+          op: having.op,
+          hint: 'The values of groups are numbers, so HAVING takes comparisons with numbers only.',
+          fix: "Use eq, not-eq, gt, gte, lt, lte, between, not-between, null or not-null with numbers: { as: 'total', op: 'gte', values: [10] }.",
+        });
       }
       this.condition({
         path: having.as,
@@ -472,21 +468,24 @@ class StoreCheckImpl implements StoreCheck {
         ...(having.values === undefined ? {} : { values: having.values }),
       });
       if ((having.values ?? []).some((v) => typeof v !== 'number')) {
-        fail(
-          'a HAVING compares numbers',
-          { as: having.as, op: having.op },
-          'The values of groups are numbers, so HAVING takes comparisons with numbers only.',
-          "Use eq, not-eq, gt, gte, lt, lte, between, not-between, null or not-null with numbers: { as: 'total', op: 'gte', values: [10] }.",
-        );
+        throw new DeveloperError('leyyo.entity.store.invalid-group', 'a HAVING compares numbers', {
+          as: having.as,
+          op: having.op,
+          hint: 'The values of groups are numbers, so HAVING takes comparisons with numbers only.',
+          fix: "Use eq, not-eq, gt, gte, lt, lte, between, not-between, null or not-null with numbers: { as: 'total', op: 'gte', values: [10] }.",
+        });
       }
     }
     for (const order of query.orderBy ?? []) {
       if (!names.has(order.by) && !query.groupBy.includes(order.by)) {
-        fail(
+        throw new DeveloperError(
+          'leyyo.entity.store.invalid-group',
           'groups are sorted by a groupBy path or a value',
-          { by: order.by },
-          'The result holds only the groupBy paths and the values, so only they can sort it.',
-          "Sort by one of them: { orderBy: [{ by: 'total', direction: 'desc' }] }.",
+          {
+            by: order.by,
+            hint: 'The result holds only the groupBy paths and the values, so only they can sort it.',
+            fix: "Sort by one of them: { orderBy: [{ by: 'total', direction: 'desc' }] }.",
+          },
         );
       }
     }
