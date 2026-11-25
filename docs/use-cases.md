@@ -556,7 +556,7 @@ entityLoops.add(relay); // started at @OnReady, stopped at @OnDrain
 
 ## Events of the caller in the record's transaction (2026-11-18)
 
-**Situation.** A process keeps its state in a record (the run of a saga of leyyo/saga-mono) and
+**Situation.** A process keeps its state in a record (the run of a saga of leyyo/flow-mono) and
 tells others when it ends. The end must be told exactly when the record says so: an event without
 the state change, or a state change without its event, leaves the other services wrong.
 
