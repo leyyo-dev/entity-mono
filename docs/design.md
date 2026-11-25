@@ -579,9 +579,10 @@ store reads a JSON path; a tuple needs a position) and a new part breaks no stor
   user is left out.
 - `kind` is the kind of the call's context (`asl.kind`: `http`, `graphql`, `ws`, `grpc`, `event`,
   `mqtt`, `cron`, `cli`, `command`, `app`, `test`), `source` what names the call within it
-  (`callHandler.source` of `@leyyo/core`, written by each transport: `PUT /users`, a topic, a job, a
-  command, a stage). Until every transport writes it, `entityContext.use({ source })` reads it, and
-  the topic of an `event` or `mqtt` call is read from `messaging.destination`.
+  (`callHandler.source` of `@leyyo/core`, written by each transport since 2026-11-25: `PUT /users`, a
+  topic, a job, a stage; a CQRS command keeps its caller's, and no `cli` context writes one yet).
+  `entityContext.use({ source })` may read it elsewhere, and the topic of an `event` or `mqtt` call
+  is read from `messaging.destination` when a transport did not write it.
 - A write without an incoming client (a job, a command, the start) has no `client`; the service
   never writes its own name there: every record of its store is its own, and `kind` with `source`
   say more.
