@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "2.0.31",
+  "version": "2.0.32",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -45,7 +45,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=26"
+    "node": ">=24"
   },
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
@@ -68,7 +68,7 @@
     "@leyyo/cache": "^2.0.0",
     "@leyyo/cli-ts": "^2.0.25",
     "@leyyo/common-i18n": "^2.0.0",
-    "@leyyo/core": "^2.0.85",
+    "@leyyo/core": "^2.0.88",
     "@leyyo/entity-types": "^2.0.0",
     "@leyyo/protect": "^2.0.0",
     "@leyyo/search": "^2.0.0",
@@ -81,7 +81,7 @@
     "@leyyo/cache-redis": "^2.0.0",
     "@leyyo/cli-ts": "^2.0.25",
     "@leyyo/common-i18n": "^2.0.0",
-    "@leyyo/core": "^2.0.85",
+    "@leyyo/core": "^2.0.88",
     "@leyyo/document": "^2.0.0",
     "@leyyo/document-cosmos": "^2.0.0",
     "@leyyo/document-couchbase": "^2.0.0",

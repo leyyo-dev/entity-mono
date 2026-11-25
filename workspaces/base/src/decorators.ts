@@ -2,7 +2,9 @@ import {
   builtin,
   DeveloperError,
   registry,
+  classFqnOf,
   setFqn,
+  type Namespace,
   type AnyClass,
   type DecoratorDef,
   type UniversalDecorator,
@@ -273,16 +275,18 @@ const entityDef = builtin('leyyo.entity.Entity', () =>
 );
 
 /**
- * Makes the class an entity with an FQN: `@Entity('velo.sales.Product', { isolation: ['tenant'] })`.
+ * Makes the class an entity with an FQN, from the namespace of the package:
+ * `@Entity(FQN, { isolation: ['tenant'] })` adds the class name (`FQN.of('Other')` for another).
  * @throws {DeveloperError} `leyyo.entity.invalid-isolation`, `invalid-mode`, `invalid-unknown-fields`,
  * `invalid-schema`, `invalid-upgrades`, `invalid-date-parts`, `invalid-trash-retention`.
  */
 export const Entity = entityDef.factory(
-  (fqn: string, options: EntityOptions = {}): UniversalDecorator =>
+  (fqn: string | Namespace, options: EntityOptions = {}): UniversalDecorator =>
     (value, context) => {
       entityDef.decorate(options)(value, context);
+      const name = classFqnOf(fqn, context.name, '@Entity');
       context.addInitializer(function (this: unknown) {
-        setFqn(this as object, fqn);
+        setFqn(this as object, name);
         stereotypes.$leyyo.mark(this as object, 'dto', { sub: 'entity' });
       });
     },

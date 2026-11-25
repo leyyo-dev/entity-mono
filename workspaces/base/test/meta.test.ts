@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, getFqn, logger } from '@leyyo/core';
+import { defineNamespace, Field, getFqn, logger } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Clonable,
@@ -387,5 +387,16 @@ describe('rules', () => {
       'leyyo.entity.cascade-many',
       'leyyo.entity.cascade-needs-trash',
     ]);
+  });
+});
+
+describe('entity names', () => {
+  test('[entity-t556] @Entity takes the namespace of the package and adds the class name', () => {
+    const NS = defineNamespace('velo.shop');
+    @Entity(NS)
+    class Basket {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    assert.equal(getFqn(Basket), 'velo.shop.Basket');
   });
 });
