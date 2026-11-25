@@ -325,6 +325,41 @@ describe('list paths', () => {
     );
   });
 
+  test('[entity-t557] every record collection gets an index per path of useInternalPaths, partial on its value', () => {
+    entitySchema.useInternalPaths('test.acl', [
+      { path: '_auth.moving', when: true },
+      '_auth.owner',
+    ]);
+    const plan = entitySchema.plan();
+    testMatch.same(planned(plan, 'archive', 'notes')?.indexes, [
+      { name: 'ix_notes_trash_id', fields: ['_trashId'] },
+      {
+        name: 'ix_notes_auth_moving',
+        fields: ['_auth.moving'],
+        where: [{ path: '_auth.moving', op: 'eq', values: [true] }],
+      },
+      { name: 'ix_notes_auth_owner', fields: ['_auth.owner'] },
+    ]);
+  });
+
+  test('[entity-t558] internal paths are set once per owner and lie inside an internal field', () => {
+    entitySchema.useInternalPaths('test.acl', ['_auth.moving']);
+    assert.throws(
+      () => {
+        entitySchema.useInternalPaths('test.acl', ['_auth.moving']);
+      },
+      { message: /internal paths of test.acl are set already/ },
+    );
+    for (const path of ['name', '_revision.x', '_auth']) {
+      assert.throws(
+        () => {
+          entitySchema.useInternalPaths(`test.${path}`, [path]);
+        },
+        { message: /is not a value inside an internal field/ },
+      );
+    }
+  });
+
   test('[entity-t152] an owner adds its paths once; a path is a record path', () => {
     entitySchema.useListPaths('test.acl', ['_auth.lineage']);
     assert.throws(

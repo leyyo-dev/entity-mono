@@ -4,7 +4,7 @@ import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import type { StoreIndex } from './store/collection.ts';
-import { storeCheck } from './store/query.ts';
+import { storeCheck, type StoreScalar } from './store/query.ts';
 import { entityStores } from './store/pool.ts';
 
 /** A unique index of a repository's records, with the field it keeps unique. */
@@ -32,6 +32,18 @@ export interface EntitySchemaCollection {
   readonly indexes: readonly StoreIndex[];
 }
 
+/**
+ * A plain index on a value inside an internal field (`setInternal`), for `listInternal`:
+ * `{ path: '_auth.moving', when: true }` indexes only the records where the value is `true`
+ * (a partial index, which the SQL stores, MongoDB and Couchbase make; the others index all).
+ */
+export interface InternalPathIndex {
+  /** The path, inside an internal field: `_auth.moving`. */
+  readonly path: string;
+  /** Only the records with this value are indexed: the rare state a query looks for. */
+  readonly when?: StoreScalar;
+}
+
 /** Which stores `plan` and `apply` look at. */
 export interface EntitySchemaOptions {
   /** The entity stores, by name; every store a repository uses when missing. */
@@ -41,7 +53,9 @@ export interface EntitySchemaOptions {
 /**
  * The collections and indexes of the entities: what every repository needs in its store, and
  * creating them. `leyyo run entity.schema` (a task of `@leyyo/core`) runs `apply`, with
- * `--dry-run` only prints the plan; indexes are never created on connect.
+ * `--dry-run` only prints the plan. At bootstrap `EntitySchemaHost` runs `apply` too when
+ * `ENTITY_SCHEMA_ON_START` says so: by default in `development` and `test`, never by itself in
+ * `staging` and `production`, where a deploy step runs the task.
  *
  * - The record collection of each repository: a unique index per `@Unique` field when the store
  *   enforces them (`capabilities.hasUniqueIndexes`; isolation, the field and its `with` fields,
@@ -52,6 +66,9 @@ export interface EntitySchemaOptions {
  *   collection (`outbox`) by time. Collections shared by several entities appear once.
  * - A list index (`isList`) per path of `useListPaths` in every record collection: the list fields
  *   other packages query with `intersects` or `includes` (the record ACL of `@leyyo/security`).
+ * - An index per path of `useInternalPaths` in every record collection (isolation first), partial
+ *   on its `when` value: a single value inside an internal field another package looks up with
+ *   `listInternal` (`_auth.moving` of a record ACL).
  * - Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` (unique), snake_case;
  *   a name over 63 characters is cut and ends with a hash of the whole, so it stays stable.
  */
@@ -86,7 +103,17 @@ export interface EntitySchema {
    * already, `leyyo.entity.store.invalid-path` for a path that is not a record path.
    */
   useListPaths(owner: string, paths: readonly string[]): void;
-  /** Forgets the list paths of `useListPaths`. Only for tests. */
+  /**
+   * Adds single values inside internal fields that a package looks up on the records of every
+   * repository with `listInternal`: `plan` gives each record collection an index per path,
+   * isolation first, partial on `when` when given (`{ path: '_auth.moving', when: true }`). Once
+   * per owner, at startup, before `entity.schema` runs.
+   * @throws {DeveloperError} `leyyo.entity.schema.internal-paths-set` when the owner added its paths
+   * already, `leyyo.entity.schema.not-internal` for a path outside an internal field,
+   * `leyyo.entity.store.invalid-path` for a path that is not a record path.
+   */
+  useInternalPaths(owner: string, paths: readonly (string | InternalPathIndex)[]): void;
+  /** Forgets the paths of `useListPaths` and `useInternalPaths`. Only for tests. */
   $testReset(): void;
 }
 
@@ -111,6 +138,39 @@ interface Planned {
 class EntitySchemaImpl implements EntitySchema {
   // The list paths of `useListPaths`, by owner.
   private readonly _lists = new Map<string, readonly string[]>();
+  // The internal paths of `useInternalPaths`, by owner.
+  private readonly _internals = new Map<string, readonly InternalPathIndex[]>();
+
+  useInternalPaths(owner: string, paths: readonly (string | InternalPathIndex)[]): void {
+    if (this._internals.has(owner)) {
+      throw new DeveloperError(
+        'leyyo.entity.schema.internal-paths-set',
+        `The internal paths of ${owner} are set already`,
+        {
+          owner,
+          hint: 'A package adds the internal values it looks up once, at startup; a second call would hide which paths it meant.',
+          fix: `Call entitySchema.useInternalPaths('${owner}', [...]) once, with every path.`,
+        },
+      );
+    }
+    const given = paths.map((p) => (typeof p === 'string' ? { path: p } : p));
+    for (const { path } of given) {
+      storeCheck.path(path);
+      if (!/^_[a-z][A-Za-z0-9]*\./.test(path) || /^_(revision|schema|trashId)\./.test(path)) {
+        throw new DeveloperError(
+          'leyyo.entity.schema.not-internal',
+          `${path} is not a value inside an internal field`,
+          {
+            owner,
+            path,
+            hint: 'useInternalPaths indexes values inside the fields another package writes with setInternal (_auth...); the fields of an entity get their indexes from @Filterable and @Sortable.',
+            fix: "Give a path inside the package's own field, e.g. '_auth.moving'.",
+          },
+        );
+      }
+    }
+    this._internals.set(owner, given);
+  }
 
   useListPaths(owner: string, paths: readonly string[]): void {
     if (this._lists.has(owner)) {
@@ -130,6 +190,7 @@ class EntitySchemaImpl implements EntitySchema {
 
   $testReset(): void {
     this._lists.clear();
+    this._internals.clear();
   }
 
   plan(options: EntitySchemaOptions = {}): EntitySchemaCollection[] {
@@ -335,6 +396,13 @@ class EntitySchemaImpl implements EntitySchema {
     // The lists other packages query on every record (the record ACL), over their elements.
     for (const path of new Set([...this._lists.values()].flat())) {
       out.push({ ...this._index(collection, [path]), isList: true });
+    }
+    // The single internal values other packages look up, partial on the value they look for.
+    for (const { path, when } of [...this._internals.values()].flat()) {
+      const index = this._index(collection, [...iso, path]);
+      out.push(
+        when === undefined ? index : { ...index, where: [{ path, op: 'eq', values: [when] }] },
+      );
     }
     return out;
   }

@@ -128,7 +128,9 @@ export {
   type EntitySchemaCollection,
   type EntitySchemaOptions,
   type EntityUniqueIndex,
+  type InternalPathIndex,
 } from './entity-schema.ts';
+export { EntitySchemaConfig, EntitySchemaHost } from './entity-schema.host.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { repositories, type Repositories } from './repositories.ts';
 export { recordFeeds, type RecordFeeds } from './record-feeds.ts';
