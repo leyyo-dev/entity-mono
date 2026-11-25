@@ -75,6 +75,7 @@ import { FieldNotWritableError } from './errors/field-not-writable.error.ts';
 import { RecordNotFoundError } from './errors/record-not-found.error.ts';
 import { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
 import { RecordActionDeniedError } from './errors/record-action-denied.error.ts';
+import { RawDeniedError } from './errors/raw-denied.error.ts';
 import { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 import { ReportSyntaxError } from './errors/report-syntax.error.ts';
 import { RevisionConflictError } from './errors/revision-conflict.error.ts';
@@ -529,6 +530,32 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const iso = this._iso();
     const filter = await this._filter('read');
     return this._readable(filter, await this._load(iso, String(id)));
+  }
+
+  /**
+   * The record of the id as the store holds it, for an admin or support view: every field, the
+   * repository's own (`_auth`, `_schema`, `_trashId`) and personal or secret values included,
+   * encrypted values as their payloads, relations as their portions, an older schema not upgraded,
+   * a trashed record too. Read from the store, past the cache. A sensitive read: it needs the
+   * permission `raw` of the entity (`<entity FQN>:raw`, no fallback: without a security hook it is
+   * refused), the query filter of the call (`read`) still applies, and every call is logged
+   * (`info`) with the caller and the id, never the values.
+   * @throws {RawDeniedError}, {RecordNotFoundError}
+   */
+  async raw(id: string | number): Promise<EntityDocument> {
+    const fqn = this.definition.fqn;
+    if (!permissionCheck.has('raw', fqn, { fallback: false })) {
+      throw new RawDeniedError({ entity: fqn, permission: `${fqn}:raw` });
+    }
+    this._checkId(id);
+    const iso = this._iso();
+    const filter = await this._filter('read');
+    const record = await this._collection().get(this._docKey(iso, String(id)));
+    if (record === undefined || this._readable(filter, this._live(record.value)) === undefined) {
+      throw new RecordNotFoundError({ entity: fqn, id });
+    }
+    log.info('a record is read as stored', { entity: fqn, id, caller: this._user() });
+    return structuredClone<EntityDocument>(record.value);
   }
 
   /**
@@ -1345,7 +1372,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * {InvalidPortionError}, {RelationNotFoundError}; the error of the field rules when the caller may
    * not set, change or clear a field (`fieldGuard.authorizeWrite` of `@leyyo/core`). A record the
    * query filter of the call (`write`) hides is not found; {RecordOutOfReachError} when the change
-   * would take the record out of its reach.
+   * would take the record out of its reach; {RecordActionDeniedError} when the record's state does
+   * not allow `update` (`actionsOf`).
    */
   async update(id: string | number, changes: Partial<T>, options: UpdateOptions = {}): Promise<T> {
     this._checkId(id);
@@ -1569,7 +1597,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /**
    * Moves a live record to the trash; returns the trash id, which `recover` takes. Its unique values
    * become free. A record the query filter of the call (`write`) hides is not found.
-   * @throws {RecordNotFoundError}; {DeveloperError} `leyyo.entity.no-soft-delete`.
+   * @throws {RecordNotFoundError}; {RecordActionDeniedError} when the record's state does not allow
+   * `delete` (`actionsOf`); {DeveloperError} `leyyo.entity.no-soft-delete`.
    */
   async trash(id: string | number): Promise<string> {
     if (!this.definition.hasSoftDelete) {
@@ -1630,7 +1659,8 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /**
    * Deletes a record for good, trashed or not, with its unique keys.
    * @throws {RecordNotFoundError} When there is none, or the query filter of the call (`write`)
-   * hides it.
+   * hides it; {RecordActionDeniedError} when the record's state does not allow `delete`
+   * (`actionsOf`).
    */
   async remove(id: string | number): Promise<void> {
     this._checkId(id);
@@ -2652,9 +2682,10 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
 
   /**
    * The actions the state of the record allows, out of `allowed` (the leyyo rule `pag.4.3`): it
-   * only narrows, an action it adds is dropped. `_actions` of an answer follows it, and `update`,
-   * `replace`, `trash` and `remove` of a caller refuse an action it leaves out with
-   * `RecordActionDeniedError` (403):
+   * only narrows, an action it adds is dropped. `_actions` of an answer follows it, and every
+   * `update` and `replace` (a job's too: the state rule is the record's, not the caller's) and the
+   * `trash` and `remove` of a call refuse an action it leaves out with `RecordActionDeniedError`
+   * (403); the trash purges and cascades of the workers do not ask it:
    *
    * ```ts
    * protected override actionsOf(doc: Invoice, allowed: readonly string[]): readonly string[] {

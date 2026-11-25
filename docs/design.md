@@ -660,6 +660,17 @@ file and only see its neighbour.
   `RecordActionDeniedError` (403), so the answer and the writes agree.
 - The record ACL is read for it even when `fields` leaves it out; it is never sent.
 
+### 7.5 The record as stored (2026-11-25)
+
+`GET /:id/raw` (`repo.raw(id)`, the route `raw`) sends the record exactly as the store holds it, for
+an admin or support view: every field with the repository's own (`_auth`, `_schema`, `_trashId`),
+personal and secret values as stored (no PII rule applies), encrypted values as their payloads,
+relations as their portions, an older schema not upgraded, a trashed record too; read from the
+store, past the cache. A sensitive route (the user, 2026-11-25): it needs the permission
+`<entity FQN>:raw` with no fallback (`RawDeniedError`, 403; without a security hook it is refused),
+the query filter of the call (`read`) still applies (a hidden record is 404), and every call is
+logged (`info`) with the caller and the id, never the values.
+
 ## 8. Isolation
 
 ```ts

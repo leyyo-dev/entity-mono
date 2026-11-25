@@ -54,22 +54,23 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
 export class BikeRemote extends BikeApi {}
 ```
 
-| Route                                      | Method           | Does                                                |
-| ------------------------------------------ | ---------------- | --------------------------------------------------- |
-| `GET /pairs?limit&offset`                  | `pairs`          | a page of pairs                                     |
-| `POST /pairs`                              | `pairsOf`        | the pairs of the ids in the body                    |
-| `GET /pairs/:id`                           | `pair`           | one pair                                            |
-| `POST /portions`                           | `portionsOf`     | the portions of the ids in the body; for services   |
-| `POST /portions/find`                      | `portionsByCode` | the portions of the codes in the body; for services |
-| `GET /portions/:id`                        | `portion`        | one portion; for services                           |
-| `POST /filter?limit&offset&fields&actions` | `filter`         | a page of views that match the filter in the body   |
-| `GET ?limit&offset&fields&actions`         | `list`           | a page of views                                     |
-| `POST`                                     | `create`         | inserts; 201                                        |
-| `GET /:id?fields&actions`                  | `one`            | one view                                            |
-| `PUT /:id?revision`                        | `replace`        | replaces the declared fields                        |
-| `PATCH /:id?revision`                      | `patch`          | changes the given fields                            |
-| `DELETE /:id`                              | `remove`         | to the trash, or for good without one; 204          |
-| `POST /:id/clone`                          | `clone`          | the clonable fields plus the body; 201              |
+| Route                                      | Method           | Does                                                                                |
+| ------------------------------------------ | ---------------- | ----------------------------------------------------------------------------------- |
+| `GET /pairs?limit&offset`                  | `pairs`          | a page of pairs                                                                     |
+| `POST /pairs`                              | `pairsOf`        | the pairs of the ids in the body                                                    |
+| `GET /pairs/:id`                           | `pair`           | one pair                                                                            |
+| `POST /portions`                           | `portionsOf`     | the portions of the ids in the body; for services                                   |
+| `POST /portions/find`                      | `portionsByCode` | the portions of the codes in the body; for services                                 |
+| `GET /portions/:id`                        | `portion`        | one portion; for services                                                           |
+| `POST /filter?limit&offset&fields&actions` | `filter`         | a page of views that match the filter in the body                                   |
+| `GET ?limit&offset&fields&actions`         | `list`           | a page of views                                                                     |
+| `POST`                                     | `create`         | inserts; 201                                                                        |
+| `GET /:id?fields&actions`                  | `one`            | one view                                                                            |
+| `PUT /:id?revision`                        | `replace`        | replaces the declared fields                                                        |
+| `PATCH /:id?revision`                      | `patch`          | changes the given fields                                                            |
+| `DELETE /:id`                              | `remove`         | to the trash, or for good without one; 204                                          |
+| `POST /:id/clone`                          | `clone`          | the clonable fields plus the body; 201                                              |
+| `GET /:id/raw`                             | `raw`            | the record as stored, personal and secret values included; needs `<entity FQN>:raw` |
 
 Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy` with
 `user`, `client` and `actor` as pairs, `_revision`). The system parameters (the leyyo rule `pag`):

@@ -223,3 +223,22 @@ describe('actions', () => {
     assert.equal(items(reply.body)[0]?.['customer'], undefined);
   });
 });
+
+describe('raw', () => {
+  test('[entity-t549] GET /:id/raw sends the record as stored: ids, the repository fields, a trashed record too', async () => {
+    const reply = await call(`/${String(draft['id'])}/raw`);
+    assert.equal(reply.status, 200);
+    testMatch.like(reply.body, {
+      id: draft['id'],
+      note: 'long text',
+      customer: { name: 'Acme', city: 'Izmir' },
+      createdBy: { user: 'u1' },
+      _revision: 1,
+    });
+    const gone = await invoices.insert({ number: 'A-3', status: 'draft', note: 'x' });
+    await invoices.trash(gone.id);
+    const trashed = await call(`/${gone.id}/raw`);
+    assert.equal(typeof trashed.body['_trashId'], 'string');
+    assert.equal((await call('/nope/raw')).status, 404);
+  });
+});

@@ -6,7 +6,7 @@ import type { EntityDocument } from './decorators.ts';
 export interface SysUserUpgradeOptions {
   /**
    * The moment (ISO 8601, UTC) from which this application wrote tuples in the order
-   * `[client, user?, actor?]` (the first deploy on `@leyyo/entity` 4.1.54 or later): a tuple written
+   * `[client, user?, actor?]` (its first deploy of the tuple of that order, 2026-11-08): a tuple written
    * before it (`createdBy` before `createdAt` reached it, `updatedBy` before `updatedAt`) is of the
    * older order `[user, client?, actor?]`. Leave it out when the application never wrote the older
    * order.
@@ -33,7 +33,7 @@ function named(tuple: readonly unknown[], isUserFirst: boolean): SysUser {
 
 /**
  * The schema upgrade step (section 10 of the design) that turns the tuples of `createdBy` and
- * `updatedBy`, written before `@leyyo/entity` 2.1, into the named object of `SysUser`:
+ * `updatedBy`, written before `@leyyo/entity` 2.0.28, into the named object of `SysUser`:
  * `[null, "u1"]` becomes `{ user: "u1" }`, `["billing-service"]` becomes
  * `{ client: "billing-service" }`, `[null]` becomes `{}`. An entity enables it by raising its schema
  * version with this step:

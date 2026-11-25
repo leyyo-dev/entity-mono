@@ -178,6 +178,7 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `patch` | `PATCH /:id?revision` | changes the given fields |
  * | `remove` | `DELETE /:id` | to the trash (hard delete without one); 204 |
  * | `clone` | `POST /:id/clone` | a new record from the clonable fields and the body; 201 |
+ * | `raw` | `GET /:id/raw` | the record as stored; needs `<entity FQN>:raw` |
  */
 export interface EntityApiShape {
   pairs(input: PairSearchInput): Promise<HttpList<Pair>>;
@@ -195,6 +196,7 @@ export interface EntityApiShape {
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   remove(input: IdInput): Promise<void>;
   clone(input: IdInput & EntityDocument): Promise<EntityDocument>;
+  raw(input: IdInput): Promise<EntityDocument>;
 }
 
 /**
@@ -503,6 +505,15 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      */
     @On('clone', Post('/:id/clone'), Input(inputs.clone), Output(view))
     clone(input: IdInput & EntityDocument): Promise<EntityDocument> {
+      return contract(input);
+    }
+
+    /**
+     * The record as the store holds it, for an admin or support view (`repo.raw`): every field,
+     * personal and secret values included. Needs the permission `<entity FQN>:raw`.
+     */
+    @On('raw', Get('/:id/raw'), Input(IdOnly), Output('Record<string, unknown>'))
+    raw(input: IdInput): Promise<EntityDocument> {
       return contract(input);
     }
   }

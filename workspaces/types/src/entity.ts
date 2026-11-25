@@ -43,7 +43,7 @@ export interface Pair<I extends EntityId = string> {
  * - `actor` is there only when someone acts for the user (`jwt.act.sub`: delegation,
  *   impersonation); an actor equal to the user is left out.
  * - `kind` is the kind of the call's context (`asl.kind` of `@leyyo/core`): `http`, `graphql`,
- *   `ws`, `grpc`, `event`, `mqtt`, `cron`, `cli`, `app` or `test`.
+ *   `ws`, `grpc`, `event`, `mqtt`, `cron`, `cli`, `command`, `app` or `test`.
  * - `source` names the call within its kind: the topic of an `event` or `mqtt` call, the job of a
  *   `cron` call.
  *

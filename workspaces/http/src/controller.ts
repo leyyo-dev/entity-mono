@@ -264,6 +264,11 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       }
     }
 
+    /** The record as stored; the repository checks the permission `raw`. */
+    override async raw(input: IdInput): Promise<EntityDocument> {
+      return repo().raw(input.id);
+    }
+
     /**
      *
      */

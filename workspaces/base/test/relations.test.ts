@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { asl, DeveloperError, Field, hub, messaging, settings } from '@leyyo/core';
+import { asl, callHandler, DeveloperError, Field, hub, messaging, settings } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -540,10 +540,16 @@ describe('who wrote', () => {
       return countries.insert({ id: id(), name: 'x' });
     });
     testMatch.same(event['createdBy'], { kind: 'event', source: 'orders.order-created' });
-    entityContext.use({ source: () => 'nightly-cleanup' });
+    // A transport writes the source of its call.
+    const job = await asl.run('cron', () => {
+      callHandler.set('source', 'nightly-cleanup');
+      return countries.insert({ id: id(), name: 'x' });
+    });
+    testMatch.same(job['createdBy'], { kind: 'cron', source: 'nightly-cleanup' });
+    entityContext.use({ source: () => 'own-reader' });
     try {
-      const job = await asl.run('cron', () => countries.insert({ id: id(), name: 'x' }));
-      testMatch.same(job['createdBy'], { kind: 'cron', source: 'nightly-cleanup' });
+      const own = await asl.run('cron', () => countries.insert({ id: id(), name: 'x' }));
+      testMatch.same(own['createdBy'], { kind: 'cron', source: 'own-reader' });
     } finally {
       entityContext.use({ source: () => undefined });
     }

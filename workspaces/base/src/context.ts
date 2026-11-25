@@ -1,4 +1,4 @@
-import { asl, DeveloperError, messaging, testResets } from '@leyyo/core';
+import { asl, callHandler, DeveloperError, messaging, testResets } from '@leyyo/core';
 
 /** Reads a value of the running call, e.g. `() => caller.userId`. */
 export type ContextReader = () => string | undefined;
@@ -15,9 +15,10 @@ export interface EntityContextOptions {
    */
   readonly actor?: ContextReader;
   /**
-   * What names the call within its kind, `source` of `createdBy` / `updatedBy`. Without it the
-   * topic of an `event` or `mqtt` call is read (`messaging.destination` of `@leyyo/core`); give it
-   * for others, e.g. the job of a `cron` call: `() => cronCall.job ?? messaging.destination`.
+   * What names the call within its kind, `source` of `createdBy` / `updatedBy`. When it reads
+   * nothing, `callHandler.source` of `@leyyo/core` is read, which every transport writes
+   * (`PUT /users`, a topic, a job, a command), and the topic of an `event` or `mqtt` call
+   * (`messaging.destination`) when a transport did not write it.
    */
   readonly source?: ContextReader;
   /** The language of views and pairs, for I18n fields. */
@@ -111,11 +112,11 @@ class EntityContextImpl implements EntityContext {
   }
 
   source(): string | undefined {
-    const reader = this._options.source;
-    if (reader !== undefined) {
-      return reader();
-    }
-    return asl.is('event') || asl.is('mqtt') ? messaging.destination : undefined;
+    return (
+      this._options.source?.() ??
+      callHandler.source ??
+      (asl.is('event') || asl.is('mqtt') ? messaging.destination : undefined)
+    );
   }
 
   language(): string | undefined {

@@ -148,6 +148,7 @@ describe('contract', () => {
         'PATCH /products/:id',
         'DELETE /products/:id',
         'POST /products/:id/clone',
+        'GET /products/:id/raw',
       ],
     );
   });
@@ -450,6 +451,7 @@ describe('route subsets', () => {
         'report',
         'list',
         'one',
+        'raw',
       ],
     );
   });

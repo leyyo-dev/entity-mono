@@ -15,6 +15,7 @@ const ITEMS = [
   'patch',
   'remove',
   'clone',
+  'raw',
 ] as const;
 /** A standard route of an entity, named by its method of `EntityApiShape`. */
 export type EntityRoute = (typeof ITEMS)[number];

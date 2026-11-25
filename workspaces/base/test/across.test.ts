@@ -5,6 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import {
   AcrossDeniedError,
+  RawDeniedError,
   Entity,
   entityContext,
   entityStores,
@@ -205,5 +206,32 @@ describe('refusals', () => {
       id: 1,
       branch: { id: amsterdam },
     });
+  });
+});
+
+describe('raw', () => {
+  test('[entity-t550] a record as stored needs the permission raw, with no fallback, and every read is logged without its values', async () => {
+    const [id = ''] = byBranch.get(istanbul) ?? [];
+    const refused = await testTool.rejectionOf(rentals.raw(id));
+    assert.ok(refused instanceof RawDeniedError);
+    testMatch.like(refused.params, { permission: `${veloFqns.rental}:raw` });
+    granted = [`${veloFqns.rental}:raw`];
+    const lines = logger.$testCapture();
+    const stored = await rentals.raw(id);
+    testMatch.like(stored, { id, createdBy: { user: 'arjun-mehta', client: 'velo-ops' } });
+    assert.equal(typeof stored['_revision'], 'number');
+    const line = lines.find((l) => l.message === 'a record is read as stored');
+    testMatch.same(line?.fields, {
+      entity: veloFqns.rental,
+      id,
+      caller: { user: 'arjun-mehta', client: 'velo-ops' },
+    });
+    // No fallback: an application without a security hook never reads a record as stored.
+    permissionCheck.$testReset();
+    try {
+      assert.ok((await testTool.rejectionOf(rentals.raw(id))) instanceof RawDeniedError);
+    } finally {
+      permissionCheck.use((action, resource) => granted.includes(`${resource ?? ''}:${action}`));
+    }
   });
 });
