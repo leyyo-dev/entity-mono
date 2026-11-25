@@ -143,7 +143,7 @@ describe('lifecycle events', () => {
       id: ticket['id'],
       revision: 1,
       isolation: { branch },
-      by: ['velo-web', 'defne-yildirim'],
+      by: { user: 'defne-yildirim', client: 'velo-web' },
       isSystem: false,
     });
     assert.ok((created?.at ?? '') >= before);
@@ -175,7 +175,11 @@ describe('lifecycle events', () => {
       mechanic: mechanic?.id,
     });
     const [updated] = await ticketEvents('record-updated');
-    testMatch.like(updated, { revision: 2, isSystem: false, by: ['velo-web', 'defne-yildirim'] });
+    testMatch.like(updated, {
+      revision: 2,
+      isSystem: false,
+      by: { user: 'defne-yildirim', client: 'velo-web' },
+    });
     // The fields that changed, without the dates, the users and the revision of the write.
     testMatch.same(updated?.fields, ['issue', 'mechanic', 'status']);
     testMatch.same(updated?.values?.['status'], { before: 'open', after: 'in-progress' });
@@ -196,7 +200,11 @@ describe('lifecycle events', () => {
     await tickets.remove(id);
     for (const event of ['record-trashed', 'record-recovered', 'record-removed'] as const) {
       const [data] = await ticketEvents(event);
-      testMatch.like(data, { id, isSystem: false, by: ['velo-web', 'defne-yildirim'] }, event);
+      testMatch.like(
+        data,
+        { id, isSystem: false, by: { user: 'defne-yildirim', client: 'velo-web' } },
+        event,
+      );
       assert.equal(data?.values, undefined, event);
     }
     testMatch.same(

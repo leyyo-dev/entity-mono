@@ -34,16 +34,60 @@ export interface Pair<I extends EntityId = string> {
 }
 
 /**
- * Who wrote a record: `[client, user, actor]`, taken from the token (`azp`, `sub`, `act`).
+ * Who wrote a record, as it is stored and travels in events: plain ids, taken from the token and
+ * the call's context. Empty parts are left out: `{}` means nothing was known.
  *
- * - `client` is the application the token was issued to; a service writing with its own token has
- *   no user: `['billing-service']`.
- * - `actor` is there only when someone acts for the user (delegation, impersonation); an actor
- *   equal to the user is left out.
- * - Trailing empty slots are always removed: `['web']`, never `['web', null]`; `null` stands only
- *   in the middle or alone. `[null]` means nothing was known (a job without a caller).
+ * - `user` is the user (`jwt.sub`); a service writing with its own token has none.
+ * - `client` is the application the token was issued to (`jwt.azp`), e.g. `web` or
+ *   `billing-service`; a write without an incoming client (a job, a command, the start) has none.
+ * - `actor` is there only when someone acts for the user (`jwt.act.sub`: delegation,
+ *   impersonation); an actor equal to the user is left out.
+ * - `kind` is the kind of the call's context (`asl.kind` of `@leyyo/core`): `http`, `graphql`,
+ *   `ws`, `grpc`, `event`, `mqtt`, `cron`, `cli`, `app` or `test`.
+ * - `source` names the call within its kind: the topic of an `event` or `mqtt` call, the job of a
+ *   `cron` call.
+ *
+ * Responses send it as a `SysUserView`.
  */
-export type SysUser = [client: string | null, user?: string | null, actor?: string];
+export interface SysUser {
+  user?: string;
+  client?: string;
+  actor?: string;
+  kind?: string;
+  source?: string;
+}
+
+/**
+ * Who wrote a record, as responses send it: `user` and `actor` are pairs read through the users
+ * hook of `@leyyo/entity`, `client` through its clients hook; without the hook each is
+ * `{ id, name: id }`, and a pair that the hook could not give is named `?{id}`.
+ */
+export interface SysUserView {
+  user?: Pair;
+  client?: Pair;
+  actor?: Pair;
+  kind?: string;
+  source?: string;
+}
+
+/**
+ * The system fields of every entity as answers send them (the leyyo rule `pag.3`): the front end's
+ * type of an entity extends it (`interface Bike extends SystemFields { name: string }`). The
+ * repository writes them; `_trashId`, `_schema` and `_auth` stay in the backend.
+ */
+export interface SystemFields<I extends EntityId = string> {
+  id: I;
+  /** When it was written first (ISO 8601, UTC). */
+  createdAt?: string;
+  createdBy?: SysUserView;
+  /** When it was written last (ISO 8601, UTC). */
+  updatedAt?: string;
+  updatedBy?: SysUserView;
+  /** The revision: 1 after the insert, raised by every write; sent back by an edit (`?revision=`). */
+  _revision?: number;
+  /** The actions the caller may take on the record (`?actions=true`, the leyyo rule `pag.4`). */
+  _actions?: string[];
+}
 
 /**
  * The identity of a record: the FQN of its entity and its id, plus its isolation values only for

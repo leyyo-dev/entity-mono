@@ -34,6 +34,7 @@
   "leyyo.entity.error": {
     "RecordNotFoundError": "{{entity}} {{id}} was not found",
     "RecordOutOfReachError": "{{entity}} {{id}} would be out of your reach",
+    "RecordActionDeniedError": "{{entity}} {{id}} does not allow {{action}} now",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",
     "RelationNotFoundError": "{{entity}}.{{field}} refers to a missing record {{id}}",

@@ -67,7 +67,7 @@ export interface EntityEventData {
    * @see ISO 8601
    */
   readonly at?: string;
-  /** Who wrote it, `[client, user, actor]` of the call (design section 7), in the lifecycle events. */
+  /** Who wrote it, `{ user, client, actor, kind, source }` of the call (design section 7), in the lifecycle events. */
   readonly by?: SysUser;
   /**
    * Whether the repository wrote it on its own, in the lifecycle events: a job of the workers

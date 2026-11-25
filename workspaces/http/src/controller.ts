@@ -1,7 +1,13 @@
-import type { AnyClass } from '@leyyo/core';
+import { registry, type AnyClass } from '@leyyo/core';
 import { HttpList } from '@leyyo/common-http';
-import { entityMeta, repositories, type EntityDocument, type Repo } from '@leyyo/entity';
-import { AllowM2m, Authenticate, RequireM2m } from '@leyyo/security';
+import {
+  entityMeta,
+  repositories,
+  type ActionRules,
+  type EntityDocument,
+  type Repo,
+} from '@leyyo/entity';
+import { AllowM2m, Authenticate, AuthorizeRecord, RequireM2m } from '@leyyo/security';
 import type { Pair, ReportRequest, ReportRow } from '@leyyo/entity-types';
 import type {
   CodesInput,
@@ -13,7 +19,12 @@ import type {
   PageInput,
   PairSearchInput,
   RevisionInput,
+  ViewInput,
 } from './api.ts';
+import { servedRoutes } from './api.ts';
+
+/** Actions that never go into `_actions` (the leyyo rule `pag.4.2`). */
+const NOT_OFFERED = new Set(['see', 'create', 'clone']);
 
 /** The fields of an input DTO as a plain record, without the ones named. */
 function recordOf(input: object, drop: readonly string[]): EntityDocument {
@@ -40,6 +51,55 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
  */
 export function EntityController<A extends EntityApiClass>(api: A, entity: AnyClass): A {
   const repo = (): Repo => repositories.of(entity);
+  /** The candidates of `_actions` per controller class (a subclass may add routes). */
+  const candidates = new WeakMap<AnyClass, readonly string[]>();
+  const candidatesOf = (cls: AnyClass): readonly string[] => {
+    let found = candidates.get(cls);
+    if (found === undefined) {
+      // The class `EntityApi` made is a base of the application's contract class.
+      let served: ReadonlySet<string> | undefined;
+      for (let c: unknown = api; served === undefined && typeof c === 'function';) {
+        served = servedRoutes.get(c as AnyClass);
+        c = Object.getPrototypeOf(c);
+      }
+      served ??= new Set();
+      const own = [cls, api].flatMap((c) =>
+        registry.decoratorsOf(c, { def: AuthorizeRecord }).map((e) => String(e.options)),
+      );
+      found = [
+        ...new Set([
+          ...(served.has('replace') || served.has('patch') ? ['update'] : []),
+          ...(served.has('remove') ? ['delete'] : []),
+          ...own,
+          ...entityMeta.of(entity).actions,
+        ]),
+      ].filter((a) => !NOT_OFFERED.has(a));
+      candidates.set(cls, found);
+    }
+    return found;
+  };
+  /**
+   * The views of records an answer sends: cut to `select` (`fields`), with `_actions` when asked
+   * (computed on the records as read, before the cut).
+   */
+  const viewsOf = async (
+    r: Repo,
+    docs: readonly EntityDocument[],
+    select: readonly string[] | undefined,
+    rules: ActionRules | undefined,
+  ): Promise<EntityDocument[]> => {
+    const actions = rules === undefined ? undefined : docs.map((d) => r.actionsFor(d, rules));
+    const views = await r.views(docs.map((d) => r.pick(d, select)));
+    return actions === undefined
+      ? views
+      : views.map((v, i) => ({ ...v, _actions: actions[i] ?? [] }));
+  };
+  /** What a list reads: the paths of `fields` and those the rules of the actions need. */
+  const readSelect = (
+    select: readonly string[] | undefined,
+    rules: ActionRules | undefined,
+  ): { select?: readonly string[] } =>
+    select === undefined ? {} : { select: [...select, ...(rules?.paths ?? [])] };
 
   class Controller extends (api as EntityApiClass) {
     /**
@@ -121,24 +181,31 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
      */
     override async filter(input: FilterInput): Promise<HttpList<EntityDocument>> {
       const r = repo();
+      const select = r.selectOf(input.fields, 'list');
+      const rules = await this._rules(r, input);
       const page = await r.list(
         {
           ...(input.query === undefined ? {} : { query: input.query }),
           ...(input.where === undefined ? {} : { where: input.where }),
           ...(input.orderBy === undefined ? {} : { orderBy: input.orderBy }),
         },
-        { limit: input.limit, offset: input.offset },
+        { limit: input.limit, offset: input.offset, ...readSelect(select, rules) },
       );
-      return HttpList.of(await r.views(page.items), page.pagination);
+      return HttpList.of(await viewsOf(r, page.items, select, rules), page.pagination);
     }
 
     /**
      *
      */
-    override async list(input: PageInput): Promise<HttpList<EntityDocument>> {
+    override async list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>> {
       const r = repo();
-      const page = await r.list({}, { limit: input.limit, offset: input.offset });
-      return HttpList.of(await r.views(page.items), page.pagination);
+      const select = r.selectOf(input.fields, 'list');
+      const rules = await this._rules(r, input);
+      const page = await r.list(
+        {},
+        { limit: input.limit, offset: input.offset, ...readSelect(select, rules) },
+      );
+      return HttpList.of(await viewsOf(r, page.items, select, rules), page.pagination);
     }
 
     /**
@@ -152,9 +219,19 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async one(input: IdInput): Promise<EntityDocument> {
+    override async one(input: IdInput & ViewInput): Promise<EntityDocument> {
       const r = repo();
-      return r.viewOf(await r.get(input.id));
+      const select = r.selectOf(input.fields, 'one');
+      const rules = await this._rules(r, input);
+      const [view] = await viewsOf(r, [await r.get(input.id)], select, rules);
+      return view ?? {};
+    }
+
+    /** The rules of the actions when the call asks for `_actions` (`actions=true`). */
+    private async _rules(r: Repo, input: ViewInput): Promise<ActionRules | undefined> {
+      return input.actions === true
+        ? r.actionRules(candidatesOf(this.constructor as AnyClass))
+        : undefined;
     }
 
     /**

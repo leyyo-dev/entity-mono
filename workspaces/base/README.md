@@ -104,12 +104,23 @@ npm install @leyyo/core @leyyo/entity
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Bike, inject(BikeRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).
-- `entityContext.use({ client, user, actor, language, isolation })` tells the repositories where the
-  caller is; `createdBy` / `updatedBy` are `[client, user?, actor?]`. With `@leyyo/caller`:
-  `entityContext.use({ client: () => caller.clientId, user: () => caller.userId, actor: () => caller.actorId })`
-  (`actorId` is the `sub` of the token's `act` claim). Records written before 4.1.54 hold
-  `[user, client?, actor?]`; an entity turns them with a schema upgrade:
-  `@Entity(fqn, { schema: 2, upgrades: { 2: sysUserUpgrade() } })` (design section 7).
+- `entityContext.use({ client, user, actor, source, language, isolation })` tells the repositories
+  where the caller is; `createdBy` / `updatedBy` are `{ user, client, actor, kind, source }`, each
+  part left out when empty (`kind` is `asl.kind`, `source` the route, topic, job or command of the
+  call). With `@leyyo/caller`:
+  `entityContext.use({ client: () => caller.clientId, user: () => caller.userId, actor: () => caller.actorId })`.
+  Lists filter on `createdBy.user`, `updatedBy.client` and the like. Records of older versions hold
+  tuples; an entity turns them with a schema upgrade:
+  `@Entity(fqn, { schema: 2, upgrades: { 2: sysUserUpgrade() } })` (design section 7.2).
+- Views name who wrote: `users.hook(...)` gives the pairs of `user` and `actor` (the users
+  service), `clients.hook(...)` those of `client` (the OIDC service); one object may serve both.
+  Without a hook a part is `{ id, name: id }`, an id the hook does not know `{ id, name: '?{id}' }`.
+- Answers carry the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy`,
+  `_revision`); `_trashId`, `_schema` and `_auth` stay inside. `repo.selectOf(fields, 'list')`
+  reads the `fields` of a caller (`@InList` fields by default, `*` the whole record) and
+  `repo.actionRules(candidates)` with `repo.actionsFor(doc, rules)` the `_actions` of each record;
+  `actionsOf(doc, allowed)` of a repository narrows them by the record's state and refuses the same
+  writes with `RecordActionDeniedError` (design sections 7.3 and 7.4).
 
 ## Lifecycle events
 
@@ -120,7 +131,7 @@ topic of its entity (`entityNames.eventTopic(fqn, event)`): `{entity}.record-cre
 them; keeping the history is not this package's job.
 
 - The data (`EntityEventData`) names the record (`entity`, `id`, `revision`, `isolation`) and says
-  when (`at`), who (`by`, `[client, user, actor]`) and whether the repository wrote it on its own
+  when (`at`), who (`by`, `{ user, client, actor, kind, source }`) and whether the repository wrote it on its own
   (`isSystem`: the workers' jobs, cascades, schema upgrades, exchange fills, the trash purge).
 - `record-updated` names the stored fields that changed (`fields`; the dates, the users and the
   revision of the write left out); `record-created` and `record-updated` carry the values of the

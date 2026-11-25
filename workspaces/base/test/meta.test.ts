@@ -76,6 +76,7 @@ describe('definitions', () => {
       isRegexFilterable: false,
       isSortable: true,
       isInHistory: true,
+      isInList: false,
       isClonable: false,
       isI18n: false,
       isImmutable: false,

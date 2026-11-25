@@ -27,6 +27,12 @@ export interface EntityOptions {
   readonly isolation?: readonly string[];
   /** Soft delete through the trash; `true` by default. */
   readonly softDelete?: boolean;
+  /**
+   * Verbs of a record that no route of the entity takes (`share`, `download`): `_actions` of an
+   * answer offers them besides `update`, `delete` and the actions of its own routes (the leyyo
+   * rule `pag.4.2`). Full verbs, kebab-case.
+   */
+  readonly actions?: readonly string[];
   /** The mode of the entity's relations that set none. */
   readonly mode?: PortionMode;
   /** What a deleted source does to this entity, for relations that set none; `keep` by default. */
@@ -314,6 +320,7 @@ export interface FilterableOptions {
 const filterableDef = fieldDef<FilterableOptions | undefined>('Filterable');
 const sortableDef = fieldDef<undefined>('Sortable');
 const inHistoryDef = fieldDef<undefined>('InHistory');
+const inListDef = fieldDef<undefined>('InList');
 const clonableDef = fieldDef<undefined>('Clonable');
 const immutableDef = fieldDef<undefined>('Immutable');
 const searchDef = fieldDef<{ readonly level: SearchLevel }>('Search', (o) => {
@@ -360,6 +367,11 @@ export const Filterable = filterableDef.factory((options?: FilterableOptions) =>
 export const Sortable = sortableDef.factory(() => sortableDef.decorate());
 /** Changes of the field are recorded in the history. */
 export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
+/**
+ * The field is sent by a list that names no fields (`fields` of the leyyo rule `pag.2.3`): the
+ * columns of the entity's list, with `id`. An entity without any sends whole records.
+ */
+export const InList = inListDef.factory(() => inListDef.decorate());
 /** The field is copied when a record is cloned. */
 export const Clonable = clonableDef.factory(() => clonableDef.decorate());
 /**
@@ -549,6 +561,7 @@ export const defs = {
   filterable: filterableDef,
   sortable: sortableDef,
   inHistory: inHistoryDef,
+  inList: inListDef,
   clonable: clonableDef,
   immutable: immutableDef,
   search: searchDef,

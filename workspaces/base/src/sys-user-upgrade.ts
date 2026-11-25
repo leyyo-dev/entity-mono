@@ -1,76 +1,79 @@
 import { DeveloperError } from '@leyyo/core';
+import type { SysUser } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
 
 /** Options of `sysUserUpgrade`. */
 export interface SysUserUpgradeOptions {
   /**
-   * The moment (ISO 8601, UTC) from which this application wrote the new order (the first deploy
-   * on `@leyyo/entity` 4.1.54 or later); only `createdBy` written before `createdAt` reached it,
-   * and `updatedBy` before `updatedAt`, are turned. Leave it out when the schema version is raised
-   * in that same deploy: then every record of an older schema holds the old order.
+   * The moment (ISO 8601, UTC) from which this application wrote tuples in the order
+   * `[client, user?, actor?]` (the first deploy on `@leyyo/entity` 4.1.54 or later): a tuple written
+   * before it (`createdBy` before `createdAt` reached it, `updatedBy` before `updatedAt`) is of the
+   * older order `[user, client?, actor?]`. Leave it out when the application never wrote the older
+   * order.
    * @see ISO 8601
    */
-  readonly before?: string;
+  readonly userFirstBefore?: string;
 }
 
-/** A tuple of the old order `[user, client?, actor?]` in the new order `[client, user?, actor?]`. */
-function turned(old: readonly unknown[]): unknown[] {
-  if (old.length === 0) {
-    return [...old];
-  }
-  const [user, client, actor] = old as readonly (string | null | undefined)[];
-  const out: (string | null)[] = [client ?? null, user ?? null];
-  if (actor !== undefined && actor !== null && actor !== user) {
-    out.push(actor);
-  }
-  // Trailing empty slots are left out; `[null]` alone means nothing was known.
-  while (out.length > 1 && out.at(-1) === null) {
-    out.pop();
-  }
-  return out;
+/** The parts of a stored tuple as an object, empty parts and an actor equal to the user left out. */
+function named(tuple: readonly unknown[], isUserFirst: boolean): SysUser {
+  const text = (value: unknown): string | undefined =>
+    typeof value === 'string' && value !== '' ? value : undefined;
+  const [first, second, third] = tuple;
+  const user = text(isUserFirst ? first : second);
+  const client = text(isUserFirst ? second : first);
+  const given = text(third);
+  const actor = given === user ? undefined : given;
+  return {
+    ...(user === undefined ? {} : { user }),
+    ...(client === undefined ? {} : { client }),
+    ...(actor === undefined ? {} : { actor }),
+  };
 }
 
 /**
- * The schema upgrade step (section 10 of the design) that turns `createdBy` and `updatedBy` of
- * records written before `@leyyo/entity` 4.1.54 from the old order `[user, client?, actor?]` into
- * `[client, user?, actor?]`: `["u1"]` becomes `[null, "u1"]`, `[null]` stays. An entity enables it
- * by raising its schema version with this step:
+ * The schema upgrade step (section 10 of the design) that turns the tuples of `createdBy` and
+ * `updatedBy`, written before `@leyyo/entity` 2.1, into the named object of `SysUser`:
+ * `[null, "u1"]` becomes `{ user: "u1" }`, `["billing-service"]` becomes
+ * `{ client: "billing-service" }`, `[null]` becomes `{}`. An entity enables it by raising its schema
+ * version with this step:
  *
  * ```ts
  * @Entity(FQN.of('Product'), { schema: 2, upgrades: { 2: sysUserUpgrade() } })
  * ```
  *
- * An old tuple is recognised by the record's schema version (the step runs only on records older
- * than its version), never by its values: `["billing-service"]` is a client in the new order and a
- * user in the old one. Records an application wrote with 4.1.54 or later before it raised the
- * schema are of the old version too; `before` keeps them as they are.
- * @throws {DeveloperError} `leyyo.entity.invalid-upgrade-time` for a `before` that is not a time.
+ * A value that is already an object is left as it is, so records written after the deploy and
+ * before the schema was raised are safe. The order of a tuple is told by its time, never by its
+ * values (`["billing-service"]` is a client in one order and a user in the other): see
+ * `userFirstBefore`. The kind and the source of the call were not stored in tuples and stay empty.
+ * @throws {DeveloperError} `leyyo.entity.invalid-upgrade-time` for a `userFirstBefore` that is not
+ * a time.
  * @see ISO 8601
  */
 export function sysUserUpgrade(options: SysUserUpgradeOptions = {}): (doc: EntityDocument) => void {
-  const { before } = options;
-  if (before !== undefined && Number.isNaN(Date.parse(before))) {
+  const { userFirstBefore } = options;
+  if (userFirstBefore !== undefined && Number.isNaN(Date.parse(userFirstBefore))) {
     throw new DeveloperError(
       'leyyo.entity.invalid-upgrade-time',
-      'before is an ISO 8601 time, e.g. 2026-11-08T12:00:00.000Z',
+      'userFirstBefore is an ISO 8601 time, e.g. 2026-11-08T12:00:00.000Z',
       {
-        before,
-        hint: 'before keeps records written after this time as they are; it is compared with createdAt / updatedAt.',
-        fix: "Pass an ISO 8601 time in UTC: sysUserUpgrade({ before: '2026-11-08T12:00:00.000Z' }).",
+        userFirstBefore,
+        hint: 'userFirstBefore marks tuples of the older order [user, client?, actor?]; it is compared with createdAt / updatedAt.',
+        fix: "Pass an ISO 8601 time in UTC: sysUserUpgrade({ userFirstBefore: '2026-11-08T12:00:00.000Z' }).",
       },
     );
   }
-  const limit = before === undefined ? undefined : new Date(before).toISOString();
-  const isOld = (at: unknown): boolean =>
-    limit === undefined || (typeof at === 'string' && at < limit);
+  const limit = userFirstBefore === undefined ? undefined : new Date(userFirstBefore).toISOString();
+  const isUserFirst = (at: unknown): boolean =>
+    limit !== undefined && typeof at === 'string' && at < limit;
   return (doc) => {
     for (const [by, at] of [
       ['createdBy', 'createdAt'],
       ['updatedBy', 'updatedAt'],
     ] as const) {
       const tuple = doc[by];
-      if (Array.isArray(tuple) && isOld(doc[at])) {
-        doc[by] = turned(tuple);
+      if (Array.isArray(tuple)) {
+        doc[by] = named(tuple, isUserFirst(doc[at]));
       }
     }
   };

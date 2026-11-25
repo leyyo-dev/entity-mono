@@ -149,7 +149,7 @@ describe('reads across isolations', () => {
     testMatch.like(line?.fields, {
       entity: veloFqns.rental,
       read: 'find',
-      caller: ['velo-ops', 'arjun-mehta'],
+      caller: { user: 'arjun-mehta', client: 'velo-ops' },
       ids: [id],
     });
   });

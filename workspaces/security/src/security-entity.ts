@@ -34,9 +34,11 @@ class SecurityEntityImpl implements SecurityEntity {
       paths.inheritLineage,
       paths.lineage,
     ]);
-    queryFilters.use(async ({ cls, use }) => {
-      // Lists and reports by `@AuthorizeQuery`; reads by id and writes by `@AuthorizeRecord`.
-      const action = recordAccess.actionOf(use === 'list' || use === 'report' ? 'query' : 'record');
+    queryFilters.use(async ({ cls, use, action: asked }) => {
+      // Lists and reports by `@AuthorizeQuery`; reads by id and writes by `@AuthorizeRecord`;
+      // `_actions` of an answer asks for each action it offers.
+      const action =
+        asked ?? recordAccess.actionOf(use === 'list' || use === 'report' ? 'query' : 'record');
       return action === undefined ? undefined : await recordAccess.conditions(action, cls);
     });
   }

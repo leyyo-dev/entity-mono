@@ -27,6 +27,8 @@ export interface FieldFlags {
   readonly isRegexFilterable: boolean;
   readonly isSortable: boolean;
   readonly isInHistory: boolean;
+  /** Sent by a list that names no fields (`@InList`). */
+  readonly isInList: boolean;
   readonly isClonable: boolean;
   readonly isI18n: boolean;
   /** Written by `insert` only (`@Immutable`). */
@@ -97,6 +99,8 @@ export interface EntityDefinition {
   readonly fqn: string;
   readonly isolation: readonly string[];
   readonly hasSoftDelete: boolean;
+  /** The verbs of a record without a route of their own (`@Entity({ actions })`). */
+  readonly actions: readonly string[];
   readonly mode: PortionMode | undefined;
   readonly onDelete: OnDelete;
   readonly unknownFields: UnknownFieldPolicy;
@@ -140,6 +144,7 @@ const FLAG_DEFS = {
   isFilterable: defs.filterable,
   isSortable: defs.sortable,
   isInHistory: defs.inHistory,
+  isInList: defs.inList,
   isClonable: defs.clonable,
   isI18n: defs.i18n,
   isImmutable: defs.immutable,
@@ -244,6 +249,7 @@ class EntityMetaImpl implements EntityMeta {
       fqn: getFqn(cls) ?? cls.name,
       isolation: options.isolation ?? [],
       hasSoftDelete: options.softDelete ?? true,
+      actions: [...(options.actions ?? [])],
       mode: options.mode,
       onDelete: options.onDelete ?? 'keep',
       unknownFields: options.unknownFields ?? 'preserve',

@@ -14,6 +14,11 @@ export interface QueryFilterQuestion {
   /** The FQN of the entity. */
   readonly entity: string;
   readonly use: QueryUse;
+  /**
+   * The action to answer for instead of the call's own: `_actions` of an answer asks the rules of
+   * every action it offers (the leyyo rule `pag.4`), with `use` `write`.
+   */
+  readonly action?: string;
 }
 
 /**

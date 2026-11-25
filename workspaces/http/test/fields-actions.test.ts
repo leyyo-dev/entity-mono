@@ -1,0 +1,225 @@
+import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { AUTH_CLAIMS, CALL_REQUEST, Field, provider } from '@leyyo/core';
+import { testMatch } from '@leyyo/core/testing';
+import { HttpApi } from '@leyyo/common-http';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
+import {
+  Entity,
+  entityContext,
+  entitySchema,
+  entityStores,
+  InList,
+  queryFilters,
+  RecordActionDeniedError,
+  Repo,
+  repositories,
+  type EntityDocument,
+} from '@leyyo/entity';
+import { EntityApi, EntityController } from '@leyyo/entity-http';
+import {
+  SecurityProvider,
+  SecuritySetup,
+  type SecurityOptions,
+  type SecuritySetupOptions,
+} from '@leyyo/security';
+import type { ProviderFactory } from '@leyyo/core';
+import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
+
+@Entity('test.http.fields.Invoice', { mode: 'current', actions: ['share'] })
+class Invoice {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @InList() number!: string;
+  @Field('leyyo.core.PlainText') @InList() status!: string;
+  @Field('leyyo.core.PlainText') note!: string;
+  @Field('object | undefined') customer?: { name: string; city: string };
+}
+
+class InvoiceRepo extends Repo<Invoice & EntityDocument> {
+  constructor() {
+    super(Invoice, { collection: 'invoices' });
+  }
+
+  // An approved invoice is not changed any more.
+  protected override actionsOf(doc: Invoice, allowed: readonly string[]): readonly string[] {
+    return doc.status === 'approved' ? allowed.filter((a) => a !== 'update') : allowed;
+  }
+}
+
+@HttpApi('/invoices')
+class InvoiceApi extends EntityApi(Invoice) {}
+
+@Controller()
+class InvoiceController extends EntityController(InvoiceApi, Invoice) {}
+
+/** A security provider that grants every permission on the type, so the record rules decide. */
+class GrantAllSecurityProvider extends SecurityProvider<undefined> {
+  readonly native = undefined;
+
+  static create(): SecuritySetup<GrantAllSecurityProvider> {
+    const factory: ProviderFactory<GrantAllSecurityProvider, SecuritySetupOptions> = (o, n) =>
+      new GrantAllSecurityProvider(n, o.security);
+    return new SecuritySetup(undefined, factory);
+  }
+
+  protected constructor(name: string | undefined, options: SecurityOptions | undefined) {
+    super('grant-all', name, options);
+  }
+
+  override hasPermission(): boolean {
+    return true;
+  }
+}
+
+let http: MemoryHttpProvider;
+let invoices: InvoiceRepo;
+let draft: EntityDocument;
+let approved: EntityDocument;
+
+async function call(path: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const reply = await http.inject({ method: 'GET', path: `/shop/invoices${path}` });
+  return { status: reply.status, body: (reply.body ?? {}) as Record<string, unknown> };
+}
+
+const items = (body: Record<string, unknown>): EntityDocument[] =>
+  body['items'] as EntityDocument[];
+
+beforeAll(async () => {
+  GrantAllSecurityProvider.create()
+    .security({
+      schemes: {
+        jwt: {
+          extract: (ctx) =>
+            ctx.find(CALL_REQUEST)?.headers['authorization']?.slice('Bearer '.length),
+          verify: (credential, ctx) => {
+            ctx.set(AUTH_CLAIMS, JSON.parse(credential) as Record<string, unknown>);
+          },
+        },
+      },
+    })
+    .attach();
+  await MemoryEntityStore.create().attach().connect();
+  entityContext.use({ user: () => 'u1' });
+  invoices = new InvoiceRepo();
+  await entitySchema.apply();
+  draft = await invoices.insert({
+    number: 'A-1',
+    status: 'draft',
+    note: 'long text',
+    customer: { name: 'Acme', city: 'Izmir' },
+  });
+  approved = await invoices.insert({
+    number: 'A-2',
+    status: 'approved',
+    note: 'more text',
+    customer: { name: 'Globex', city: 'Bursa' },
+  });
+  http = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
+  httpServer.mount({ controllers: [InvoiceController] });
+});
+
+afterAll(() => {
+  provider.$testClear('security');
+  httpServer.$testReset();
+  provider.$testClear('http-server');
+  entityStores.$testReset();
+  repositories.$testReset();
+  entityContext.$testReset();
+});
+
+describe('fields', () => {
+  test('[entity-t544] a list without fields sends the @InList fields with id; * sends the whole record', async () => {
+    const plain = await call('?limit=10');
+    testMatch.same(
+      items(plain.body).map((i) => Object.keys(i).sort()),
+      [
+        ['id', 'number', 'status'],
+        ['id', 'number', 'status'],
+      ],
+    );
+    const whole = await call('?limit=10&fields=*');
+    testMatch.like(items(whole.body)[0], {
+      note: 'long text',
+      customer: { name: 'Acme' },
+      createdBy: { user: { id: 'u1', name: 'u1' } },
+      _revision: 1,
+    });
+  });
+
+  test('[entity-t545] fields names the paths, system fields too; a read by id is whole without it', async () => {
+    const cut = await call('?limit=10&fields=customer.city,createdBy,_revision');
+    assert.equal(cut.status, 200, JSON.stringify(cut.body));
+    testMatch.same(items(cut.body)[0], {
+      id: draft['id'],
+      customer: { city: 'Izmir' },
+      createdBy: { user: { id: 'u1', name: 'u1' } },
+      _revision: 1,
+    });
+    const one = await call(`/${String(draft['id'])}`);
+    testMatch.like(one.body, { note: 'long text', customer: { name: 'Acme', city: 'Izmir' } });
+    const oneCut = await call(`/${String(draft['id'])}?fields=number`);
+    testMatch.same(oneCut.body, { id: draft['id'], number: 'A-1' });
+  });
+
+  test('[entity-t546] a path the entity has not, an index or a hidden field is refused (422)', async () => {
+    for (const fields of [
+      'unknown',
+      'customer[0].name',
+      '_trashId',
+      '_schema',
+      'createdBy.other',
+    ]) {
+      const reply = await call(`?fields=${encodeURIComponent(fields)}`);
+      assert.equal(reply.status, 422, fields);
+      testMatch.like(reply.body, { name: 'leyyo.entity.FilterFieldError' });
+    }
+  });
+});
+
+describe('actions', () => {
+  afterEach(() => {
+    queryFilters.$testReset();
+  });
+
+  test('[entity-t547] actions=true sends what the caller may do with each record, narrowed by its state', async () => {
+    const plain = await call('?limit=10');
+    assert.equal(items(plain.body)[0]?.['_actions'], undefined);
+    const reply = await call('?limit=10&actions=true');
+    testMatch.same(
+      items(reply.body).map((i) => i['_actions']),
+      [
+        ['update', 'delete', 'share'],
+        ['delete', 'share'],
+      ],
+    );
+    const one = await call(`/${String(approved['id'])}?actions=true&fields=number`);
+    testMatch.same(one.body, { id: approved['id'], number: 'A-2', _actions: ['delete', 'share'] });
+    // The same state rule refuses the write.
+    await assert.rejects(
+      invoices.update(approved['id'] as string, { note: 'x' }),
+      RecordActionDeniedError,
+    );
+  });
+
+  test('[entity-t548] the record rules of each action are asked once and matched on the records, also on paths fields leaves out', async () => {
+    const asked: (string | undefined)[] = [];
+    queryFilters.use(({ action }) => {
+      asked.push(action);
+      return action === 'delete'
+        ? [{ path: 'customer.city', op: 'eq', values: ['Bursa'] }]
+        : undefined;
+    });
+    const reply = await call('?limit=10&actions=true');
+    testMatch.same(
+      items(reply.body).map((i) => i['_actions']),
+      [
+        ['update', 'share'],
+        ['delete', 'share'],
+      ],
+    );
+    // The list itself and one ask per action.
+    testMatch.same([...asked].sort(), [undefined, 'delete', 'share', 'update'].sort());
+    // `customer` was read for the rule, not sent.
+    assert.equal(items(reply.body)[0]?.['customer'], undefined);
+  });
+});

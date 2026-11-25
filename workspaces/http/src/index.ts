@@ -12,6 +12,7 @@ export {
   type CodesInput,
   type IdsInput,
   type PageInput,
+  type ViewInput,
   type PairSearchInput,
   type RevisionInput,
 } from './api.ts';

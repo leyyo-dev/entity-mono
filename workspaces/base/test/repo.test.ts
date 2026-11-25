@@ -250,8 +250,8 @@ describe('insert and read', () => {
       slug: 'red-bike',
       brand: { id: acme['id'], country: { id: 'TR' } },
       status: { id: 'active' },
-      createdBy: [null, 'u1'],
-      updatedBy: [null, 'u1'],
+      createdBy: { user: 'u1' },
+      updatedBy: { user: 'u1' },
       _revision: 1,
       _schema: 2,
     });
@@ -379,7 +379,7 @@ describe('updates', () => {
       name: 'Blue Bike',
       slug: 'red-bike',
       _revision: 2,
-      createdBy: [null, 'u1'],
+      createdBy: { user: 'u1' },
     });
     await assert.rejects(
       products.update(bike['id'] as string, { name: 'X' }, { revision: 1 }),
@@ -398,14 +398,14 @@ describe('updates', () => {
 
   test('[entity-t302] refuses another value of repository fields, takes the same, and rejects unknown ones', async () => {
     await assert.rejects(
-      products.update(bike['id'] as string, { createdBy: ['x'], _revision: 99 }),
+      products.update(bike['id'] as string, { createdBy: { user: 'x' }, _revision: 99 }),
       FieldNotWritableError,
     );
     const next = await products.update(bike['id'] as string, {
-      createdBy: [null, 'u1'],
+      createdBy: { user: 'u1' },
       _revision: 3,
     });
-    testMatch.same(next['createdBy'], [null, 'u1']);
+    testMatch.same(next['createdBy'], { user: 'u1' });
     assert.equal(next['_revision'], 4);
     await assert.rejects(
       products.update(bike['id'] as string, { color: 'red' }),
@@ -500,17 +500,18 @@ describe('projections', () => {
       id: 'TR',
       name: 'Türkiye',
       createdAt: country['createdAt'],
-      createdBy: [null, 'u1'],
+      createdBy: { user: 'u1' },
       updatedAt: country['updatedAt'],
-      updatedBy: [null, 'u1'],
+      updatedBy: { user: 'u1' },
+      _revision: country['_revision'],
     });
     testMatch.same(countries.pair(country), { id: 'TR', name: 'Türkiye' });
     testMatch.same(await countries.pairs(['TR', 'XX']), [{ id: 'TR', name: 'Türkiye' }]);
     testMatch.same(brands.portion(acme), { id: acme['id'], country: { id: 'TR' } });
     const view = products.view(bike);
-    assert.equal(
-      Object.keys(view).some((k) => k.startsWith('_')),
-      false,
+    testMatch.same(
+      Object.keys(view).filter((k) => k.startsWith('_')),
+      ['_revision'],
     );
     // The URN is a derived key for events and logs; a record is named by its ref.
     assert.equal(view['urn'], undefined);
@@ -596,9 +597,10 @@ describe('filled views', () => {
       reads.mock.calls.map((c) => (c[0] as unknown[]).length),
       [1, 1],
     );
-    assert.equal(
-      Object.keys(first ?? {}).some((k) => k.startsWith('_')),
-      false,
+    // Of the repository's own fields only the revision is sent.
+    testMatch.same(
+      Object.keys(first ?? {}).filter((k) => k.startsWith('_')),
+      ['_revision'],
     );
   });
 

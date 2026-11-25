@@ -7,6 +7,8 @@ export type {
   RecordPortion,
   RecordRef,
   SysUser,
+  SysUserView,
+  SystemFields,
 } from './entity.ts';
 export { FilterOpItems, type FilterOp } from './filter-op.ts';
 export { PairKeyItems, type PairKey } from './pair-key.ts';

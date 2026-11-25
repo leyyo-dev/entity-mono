@@ -1,5 +1,12 @@
 import { describe, expectTypeOf, test } from 'vitest';
-import type { Pair, Portion, RecordPortion, RecordRef, SysUser } from '@leyyo/entity-types';
+import type {
+  Pair,
+  Portion,
+  RecordPortion,
+  RecordRef,
+  SysUser,
+  SysUserView,
+} from '@leyyo/entity-types';
 
 describe('portion and pair', () => {
   test('[entity-t515] a portion holds an id of the given type', () => {
@@ -20,16 +27,20 @@ describe('portion and pair', () => {
 });
 
 describe('system user', () => {
-  test('[entity-t517] only the client slot is required: [client, user, actor]', () => {
-    expectTypeOf<['web']>().toExtend<SysUser>();
-    expectTypeOf<[null]>().toExtend<SysUser>();
-    expectTypeOf<['web', null, 'a1']>().toExtend<SysUser>();
-    expectTypeOf<['web', 'u1']>().toExtend<SysUser>();
+  test('[entity-t517] every part of who wrote is optional and named', () => {
+    expectTypeOf<Record<string, never>>().toExtend<SysUser>();
+    expectTypeOf<{
+      client: 'billing-service';
+      kind: 'cron';
+      source: 'nightly';
+    }>().toExtend<SysUser>();
+    expectTypeOf<{ user: 'u1'; client: 'web'; actor: 'a1'; kind: 'http' }>().toExtend<SysUser>();
   });
 
-  test('[entity-t518] an empty tuple and a null actor are refused', () => {
-    expectTypeOf<[]>().not.toExtend<SysUser>();
-    expectTypeOf<['web', 'u1', null]>().not.toExtend<SysUser>();
+  test('[entity-t518] the stored form holds ids, the view pairs', () => {
+    expectTypeOf<{ user: { id: 'u1' } }>().not.toExtend<SysUser>();
+    expectTypeOf<{ user: { id: 'u1'; name: 'Ali' } }>().toExtend<SysUserView>();
+    expectTypeOf<{ user: 'u1' }>().not.toExtend<SysUserView>();
   });
 });
 

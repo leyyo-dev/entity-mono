@@ -56,6 +56,7 @@ import {
 } from '@leyyo/entity-types';
 import type { CascadeAction } from './cascade-action.ts';
 import { entityContext } from './context.ts';
+import { clients, users } from './sys-user-hooks.ts';
 import { queryFilters, type QueryFilterAnswer, type QueryUse } from './query-filter.ts';
 import { storeMatcher } from './store/matcher.ts';
 import { datePartsTool } from './date-parts.ts';
@@ -73,6 +74,7 @@ import { IsolationMissingError } from './errors/isolation-missing.error.ts';
 import { FieldNotWritableError } from './errors/field-not-writable.error.ts';
 import { RecordNotFoundError } from './errors/record-not-found.error.ts';
 import { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
+import { RecordActionDeniedError } from './errors/record-action-denied.error.ts';
 import { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 import { ReportSyntaxError } from './errors/report-syntax.error.ts';
 import { RevisionConflictError } from './errors/revision-conflict.error.ts';
@@ -200,6 +202,14 @@ export interface ListWindow {
    * (`pairSelect`); `views` needs whole records.
    */
   readonly select?: readonly string[];
+}
+
+/** The rules of the actions for one call: see `repo.actionRules`. */
+export interface ActionRules {
+  /** Each action the caller holds on the type, with the answer of the query filter for it. */
+  readonly rules: ReadonlyMap<string, QueryFilterAnswer>;
+  /** The record paths those answers read. */
+  readonly paths: readonly string[];
 }
 
 /** Which isolations `repo.across()` reads. */
@@ -370,6 +380,14 @@ const INTERNAL = /^_[a-z][A-Za-z0-9]*$/;
 /** A filter path through list elements: `tags[].id`, `lines[].parts[].sku`; never ending in `[]`. */
 const LIST_PATH = /^[A-Za-z_$][\w$]*(\[\])?(\.[A-Za-z_$][\w$]*(\[\])?)*$/;
 const ALWAYS_LISTABLE = ['id', 'createdAt', 'updatedAt'];
+/** The most paths of one `fields` (the leyyo rule `pag.2.5`). */
+const MAX_SELECT = 50;
+/** The parts of `createdBy` / `updatedBy` (`SysUser`) every list may filter on, as texts. */
+const SYS_USER_PATHS: ReadonlySet<string> = new Set(
+  ['createdBy', 'updatedBy'].flatMap((by) =>
+    ['user', 'client', 'actor', 'kind', 'source'].map((part) => `${by}.${part}`),
+  ),
+);
 const NEGATIVE = '!';
 /** What the keys of a global entity start with in a store with `hasIsolationKeys`. */
 const GLOBAL_KEY = '_';
@@ -921,6 +939,114 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   }
 
   /**
+   * The rules of the actions for the active call (the leyyo rule `pag.4`), asked once per action,
+   * not per record: the actions the caller holds on the entity type
+   * (`permissionCheck.has(action, fqn)`), each with the answer of the query filter for it; and the
+   * paths those answers read, which a cut list reads too (`select`). `actionsFor` applies them.
+   */
+  async actionRules(candidates: readonly string[]): Promise<ActionRules> {
+    const def = this.definition;
+    const held = [...new Set(candidates)].filter((a) => permissionCheck.has(a, def.fqn));
+    const answers = await Promise.all(
+      held.map(async (action) => {
+        const answer = queryFilters.isSet
+          ? await queryFilters.ask({ cls: this.cls, entity: def.fqn, use: 'write', action })
+          : undefined;
+        return [action, answer] as const;
+      }),
+    );
+    const paths = new Set<string>();
+    const walk = (where: readonly StoreWhere[], prefix: string): void => {
+      for (const part of where) {
+        if ('or' in part) {
+          part.or.forEach((branch) => {
+            walk(branch, prefix);
+          });
+        } else if ('any' in part) {
+          paths.add(`${prefix}${part.any}`);
+        } else {
+          paths.add(`${prefix}${part.path}`);
+        }
+      }
+    };
+    for (const [, answer] of answers) {
+      if (answer !== undefined && answer !== 'none') {
+        walk(answer, '');
+      }
+    }
+    return { rules: new Map(answers), paths: [...paths] };
+  }
+
+  /**
+   * The actions of `actionRules` the caller may take on the record, in their order: those whose
+   * rules it matches, narrowed by `actionsOf` (which may only take away).
+   */
+  actionsFor(doc: T, rules: ActionRules): string[] {
+    const allowed = [...rules.rules].flatMap(([action, answer]) =>
+      this._readable(answer, doc) === undefined ? [] : [action],
+    );
+    if (this.actionsOf === undefined || allowed.length === 0) {
+      return allowed;
+    }
+    const kept = this.actionsOf(doc, allowed);
+    return allowed.filter((a) => kept.includes(a));
+  }
+
+  /**
+   * The paths a caller's `fields` asks for (the leyyo rule `pag.2`), for `select` of `list` and
+   * `pick`; `undefined` is the whole record. `*` is the whole record; without `fields` a list takes
+   * the `@InList` fields with `id` (the whole record when the entity has none) and a read by id the
+   * whole record. A path is a field of the entity or a system field (`createdAt`, `createdBy`,
+   * `createdBy.user`, ...), its parts joined with `.`, `[]` for each element of an array; no index.
+   * @throws {FilterFieldError} For a path the entity does not have, an index, an empty path or more
+   * than 50 paths (`use: 'select'`).
+   */
+  selectOf(fields: string | undefined, use: 'list' | 'one'): readonly string[] | undefined {
+    const def = this.definition;
+    if (fields === undefined) {
+      if (use === 'one') {
+        return undefined;
+      }
+      const listed = [...def.fields.values()].filter((f) => f.flags.isInList).map((f) => f.name);
+      return listed.length === 0 ? undefined : ['id', ...listed.filter((n) => n !== 'id')];
+    }
+    if (fields.trim() === '*') {
+      return undefined;
+    }
+    const paths = fields.split(',').map((p) => p.trim());
+    const refuse = (field: string): never => {
+      throw new FilterFieldError({ entity: def.fqn, field, use: 'select' });
+    };
+    if (paths.length > MAX_SELECT) {
+      refuse(`${String(paths.length)} fields`);
+    }
+    // The fields of the entity: its `@Field`s and those of its own decorators.
+    const declared = new Set([...fieldsOf(this.cls).map((f) => f.name), ...def.fields.keys()]);
+    for (const path of paths) {
+      if (path === '' || !LIST_PATH.test(path) || path.endsWith('[]')) {
+        refuse(path);
+      }
+      const plain = path.replaceAll('[]', '');
+      const root = plain.split('.')[0] ?? plain;
+      const isSystem =
+        plain === '_revision' ||
+        SYSTEM.includes(plain) ||
+        (SYSTEM.includes(root) && SYS_USER_PATHS.has(plain));
+      if (!isSystem && (SYSTEM.includes(root) || !declared.has(root))) {
+        refuse(path);
+      }
+    }
+    return [...new Set(['id', ...paths])];
+  }
+
+  /** The record cut to the paths of `select` (`selectOf`) and `id`; the whole record without it. */
+  pick(doc: T, select: readonly string[] | undefined): T {
+    return select === undefined
+      ? doc
+      : (storeMatcher.project(doc, [...new Set(['id', ...select])]) as T);
+  }
+
+  /**
    * The paths a pair is made of (`id` and the pair fields), for `list(..., { select })`;
    * `undefined` when a pair key is computed: its function may read any field.
    */
@@ -1241,6 +1367,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     if (options.revision !== undefined && options.revision !== current['_revision']) {
       throw new RevisionConflictError({ entity: this.definition.fqn, id });
     }
+    this._checkState('update', current as T);
     const patch = this._clean(changes);
     // The values as they will be stored (pipes such as trim ran in `_clean`), so a value equal to
     // the stored one only before its pipes never slips past an immutable field; the fields `_clean`
@@ -1459,7 +1586,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     this._checkId(id);
     const trashId = randomUUID();
     const filter = await this._filter('write');
-    if (!(await this._trashIn(this._iso(), String(id), trashId, true, filter))) {
+    if (!(await this._trashIn(this._iso(), String(id), trashId, true, filter, 'delete'))) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     return trashId;
@@ -1508,7 +1635,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   async remove(id: string | number): Promise<void> {
     this._checkId(id);
     const filter = await this._filter('write');
-    if (!(await this._removeIn(this._iso(), String(id), undefined, false, filter))) {
+    if (!(await this._removeIn(this._iso(), String(id), undefined, false, filter, 'delete'))) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
   }
@@ -1972,11 +2099,15 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   // endregion
   // region projections
 
-  /** The record as clients see it: without `_` fields, I18n fields in the caller's language. */
+  /**
+   * The record as clients see it: of the `_` fields only `_revision`, I18n fields in the caller's
+   * language.
+   */
   view(doc: T): EntityDocument {
     const out: EntityDocument = {};
     for (const [k, v] of Object.entries(doc)) {
-      if (!k.startsWith('_')) {
+      // Of the repository's own fields only the revision is sent (the leyyo rule `pag.3`).
+      if (!k.startsWith('_') || k === '_revision') {
         out[k] = this.definition.fields.get(k)?.flags.isI18n === true ? this._text(v) : v;
       }
     }
@@ -2011,8 +2142,56 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
         }
       }
     }
-    await this._fill(slots, enums);
+    await Promise.all([this._fill(slots, enums), this._nameWriters(views)]);
     return views;
+  }
+
+  /**
+   * Turns `user`, `client` and `actor` of `createdBy` / `updatedBy` into pairs (`SysUserView`),
+   * through the users and the clients hooks, one ask per hook for all the views. A stored value of
+   * another shape (a tuple not upgraded) is left as it is.
+   */
+  private async _nameWriters(views: readonly EntityDocument[]): Promise<void> {
+    const people = new Set<string>();
+    const apps = new Set<string>();
+    const writers: Record<string, unknown>[] = [];
+    for (const view of views) {
+      for (const by of ['createdBy', 'updatedBy']) {
+        const value = view[by];
+        if (isObject(value)) {
+          writers.push(value);
+          for (const part of ['user', 'actor']) {
+            if (typeof value[part] === 'string') {
+              people.add(value[part]);
+            }
+          }
+          if (typeof value['client'] === 'string') {
+            apps.add(value['client']);
+          }
+        }
+      }
+    }
+    if (writers.length === 0) {
+      return;
+    }
+    const [userPairs, clientPairs] = await Promise.all([
+      users.$leyyo.pairs([...people]),
+      clients.$leyyo.pairs([...apps]),
+    ]);
+    const named = new Map(userPairs.map((p) => [p.id, p]));
+    const appNamed = new Map(clientPairs.map((p) => [p.id, p]));
+    for (const writer of writers) {
+      for (const part of ['user', 'actor']) {
+        const id = writer[part];
+        if (typeof id === 'string') {
+          writer[part] = named.get(id) ?? { id, name: id };
+        }
+      }
+      const client = writer['client'];
+      if (typeof client === 'string') {
+        writer['client'] = appNamed.get(client) ?? { id: client, name: client };
+      }
+    }
   }
 
   /**
@@ -2471,6 +2650,20 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   /** Runs after an update or replace was written. */
   protected afterUpdate?(next: T, current: T): Promise<void>;
 
+  /**
+   * The actions the state of the record allows, out of `allowed` (the leyyo rule `pag.4.3`): it
+   * only narrows, an action it adds is dropped. `_actions` of an answer follows it, and `update`,
+   * `replace`, `trash` and `remove` of a caller refuse an action it leaves out with
+   * `RecordActionDeniedError` (403):
+   *
+   * ```ts
+   * protected override actionsOf(doc: Invoice, allowed: readonly string[]): readonly string[] {
+   *   return doc.status === 'approved' ? allowed.filter((a) => a !== 'update') : allowed;
+   * }
+   * ```
+   */
+  protected actionsOf?(doc: T, allowed: readonly string[]): readonly string[];
+
   // endregion
   // region internals
 
@@ -2534,6 +2727,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     trashId: string,
     isFirst: boolean,
     filter?: QueryFilterAnswer,
+    action?: string,
   ): Promise<boolean> {
     const def = this.definition;
     const col = this._collection();
@@ -2548,6 +2742,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       const current = this._live(read.value) as EntityDocument;
       if (this._readable(filter, current as T) === undefined) {
         return;
+      }
+      if (action !== undefined) {
+        this._checkState(action, current as T);
       }
       const revision = (current['_revision'] as number) + 1;
       const uniques = this._uniques(current, iso);
@@ -2638,6 +2835,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     trashId: string | undefined,
     isSystem: boolean,
     filter?: QueryFilterAnswer,
+    action?: string,
   ): Promise<boolean> {
     const col = this._collection();
     let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
@@ -2646,8 +2844,12 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       if (read === undefined || (trashId !== undefined && read.value['_trashId'] !== trashId)) {
         return;
       }
-      if (this._readable(filter, this._upgrade(read.value)) === undefined) {
+      const live = this._upgrade(read.value);
+      if (this._readable(filter, live) === undefined) {
         return;
+      }
+      if (action !== undefined) {
+        this._checkState(action, live);
       }
       const revision = (read.value['_revision'] as number) + 1;
       const uniques = read.value['_trashId'] === undefined ? this._uniques(read.value, iso) : [];
@@ -3452,15 +3654,20 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private _user(): SysUser {
     // An empty value is no value.
     const read = (value: string | undefined): string | undefined =>
-      value === '' ? undefined : value;
-    const client = read(entityContext.client()) ?? null;
+      value === undefined || value === '' ? undefined : value;
     const user = read(entityContext.user());
     const given = read(entityContext.actor());
     const actor = given === user ? undefined : given;
-    if (actor !== undefined) {
-      return [client, user ?? null, actor];
-    }
-    return user === undefined ? [client] : [client, user];
+    const client = read(entityContext.client());
+    const kind = read(entityContext.kind());
+    const source = read(entityContext.source());
+    return {
+      ...(user === undefined ? {} : { user }),
+      ...(client === undefined ? {} : { client }),
+      ...(actor === undefined ? {} : { actor }),
+      ...(kind === undefined ? {} : { kind }),
+      ...(source === undefined ? {} : { source }),
+    };
   }
 
   /** Whether a record can have the id: a key joins it with `::`, so it is not empty and has no `::`. */
@@ -4416,6 +4623,16 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
       : Promise.resolve(undefined);
   }
 
+  /**
+   * Refuses an action the state of the record does not allow (`actionsOf`).
+   * @throws {RecordActionDeniedError}
+   */
+  private _checkState(action: string, doc: T): void {
+    if (this.actionsOf !== undefined && !this.actionsOf(doc, [action]).includes(action)) {
+      throw new RecordActionDeniedError({ entity: this.definition.fqn, id: doc['id'], action });
+    }
+  }
+
   /** The record when the answer of the query filter lets the call read it. */
   private _readable(filter: QueryFilterAnswer, doc: T | undefined): T | undefined {
     if (doc === undefined || filter === undefined) {
@@ -4512,7 +4729,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
   private _fieldPolicy(): FilterFieldPolicy {
     return {
       isRegex: (name) => this._isRegexField(name),
-      typeOf: (name) => filterCheck.typeOf(this.cls, name),
+      typeOf: (name) => (SYS_USER_PATHS.has(name) ? 'text' : filterCheck.typeOf(this.cls, name)),
     };
   }
 
@@ -4541,6 +4758,7 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const flags = this.definition.fields.get(root)?.flags;
     const ok =
       ALWAYS_LISTABLE.includes(path) ||
+      (use === 'filter' && SYS_USER_PATHS.has(path)) ||
       (use === 'sort' ? flags?.isSortable : flags?.isFilterable) === true;
     if (!ok) {
       throw new FilterFieldError({ entity: this.definition.fqn, field, use });

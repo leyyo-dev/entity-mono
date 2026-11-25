@@ -43,17 +43,17 @@ class Item {
   @Field('leyyo.core.PlainText') @Unique() code!: string;
 }
 
-// Version 1 was written before 4.1.54, with `createdBy` / `updatedBy` as `[user, client?, actor?]`.
+// Version 1 holds `createdBy` / `updatedBy` as tuples `[client, user?, actor?]`.
 @Entity('test.upgrade.Note', { mode: 'current', schema: 2, upgrades: { 2: sysUserUpgrade() } })
 class Note {
   @Field('leyyo.core.PlainText') id!: string;
 }
 
-// Version 1 records written from 2026-11-08T10:00 on already hold the new order.
+// Version 1 tuples written before 2026-11-08T10:00 hold the older order `[user, client?, actor?]`.
 @Entity('test.upgrade.Memo', {
   mode: 'current',
   schema: 2,
-  upgrades: { 2: sysUserUpgrade({ before: '2026-11-08T10:00:00Z' }) },
+  upgrades: { 2: sysUserUpgrade({ userFirstBefore: '2026-11-08T10:00:00Z' }) },
 })
 class Memo {
   @Field('leyyo.core.PlainText') id!: string;
@@ -184,24 +184,24 @@ describe('the old order of createdBy and updatedBy', () => {
     await put('n1', {
       id: 'n1',
       createdAt: at,
-      createdBy: ['u1'],
+      createdBy: [null, 'u1'],
       updatedAt: at,
       updatedBy: [null],
     });
     await put('n2', {
       id: 'n2',
       createdAt: at,
-      createdBy: ['u1', 'web', 'admin'],
+      createdBy: ['web', 'u1', 'admin'],
       updatedAt: at,
-      updatedBy: ['u1', null, 'u1'],
+      updatedBy: [null, 'u1', 'u1'],
     });
-    // Written by this version: the new order, at the new schema.
+    // Written by this version: an object, at the new schema.
     await put('n3', {
       id: 'n3',
       createdAt: at,
-      createdBy: ['billing-service'],
+      createdBy: { client: 'billing-service', kind: 'cron' },
       updatedAt: at,
-      updatedBy: ['billing-service'],
+      updatedBy: { client: 'billing-service', kind: 'cron' },
       _schema: 2,
     });
     await put('m1', {
@@ -213,34 +213,35 @@ describe('the old order of createdBy and updatedBy', () => {
     });
   });
 
-  test('[entity-t408] reads turn the tuples of an older schema; the new schema is left as it is', async () => {
-    testMatch.like(await notes.get('n1'), { createdBy: [null, 'u1'], updatedBy: [null] });
-    testMatch.like(await notes.get('n2'), {
-      createdBy: ['web', 'u1', 'admin'],
-      updatedBy: [null, 'u1'],
+  test('[entity-t408] reads turn the tuples of an older schema into objects; the new schema is left as it is', async () => {
+    testMatch.same((await notes.get('n1'))['createdBy'], { user: 'u1' });
+    testMatch.same((await notes.get('n1'))['updatedBy'], {});
+    testMatch.same((await notes.get('n2'))['createdBy'], {
+      user: 'u1',
+      client: 'web',
+      actor: 'admin',
     });
-    testMatch.like(await notes.get('n3'), {
-      createdBy: ['billing-service'],
-      updatedBy: ['billing-service'],
+    testMatch.same((await notes.get('n2'))['updatedBy'], { user: 'u1' });
+    testMatch.same((await notes.get('n3'))['createdBy'], {
+      client: 'billing-service',
+      kind: 'cron',
     });
   });
 
-  test('[entity-t409] before keeps the tuples written from that moment on', async () => {
-    testMatch.like(await memos.get('m1'), {
-      createdBy: [null, 'u1'],
-      updatedBy: ['billing-service'],
-    });
-    assert.throws(() => sysUserUpgrade({ before: 'yesterday' }), DeveloperError);
+  test('[entity-t409] userFirstBefore reads the tuples written before it in the older order', async () => {
+    testMatch.same((await memos.get('m1'))['createdBy'], { user: 'u1' });
+    testMatch.same((await memos.get('m1'))['updatedBy'], { client: 'billing-service' });
+    assert.throws(() => sysUserUpgrade({ userFirstBefore: 'yesterday' }), DeveloperError);
   });
 
   test('[entity-t410] the stored records are turned once by the upgrade of stored records', async () => {
     assert.equal(await notes.upgradeStored(), 2);
     const notesCol = entityStores.get().collection('notes');
     testMatch.like((await notesCol.get('n1'))?.value, {
-      createdBy: [null, 'u1'],
+      createdBy: { user: 'u1' },
       _schema: 2,
     });
     assert.equal(await notes.upgradeStored(), 0);
-    testMatch.same((await notesCol.get('n1'))?.value['createdBy'], [null, 'u1']);
+    testMatch.same((await notesCol.get('n1'))?.value['createdBy'], { user: 'u1' });
   });
 });

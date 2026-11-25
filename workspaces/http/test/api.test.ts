@@ -167,10 +167,19 @@ describe('records', () => {
   test('[entity-t457] creates with 201 and answers the view', async () => {
     const reply = await call('POST', '', { name: 'Bike', code: 'B1', country: { id: 'TR' } });
     assert.equal(reply.status, 201);
-    testMatch.like(reply.body, { name: 'Bike', code: 'B1', country: { id: 'TR' } });
-    assert.equal(
-      Object.keys(reply.body).some((k) => k.startsWith('_')),
-      false,
+    testMatch.like(reply.body, {
+      name: 'Bike',
+      code: 'B1',
+      country: { id: 'TR' },
+      // The system fields of every entity; of the `_` fields only the revision (`pag.3`).
+      createdBy: { user: { id: 'u1', name: 'u1' } },
+      updatedBy: { user: { id: 'u1', name: 'u1' } },
+      _revision: 1,
+    });
+    assert.match(String(reply.body['createdAt']), /Z$/);
+    testMatch.same(
+      Object.keys(reply.body).filter((k) => k.startsWith('_')),
+      ['_revision'],
     );
     id = reply.body['id'] as string;
     // A record is named by { entity, id }; the URN is only a key of events and logs.

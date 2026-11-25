@@ -14,6 +14,7 @@ export {
   Filterable,
   I18n,
   InHistory,
+  InList,
   InPair,
   Polymorphic,
   Relation,
@@ -61,6 +62,7 @@ export { AcrossDeniedError } from './errors/across-denied.error.ts';
 export { IsolationMissingError } from './errors/isolation-missing.error.ts';
 export { RecordNotFoundError } from './errors/record-not-found.error.ts';
 export { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
+export { RecordActionDeniedError } from './errors/record-action-denied.error.ts';
 export { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 export { RevisionConflictError } from './errors/revision-conflict.error.ts';
 export { UniqueConflictError } from './errors/unique-conflict.error.ts';
@@ -111,6 +113,7 @@ export {
   type EntityIsolation,
   type InsertOptions,
   type ListWindow,
+  type ActionRules,
   type RepoOptions,
   type RepoStorage,
   type UpdateOptions,
@@ -161,6 +164,13 @@ export { searchIndexHook, type SearchIndexHookOptions } from './search-index-hoo
 export { TrashSettings } from './trash.settings.ts';
 export { WorkerSettings } from './worker.settings.ts';
 export { sysUserUpgrade, type SysUserUpgradeOptions } from './sys-user-upgrade.ts';
+export {
+  clients,
+  users,
+  type SysUserHook,
+  type SysUserHooks,
+  type SysUserHooksLeyyo,
+} from './sys-user-hooks.ts';
 export { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
 export { TextSettings } from './text.settings.ts';
 export {

@@ -1,19 +1,25 @@
-import { DeveloperError, testResets } from '@leyyo/core';
+import { asl, DeveloperError, messaging, testResets } from '@leyyo/core';
 
 /** Reads a value of the running call, e.g. `() => caller.userId`. */
 export type ContextReader = () => string | undefined;
 
 /** Where the repositories find the caller: wired once at startup. */
 export interface EntityContextOptions {
-  /** The client the token was issued to (`jwt.azp`), the first slot of `createdBy` / `updatedBy`. */
+  /** The client the token was issued to (`jwt.azp`), `client` of `createdBy` / `updatedBy`. */
   readonly client?: ContextReader;
-  /** The user (`jwt.sub`), the second slot of `createdBy` / `updatedBy`. */
+  /** The user (`jwt.sub`), `user` of `createdBy` / `updatedBy`. */
   readonly user?: ContextReader;
   /**
-   * Who acts for the user (`jwt.act.sub`, `caller.actorId` of `@leyyo/caller` 4.1.12), the third
-   * slot of `createdBy` / `updatedBy`.
+   * Who acts for the user (`jwt.act.sub`, `caller.actorId` of `@leyyo/caller` 4.1.12), `actor` of
+   * `createdBy` / `updatedBy`.
    */
   readonly actor?: ContextReader;
+  /**
+   * What names the call within its kind, `source` of `createdBy` / `updatedBy`. Without it the
+   * topic of an `event` or `mqtt` call is read (`messaging.destination` of `@leyyo/core`); give it
+   * for others, e.g. the job of a `cron` call: `() => cronCall.job ?? messaging.destination`.
+   */
+  readonly source?: ContextReader;
   /** The language of views and pairs, for I18n fields. */
   readonly language?: ContextReader;
   /** One reader per isolation name, e.g. `{ tenant: () => ctx.tenantId }`. */
@@ -57,6 +63,10 @@ export interface EntityContext {
   user(): string | undefined;
   /** Who acts for the user in the call, or `undefined`. */
   actor(): string | undefined;
+  /** The kind of the call's context (`asl.kind` of `@leyyo/core`), or `undefined`. */
+  kind(): string | undefined;
+  /** What names the call within its kind (the topic, the job), or `undefined`. */
+  source(): string | undefined;
   /** The language of the call, or `undefined`. */
   language(): string | undefined;
   /**
@@ -94,6 +104,18 @@ class EntityContextImpl implements EntityContext {
 
   actor(): string | undefined {
     return this._options.actor?.();
+  }
+
+  kind(): string | undefined {
+    return asl.kind;
+  }
+
+  source(): string | undefined {
+    const reader = this._options.source;
+    if (reader !== undefined) {
+      return reader();
+    }
+    return asl.is('event') || asl.is('mqtt') ? messaging.destination : undefined;
   }
 
   language(): string | undefined {

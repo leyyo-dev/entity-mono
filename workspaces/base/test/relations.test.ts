@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { asl, DeveloperError, Field, hub, settings } from '@leyyo/core';
+import { asl, DeveloperError, Field, hub, messaging, settings } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -15,7 +15,9 @@ import {
   entityStores,
   Enum,
   Filterable,
+  FilterFieldError,
   InvalidCodeError,
+  InvalidFilterError,
   InvalidPortionError,
   OutboxRelay,
   pairSources,
@@ -31,6 +33,8 @@ import {
   type EntityEventData,
   type OutboxEvent,
   type RemotePairSource,
+  clients,
+  users,
 } from '@leyyo/entity';
 import { openCache, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
@@ -503,7 +507,7 @@ describe('one read per target', () => {
 });
 
 describe('who wrote', () => {
-  test('[entity-t275] createdBy is [client, user, actor], trailing empty slots and an actor equal to the user left out', async () => {
+  test('[entity-t275] createdBy names user, client and actor; empty parts and an actor equal to the user are left out', async () => {
     const written = async (): Promise<unknown> =>
       (await countries.insert({ id: `C${String(Date.now())}${String(Math.random())}`, name: 'x' }))[
         'createdBy'
@@ -511,20 +515,145 @@ describe('who wrote', () => {
     client = undefined;
     user = undefined;
     actor = undefined;
-    testMatch.same(await written(), [null]);
+    testMatch.same(await written(), {});
     client = 'billing-service';
-    testMatch.same(await written(), ['billing-service']);
+    testMatch.same(await written(), { client: 'billing-service' });
     client = 'web';
     user = 'u1';
-    testMatch.same(await written(), ['web', 'u1']);
+    testMatch.same(await written(), { user: 'u1', client: 'web' });
     actor = 'u1';
-    testMatch.same(await written(), ['web', 'u1']);
+    testMatch.same(await written(), { user: 'u1', client: 'web' });
     actor = 'admin';
-    testMatch.same(await written(), ['web', 'u1', 'admin']);
+    testMatch.same(await written(), { user: 'u1', client: 'web', actor: 'admin' });
     user = undefined;
-    testMatch.same(await written(), ['web', null, 'admin']);
+    testMatch.same(await written(), { client: 'web', actor: 'admin' });
     client = undefined;
     actor = undefined;
+  });
+
+  test('[entity-t539] createdBy carries the kind of the context and the topic of an event', async () => {
+    const id = (): string => `K${String(Date.now())}${String(Math.random())}`;
+    const cron = await asl.run('cron', () => countries.insert({ id: id(), name: 'x' }));
+    testMatch.same(cron['createdBy'], { kind: 'cron' });
+    const event = await asl.run('event', async () => {
+      messaging.set('destination', 'orders.order-created');
+      return countries.insert({ id: id(), name: 'x' });
+    });
+    testMatch.same(event['createdBy'], { kind: 'event', source: 'orders.order-created' });
+    entityContext.use({ source: () => 'nightly-cleanup' });
+    try {
+      const job = await asl.run('cron', () => countries.insert({ id: id(), name: 'x' }));
+      testMatch.same(job['createdBy'], { kind: 'cron', source: 'nightly-cleanup' });
+    } finally {
+      entityContext.use({ source: () => undefined });
+    }
+  });
+});
+
+describe('who wrote, in lists', () => {
+  test('[entity-t540] a list filters on the parts of createdBy and updatedBy, not sorts on them', async () => {
+    client = 'web';
+    user = 'filter-user';
+    const id = `F${String(Date.now())}`;
+    try {
+      await countries.insert({ id, name: 'x' });
+    } finally {
+      client = undefined;
+      user = undefined;
+    }
+    const found = await countries.list({
+      where: [
+        { name: 'createdBy.user', op: 'eq', values: ['filter-user'] },
+        { name: 'updatedBy.client', op: 'in', values: ['web'] },
+      ],
+    });
+    testMatch.same(
+      found.items.map((i) => i['id']),
+      [id],
+    );
+    await assert.rejects(
+      countries.list({ orderBy: [{ name: 'createdBy.user', direction: 'asc' }] }),
+      FilterFieldError,
+    );
+    await assert.rejects(
+      countries.list({ where: [{ name: 'createdBy.user', op: 'eq', values: [1] }] }),
+      InvalidFilterError,
+    );
+    await assert.rejects(
+      countries.list({ where: [{ name: 'createdBy.other', op: 'eq', values: ['x'] }] }),
+      FilterFieldError,
+    );
+  });
+});
+
+describe('who wrote, named in views', () => {
+  const written = async (): Promise<EntityDocument> => {
+    client = 'web';
+    user = 'u7';
+    actor = 'admin';
+    try {
+      return await countries.insert({
+        id: `V${String(Date.now())}${String(Math.random())}`,
+        name: 'x',
+      });
+    } finally {
+      client = undefined;
+      user = undefined;
+      actor = undefined;
+    }
+  };
+
+  afterEach(() => {
+    users.$testReset();
+    clients.$testReset();
+  });
+
+  test('[entity-t541] without hooks user, actor and client are pairs named by their ids', async () => {
+    const [view] = await countries.views([await written()]);
+    testMatch.same(view?.['createdBy'], {
+      user: { id: 'u7', name: 'u7' },
+      client: { id: 'web', name: 'web' },
+      actor: { id: 'admin', name: 'admin' },
+    });
+  });
+
+  test('[entity-t542] the users hook names user and actor, the clients hook the client, once per hook for all views', async () => {
+    const asked: string[][] = [];
+    users.hook({
+      pairs: (ids) => {
+        asked.push([...ids]);
+        return Promise.resolve(ids.filter((id) => id === 'u7').map((id) => ({ id, name: 'Ada' })));
+      },
+    });
+    clients.hook({ pairs: (ids) => Promise.resolve(ids.map((id) => ({ id, name: 'Web app' }))) });
+    const doc = await written();
+    const views = await countries.views([doc, doc]);
+    testMatch.same(views[1]?.['updatedBy'], {
+      user: { id: 'u7', name: 'Ada' },
+      client: { id: 'web', name: 'Web app' },
+      actor: { id: 'admin', name: '?admin' },
+    });
+    testMatch.same(asked, [['u7', 'admin']]);
+    // Kept: a second view asks only for the id it did not get.
+    await countries.views([doc]);
+    testMatch.same(asked, [['u7', 'admin'], ['admin']]);
+    // The stored record keeps the ids.
+    testMatch.same((await countries.get(doc['id'] as string))['createdBy'], {
+      user: 'u7',
+      client: 'web',
+      actor: 'admin',
+    });
+  });
+
+  test('[entity-t543] a failing hook names nobody, a second hook is refused', async () => {
+    users.hook({
+      pairs: () => Promise.reject(new Error('down')),
+    });
+    const [view] = await countries.views([await written()]);
+    testMatch.like(view?.['createdBy'], { user: { id: 'u7', name: '?u7' } });
+    assert.throws(() => {
+      users.hook({ pairs: () => Promise.resolve([]) });
+    }, DeveloperError);
   });
 });
 

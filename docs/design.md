@@ -505,17 +505,19 @@ Not stored; derived from the entity's prefix, its isolation values and the id (a
 
 ## 7. System fields
 
-| Field                    | Type            | Notes                                                                                                                        |
-| ------------------------ | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `createdAt`, `updatedAt` | ISO 8601 string | always UTC, always milliseconds: `2026-11-01T09:30:00.000Z`; sorts as text; drivers convert to native types where they exist |
-| `createdBy`, `updatedBy` | `SysUser`       | see below                                                                                                                    |
-| `_revision`              | integer         | starts at 1, raised on every write; optimistic lock                                                                          |
-| `_trashId`               | string          | present only when trashed; the id of a Trash entity                                                                          |
-| `_schema`                | integer         | schema version, present only on versioned entities                                                                           |
+| Field                    | Type            | In answers | Notes                                                                                                                        |
+| ------------------------ | --------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `createdAt`, `updatedAt` | ISO 8601 string | yes        | always UTC, always milliseconds: `2026-11-01T09:30:00.000Z`; sorts as text; drivers convert to native types where they exist |
+| `createdBy`, `updatedBy` | `SysUser`       | yes        | see 7.2; sent as `SysUserView`                                                                                               |
+| `_revision`              | integer         | yes        | starts at 1, raised on every write; optimistic lock; an edit page sends it back (`?revision=`)                               |
+| `_actions`               | string list     | when asked | never stored; see 7.4                                                                                                        |
+| `_trashId`               | string          | never      | present only when trashed; the id of a Trash entity                                                                          |
+| `_schema`                | integer         | never      | schema version, present only on versioned entities                                                                           |
+| `_auth`                  | object          | never      | the record ACL of `@leyyo/security-entity`; its tokens tell who holds which group or role                                    |
 
-```ts
-type SysUser = [client: string | null, user?: string | null, actor?: string];
-```
+The fields sent are part of every entity (the leyyo rule `pag.3`, the user, 2026-11-25):
+`SystemFields` of `@leyyo/entity-types` types them, the answers of `@leyyo/entity-http` carry them,
+and `fields` selects them. The other `_` fields stay in the backend.
 
 ### 7.1 Fields a write may not change (2026-11-10)
 
@@ -555,20 +557,58 @@ type SysUser = [client: string | null, user?: string | null, actor?: string];
   (`@LoadPermissions` of `@leyyo/core`) unless `entityContext.use({ permissions })` reads them
   elsewhere.
 
-Since 2026-11-08 (it was `[user, client?, actor?]`):
+### 7.2 Who wrote (2026-11-25)
 
-- `client` is `jwt.azp`, `user` is `jwt.sub`, `actor` the direct actor of `jwt.act`, read from the call's context through `entityContext` (below); applications wire them to `caller.clientId`, `caller.userId` and `caller.actorId` of `@leyyo/caller` (leyyo/caller-mono), set by `@leyyo/caller-auth`. Service accounts and cron jobs are IAM principals too, so the slots always hold IAM ids.
-- A service writing with its own token has no user: `["billing-service"]`. An actor equal to the user is left out.
-- `@leyyo/caller` 4.1.12 carries `caller.actorId` (the `sub` of `jwt.act`, RFC 8693); an application that does not wire the `actor` reader writes no actor.
-- Trailing empty slots are always removed: `["web", "u1"]`, never `["web", "u1", null]`. `null` stands only in the middle or alone. `[null]` means nothing was known (a job without a caller).
-- **Records of the old order** (built on 2026-11-08): before 4.1.54 the repositories wrote `[user, client?, actor?]` (in fact only `[user]` or `[null]`). `sysUserUpgrade()` of `@leyyo/entity` is a ready step of the schema upgrades (section 10) that turns them: `["u1"]` becomes `[null, "u1"]`, `[user, client, actor]` becomes `[client, user, actor]`, `[null]` stays. An application enables it per entity by raising the entity's schema with the step, lazily on read and in the stored records through `entity.schema-outdated`:
+```ts
+interface SysUser {
+  user?: string;
+  client?: string;
+  actor?: string;
+  kind?: string;
+  source?: string;
+}
+```
+
+It was the tuple `[client, user?, actor?]` (2026-11-08 to 2026-11-25), before that
+`[user, client?, actor?]`. Named parts, because lists filter on them (`createdBy.user eq 'u1'`, every
+store reads a JSON path; a tuple needs a position) and a new part breaks no stored record.
+
+- `user` is `jwt.sub`, `client` is `jwt.azp`, `actor` the direct actor of `jwt.act` (RFC 8693),
+  read from the call's context through `entityContext` (below); applications wire them to
+  `caller.userId`, `caller.clientId` and `caller.actorId` of `@leyyo/caller`. An actor equal to the
+  user is left out.
+- `kind` is the kind of the call's context (`asl.kind`: `http`, `graphql`, `ws`, `grpc`, `event`,
+  `mqtt`, `cron`, `cli`, `command`, `app`, `test`), `source` what names the call within it
+  (`callHandler.source` of `@leyyo/core`, written by each transport: `PUT /users`, a topic, a job, a
+  command, a stage). Until every transport writes it, `entityContext.use({ source })` reads it, and
+  the topic of an `event` or `mqtt` call is read from `messaging.destination`.
+- A write without an incoming client (a job, a command, the start) has no `client`; the service
+  never writes its own name there: every record of its store is its own, and `kind` with `source`
+  say more.
+- Empty parts are left out; `{}` means nothing was known.
+- Lists filter on `createdBy.*` and `updatedBy.*` (texts; `eq`, `in`, `null`, ...); they never sort
+  on them.
+- **Answers name them** (the user, 2026-11-25): `views` turn `user`, `actor` and `client` into
+  pairs (`SysUserView`), the users through `users.hook(...)` (the users service), the clients
+  through `clients.hook(...)` (the OIDC service), one ask per hook for all the views, a pair kept
+  10 minutes in the process. One object may serve both hooks. Without a hook a part is
+  `{ id, name: id }`; an id the hook does not know, or a hook that fails, is `{ id, name: '?{id}' }`
+  (a warning in the log). Events and history keep the ids: a name in an event would go stale.
+  An exception to the portion rule on purpose: a portion is refreshed by a worker when its source
+  changes; these ids come from other services and sit in every record, so they are named when read.
+- **Stored tuples.** `sysUserUpgrade()` of `@leyyo/entity` is a ready step of the schema upgrades
+  (section 10) that turns a tuple into the object: `[null, "u1"]` becomes `{ user: "u1" }`,
+  `["billing-service"]` becomes `{ client: "billing-service" }`, `[null]` becomes `{}`; a value
+  that is already an object stays. An application enables it per entity by raising its schema:
 
   ```ts
   @Entity(FQN.of('Bike'), { schema: 2, upgrades: { 2: sysUserUpgrade() } })
-  // an entity at schema 3 already: { schema: 4, upgrades: { 2: ..., 3: ..., 4: sysUserUpgrade() } }
   ```
 
-  An old tuple is recognised by the record's schema version, never by its values: `["billing-service"]` is a client in the new order and a user in the old one, and every slot is an IAM id, so no value tells the orders apart. Raised in the deploy that moves the application to 4.1.54 or later, every record of an older schema holds the old order (a rolling deploy's old pods also write the old schema). An application that already wrote with 4.1.54 or later at the old schema gives the moment it started: `sysUserUpgrade({ before: '2026-11-08T10:00:00Z' })` turns only a `createdBy` whose `createdAt` is earlier, and an `updatedBy` whose `updatedAt` is; the writes of new pods during that deploy's rollout cannot be told apart from those of old pods.
+  A tuple's order is told by its time, never by its values (`["billing-service"]` is a client in one
+  order and a user in the other): `sysUserUpgrade({ userFirstBefore: '2026-11-08T10:00:00Z' })`
+  reads a `createdBy` written before that moment (by its `createdAt`, `updatedBy` by its
+  `updatedAt`) as `[user, client?, actor?]`.
 
 - Values come from the call's context, never from parameters. `@leyyo/entity` does not depend on `@leyyo/caller`, which needs the HTTP server; cron jobs and consumers use repositories without it. The application wires the readers once:
 
@@ -583,13 +623,42 @@ Since 2026-11-08 (it was `[user, client?, actor?]`):
 
 The audit fields carry no prefix: clients show, filter and sort them. The mechanism fields start with `_`; an exception to the leyyo naming rules for document fields only:
 
-- every `_` field belongs to the repository: removed from input, hidden from views by default,
+- every `_` field belongs to the repository: removed from input; views send only `_revision` (and
+  `_actions` when asked),
 - an application field starting with `_` is a `DeveloperError` at startup,
 - no `forbiddenSet` list is needed.
 
-System fields are exempt from the portion rule (`createdBy` is a tuple, `_trashId` a plain id).
+System fields are exempt from the portion rule (`createdBy` holds plain ids, named when read; `_trashId` is a plain id).
 
 There is one date format; the legacy `useIsoDate` switch is gone.
+
+### 7.3 Fields of an answer (2026-11-25)
+
+The leyyo rule `pag.2`: `fields` in the query of `GET /x`, `POST /x/filter` and `GET /x/:id` names
+the paths to send (`?fields=name,brand.id,tags[].name,createdBy`), `*` the whole record. Without it
+a list sends the `@InList` fields with `id` (the whole record when the entity marks none) and a read
+by id the whole record. `repo.selectOf(fields, 'list' | 'one')` checks the paths (a field of the
+entity or a system field, no index, at most 50; else `FilterFieldError` with `use: 'select'`) and
+gives the `select` of `list` (pushed to the store) or of `pick` (a read by id cuts the record it
+read). A view of a cut record names only what it has.
+
+### 7.4 Actions (2026-11-25)
+
+The leyyo rule `pag.4`: `actions=true` adds `_actions` to each record of an answer, the actions the
+caller may take on it, as full verbs. For a file list like Google Drive's, where one user may edit a
+file and only see its neighbour.
+
+- Candidates: `update` (the entity serves `replace` or `patch`), `delete` (it serves `remove`), the
+  action of every own route with `@AuthorizeRecord(...)`, and the verbs of
+  `@Entity(..., { actions: [...] })`. Never `see` (every record sent is seen), `create` or `clone`
+  (the type permission to create, plus seeing the record: the front end reads it once).
+- An action stays when the caller holds it on the type (`permissionCheck.has(action, fqn)`), the
+  record matches the record rules of that action (`queryFilters.ask({ ..., action })`, asked once
+  per action and call and matched in memory with `storeMatcher`) and `actionsOf(doc, allowed)` of
+  the repository keeps it. `actionsOf` only narrows (a state rule: an approved invoice is not
+  updated); `update`, `replace`, `trash` and `remove` apply it too and refuse with
+  `RecordActionDeniedError` (403), so the answer and the writes agree.
+- The record ACL is read for it even when `fields` leaves it out; it is never sent.
 
 ## 8. Isolation
 

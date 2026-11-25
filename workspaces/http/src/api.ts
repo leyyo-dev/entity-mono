@@ -59,6 +59,15 @@ export interface PageInput {
   offset: number;
 }
 
+/**
+ * How a record of an answer is cut and what it carries (system parameters of the leyyo rule
+ * `pag`): `fields` names the paths (`*` the whole record), `actions` adds `_actions`.
+ */
+export interface ViewInput {
+  fields?: string;
+  actions?: boolean;
+}
+
 /** A page of pairs; `query` searches the high and middle fields (needs `entities.hook(...)`). */
 export interface PairSearchInput extends PageInput {
   query?: string;
@@ -109,6 +118,19 @@ class PairDto {
 }
 setFqn(PairDto, 'leyyo.entity.http.PairDto');
 
+/** Who wrote, as the routes send it (`SysUserView` of `@leyyo/entity-types`). */
+class SysUserViewDto {
+  @Field('leyyo.entity.http.PairDto | undefined') user?: Pair;
+  @Field('leyyo.entity.http.PairDto | undefined') client?: Pair;
+  @Field('leyyo.entity.http.PairDto | undefined') actor?: Pair;
+  @Field('leyyo.core.PlainText | undefined') kind?: string;
+  @Field('leyyo.core.PlainText | undefined') source?: string;
+}
+setFqn(SysUserViewDto, 'leyyo.entity.http.SysUserViewDto');
+
+/** The routes each `EntityApi` class serves, read by `EntityController` for `_actions`. */
+export const servedRoutes = new WeakMap<AnyClass, ReadonlySet<EntityRoute>>();
+
 /** An optional list of a DTO. */
 const listOf = (cls: AnyClass): ReturnType<typeof unionType> =>
   unionType(arrayType(toNode(cls)), refType('undefined'));
@@ -123,8 +145,8 @@ export interface CodesInput {
   codes: string[];
 }
 
-/** The body of `POST .../filter` and the page in the query. */
-export interface FilterInput extends PageInput {
+/** The body of `POST .../filter`; the page, `fields` and `actions` in the query. */
+export interface FilterInput extends PageInput, ViewInput {
   query?: string;
   where?: FilterCondition[];
   orderBy?: FilterOrder[];
@@ -166,9 +188,9 @@ export interface EntityApiShape {
   portion(input: IdInput): Promise<EntityDocument>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
-  list(input: PageInput): Promise<HttpList<EntityDocument>>;
+  list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>>;
   create(input: EntityDocument): Promise<EntityDocument>;
-  one(input: IdInput): Promise<EntityDocument>;
+  one(input: IdInput & ViewInput): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   remove(input: IdInput): Promise<void>;
@@ -288,8 +310,17 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
  */
 export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): EntityApiClass {
   const inputs = inputsOf(entity);
-  // What the routes send: a view or a portion is a part of the record, its fields as declared.
-  const view = PartialType(entity as DtoClass<EntityDocument>);
+  // What the routes send: a view or a portion is a part of the record, its fields as declared,
+  // with the system fields of every entity (the leyyo rule `pag.3`).
+  class View extends PartialType(entity as DtoClass<EntityDocument>) {
+    @Field('leyyo.core.PlainText | undefined') createdAt?: string;
+    @Field('leyyo.entity.http.SysUserViewDto | undefined') createdBy?: unknown;
+    @Field('leyyo.core.PlainText | undefined') updatedAt?: string;
+    @Field('leyyo.entity.http.SysUserViewDto | undefined') updatedBy?: unknown;
+    @Field('leyyo.core.Integer | undefined') _revision?: number;
+    @Field('List<leyyo.core.PlainText> | undefined') _actions?: string[];
+  }
+  const view = View;
   const pairs = HttpList.type(PairDto);
   const views = HttpList.type(view);
   const served = routesOn(getFqn(entity) ?? entity.name, options);
@@ -309,6 +340,16 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     @Path() @Field('leyyo.core.PlainText') id!: string;
   }
 
+  class OneQuery extends IdOnly {
+    @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
+    @Query() @Field('boolean | undefined') actions?: boolean;
+  }
+
+  class ViewQuery extends PageQuery {
+    @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
+    @Query() @Field('boolean | undefined') actions?: boolean;
+  }
+
   class PairSearch extends PageQuery {
     @Query() @Field('leyyo.core.PlainText | undefined') query?: string;
   }
@@ -321,7 +362,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) codes!: string[];
   }
 
-  class Filter extends PageQuery {
+  class Filter extends ViewQuery {
     @Field('leyyo.core.PlainText | undefined') query?: string;
     @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
     @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
@@ -412,8 +453,8 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('list', Get(), Input(PageQuery), Output(views))
-    list(input: PageInput): Promise<HttpList<EntityDocument>> {
+    @On('list', Get(), Input(ViewQuery), Output(views))
+    list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 
@@ -428,8 +469,8 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('one', Get('/:id'), Input(IdOnly), Output(view))
-    one(input: IdInput): Promise<EntityDocument> {
+    @On('one', Get('/:id'), Input(OneQuery), Output(view))
+    one(input: IdInput & ViewInput): Promise<EntityDocument> {
       return contract(input);
     }
 
@@ -466,5 +507,6 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     }
   }
 
+  servedRoutes.set(Api, served);
   return Api;
 }
