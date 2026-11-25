@@ -35,7 +35,7 @@ class Invoice {
   @Field('object | undefined') customer?: { name: string; city: string };
 }
 
-class InvoiceRepo extends Repo<Invoice & EntityDocument> {
+class InvoiceRepo extends Repo<Invoice> {
   constructor() {
     super(Invoice, { collection: 'invoices' });
   }

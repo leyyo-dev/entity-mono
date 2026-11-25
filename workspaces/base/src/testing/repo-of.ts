@@ -8,7 +8,7 @@ import { Repo, type EntityDocument, type RepoOptions } from '../index.ts';
  * @param cls The entity class.
  * @param options Where the repository keeps its records.
  */
-export function repoOf<T extends EntityDocument = EntityDocument>(
+export function repoOf<T extends object = EntityDocument>(
   cls: AnyClass,
   options: RepoOptions,
 ): Repo<T> {

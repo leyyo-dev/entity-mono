@@ -471,7 +471,12 @@ const kebab = (name: string): string =>
  * }
  * ```
  */
-export abstract class Repo<T extends EntityDocument = EntityDocument> {
+export abstract class Repo<
+  E extends object = EntityDocument,
+  // The record as the repository handles it: the entity class with its fields as a document. A
+  // decorated class has no index signature, so `Repo<Bike>` takes it as it is; never given.
+  T extends EntityDocument = E & EntityDocument,
+> {
   /** The entity class. */
   readonly cls: AnyClass;
   /** Short name in cache keys and URNs. */
