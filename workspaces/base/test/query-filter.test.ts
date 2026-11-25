@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { Field } from '@leyyo/core';
+import { Field, logger } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
@@ -137,6 +137,36 @@ describe('query filters', () => {
       },
       testMatch.error({ code: 'leyyo.entity.query-filter-set' }),
     );
+  });
+});
+
+describe('without the query filter', () => {
+  test('[entity-t555] without runs reads and writes of internal fields past the filter, logged once', async () => {
+    await notes.insert({ id: 'n9', owner: 'u3', shared: false, size: 9 });
+    answer = mine;
+    assert.equal(await notes.find('n9'), undefined);
+    const lines = logger.$testCapture();
+    const seen = await queryFilters.without('record ACL of the parents', async () => {
+      const one = await notes.find('n9');
+      await queryFilters.without('nested', () =>
+        notes.setInternal('n9', '_auth', { denyTokens: ['x'] }),
+      );
+      const listed = await notes.listInternal([
+        { path: '_auth.denyTokens', op: 'intersects', values: ['x'] },
+      ]);
+      return { one: one?.['id'], listed: listed.items.map((i) => i['id']) };
+    });
+    testMatch.same(seen, { one: 'n9', listed: ['n9'] });
+    // The filter applies again after it.
+    assert.equal(await notes.find('n9'), undefined);
+    testMatch.same(
+      lines
+        .filter((l) => l.message === 'records are read and written without the query filter')
+        .map((l) => l.fields),
+      [{ reason: 'record ACL of the parents' }],
+    );
+    answer = undefined;
+    await notes.remove('n9');
   });
 });
 

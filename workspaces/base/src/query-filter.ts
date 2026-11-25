@@ -1,4 +1,5 @@
-import { DeveloperError, testResets, type AnyClass } from '@leyyo/core';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { DeveloperError, logger, testResets, type AnyClass } from '@leyyo/core';
 import type { StoreWhere } from './store/query.ts';
 
 /**
@@ -51,14 +52,26 @@ export interface QueryFilters {
   use(filter: QueryFilter): void;
   /** Whether a filter is set. */
   readonly isSet: boolean;
-  /** The answer of the filter for the active call; `undefined` without a filter. */
+  /** The answer of the filter for the active call; `undefined` without a filter or inside `without`. */
   ask(question: QueryFilterQuestion): Promise<QueryFilterAnswer>;
+  /**
+   * Runs `work` with no query filter for the reads and writes of the repositories it makes, as the
+   * bulk jobs of the workers do; the isolation of the call still applies. For a package that keeps
+   * a field of records for everyone (the record ACL of a security package): it must see the
+   * parents a caller is denied to pass the deny on, and it runs inside the filter itself. Never for
+   * a caller's request. Logged (`info`) with the reason; nested calls log once.
+   */
+  without<R>(reason: string, work: () => R): R;
   /** Forgets the filter. Only for tests. */
   $testReset(): void;
 }
 
+const log = logger.named('leyyo.entity.QueryFilters');
+
 class QueryFiltersImpl implements QueryFilters {
   private _filter: QueryFilter | undefined;
+  /** Whether the running work is inside `without` (bookkeeping only, `ctx.1.4`). */
+  private readonly _bypass = new AsyncLocalStorage<string>();
 
   constructor() {
     testResets.register('leyyo.entity.query-filters', () => {
@@ -81,7 +94,18 @@ class QueryFiltersImpl implements QueryFilters {
   }
 
   async ask(question: QueryFilterQuestion): Promise<QueryFilterAnswer> {
-    return this._filter === undefined ? undefined : await this._filter(question);
+    if (this._filter === undefined || this._bypass.getStore() !== undefined) {
+      return undefined;
+    }
+    return await this._filter(question);
+  }
+
+  without<R>(reason: string, work: () => R): R {
+    if (this._bypass.getStore() !== undefined) {
+      return work();
+    }
+    log.info('records are read and written without the query filter', { reason });
+    return this._bypass.run(reason, work);
   }
 
   $testReset(): void {
