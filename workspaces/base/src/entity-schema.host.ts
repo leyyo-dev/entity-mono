@@ -1,4 +1,4 @@
-import { CommonConfig, Config, config, Field, Injectable, OnBootstrap, tasks } from '@leyyo/core';
+import { Config, config, Field, Injectable, OnBootstrap, schemaSteps } from '@leyyo/core';
 import { entitySchema } from './entity-schema.ts';
 import { EntityStoreHost } from './store/host.ts';
 
@@ -10,11 +10,10 @@ const SCHEMA_TIMEOUT_MS = 600_000;
 export class EntitySchemaConfig {
   /**
    * `ENTITY_SCHEMA_ON_START`: makes the collections and indexes of the repositories at bootstrap
-   * (`entitySchema.apply()`), so a developer never runs `leyyo run entity.schema` by hand. On by
-   * default in `development` and `test`, off in `staging` and `production` (`DEPLOY_ENV`): there a
-   * deploy step makes them (a Job or an init container running `leyyo run entity.schema`), since
-   * pods would race to build them, a large index would hold the start, and the application's
-   * database user should not change the schema.
+   * (`entitySchema.apply()`), for the entities alone; without it `SCHEMA_ON_START` of
+   * `@leyyo/core` decides for every package (`schemaSteps.isOnStart`): on by default in
+   * `development` and `test`, off in `staging` and `production`, where the deploy step
+   * `leyyo run core.schema` makes the schema of every package (the entities are its step `entity`).
    */
   @Field('boolean | undefined') onStart?: boolean;
 }
@@ -32,12 +31,8 @@ export class EntitySchemaHost {
   // 3-4 s each), so a real schema outlasts the lifecycle's hookTimeoutMs (10 s) by far.
   @OnBootstrap({ after: [EntityStoreHost], timeoutMs: SCHEMA_TIMEOUT_MS })
   async apply(): Promise<void> {
-    if (tasks.isTask) {
-      return;
-    }
-    const given = config.get(EntitySchemaConfig).onStart;
-    const environment = config.get(CommonConfig).deployEnv;
-    if (given ?? (environment === 'development' || environment === 'test')) {
+    // `ENTITY_SCHEMA_ON_START` for the entities alone, else `SCHEMA_ON_START` of every step.
+    if (schemaSteps.isOnStart(config.get(EntitySchemaConfig).onStart)) {
       await entitySchema.apply();
     }
   }

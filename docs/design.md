@@ -768,6 +768,11 @@ class BikeRepo extends Repo<Bike> {
 
 ### 11.3 The schema at start (2026-11-25)
 
+Since 2026-11-26 the entities are one step of the schema of every package that keeps data:
+`schemaSteps` of `@leyyo/core` (the step `entity`), so one deploy step, `leyyo run core.schema`,
+makes them all, and `SCHEMA_ON_START` turns them all on at start; `ENTITY_SCHEMA_ON_START` still
+decides for the entities alone, and `leyyo run entity.schema` still runs this step alone.
+
 The collections, primary keys and indexes of the repositories (`entitySchema.plan()`) are made at
 bootstrap by `EntitySchemaHost`, after the stores open and before the servers listen, when
 `ENTITY_SCHEMA_ON_START` says so. By default it is on in `development` and `test` and off in

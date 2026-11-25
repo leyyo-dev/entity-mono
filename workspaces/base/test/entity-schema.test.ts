@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { DeveloperError, Field, type Lifecycle, tasks } from '@leyyo/core';
+import { DeveloperError, Field, type Lifecycle, schemaSteps, tasks } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import type { Repo } from '@leyyo/entity';
 import {
@@ -258,6 +258,19 @@ describe('the task', () => {
     assert.ok(ensure.mock.calls.length > plan.reduce((n, c) => n + c.indexes.length, 0));
     ensure.mockRejectedValueOnce(new DeveloperError('test.schema.broken', 'broken'));
     await assert.rejects(entitySchema.apply({ stores: ['main'] }), DeveloperError);
+  });
+
+  test('[entity-t580] the entities are the step entity of core.schema, with the plan of entity.schema', async () => {
+    const step = schemaSteps.list().find((s) => s.name === 'entity');
+    assert.ok(step);
+    const lines = await step.plan();
+    testMatch.same(
+      lines,
+      entitySchema
+        .format(entitySchema.plan())
+        .split('\n')
+        .filter((l) => l !== ''),
+    );
   });
 
   test('[entity-t148] an unknown argument fails the run with a developer error', async () => {

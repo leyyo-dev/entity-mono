@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DeveloperError, logger, tasks } from '@leyyo/core';
+import { DeveloperError, logger, schemaSteps, tasks } from '@leyyo/core';
 import { retryTool } from '@leyyo/util-retry';
 import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
@@ -523,7 +523,21 @@ const impl = new EntitySchemaImpl();
 /** The collections and indexes of the entities, and the task `entity.schema`. */
 export const entitySchema: EntitySchema = impl;
 
-// `leyyo run entity.schema [--dry-run] [--store <name>]`; defined once, when the package loads.
+// The step `entity` of `leyyo run core.schema`, the one deploy step of every package's schema.
+schemaSteps.add({
+  name: 'entity',
+  plan: () =>
+    impl
+      .format(impl.plan())
+      .split('\n')
+      .filter((line) => line !== ''),
+  apply: async () => {
+    await impl.apply();
+  },
+});
+
+// `leyyo run entity.schema [--dry-run] [--store <name>]`, the entity step alone (`--store`
+// limits it); defined once, when the package loads.
 if (tasks.find(TASK) === undefined) {
   tasks.define({
     name: TASK,
