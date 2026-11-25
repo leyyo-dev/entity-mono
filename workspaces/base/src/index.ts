@@ -115,6 +115,8 @@ export {
   type InsertOptions,
   type ListWindow,
   type ActionRules,
+  type SetInternalOptions,
+  type InternalCondition,
   type RepoOptions,
   type RepoStorage,
   type UpdateOptions,

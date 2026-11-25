@@ -213,6 +213,19 @@ export interface ActionRules {
   readonly paths: readonly string[];
 }
 
+/** A condition of `listInternal` on a path inside an internal field. */
+export interface InternalCondition {
+  readonly path: string;
+  readonly op: FilterOp;
+  readonly values?: readonly StoreScalar[];
+}
+
+/** Options of `setInternal`. */
+export interface SetInternalOptions {
+  /** The revision the caller read; another one is `RevisionConflictError`. */
+  readonly revision?: number;
+}
+
 /** Which isolations `repo.across()` reads. */
 export interface AcrossOptions {
   /**
@@ -378,6 +391,19 @@ const OWN_INTERNAL = ['_revision', '_schema', '_trashId'];
 /** What every write changes by itself; a `record-updated` never names them among its fields. */
 const WRITE_MARKS = ['updatedAt', 'updatedBy', '_revision', '_schema'];
 const INTERNAL = /^_[a-z][A-Za-z0-9]*$/;
+/** A path inside an internal field (`_auth.allowTokens`), for `listInternal`. */
+const INTERNAL_PATH = /^_[a-z][A-Za-z0-9]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+/** The operators of `listInternal`: those of tokens and ids. */
+const INTERNAL_OPS: readonly string[] = [
+  'eq',
+  'in',
+  'includes',
+  'intersects',
+  'not-intersects',
+  'empty-array',
+  'null',
+  'undefined',
+];
 /** A filter path through list elements: `tags[].id`, `lines[].parts[].sku`; never ending in `[]`. */
 const LIST_PATH = /^[A-Za-z_$][\w$]*(\[\])?(\.[A-Za-z_$][\w$]*(\[\])?)*$/;
 const ALWAYS_LISTABLE = ['id', 'createdAt', 'updatedAt'];
@@ -710,6 +736,48 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     filterCheck.request(this.definition.fqn, request, this._fieldPolicy());
     const iso = this._iso();
     return this._list(this._baseWhere(iso), request, window, iso);
+  }
+
+  /**
+   * A page of the live records whose internal fields (those another package writes with
+   * `setInternal`, such as `_auth` of `@leyyo/security`) match the conditions: for a package that
+   * keeps such a field, never for a caller's filter (the leyyo rule `pag.2.8`; `list` refuses every
+   * `_` path). A record ACL finds the records under a parent with it
+   * (`_auth.lineage includes [parent]`) and rewrites a subtree when a record moves (entity-80).
+   * The isolation of the call and its query filter (`list`) apply as in `list`; `select` and the
+   * paging of `window` too.
+   * @throws {DeveloperError} `leyyo.entity.invalid-internal-filter` for a path that is not inside
+   * an internal field of another package, or another operator than `eq`, `in`, `includes`,
+   * `intersects`, `not-intersects`, `empty-array`, `null` or `undefined`.
+   */
+  async listInternal(
+    where: readonly InternalCondition[],
+    window: ListWindow = {},
+  ): Promise<ListResponse<T>> {
+    const def = this.definition;
+    const conditions: StoreWhere[] = where.map((c) => {
+      const root = c.path.split('.')[0] ?? c.path;
+      if (
+        !INTERNAL_PATH.test(c.path) ||
+        OWN_INTERNAL.includes(root) ||
+        !INTERNAL_OPS.includes(c.op)
+      ) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-internal-filter',
+          `${c.op} on ${c.path} is not a filter of an internal field`,
+          {
+            entity: def.fqn,
+            path: c.path,
+            op: c.op,
+            hint: 'listInternal filters on the fields another package writes with setInternal (_auth...), with the operators of tokens and ids.',
+            fix: `Filter inside the package's own field, e.g. { path: '_auth.lineage', op: 'includes', values: ['p1'] }; operators: ${INTERNAL_OPS.join(', ')}.`,
+          },
+        );
+      }
+      return { path: c.path, op: c.op, ...(c.values === undefined ? {} : { values: c.values }) };
+    });
+    const iso = this._iso();
+    return this._list([...this._baseWhere(iso), ...conditions], {}, window, iso);
   }
 
   /**
@@ -1485,10 +1553,18 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
    * for a fed entity (search, `recordFeeds`) `entity.record-written`, like every write.
    * A record the query filter of the call (`write`) hides is not found; a job or an event without
    * a caller is not filtered.
-   * @throws {RecordNotFoundError}, {RevisionConflictError} when the record changed meanwhile;
-   * {DeveloperError} `leyyo.entity.invalid-internal-field`.
+   * With `revision` the write takes place only on that revision of the record, as `update` does: a
+   * package that read the record, checked it and writes a field of it (the record ACL of a parent)
+   * never overwrites a write it did not see (entity-81).
+   * @throws {RecordNotFoundError}, {RevisionConflictError} when the record changed meanwhile or is
+   * not of the given `revision`; {DeveloperError} `leyyo.entity.invalid-internal-field`.
    */
-  async setInternal(id: string | number, name: string, value: unknown): Promise<T> {
+  async setInternal(
+    id: string | number,
+    name: string,
+    value: unknown,
+    options: SetInternalOptions = {},
+  ): Promise<T> {
     if (!INTERNAL.test(name) || OWN_INTERNAL.includes(name)) {
       throw new DeveloperError(
         'leyyo.entity.invalid-internal-field',
@@ -1511,6 +1587,9 @@ export abstract class Repo<T extends EntityDocument = EntityDocument> {
     const current = this._live(record.value) as EntityDocument;
     if (this._readable(filter, current as T) === undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    }
+    if (options.revision !== undefined && options.revision !== current['_revision']) {
+      throw new RevisionConflictError({ entity: this.definition.fqn, id });
     }
     const next: EntityDocument = { ...current };
     if (value === undefined) {

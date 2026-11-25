@@ -1036,6 +1036,56 @@ describe('internal fields', () => {
     }
     await assert.rejects(products.setInternal('missing', '_auth', {}), RecordNotFoundError);
   });
+
+  test('[entity-t554] with a revision the internal field is written only on that revision of the record', async () => {
+    const id = String(bike['id']);
+    const read = await products.get(id);
+    const revision = Number(read['_revision']);
+    const written = await products.setInternal(id, '_auth', { owner: 'us.ada' }, { revision });
+    assert.equal(written['_revision'], revision + 1);
+    // Another writer moved the record: the read revision is stale.
+    await assert.rejects(
+      products.setInternal(id, '_auth', { owner: 'us.eve' }, { revision }),
+      RevisionConflictError,
+    );
+    testMatch.same((await products.get(id))['_auth'], { owner: 'us.ada' });
+    await products.setInternal(id, '_auth', undefined);
+  });
+
+  test('[entity-t552] listInternal filters on the paths of an internal field; list never does', async () => {
+    const id = String(bike['id']);
+    await products.setInternal(id, '_auth', { lineage: ['p1', 'p2'], allowTokens: ['ro.editor'] });
+    try {
+      const under = await products.listInternal([
+        { path: '_auth.lineage', op: 'includes', values: ['p2'] },
+      ]);
+      testMatch.same(
+        under.items.map((i) => i['id']),
+        [bike['id']],
+      );
+      const none = await products.listInternal([
+        { path: '_auth.allowTokens', op: 'intersects', values: ['ro.viewer'] },
+      ]);
+      assert.equal(none.items.length, 0);
+      for (const [path, op] of [
+        ['_revision', 'eq'],
+        ['name', 'eq'],
+        ['_auth.lineage', 'starts'],
+      ] as const) {
+        await assert.rejects(
+          products.listInternal([{ path, op, values: ['x'] }]),
+          testMatch.error({ code: 'leyyo.entity.invalid-internal-filter' }),
+        );
+      }
+      // A caller's filter never reaches an internal field.
+      await assert.rejects(
+        products.list({ where: [{ name: '_auth.lineage', op: 'includes', values: ['p2'] }] }),
+        FilterFieldError,
+      );
+    } finally {
+      await products.setInternal(id, '_auth', undefined);
+    }
+  });
 });
 
 @Entity('test.repo.Snippet', { mode: 'current' })
