@@ -242,6 +242,24 @@ describe('the task', () => {
     assert.equal(archive.native.has('notes'), false);
   });
 
+  test('[entity-t563] a step the store fails is tried again; a developer error is thrown at once', async () => {
+    if (!main.isConnected) {
+      await main.connect();
+    }
+    const proto = Object.getPrototypeOf(main.collection('countries')) as {
+      ensureIndex: (...args: unknown[]) => Promise<void>;
+    };
+    // A server still settling a new scope answers wrongly once (Couchbase's bucket_not_found).
+    const ensure = vi
+      .spyOn(proto, 'ensureIndex')
+      .mockRejectedValueOnce(new Error('bucket not found'));
+    const plan = await entitySchema.apply({ stores: ['main'] });
+    assert.ok(plan.length > 0);
+    assert.ok(ensure.mock.calls.length > plan.reduce((n, c) => n + c.indexes.length, 0));
+    ensure.mockRejectedValueOnce(new DeveloperError('test.schema.broken', 'broken'));
+    await assert.rejects(entitySchema.apply({ stores: ['main'] }), DeveloperError);
+  });
+
   test('[entity-t148] an unknown argument fails the run with a developer error', async () => {
     tasks.$testRequest('entity.schema', ['--force']);
     const error = await testTool.rejectionOf(lifecycle().start());

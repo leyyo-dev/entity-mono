@@ -781,7 +781,10 @@ neither fails its start (`leyyo.core.environment.unset`, the user, 2026-11-26), 
 makes the schema at start by accident. The hook has its own time limit of 10 minutes,
 not the lifecycle's `hookTimeoutMs` (10 s): Couchbase takes 3-4 s per collection with its indexes,
 so a schema of 15 collections needs about a minute (impala, 2026-11-25); each collection ensured is
-logged.
+logged. A step the store fails is tried again up to five times (1 s doubled up to 15 s): a server
+still settling a scope made a moment before answers wrongly for a while (Couchbase's
+`bucket_not_found`, impala, 2026-11-26). A developer error and a definite answer of the store (a
+unique index broken by existing records) end the run at once.
 
 ## 12. Entity stores
 

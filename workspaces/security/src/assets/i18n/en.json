@@ -1,0 +1,6 @@
+{
+  "leyyo.security.entity.error": {
+    "RecordAclCycleError": "The record {{record}} cannot be under {{parent}}: it is above it",
+    "RecordAclMoveError": "The record {{record}} cannot move from {{from}} to {{to}} while a move runs there"
+  }
+}

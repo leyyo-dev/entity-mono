@@ -1,6 +1,7 @@
 import { config } from '@leyyo/core';
 import { entitySchema, queryFilters } from '@leyyo/entity';
 import { RecordAccessConfig, recordAccess } from '@leyyo/security';
+import { RECORD_ACL_FIELD } from './record-acls.ts';
 
 /** Applies the record rules of `@leyyo/security` to the repositories of `@leyyo/entity`. */
 export interface SecurityEntity {
@@ -12,7 +13,8 @@ export interface SecurityEntity {
    * `remove`) find only those and store only such records (`insert`, `update`). It also gives
    * `entitySchema` the four token lists of the record ACL (`RecordAccessConfig`: `allowTokens`,
    * `denyTokens`, `inheritLineage`, `lineage`), so `entity.schema` makes a list index per list on
-   * every record collection and the conditions of `recordAccess` use them. Call it after the
+   * every record collection and the conditions of `recordAccess` use them, and a partial index of
+   * the records whose ACL move is unfinished (`_auth.isMoving`, for `recordAcls.resume`). Call it after the
    * config is loaded, so a path set in `SECURITY_RECORD_*` is the one indexed.
    * @throws {DeveloperError} `leyyo.entity.query-filter-set` when another filter is set,
    * `leyyo.security.record.applier-set` when installed twice,
@@ -34,6 +36,8 @@ class SecurityEntityImpl implements SecurityEntity {
       paths.inheritLineage,
       paths.lineage,
     ]);
+    // The records whose move is unfinished, for `recordAcls.resume` (almost none: a partial index).
+    entitySchema.useInternalPaths(OWNER, [{ path: `${RECORD_ACL_FIELD}.isMoving`, when: true }]);
     queryFilters.use(async ({ cls, use, action: asked }) => {
       // Lists and reports by `@AuthorizeQuery`; reads by id and writes by `@AuthorizeRecord`;
       // `_actions` of an answer asks for each action it offers.

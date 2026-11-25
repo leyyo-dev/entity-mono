@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto';
 import { DeveloperError, logger, tasks } from '@leyyo/core';
+import { retryTool } from '@leyyo/util-retry';
 import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import type { StoreIndex } from './store/collection.ts';
+import { StoreChangedError } from './store/errors/store-changed.error.ts';
+import { StoreExistsError } from './store/errors/store-exists.error.ts';
+import { StoreMissingError } from './store/errors/store-missing.error.ts';
 import { storeCheck, type StoreScalar } from './store/query.ts';
 import { entityStores } from './store/pool.ts';
 
@@ -125,6 +129,15 @@ const MAX_NAME = 63;
 const LIVE = { path: '_trashId', op: 'undefined' } as const;
 
 const log = logger.named('leyyo.entity.EntitySchema');
+
+/** Further tries of one step of `entitySchema.apply` when the store fails. */
+const SCHEMA_RETRIES = 5;
+
+/**
+ * What a step never tries again: a developer error, and the answers of the store that another try
+ * would give again (a unique index broken by existing records, a changed or missing record).
+ */
+const ANSWERS = [DeveloperError, StoreExistsError, StoreChangedError, StoreMissingError] as const;
 
 /** A collection being planned. */
 interface Planned {
@@ -259,9 +272,9 @@ class EntitySchemaImpl implements EntitySchema {
     const plan = this.plan(options);
     for (const item of plan) {
       const collection = entityStores.get(item.store).collection(item.collection);
-      await collection.ensureCollection();
+      await this._ensure(item, 'collection', () => collection.ensureCollection());
       for (const index of item.indexes) {
-        await collection.ensureIndex(index);
+        await this._ensure(item, index.name, () => collection.ensureIndex(index));
       }
       log.info('collection ensured', {
         store: item.store,
@@ -270,6 +283,35 @@ class EntitySchemaImpl implements EntitySchema {
       });
     }
     return plan;
+  }
+
+  /**
+   * Runs one step of `apply`, again on a failure of the store: a server still settling what was
+   * just made answers wrongly for a moment (Couchbase's `bucket_not_found` for an index of a scope
+   * made a few seconds before), and one failed step would end the whole start. Up to
+   * `SCHEMA_RETRIES` more tries, waiting 1 s doubled up to 15 s. A developer error and a definite
+   * answer of the store (`ANSWERS`: a unique index that records break) are thrown at once.
+   */
+  private _ensure(
+    item: EntitySchemaCollection,
+    step: string,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    return retryTool.run(work, {
+      times: SCHEMA_RETRIES,
+      delayMs: 1000,
+      maxDelayMs: 15_000,
+      isRetryable: (e) => !ANSWERS.some((c) => e instanceof c),
+      onRetry: ({ attempt, error, delayMs }) => {
+        log.warn('a schema step failed; it is tried again', error, {
+          store: item.store,
+          collection: item.collection,
+          step,
+          attempt,
+          delayMs,
+        });
+      },
+    });
   }
 
   uniques(repo: Repo): readonly EntityUniqueIndex[] {
