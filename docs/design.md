@@ -775,7 +775,12 @@ bootstrap by `EntitySchemaHost`, after the stores open and before the servers li
 `leyyo run entity.schema` (a Kubernetes Job or an init container), since pods would race to build
 the same index, a large index would hold the start, a unique index broken by existing records would
 stop it, and the application's database user should not change the schema. Set it to `true` to make
-the schema at start anywhere, `false` to never.
+the schema at start anywhere, `false` to never. `DEPLOY_ENV` falls back to `NODE_ENV`, then to
+`development` (`CommonConfig` of `@leyyo/core`): a production pod that sets neither makes the
+schema at start, so a server sets `DEPLOY_ENV` or `ENTITY_SCHEMA_ON_START=false`. The hook has its own time limit of 10 minutes,
+not the lifecycle's `hookTimeoutMs` (10 s): Couchbase takes 3-4 s per collection with its indexes,
+so a schema of 15 collections needs about a minute (impala, 2026-11-25); each collection ensured is
+logged.
 
 ## 12. Entity stores
 
