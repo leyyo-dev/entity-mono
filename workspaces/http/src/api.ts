@@ -314,11 +314,14 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   const inputs = inputsOf(entity);
   // What the routes send: a view or a portion is a part of the record, its fields as declared,
   // with the system fields of every entity (the leyyo rule `pag.3`).
+  // Who wrote, by its class: an FQN held only weakly by an older @leyyo/core lost a class named by
+  // text alone at a collection (common-1339); the class is kept alive here too.
+  const sysUserView = unionType(toNode(SysUserViewDto), refType('undefined'));
   class View extends PartialType(entity as DtoClass<EntityDocument>) {
     @Field('leyyo.core.PlainText | undefined') createdAt?: string;
-    @Field('leyyo.entity.http.SysUserViewDto | undefined') createdBy?: unknown;
+    @Field(sysUserView) createdBy?: unknown;
     @Field('leyyo.core.PlainText | undefined') updatedAt?: string;
-    @Field('leyyo.entity.http.SysUserViewDto | undefined') updatedBy?: unknown;
+    @Field(sysUserView) updatedBy?: unknown;
     @Field('leyyo.core.Integer | undefined') _revision?: number;
     @Field('List<leyyo.core.PlainText> | undefined') _actions?: string[];
   }
