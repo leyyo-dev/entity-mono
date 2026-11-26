@@ -212,6 +212,8 @@ beforeAll(async () => {
       'ledgers',
       'shapes',
       'bike_models',
+      'saddles',
+      'gauges',
     ],
     'test',
   );

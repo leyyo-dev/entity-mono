@@ -1,18 +1,75 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { DeveloperError } from '@leyyo/core';
 import {
+  DeveloperError,
+  Field,
+  UnprocessableContentError,
+  ValidationError,
+  type BaseError,
+} from '@leyyo/core';
+import {
+  Entity,
+  Repo,
   StoreChangedError,
   StoreExistsError,
   StoreMissingError,
   StoreUnavailableError,
+  type EntityDocument,
+  type FieldIssues,
   type StoreCollection,
   type StoreWhere,
 } from '../../index.ts';
 
 // Creating and removing the place of a run on a real server takes long (a scope, a database).
 const SETUP_MS = 120_000;
+
+/** A record of the repository section: a code that the hook checks. */
+@Entity('leyyo.entity.testing.SuiteBasket', { softDelete: false })
+class SuiteBasket {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText | undefined') code?: string;
+  @Field('number | undefined') qty?: number;
+}
+
+/** The error the hook of the repository section reports for a code other than `ok`. */
+class SuiteCodeError extends UnprocessableContentError {}
+
+/**
+ * A repository on the collection of the suite whose hooks report field errors (`FieldIssues`):
+ * the repository refuses the write with one 422 before it touches the store, on every store.
+ */
+class SuiteBasketRepo extends Repo {
+  constructor(col: StoreCollection) {
+    super(SuiteBasket, {
+      store: col.store.name,
+      collection: col.name,
+      trashCollection: col.name,
+      outboxCollection: col.name,
+      leyyoOwned: true,
+    });
+  }
+
+  protected override beforeInsert(doc: EntityDocument, issues: FieldIssues): Promise<void> {
+    this._check(doc, issues);
+    return Promise.resolve();
+  }
+
+  protected override beforeUpdate(
+    next: EntityDocument,
+    _current: EntityDocument,
+    issues: FieldIssues,
+  ): Promise<void> {
+    this._check(next, issues);
+    return Promise.resolve();
+  }
+
+  private _check(doc: EntityDocument, issues: FieldIssues): void {
+    if (doc['code'] !== undefined && doc['code'] !== 'ok') {
+      issues.add('$.code', new SuiteCodeError({ code: doc['code'] }));
+    }
+  }
+}
 
 /** An empty, queryable collection for the suite, with how to remove it afterwards. */
 export interface EntityStoreSuiteTarget {
@@ -622,6 +679,38 @@ export function entityStoreSuite(_file: number, create: EntityStoreSuiteFactory)
         );
       assert.equal(error, own);
       assert.equal(await col.exists('t5'), false);
+    });
+  });
+
+  describe(`repository hooks`, () => {
+    let repo: SuiteBasketRepo;
+    beforeAll(() => {
+      repo = new SuiteBasketRepo(col);
+    });
+    const paths = (e: unknown): unknown[] => {
+      assert.ok(e instanceof ValidationError);
+      return e.leaves.map((i: BaseError) => i.params['path']).sort();
+    };
+    const errorOf = (call: Promise<unknown>): Promise<unknown> =>
+      call.then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+
+    test(`[entity-t615] field errors of beforeInsert and the input pipeline are one 422; nothing is written`, async () => {
+      const before = await keys();
+      const error = await errorOf(repo.insert({ code: 'bad', qty: 'many' }));
+      testMatch.same(paths(error), ['$.code', '$.qty']);
+      testMatch.same(await keys(), before);
+    });
+
+    test(`[entity-t616] field errors of beforeUpdate keep the record as it is stored`, async () => {
+      const basket = await repo.insert({ code: 'ok', qty: 1 });
+      const id = String(basket['id']);
+      testMatch.same(paths(await errorOf(repo.update(id, { code: 'bad' }))), ['$.code']);
+      testMatch.like(await repo.get(id), { code: 'ok', qty: 1, _revision: 1 });
+      testMatch.like(await repo.update(id, { qty: 2 }), { code: 'ok', qty: 2, _revision: 2 });
+      await repo.remove(id);
     });
   });
 

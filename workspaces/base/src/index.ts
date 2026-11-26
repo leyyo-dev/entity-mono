@@ -109,6 +109,7 @@ export {
 export { OutboxSettings } from './outbox.settings.ts';
 export { PortionModeItems, type PortionMode } from './portion-mode.ts';
 export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
+export type { FieldIssues } from './field-issues.ts';
 export {
   Repo,
   type BulkOptions,

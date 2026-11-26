@@ -1132,6 +1132,48 @@ entity class repeating it.
 
 **entity-u607** entity-t606
 
+## Field errors of the before hooks in one 422 (2026-11-27)
+
+**Situation.** An order takes a coupon code, and only the coupon service knows whether the code
+is valid; a basket checks the stock of each line. The input pipeline checks types and rules that
+need nothing but the value; a check that needs a fetch runs in `beforeInsert` / `beforeUpdate`,
+and there it could only throw one error: not on a field path (`$.couponCode`) and not together
+with the write's other field errors, so a form learned of them one round trip at a time.
+
+**What Leyyo offers.** The hooks get a collector: `issues.add('$.couponCode', new
+InvalidCouponError({ code }))`. The repository throws every error as one `ValidationError` (422),
+together with the errors of the input pipeline, before the store is touched; the body is the one
+of the input pipeline's 422 (one item per error, its `path` in its params). One error class per
+kind, with the field in its params. A field the pipeline refused is left out of the record the
+hook sees (`issues.has('$.qty')` tells it), so the hook never reads a value of a wrong type. A
+hook may still throw to refuse the whole write. It lives in the base repository, so it works on
+every store, and the shared store suite checks it on each one.
+
+**What it brings.**
+
+- A form gets every wrong field of a write at once, the fetched checks among them.
+- The hook stays the one place of a write's checks, whoever calls the repository (a route, a
+  job, an event handler).
+
+**NestJS.** Such checks live in the service by hand and throw one exception; class-validator's
+async constraints run per value and need a container for their dependencies (`useContainer`, the
+long-standing nest#528), and their errors are not joined with a check written in the service.
+
+**entity-u618** entity-t611, entity-t612, entity-t613, entity-t615, entity-t616
+
+## Time-ordered ids: UUID version 7 (2026-11-27)
+
+**Situation.** Random ids (UUID version 4) land anywhere in a B-tree index, so every insert
+splits pages of a clustered primary key (MySQL InnoDB above all) and the records keep no order of
+creation.
+
+**What Leyyo offers.** `ids: 'uuid'`, the default, makes a UUID version 7 (RFC 9562, the `v7` of
+`@leyyo/util-uuid`): it starts with the time, so new ids go into the index in order and sort
+roughly by creation. Records made before keep their version 4 ids; both are UUIDs of the same
+form, so reads, pairs, relations and the code check take either.
+
+**entity-u619** entity-t614
+
 ## At parity with NestJS
 
 - Named connections opened and closed by the lifecycle, with typed lazy injection: what

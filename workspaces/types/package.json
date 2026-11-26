@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-types",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "description": "Entity types of the Leyyo platform, for Node.js and front ends alike: portions, pairs, system users and lists",
   "keywords": [
     "leyyo",
@@ -52,5 +52,8 @@
     "clean": "rimraf dist",
     "clean:all": "rimraf dist",
     "x:type": "tsc --noEmit"
+  },
+  "leyyo": {
+    "fqn": "leyyo.entity"
   }
 }

@@ -19,6 +19,11 @@ nothing a CI runs needs it.
 | `workspaces/firestore`  | `@leyyo/entity-firestore`  | the entity store on Firestore                                |
 | `workspaces/dynamodb`   | `@leyyo/entity-dynamodb`   | the entity store on DynamoDB                                 |
 | `workspaces/cosmos`     | `@leyyo/entity-cosmos`     | the entity store on Azure Cosmos DB                          |
+| `workspaces/sql`        | `@leyyo/entity-sql`        | entity stores on the SQL databases of `@leyyo/sql`           |
+| `workspaces/postgres`   | `@leyyo/entity-postgres`   | the entity store on PostgreSQL                               |
+| `workspaces/mysql`      | `@leyyo/entity-mysql`      | the entity store on MySQL                                    |
+| `workspaces/mssql`      | `@leyyo/entity-mssql`      | the entity store on SQL Server 2025 and Azure SQL            |
+| `workspaces/oracle`     | `@leyyo/entity-oracle`     | the entity store on Oracle Database 21c and later            |
 | `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica on ClickHouse, fed from the outbox (design 12.1)   |
 
 ## Dependencies
@@ -41,6 +46,8 @@ nothing a CI runs needs it.
   come from its texts.
 - `@leyyo/util-retry` (from the registry) is a peer dependency of `@leyyo/entity`: the outbox relay
   computes the wait of a failed event with it; no own retry ladder (`prd.5.4`).
+- `@leyyo/util-uuid` (from the registry) is a peer dependency of `@leyyo/entity`: `ids: 'uuid'`
+  makes UUID version 7 ids with it (2026-11-27).
 - `@leyyo/protect` (leyyo/protect-mono, from the registry) is an optional peer dependency of
   `@leyyo/entity` for `@Encrypted` fields (2026-11-18): imported only as types; the repository finds
   `dataProtection` on `globalThis` (`Symbol.for('@leyyo/protect/protection')`), so an application
@@ -58,6 +65,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 - `@leyyo/entity-types` holds types and literal lists only, for Node.js and front ends alike: no other runtime code, no
   dependencies, no `packageGuard`, and its tsconfig loads neither Node.js nor DOM types.
+  Its types have FQNs under `leyyo.entity` (`"leyyo": { "fqn": "leyyo.entity" }` in its
+  package.json), recorded in `src/assets/leyyo/types.json` by `leyyo gen -w types`; run it again
+  after changing a type, so `leyyo gen` of an application finds them (`SysUser` of an entity).
 - Every other package registers itself with `packageGuard` of `@leyyo/core` in `src/guard.ts`,
   the first import of its `index.ts`.
 - Document fields written by the repository start with `_` (`_revision`, `_trashId`,

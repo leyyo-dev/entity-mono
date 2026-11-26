@@ -1,0 +1,323 @@
+{
+  "version": 1,
+  "package": {
+    "name": "@leyyo/entity-types"
+  },
+  "packages": {},
+  "versions": {},
+  "types": {
+    "leyyo.entity.DatePortion": {
+      "fields": {
+        "dateKey": {
+          "type": "number"
+        },
+        "year": {
+          "type": "number"
+        },
+        "quarter": {
+          "type": "number"
+        },
+        "month": {
+          "type": "number"
+        },
+        "week": {
+          "type": "number"
+        },
+        "weekYear": {
+          "type": "number"
+        },
+        "day": {
+          "type": "number"
+        },
+        "dayOfWeek": {
+          "type": "number"
+        },
+        "hour": {
+          "type": "number"
+        }
+      }
+    },
+    "leyyo.entity.ExchangePortion": {
+      "params": [
+        "C"
+      ],
+      "fields": {
+        "currency": {
+          "type": "leyyo.entity.Portion<C>"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "rateAt": {
+          "type": "string"
+        },
+        "values": {
+          "type": "Partial<Record<C, number>>"
+        }
+      }
+    },
+    "leyyo.entity.FilterCondition": {
+      "fields": {
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "type": "'undefined' | 'null' | 'not-null' | 'not-undefined' | 'true' | 'false' | 'empty-array' | 'not-empty-array' | 'eq' | 'not-eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'starts' | 'not-starts' | 'ends' | 'not-ends' | 'matches' | 'not-matches' | 'contains' | 'not-contains' | 'between' | 'not-between' | 'in' | 'not-in' | 'includes' | 'not-includes' | 'intersects' | 'not-intersects' | 'exists' | 'not-exists'"
+        },
+        "values": {
+          "type": "(string | number | boolean)[] | undefined"
+        }
+      }
+    },
+    "leyyo.entity.FilterOrder": {
+      "fields": {
+        "name": {
+          "type": "string"
+        },
+        "direction": {
+          "type": "'asc' | 'desc'"
+        }
+      }
+    },
+    "leyyo.entity.FilterRequest": {
+      "fields": {
+        "query": {
+          "type": "string | undefined"
+        },
+        "where": {
+          "type": "leyyo.entity.FilterCondition[] | undefined"
+        },
+        "orderBy": {
+          "type": "leyyo.entity.FilterOrder[] | undefined"
+        }
+      }
+    },
+    "leyyo.entity.ListResponse": {
+      "params": [
+        "T"
+      ],
+      "fields": {
+        "items": {
+          "type": "T[]"
+        },
+        "pagination": {
+          "type": "leyyo.entity.Pagination"
+        }
+      }
+    },
+    "leyyo.entity.Pagination": {
+      "fields": {
+        "limit": {
+          "type": "number | undefined"
+        },
+        "offset": {
+          "type": "number | undefined"
+        },
+        "total": {
+          "type": "number | undefined"
+        },
+        "more": {
+          "type": "boolean | undefined"
+        }
+      }
+    },
+    "leyyo.entity.Pair": {
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "id": {
+          "type": "I"
+        },
+        "name": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string | undefined"
+        },
+        "color": {
+          "type": "string | undefined"
+        },
+        "bgColor": {
+          "type": "string | undefined"
+        },
+        "url": {
+          "type": "string | undefined"
+        }
+      }
+    },
+    "leyyo.entity.Portion": {
+      "example": "`brand: { id: 'b1', country: { id: 'TR' } }`",
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "id": {
+          "type": "I"
+        }
+      }
+    },
+    "leyyo.entity.RecordPortion": {
+      "example": "`subject: { entity: 'velo.shop.Order', id: '42' }`",
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "entity": {
+          "type": "string"
+        },
+        "id": {
+          "type": "I"
+        }
+      }
+    },
+    "leyyo.entity.RecordRef": {
+      "example": "`{ entity: 'velo.shop.Product', id: '42', isolation: { tenant: 't1' } }`",
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "entity": {
+          "type": "string"
+        },
+        "id": {
+          "type": "I"
+        },
+        "isolation": {
+          "type": "Record<string, string> | undefined"
+        }
+      }
+    },
+    "leyyo.entity.ReportRequest": {
+      "fields": {
+        "groupBy": {
+          "type": "string[] | undefined"
+        },
+        "columns": {
+          "type": "string[] | undefined"
+        },
+        "values": {
+          "type": "leyyo.entity.ReportValue[] | undefined"
+        },
+        "where": {
+          "type": "leyyo.entity.FilterCondition[] | undefined"
+        },
+        "having": {
+          "type": "leyyo.entity.FilterCondition[] | undefined"
+        },
+        "orderBy": {
+          "type": "leyyo.entity.FilterOrder[] | undefined"
+        }
+      }
+    },
+    "leyyo.entity.ReportRow": {
+      "alias": "Record<string, unknown>"
+    },
+    "leyyo.entity.ReportValue": {
+      "fields": {
+        "as": {
+          "type": "string"
+        },
+        "fn": {
+          "type": "'count' | 'sum' | 'avg' | 'min' | 'max'"
+        },
+        "name": {
+          "type": "string | undefined"
+        }
+      }
+    },
+    "leyyo.entity.Stored": {
+      "example": "`const bike: Stored<Bike> = await bikes.get(id);`",
+      "params": [
+        "T"
+      ],
+      "alias": "T & leyyo.entity.StoredFields"
+    },
+    "leyyo.entity.StoredFields": {
+      "fields": {
+        "createdAt": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "leyyo.entity.SysUser"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "updatedBy": {
+          "type": "leyyo.entity.SysUser"
+        },
+        "_revision": {
+          "type": "number"
+        }
+      }
+    },
+    "leyyo.entity.SystemFields": {
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "id": {
+          "type": "I"
+        },
+        "createdAt": {
+          "type": "string | undefined"
+        },
+        "createdBy": {
+          "type": "leyyo.entity.SysUserView | undefined"
+        },
+        "updatedAt": {
+          "type": "string | undefined"
+        },
+        "updatedBy": {
+          "type": "leyyo.entity.SysUserView | undefined"
+        },
+        "_revision": {
+          "type": "number | undefined"
+        },
+        "_actions": {
+          "type": "string[] | undefined"
+        }
+      }
+    },
+    "leyyo.entity.SysUser": {
+      "fields": {
+        "user": {
+          "type": "string | undefined"
+        },
+        "client": {
+          "type": "string | undefined"
+        },
+        "actor": {
+          "type": "string | undefined"
+        },
+        "kind": {
+          "type": "string | undefined"
+        },
+        "source": {
+          "type": "string | undefined"
+        }
+      }
+    },
+    "leyyo.entity.SysUserView": {
+      "fields": {
+        "user": {
+          "type": "leyyo.entity.Pair | undefined"
+        },
+        "client": {
+          "type": "leyyo.entity.Pair | undefined"
+        },
+        "actor": {
+          "type": "leyyo.entity.Pair | undefined"
+        },
+        "kind": {
+          "type": "string | undefined"
+        },
+        "source": {
+          "type": "string | undefined"
+        }
+      }
+    }
+  },
+  "handlers": {}
+}

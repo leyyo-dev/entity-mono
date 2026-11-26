@@ -20,11 +20,15 @@ import {
   settings,
   stereotypes,
   token,
+  ValidationError,
+  contractNames,
   type AnyClass,
   type DtoClass,
+  type ErrorParams,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
 import { cache, type CacheBase } from '@leyyo/cache';
+import { uuidTool } from '@leyyo/util-uuid';
 import {
   ENTITY_DEFAULT_NAME,
   StoreChangedError,
@@ -65,6 +69,7 @@ import { datePartsTool } from './date-parts.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
+import { FieldIssueList, type FieldIssues } from './field-issues.ts';
 import { AcrossDeniedError } from './errors/across-denied.error.ts';
 import { ExchangeRateMissingError } from './errors/exchange-rate-missing.error.ts';
 import { FilterFieldError } from './errors/filter-field.error.ts';
@@ -160,7 +165,15 @@ export interface RepoOptions {
   readonly cache?: string;
   /** Short kebab-case name in cache keys and URNs; from the FQN when missing (`OrderLine` → `order-line`). */
   readonly name?: string;
-  /** How new ids are made: a UUID (default), a counter per isolation, or given by the caller. */
+  /**
+   * How new ids are made: a UUID (default), a counter per isolation, or given by the caller.
+   *
+   * `uuid` makes a UUID version 7: it starts with the time, so new ids go into a B-tree index in
+   * order (above all a clustered primary key, MySQL InnoDB) instead of splitting its pages, and
+   * sort roughly by creation. Records made before (version 4 ids) keep their ids; both are UUIDs
+   * of the same form, so reads, pairs and relations take either.
+   * @see RFC 9562 5.7
+   */
   readonly ids?: 'uuid' | 'counter' | 'given';
   /**
    * Lets the entity's FQN start with `leyyo.`, which applications never use: only for an entity a
@@ -1407,7 +1420,8 @@ export abstract class Repo<
    * fields and unique keys. Returns the stored record.
    * @throws {UniqueConflictError} When the id or a unique value is taken.
    * @throws {UnknownFieldError}, {InvalidPortionError}, {RelationNotFoundError};
-   * {ValidationError} when a value breaks the type or a rule of its `@Field`; the error of the
+   * {ValidationError} when a value breaks the type or a rule of its `@Field`, or `beforeInsert`
+   * reports field errors (one 422 with them all); the error of the
    * field rules (`FieldAccessDeniedError` of `@leyyo/security`, 403) when the caller may not set a
    * field (`fieldGuard.authorizeWrite` of `@leyyo/core`); {RecordOutOfReachError} when the query
    * filter of the call (`write`) would not let the caller act on the record as it is stored.
@@ -1419,7 +1433,8 @@ export abstract class Repo<
     });
     const iso = this._iso();
     const filter = await this._filter('write');
-    const doc = this._clean(input);
+    const issues = new FieldIssueList();
+    const doc = this._clean(input, issues);
     // The field rules of the caller (`@CanSet` and the like), before anything is written.
     fieldGuard.authorizeWrite(this.cls, undefined, doc);
     doc['id'] = await this._newId(iso, (input as EntityDocument)['id']);
@@ -1427,7 +1442,8 @@ export abstract class Repo<
     def.isolation.forEach((name, i) => (doc[name] = { id: iso[i] }));
     this._derive(doc, undefined, Object.keys(doc));
     await this._exchange(doc, undefined, Object.keys(doc));
-    await this.beforeInsert?.(doc as T);
+    await this.beforeInsert?.(doc as T, issues);
+    issues.throwIfAny(() => this._issueParams());
     this._checkCode(doc, Object.keys(doc));
     await this._portions(doc, Object.keys(doc));
     await this._checkParent(doc, undefined);
@@ -1527,7 +1543,8 @@ export abstract class Repo<
       throw new RevisionConflictError({ entity: this.definition.fqn, id });
     }
     this._checkState('update', current as T);
-    const patch = this._clean(changes);
+    const issues = new FieldIssueList();
+    const patch = this._clean(changes, issues);
     // The values as they will be stored (pipes such as trim ran in `_clean`), so a value equal to
     // the stored one only before its pipes never slips past an immutable field; the fields `_clean`
     // drops (system fields) are checked as given, so they are refused, not dropped.
@@ -1543,7 +1560,8 @@ export abstract class Repo<
     const changed = [...Object.keys(patch), ...unset];
     this._derive(next, current, changed);
     await this._exchange(next, current, changed);
-    await this.beforeUpdate?.(next as T, current as T);
+    await this.beforeUpdate?.(next as T, current as T, issues);
+    issues.throwIfAny(() => this._issueParams());
     this._checkCode(next, changed);
     await this._portions(next, changed);
     await this._checkParent(next, current);
@@ -2820,14 +2838,24 @@ export abstract class Repo<
   // endregion
   // region hooks
 
-  /** Runs before an insert, after derived fields; may change the record or throw to refuse it. */
-  protected beforeInsert?(doc: T): Promise<void>;
+  /**
+   * Runs before an insert, after derived fields; may change the record or throw to refuse it.
+   * A check of fields adds an error per wrong field to `issues` instead of throwing: the
+   * repository throws them as one `ValidationError` (422) with the errors of the input pipeline,
+   * before the store is touched. The fields the input pipeline refused are left out of `doc`
+   * (`issues.has('$.total')` tells them), so the hook never sees a value of a wrong type.
+   */
+  protected beforeInsert?(doc: T, issues: FieldIssues): Promise<void>;
 
   /** Runs after an insert was written. */
   protected afterInsert?(doc: T): Promise<void>;
 
-  /** Runs before an update or replace, after derived fields; may change `next` or throw. */
-  protected beforeUpdate?(next: T, current: T): Promise<void>;
+  /**
+   * Runs before an update or replace, after derived fields; may change `next` or throw. Field
+   * errors go to `issues`, as in `beforeInsert`; a field the input pipeline refused keeps its
+   * current value in `next`.
+   */
+  protected beforeUpdate?(next: T, current: T, issues: FieldIssues): Promise<void>;
 
   /** Runs after an update or replace was written. */
   protected afterUpdate?(next: T, current: T): Promise<void>;
@@ -4022,7 +4050,7 @@ export abstract class Repo<
     if (mode === 'given') {
       throw new UnknownFieldError({ entity: this.definition.fqn, fields: ['id'] });
     }
-    return mode === 'uuid' ? randomUUID() : this._collection().increment(this._counterKey(iso));
+    return mode === 'uuid' ? uuidTool.v7() : this._collection().increment(this._counterKey(iso));
   }
 
   /** The names the entity declares: `@Field`s, entity decorators and isolations. */
@@ -4391,7 +4419,7 @@ export abstract class Repo<
   }
 
   /** The input without repository fields, after the entity's policy for unknown fields. */
-  private _clean(input: EntityDocument): EntityDocument {
+  private _clean(input: EntityDocument, issues: FieldIssueList): EntityDocument {
     const def = this.definition;
     const declared = [...this._declared(), 'ext'];
     const doc: EntityDocument = {};
@@ -4411,7 +4439,7 @@ export abstract class Repo<
     if (unknown.length > 0 && def.unknownFields === 'reject') {
       throw new UnknownFieldError({ entity: def.fqn, fields: unknown });
     }
-    this._typed(doc);
+    this._typed(doc, issues);
     return doc;
   }
 
@@ -4421,10 +4449,11 @@ export abstract class Repo<
    * repository is checked the same way, whoever calls it. Only the given values are checked
    * (every field optional, as in a patch); `null` and `undefined` clear a field and pass, and
    * relations and enums are left to the portions (`InvalidPortionError`). The
-   * checked values replace the given ones, so a trimming pipe trims here too.
-   * @throws {ValidationError} with one item per wrong value or broken rule.
+   * checked values replace the given ones, so a trimming pipe trims here too. A wrong value or
+   * a broken rule goes to `issues` (thrown after the `before*` hook, with its errors), and its
+   * field is left out of `doc`; the other values stay as given, since the write fails anyway.
    */
-  private _typed(doc: EntityDocument): void {
+  private _typed(doc: EntityDocument, issues: FieldIssueList): void {
     const meta = this.definition.fields;
     // Relations and enums are checked by the repository itself (InvalidPortionError).
     const names = fieldsOf(this.cls)
@@ -4436,11 +4465,35 @@ export abstract class Repo<
     if (Object.keys(given).length === 0) {
       return;
     }
-    this._inputDto ??= PartialType(this.cls as DtoClass<EntityDocument>);
-    const parsed = parseInput<EntityDocument>(given, this._inputDto);
+    let parsed: EntityDocument;
+    try {
+      parsed = parseInput<EntityDocument>(given, this._inputDtoOf());
+    } catch (e) {
+      if (!(e instanceof ValidationError)) {
+        throw e;
+      }
+      for (const field of issues.addPipeline(e)) {
+        Reflect.deleteProperty(doc, field);
+      }
+      return;
+    }
     for (const name of Object.keys(given)) {
       doc[name] = parsed[name];
     }
+  }
+
+  /** Every field of the entity optional, as the input pipeline checks a write (`_typed`). */
+  private _inputDtoOf(): DtoClass {
+    this._inputDto ??= PartialType(this.cls as DtoClass<EntityDocument>);
+    return this._inputDto;
+  }
+
+  /**
+   * The params of the 422 of a write whose only field errors came from a `before*` hook: the
+   * type the input pipeline names in its own 422 (`type`).
+   */
+  private _issueParams(): ErrorParams {
+    return { type: contractNames.nameOf(this._inputDtoOf()) };
   }
 
   private _derive(
