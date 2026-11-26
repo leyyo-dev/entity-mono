@@ -10,6 +10,7 @@ import {
   Entity,
   entityContext,
   entityMeta,
+  entityNames,
   EntityWorker,
   Enum,
   OutboxRelay,
@@ -203,6 +204,21 @@ describe('mark', () => {
 });
 
 describe('cascade', () => {
+  test('[entity-t588] a delete event without the isolation of its entity reaches no owner of any tenant', async () => {
+    tenant = 't1';
+    const order = await orders.insert({});
+    const line = await lines.insert({ code: 'L-iso', order: { id: order['id'] } });
+    await worker.handle(entityNames.eventTopic('test.worker.Order', 'record-removed'), {
+      entity: 'test.worker.Order',
+      id: order['id'] as string,
+      revision: 1,
+      at: new Date().toISOString(),
+      by: {},
+      isSystem: true,
+    });
+    testMatch.like(await lines.find(line['id'] as string), { code: 'L-iso' });
+  });
+
   test('[entity-t413] the lines follow their order to the trash, back, and away', async () => {
     tenant = 't1';
     const order = await orders.insert({});

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
+  asl,
   Field,
   Logger,
   logger,
@@ -20,6 +21,7 @@ import {
   ENTITY_TOPICS,
   entityNames,
   Enum,
+  EVENT_ID_HEADER,
   OutboxRelay,
   OutboxSettings,
   Relation,
@@ -121,6 +123,40 @@ afterAll(() => {
 });
 
 describe('writes', () => {
+  test('[entity-t591] the relay sends an event with the correlation id of the write that made it and its id', async () => {
+    @Entity('velo.orders.Invoice', { mode: 'current' })
+    class Invoice {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    const invoices = repoOf(Invoice, { collection: 'invoices', ids: 'given' });
+    await clear();
+    entityLoops.$testReset();
+    const received: BrokerMessage<EntityEventData>[] = [];
+    await broker.subscribe<EntityEventData>({
+      topics: ['velo.orders.invoice.record-created'],
+      purpose: 'outbox-correlation',
+      fromBeginning: true,
+      handler: (m) => {
+        received.push(m);
+        return Promise.resolve();
+      },
+    });
+    await asl.$test({}, async () => {
+      asl.setCorrelationId('req-42');
+      await invoices.insert({ id: 'invoice-1' });
+    });
+    const [event] = await waiting();
+    entityLoops.add(new OutboxRelay({ broker: brokers.get('main') }));
+    const [relay] = entityLoops.loops;
+    assert.ok(relay instanceof OutboxRelay);
+    assert.equal(await relay.runOnce(), 1);
+    await broker.drain();
+    testMatch.like(received[0]?.headers, {
+      'correlation-id': 'req-42',
+      [EVENT_ID_HEADER]: (event as { id: string }).id,
+    });
+  });
+
   test('[entity-t209] a change of a followed portion field writes an event with its record', async () => {
     await clear();
     const country = await countries.update('TR', { region: { id: 'asia' } });

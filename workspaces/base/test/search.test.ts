@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, hub, type DeveloperError } from '@leyyo/core';
+import { Field, hub, Pii, type DeveloperError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -58,6 +58,14 @@ class Kit {
   @Field('object | undefined') @Relation(() => Brand) maker?: { id: string };
   @Field('object[] | undefined') @Relation(() => Brand, { isMany: true }) partners?: unknown;
   @Field('object[] | undefined') @Relation(() => Tag, { isMany: true }) tags?: unknown;
+}
+
+@Entity('test.search.Member', { isolation: ['tenant'], mode: 'historical' })
+class Member {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') name!: string;
+  @Field('leyyo.core.PlainText') @Pii() email!: string;
+  @Field('leyyo.core.PlainText') @Pii() @Search('middle') nickname!: string;
 }
 
 const repo = (cls: new () => object, collection: string): Repo =>
@@ -538,6 +546,14 @@ describe('late events', () => {
     await products.remove(id);
     await settle();
     testMatch.same(await found('anvil'), []);
+  });
+
+  test('[entity-t590] a @Pii field leaves the search document unless it is a @Search field', async () => {
+    const members = repo(Member, 'members');
+    const member = await members.insert({ name: 'Ada', email: 'ada@example.com', nickname: 'ace' });
+    const doc = await members.searchDocument(member);
+    assert.equal('email' in doc.data, false);
+    testMatch.like(doc.data, { name: 'Ada', nickname: 'ace' });
   });
 
   test('[entity-t383] a cache that missed the retire of a write never feeds the older copy', async () => {

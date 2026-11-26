@@ -113,7 +113,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - Every workspace is a Vitest project of its own (the root config runs them all), so each has its
   own resolve conditions: the DynamoDB workspace runs without `module`, which the AWS SDK cannot
   load under Node.
-- The entity stores pass the shared tests of `@leyyo/entity/testing` (`entityStoreSuite`): the
+- The entity stores pass the shared tests of `@leyyo/entity/testing/suite` (`entityStoreSuite`): the
   memory store always, each adapter on a real server when its keys are set, in a place of its own
   that is removed at the end. The keys are those of the root drivers' configs (the leyyo `dsr.7.1`
   rule); a SQL server is `SQL_{DRIVER}_HOST` with `_PORT`, `_DATABASE`, `_USER` and `_PASSWORD`.

@@ -94,6 +94,7 @@ export { entityNames, PAIR_CHANGED_SUFFIX } from './entity-names.ts';
 export { entityEventCheck, type EntityEventCheck } from './entity-event-check.ts';
 export { EntityEventItems, type EntityEvent } from './entity-event.ts';
 export {
+  EVENT_ID_HEADER,
   ENTITY_TOPICS,
   OutboxRelay,
   type EntityEventData,

@@ -292,6 +292,9 @@ export class EntityWorker implements OutboxHandler {
   }
 
   private async _propagate(source: AnyClass, data: EntityEventData): Promise<void> {
+    if (this._isIsolationMissing(source, data, 'propagate')) {
+      return;
+    }
     const sourceRepo = repositories.find(source);
     if (sourceRepo === undefined) {
       return;
@@ -333,6 +336,9 @@ export class EntityWorker implements OutboxHandler {
       .edgesTo(source)
       .filter((e) => e.onDelete !== 'keep' && repositories.find(e.owner) !== undefined);
     if (edges.length === 0) {
+      return;
+    }
+    if (this._isIsolationMissing(source, data, action)) {
       return;
     }
     if (await this._isStale(source, data, action)) {
@@ -380,6 +386,27 @@ export class EntityWorker implements OutboxHandler {
         });
       }
     }
+  }
+
+  /**
+   * Whether an event misses a value of its entity's isolation, and is skipped with a warning. The
+   * isolation of a job comes from the source's definition: an event without one of its values
+   * would reach the owners of every tenant.
+   */
+  private _isIsolationMissing(source: AnyClass, data: EntityEventData, job: string): boolean {
+    const missing = entityMeta
+      .of(source)
+      .isolation.filter((name) => data.isolation?.[name] === undefined);
+    if (missing.length === 0) {
+      return false;
+    }
+    log.warn('an event without the isolation of its entity is skipped', {
+      entity: data.entity,
+      id: data.id,
+      job,
+      missing,
+    });
+    return true;
   }
 
   /**

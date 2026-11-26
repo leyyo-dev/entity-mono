@@ -98,6 +98,11 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
   entityLoops.add(new EntityWorker());
   entityLoops.add(new OutboxRelay({ broker: brokers.get('main') }));
   ```
+- An event keeps the correlation id of the call that wrote it (`correlationId` of its outbox row);
+  the relay sends it in a context of that id, so the history and the other services see the
+  request that made the change, and with its own id as the `event-id` header (`EVENT_ID_HEADER`).
+  A delete or portion event that misses a value of its entity's isolation is skipped with a
+  warning: its jobs would reach the owners of every tenant.
 - The outbox relay sends the events oldest first: by `createdAt`, then the record's `revision` of
   the write, then `seq`, the event's place in its write (the lifecycle event, the repository's
   other events, then the caller's events in the order given), so the events of one write go out
@@ -341,7 +346,8 @@ keeps them (`entities.hook(searchIndexHook(searches.get('main')))` over `@leyyo/
 transport; `{ models: [Bike] }` gives entities hooks of their own, `{ override: true }` a default
 that wins over them) and answers `list({ query })` and the pair search with ids. Documents go through the
 outbox (`entity.record-written`, `{entity}.record-trashed`, ...) and `new EntitySearchFeeder()`,
-which the application starts like `EntityWorker`; `repo.reindex()` sends them all again. The design is in
+which the application starts like `EntityWorker`; `repo.reindex()` sends them all again. A search
+document never holds an `@Encrypted` field, nor a `@Pii` field that is not a `@Search` field. The design is in
 [`docs/search.md`](../../docs/search.md).
 
 ## Editor support

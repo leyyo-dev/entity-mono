@@ -548,7 +548,10 @@ class EntityMetaImpl implements EntityMeta {
         ...(field.flags.isSortable ? ['@Sortable'] : []),
         ...(field.unique !== undefined || uniqueWith.has(field.name) ? ['@Unique'] : []),
         ...(field.search === undefined ? [] : ['@Search']),
-        ...(field.pairKey === undefined ? [] : ['@InPair']),
+        // The pair source also by default (a field named `name`), not only by @InPair.
+        ...(field.pairKey !== undefined || Object.values(def.pair.fields).includes(field.name)
+          ? ['@InPair']
+          : []),
         ...(field.relation === undefined ? [] : ['@Relation']),
         ...(field.enum === undefined ? [] : ['@Enum']),
         ...(field.polymorphic === undefined ? [] : ['@Polymorphic']),

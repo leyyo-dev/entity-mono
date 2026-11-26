@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { BaseError, DeveloperError, logger, ServiceUnavailableError, settings } from '@leyyo/core';
+import {
+  asl,
+  BaseError,
+  DeveloperError,
+  logger,
+  ServiceUnavailableError,
+  settings,
+} from '@leyyo/core';
 import type { BrokerBase } from '@leyyo/broker';
 import { retryTool } from '@leyyo/util-retry';
 import {
@@ -112,6 +119,12 @@ export interface RecordOutboxEvent {
 }
 
 /** An event waiting in the outbox; written in the same transaction as its record. */
+/** The header of a published outbox event that names the event (its `id`). */
+export const EVENT_ID_HEADER = 'event-id';
+
+/**
+ *
+ */
 export interface OutboxEvent {
   readonly id: string;
   /**
@@ -143,6 +156,12 @@ export interface OutboxEvent {
    * relay sends in (`OutboxRelay`). Missing in events written before 2026-11-19.
    */
   readonly seq: number;
+  /**
+   * The correlation id of the call that wrote the event; the relay sends the event in a context of
+   * it, so the consumers (the history, another service) see the request that made the change.
+   * Missing for a write outside a call and in events written before 2026-11-26.
+   */
+  readonly correlationId?: string;
   /** How often sending it failed; missing before the first failure. */
   readonly attempts?: number;
   /**
@@ -431,8 +450,23 @@ export class OutboxRelay {
     }
   }
 
-  /** Sends one event to the broker or to every handler. */
+  /**
+   * Sends one event to the broker or to every handler, in a context of the correlation id of the
+   * write that made it (the relay's own one otherwise), with its id as the `event-id` header, so a
+   * consumer can drop a second copy by the event itself.
+   */
   private async _send(event: OutboxEvent): Promise<void> {
+    if (event.correlationId === undefined) {
+      return this._deliver(event);
+    }
+    const correlationId = event.correlationId;
+    return asl.run('event', () => {
+      asl.setCorrelationId(correlationId);
+      return this._deliver(event);
+    });
+  }
+
+  private async _deliver(event: OutboxEvent): Promise<void> {
     const { broker, handlers = [] } = this._options;
     if (broker === undefined) {
       for (const handler of handlers) {
@@ -445,6 +479,7 @@ export class OutboxRelay {
       key: event.key,
       data: event.data,
       dataVersion: event.dataVersion,
+      headers: { [EVENT_ID_HEADER]: event.id },
     });
   }
 

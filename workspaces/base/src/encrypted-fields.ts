@@ -38,6 +38,12 @@ export interface EncryptedFields {
    */
   historyOf(cls: AnyClass, def: EntityDefinition): HistoryFields;
   /**
+   * The fields of an entity whose values never go to a copy outside the record (the search
+   * document): the `@Encrypted` ones, and the `@Pii` ones unless they are `@Search` fields, a
+   * choice the entity made on purpose.
+   */
+  privateOf(cls: AnyClass, def: EntityDefinition): ReadonlySet<string>;
+  /**
    * Data protection is set up for an entity whose lifecycle events carry protected values: an
    * `@InHistory` field that is `@Pii` or `@Encrypted` needs `@leyyo/protect` with a key store, as
    * an `@Encrypted` field does, so its value never leaves the service in clear.
@@ -73,6 +79,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
   private readonly _protectors = new Map<string, Protector>();
   private readonly _names = new WeakMap<EntityDefinition, readonly string[]>();
   private readonly _history = new WeakMap<EntityDefinition, HistoryFields>();
+  private readonly _private = new WeakMap<EntityDefinition, ReadonlySet<string>>();
 
   namesOf(def: EntityDefinition): readonly string[] {
     let names = this._names.get(def);
@@ -99,15 +106,32 @@ class EncryptedFieldsImpl implements EncryptedFields {
     }
   }
 
+  /** The `@Pii` fields of a class (the pipe of `@Pii` of `@leyyo/core`). */
+  private _piiOf(cls: AnyClass): ReadonlySet<string> {
+    return new Set(
+      fieldsOf(cls)
+        .filter((f) => [...f.pipes.values()].flat().some((p) => p.spec.fqn === PII_FQN))
+        .map((f) => f.name),
+    );
+  }
+
+  privateOf(cls: AnyClass, def: EntityDefinition): ReadonlySet<string> {
+    let found = this._private.get(def);
+    if (found === undefined) {
+      // `def.fields` holds only the fields with an entity marker; a @Pii field may have none.
+      const encrypted = [...def.fields.values()].filter((f) => f.flags.isEncrypted);
+      const pii = [...this._piiOf(cls)].filter((n) => def.fields.get(n)?.search === undefined);
+      found = new Set([...encrypted.map((f) => f.name), ...pii]);
+      this._private.set(def, found);
+    }
+    return found;
+  }
+
   historyOf(cls: AnyClass, def: EntityDefinition): HistoryFields {
     let found = this._history.get(def);
     if (found === undefined) {
       const names = [...def.fields.values()].filter((f) => f.flags.isInHistory).map((f) => f.name);
-      const pii = new Set(
-        fieldsOf(cls)
-          .filter((f) => [...f.pipes.values()].flat().some((p) => p.spec.fqn === PII_FQN))
-          .map((f) => f.name),
-      );
+      const pii = this._piiOf(cls);
       const protectedNames = new Set(
         names.filter((n) => pii.has(n) || def.fields.get(n)?.flags.isEncrypted === true),
       );

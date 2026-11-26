@@ -147,6 +147,23 @@ describe('encrypted fields', () => {
     ]);
   });
 
+  test('[entity-t589] an encrypted field that is the pair source by its name is a developer error; the search document leaves encrypted fields out', async () => {
+    @Entity('test.encrypted.SecretName')
+    class SecretName {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') @Encrypted() name!: string;
+    }
+    const error = testTool.errorOf(() => {
+      entityMeta.verify([SecretName]);
+    });
+    assert.equal((error as { code?: string }).code, 'leyyo.entity.encrypted-field');
+    assert.deepEqual((error as { params: Record<string, unknown> }).params['clashes'], ['@InPair']);
+    const customer = await customers.insert({ name: 'Cem', iban: 'TR1' });
+    const doc = await customers.searchDocument(customer);
+    assert.equal('iban' in doc.data, false);
+    assert.equal(doc.data['name'], 'Cem');
+  });
+
   test('[entity-t138] an entity with encrypted fields without data protection is a developer error at start', async () => {
     @Entity('test.encrypted.Unprotected')
     class Unprotected {

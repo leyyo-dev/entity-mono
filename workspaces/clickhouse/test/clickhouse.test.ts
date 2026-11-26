@@ -17,13 +17,12 @@ import {
   recordFeeds,
   repositories,
 } from '@leyyo/entity';
+import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 import {
   entityStoreSuite,
   entityStoreUniqueSuite,
-  MemoryEntityStore,
   type EntityStoreSuiteFactory,
-  repoOf,
-} from '@leyyo/entity/testing';
+} from '@leyyo/entity/testing/suite';
 import {
   ClickhouseEntityMirror,
   ClickhouseEntityStore,

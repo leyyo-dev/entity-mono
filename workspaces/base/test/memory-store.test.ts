@@ -1,5 +1,6 @@
 import { describe } from 'vitest';
-import { MemoryEntityStore, entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity/testing';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity/testing/suite';
 import { entityStores } from '@leyyo/entity';
 
 describe('memory store', () => {

@@ -5,7 +5,7 @@ import {
   entityStoreSuite,
   entityStoreUniqueSuite,
   type EntityStoreSuiteFactory,
-} from '@leyyo/entity/testing';
+} from '@leyyo/entity/testing/suite';
 import { MongoEntityStore } from '@leyyo/entity-mongodb';
 
 // Runs against a real replica set when DOCUMENT_MONGODB_URL is set (with DOCUMENT_MONGODB_DATABASE,

@@ -12,7 +12,8 @@ import {
   repositories,
   StoreUnavailableError,
 } from '@leyyo/entity';
-import { entityStoreSuite, entityStoreUniqueSuite, repoOf } from '@leyyo/entity/testing';
+import { repoOf } from '@leyyo/entity/testing';
+import { entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity/testing/suite';
 import {
   DocumentEntityStore,
   DocumentEntityStoreSetup,

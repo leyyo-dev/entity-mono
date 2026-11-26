@@ -2611,7 +2611,8 @@ export abstract class Repo<
 
   /**
    * The search document of a record (`docs/search.md`): its key, revision and levels, and its
-   * own fields (I18n texts in every language) with relations as search pairs, `{ id, name, code? }`
+   * own fields but the private ones (`@Encrypted`, and `@Pii` without `@Search`; I18n texts in
+   * every language) with relations as search pairs, `{ id, name, code? }`
    * read from their targets in the record's isolation: the ids of every relation field are
    * collected per target and each target is read once, all targets at the same time (4.5).
    */
@@ -2619,8 +2620,10 @@ export abstract class Repo<
     const def = this.definition;
     const isolation = this._isolationOf(this._isoOf(doc));
     const data: EntityDocument = {};
+    // An @Encrypted field, and a @Pii one that is not a @Search field, never reach the engine.
+    const kept = encryptedFields.privateOf(this.cls, def);
     for (const [key, value] of Object.entries(doc)) {
-      if (!key.startsWith('_') && !def.isolation.includes(key)) {
+      if (!key.startsWith('_') && !def.isolation.includes(key) && !kept.has(key)) {
         data[key] = value;
       }
     }
@@ -2693,9 +2696,12 @@ export abstract class Repo<
   ): { id: string; name: unknown; code?: string } {
     const { fields, computed } = this.definition.pair;
     const compute = computed.name;
-    const field = fields.name ?? (this.definition.fields.has('name') ? 'name' : undefined);
+    // The fields of the pair and the code field of the definition only: a field that merely has
+    // such a name may be private (`@Encrypted`), which the definition refuses only for these.
+    const field = fields.name;
     const name = compute !== undefined ? compute(values) : field === undefined ? id : values[field];
-    const code = values[this.definition.code ?? 'code'];
+    const codeField = this.definition.code;
+    const code = codeField === undefined ? undefined : values[codeField];
     return { id, name: name ?? id, ...(typeof code === 'string' ? { code } : {}) };
   }
 
@@ -3641,13 +3647,21 @@ export abstract class Repo<
    */
   private _emitter(tx: StoreTransaction, iso: readonly string[], revision: number): EventEmitter {
     const createdAt = new Date().toISOString();
+    // The request that made the change travels with its events, through the relay.
+    const correlationId = asl.correlationId;
     const col = this._outboxCollection();
     let seq = 0;
     return async (draft) => {
       if (draft === undefined) {
         return;
       }
-      const event: OutboxEvent = { ...draft, createdAt, revision, seq: seq++ };
+      const event: OutboxEvent = {
+        ...draft,
+        createdAt,
+        revision,
+        seq: seq++,
+        ...(correlationId === undefined ? {} : { correlationId }),
+      };
       await tx.insert(col, this._eventKey(iso, event.id), event as unknown as EntityDocument);
     };
   }
