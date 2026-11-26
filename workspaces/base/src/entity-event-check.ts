@@ -1,5 +1,10 @@
 import { logger } from '@leyyo/core';
-import type { EntityEventData, ExchangeEventData, SchemaEventData } from './outbox.ts';
+import type {
+  EntityEventData,
+  ExchangeEventData,
+  FilesEventData,
+  SchemaEventData,
+} from './outbox.ts';
 
 const log = logger.named('leyyo.entity.EntityEventCheck');
 
@@ -23,6 +28,11 @@ export interface EntityEventCheck {
   isSchema(topic: string, data: unknown): data is SchemaEventData;
   /** Whether `data` is an `ExchangeEventData`: a text `entity`. */
   isExchange(topic: string, data: unknown): data is ExchangeEventData;
+  /**
+   * Whether `data` is a `FilesEventData`: a record (`isRecord`), an owner of two texts, and a list
+   * of changes, each with a text `hook` and lists of texts `claim` and `release`.
+   */
+  isFiles(topic: string, data: unknown): data is FilesEventData;
 }
 
 class EntityEventCheckImpl implements EntityEventCheck {
@@ -46,6 +56,31 @@ class EntityEventCheckImpl implements EntityEventCheck {
 
   isExchange(topic: string, data: unknown): data is ExchangeEventData {
     const ok = isObject(data) && typeof data['entity'] === 'string';
+    return ok || this._skip(topic);
+  }
+
+  isFiles(topic: string, data: unknown): data is FilesEventData {
+    if (!this.isRecord(topic, data)) {
+      return false;
+    }
+    const value = data as unknown as Record<string, unknown>;
+    const owner = value['owner'];
+    const changes = value['changes'];
+    const texts = (v: unknown): boolean =>
+      Array.isArray(v) && v.every((i) => typeof i === 'string');
+    const ok =
+      isObject(owner) &&
+      typeof owner['urn'] === 'string' &&
+      typeof owner['id'] === 'string' &&
+      Array.isArray(changes) &&
+      changes.every(
+        (c) =>
+          isObject(c) &&
+          typeof c['hook'] === 'string' &&
+          texts(c['claim']) &&
+          texts(c['release']) &&
+          (c['isReleaseAll'] === undefined || typeof c['isReleaseAll'] === 'boolean'),
+      );
     return ok || this._skip(topic);
   }
 

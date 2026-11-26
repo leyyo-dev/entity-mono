@@ -52,6 +52,11 @@ nothing a CI runs needs it.
   `@leyyo/entity` for `@Encrypted` fields (2026-11-18): imported only as types; the repository finds
   `dataProtection` on `globalThis` (`Symbol.for('@leyyo/protect/protection')`), so an application
   without it loads nothing.
+- `@leyyo/file` (leyyo/file-mono) is no dependency of `@leyyo/entity`, not even an optional peer
+  (2026-11-27): the repository finds `fileHooks` on `globalThis`
+  (`Symbol.for('@leyyo/file/hooks')`) and calls a hook by its shape (`EntityFileHook`), so the key
+  and the shape of `pairs`, `claim` and `release` change together in both repositories. It is a
+  dev dependency of `workspaces/base` for the tests of `@FileRelation` (`FileHookMemory`).
 - There is no `entity-contracts`.
 - Inside this repository packages resolve to their source through the `@leyyo/entity-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
@@ -86,8 +91,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   lifecycle of every record, `{entity}.record-created`, `.record-updated`, `.record-trashed`,
   `.record-recovered`, `.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal
   `EntityEvent`; since 2026-11-18 every write leaves its lifecycle event, design 4.3.5);
-  `ENTITY_TOPICS` keeps only the shared `entity.record-written`, `entity.schema-outdated` and
-  `entity.exchange-outdated`. `EntityWorker` and `EntitySearchFeeder` take no broker: they need
+  `ENTITY_TOPICS` keeps only the shared `entity.record-written`, `entity.schema-outdated`,
+  `entity.exchange-outdated` and `entity.files-changed`. `EntityWorker` and `EntitySearchFeeder` take no broker: they need
   their topics from the hub (`hub.need('entity', ..., { mode: 'shared' })`, one pod of the
   service per event, a failure retried by the broker), the worker only the portion topics of
   sources of a `current` path and the delete topics of sources with an `onDelete` other than

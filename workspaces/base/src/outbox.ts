@@ -34,6 +34,11 @@ export const ENTITY_TOPICS = Object.freeze({
   schemaOutdated: 'entity.schema-outdated',
   /** Stored exchange amounts of an entity lack a currency; a worker fills it. */
   exchangeOutdated: 'entity.exchange-outdated',
+  /**
+   * A write changed the files a record keeps (`@FileRelation`); a worker of the entity's service
+   * claims and releases them through the file hooks (`FilesEventData`).
+   */
+  filesChanged: 'entity.files-changed',
 });
 
 /**
@@ -89,6 +94,41 @@ export interface EntityEventData {
   readonly values?: Readonly<Record<string, HistoryValue>>;
 }
 
+/**
+ * The record that keeps files, as the file hooks of `@leyyo/file` take it (`FileOwner`): `urn` the
+ * FQN of the entity followed by the record's isolation values (`velo.shop.Order:t1`), `id` its id.
+ */
+export interface FileOwnerRef {
+  readonly urn: string;
+  readonly id: string;
+}
+
+/** What one write changed in the files of one file hook (`FilesEventData`). */
+export interface FileChange {
+  /** The name of the hook in `fileHooks` of `@leyyo/file`. */
+  readonly hook: string;
+  /** The files the record gained: one `claim`. */
+  readonly claim: readonly string[];
+  /** The files the record lost: one `release`. */
+  readonly release: readonly string[];
+  /** The record was removed: one `release` of every file it keeps, without ids. */
+  readonly isReleaseAll?: boolean;
+}
+
+/**
+ * What `entity.files-changed` says: which record (its identity, at the revision of the write),
+ * the owner the file hooks know it by, and per hook the files to claim and to release.
+ */
+export interface FilesEventData {
+  readonly entity: string;
+  readonly id: string;
+  readonly revision: number;
+  /** The isolation values of the record, by name; missing for a global entity. */
+  readonly isolation?: Readonly<Record<string, string>>;
+  readonly owner: FileOwnerRef;
+  readonly changes: readonly FileChange[];
+}
+
 /** What `entity.schema-outdated` says: the entity and the schema its records are brought to. */
 export interface SchemaEventData {
   readonly entity: string;
@@ -132,7 +172,12 @@ export interface OutboxEvent {
   readonly topic: string;
   /** The record's URN, so events of one record keep their order. */
   readonly key: string;
-  readonly data: EntityEventData | SchemaEventData | ExchangeEventData | RecordOutboxEvent['data'];
+  readonly data:
+    | EntityEventData
+    | SchemaEventData
+    | ExchangeEventData
+    | FilesEventData
+    | RecordOutboxEvent['data'];
   readonly dataVersion: number;
   /**
    * When it was written (ISO 8601); the events of one write share it.

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "2.0.46",
+  "version": "2.0.47",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -74,7 +74,7 @@
     "@leyyo/cli-ts": "^2.0.25",
     "@leyyo/common-i18n": "^2.0.0",
     "@leyyo/core": "^2.0.105",
-    "@leyyo/entity-types": "^2.0.0",
+    "@leyyo/entity-types": "^2.0.21",
     "@leyyo/protect": "^2.0.0",
     "@leyyo/search": "^2.0.0",
     "@leyyo/util-retry": "^2.0.0",
@@ -106,6 +106,7 @@
     "@leyyo/entity-postgres": "*",
     "@leyyo/entity-sql": "*",
     "@leyyo/entity-types": "*",
+    "@leyyo/file": "^0.1.0",
     "@leyyo/http": "^2.0.0",
     "@leyyo/protect": "^2.0.0",
     "@leyyo/search": "^2.0.0",

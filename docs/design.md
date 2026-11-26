@@ -300,6 +300,42 @@ Built on 2026-11-08. `@Polymorphic()` (or `@Polymorphic({ isMany: true })`) is a
 - It is filtered by `entity` and `id` (`about.entity`, `about.id` when `about` is `@Filterable`).
 - It is never part of a portion.
 
+### 4.8 Files (2026-11-27)
+
+Built on 2026-11-27 (todo file-48). A file is a record of an outside file service, behind a file
+hook of `@leyyo/file` (leyyo/file-mono, `docs/design.md`, "The file hook"); the entity keeps only
+its id. `@FileRelation({ hook?, isMany?, isWrapped? })` marks the field: `FilePortion` (`{ id }`),
+a list, or `FilePortionWrap` (`{ pair: { id }, custom }`, read as `FileWrap`); `hook` is the name
+in `fileHooks`, `main` by default.
+
+- Going in, a file sent as the pair a read or an upload gave keeps only its id (a wrap keeps its
+  `custom`), a list drops repeated ids, `null` clears; another shape is `InvalidPortionError`. The
+  files the write gains are checked with one `pairs` per hook; a missing one is
+  `RelationNotFoundError`.
+- Claims and releases go through the outbox only: one `entity.files-changed` in the record's
+  transaction, with per hook the files gained (`claim`) and lost (`release`); a removed record
+  (`remove`, the trash purge, a cascade) releases everything (`isReleaseAll`, a `release` without
+  files); a trashed record keeps its files until it is removed, so it can be recovered. The owner
+  is `{ urn, id }`: the FQN with the isolation values, and the id. The event's key is the record's
+  URN with `#files`, so the calls of a record keep their order without waiting behind its other
+  events while the file service is down. `EntityWorker` handles it (every service needs the shared
+  topic and acts only for its own entities); a failed call fails the event, which the relay tries
+  again and parks after `maxAttempts`. A call straight after the write, with the outbox as a
+  fallback, was dropped: a failed call retried later could run after the call of a later write and
+  claim a file the record had already let go.
+- Going out, `pairSources.file(hook)` gives the `FilePair`s, in parts of
+  `RelationSettings.partSize`, never cached (a link may be signed and expire); a file the service
+  lacks, or a hook that cannot be read, is `?{id}`.
+- `@leyyo/entity` never imports `@leyyo/file`, also not as an optional peer: it reads `fileHooks`
+  on `globalThis` (`Symbol.for('@leyyo/file/hooks')`) and calls a hook by its shape
+  (`EntityFileHook`: `pairs`, `claim`, `release`), like `RemotePairSource`, so an entity
+  application without files installs nothing more. An entity with file fields whose hook is not
+  attached stops the start (`leyyo.entity.file-hook-missing`, `EntityStoreHost`), and its first
+  use in a test.
+- A file field is not a relation of the dependency graph: nothing follows it and it follows
+  nothing; it is never part of a portion, filtered or searched (today).
+- `upgrades` that change a file field and `setInternal` leave no `entity.files-changed`.
+
 ### 4.7 Models of another service
 
 Built on 2026-11-08. Every entity FQN has a **pair source** (`pairSources` of `@leyyo/entity`): the local repository, or, for an entity of another service, its `@Remote` (section 15), registered once: `pairSources.remote(Bike, inject(BikeRemote))` (by class, or by FQN). A remote's `pairsOf` and `portionsOf` routes answer the same shapes as a local repository (`repo.pairs(ids)`, `repo.portions(ids)`), so a relation map works the same for a local and a remote target:

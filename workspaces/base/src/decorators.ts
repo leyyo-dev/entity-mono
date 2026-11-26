@@ -123,6 +123,19 @@ export interface PolymorphicOptions {
   readonly isMany?: boolean;
 }
 
+/** Options of `@FileRelation`. */
+export interface FileRelationOptions {
+  /** The file hook of `@leyyo/file` the files belong to, by its name in `fileHooks`; `main`. */
+  readonly hook?: string;
+  /** The field holds many files: `FilePortion[]` (or `FilePortionWrap[]`). */
+  readonly isMany?: boolean;
+  /**
+   * The file is wrapped with the values of its use in the record: `{ pair: { id }, custom }`
+   * (`FilePortionWrap`); reads give `{ pair: FilePair, custom }` (`FileWrap`).
+   */
+  readonly isWrapped?: boolean;
+}
+
 /** Options of `@Exchange`. */
 export interface ExchangeOptions {
   /**
@@ -568,6 +581,33 @@ export const Polymorphic = polymorphicDef.factory((options: PolymorphicOptions =
   polymorphicDef.decorate(options),
 );
 
+const fileRelationDef = fieldDef<FileRelationOptions>('FileRelation', (o) => {
+  if (o.hook !== undefined && !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(o.hook)) {
+    throw new DeveloperError(
+      'leyyo.entity.invalid-file-relation',
+      `A file relation names its file hook in kebab-case, not ${o.hook}`,
+      {
+        hook: o.hook,
+        hint: 'The hook is looked up by its name in fileHooks of @leyyo/file, whose names are kebab-case.',
+        fix: "@FileRelation({ hook: 'images' }), or leave hook out for main.",
+      },
+    );
+  }
+});
+
+/**
+ * A file of the file service behind a file hook of `@leyyo/file`, stored as its portion
+ * (`FilePortion`, `{ id }`), a list of them (`isMany`), or wrapped with the values of its use in the
+ * record (`isWrapped`: `{ pair: { id }, custom }`): `@FileRelation()`. A write checks that the
+ * files it gains exist and claims them, the ones it loses are released, a removed record releases
+ * them all (`entity.files-changed` through the outbox); reads give the file's `FilePair`. The
+ * entity's service needs the hook attached at its start.
+ * @throws {DeveloperError} `leyyo.entity.invalid-file-relation`.
+ */
+export const FileRelation = fileRelationDef.factory((options: FileRelationOptions = {}) =>
+  fileRelationDef.decorate(options),
+);
+
 const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
   if (o.from.length === 0) {
     throw new DeveloperError(
@@ -655,6 +695,7 @@ export const defs = {
   enum: enumDef,
   unique: uniqueDef,
   polymorphic: polymorphicDef,
+  fileRelation: fileRelationDef,
   derived: derivedDef,
   dateParts: datePartsDef,
   exchange: exchangeDef,

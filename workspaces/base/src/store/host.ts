@@ -6,6 +6,7 @@ import {
   OnShutdown,
   type Connection,
 } from '@leyyo/core';
+import { entityFiles } from '../file-relations.ts';
 import { encryptedFields } from '../encrypted-fields.ts';
 import { repositories } from '../repositories.ts';
 import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
@@ -26,13 +27,15 @@ export class EntityStoreHost {
    * Opens every attached store through `connections` of `@leyyo/core`; a store is always
    * required, so one that cannot open stops the start. Its state and the repositories that use
    * it show in `/infra/ready`. A repository of an entity with `@Encrypted` fields needs data
-   * protection set up by then.
-   * @throws {DeveloperError} `leyyo.entity.encrypted-without-protection`.
+   * protection set up by then, and one with `@FileRelation` fields the file hooks they name.
+   * @throws {DeveloperError} `leyyo.entity.encrypted-without-protection`,
+   * `leyyo.entity.file-hook-missing`.
    */
   @OnBootstrap()
   async connect(): Promise<void> {
     for (const repo of repositories.list()) {
       encryptedFields.assertProtection(repo.definition);
+      entityFiles.assertHooks(repo.definition);
     }
     storePool.verify();
     await Promise.all(

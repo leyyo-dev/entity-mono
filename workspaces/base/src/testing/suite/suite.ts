@@ -10,13 +10,20 @@ import {
 } from '@leyyo/core';
 import {
   Entity,
+  ENTITY_TOPICS,
+  entityFiles,
+  FileRelation,
+  InvalidPortionError,
+  RelationNotFoundError,
   Repo,
   StoreChangedError,
   StoreExistsError,
   StoreMissingError,
   StoreUnavailableError,
   type EntityDocument,
+  type EntityFileHook,
   type FieldIssues,
+  type FilesEventData,
   type StoreCollection,
   type StoreWhere,
 } from '../../index.ts';
@@ -70,6 +77,50 @@ class SuiteBasketRepo extends Repo {
     }
   }
 }
+
+/** A record of the file section: a single file, a list and a wrapped file. */
+@Entity('leyyo.entity.testing.SuiteAlbum', { softDelete: false })
+class SuiteAlbum {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('object | undefined') @FileRelation() cover?: unknown;
+  @Field('object[] | undefined') @FileRelation({ isMany: true }) photos?: unknown;
+  @Field('object | undefined') @FileRelation({ isWrapped: true }) banner?: unknown;
+}
+
+/** A repository of albums on the collection of the suite; its events go there too. */
+class SuiteAlbumRepo extends Repo {
+  constructor(col: StoreCollection) {
+    super(SuiteAlbum, {
+      store: col.store.name,
+      collection: col.name,
+      trashCollection: col.name,
+      outboxCollection: col.name,
+      leyyoOwned: true,
+    });
+  }
+}
+
+/** The files of the suite's hook, by id: what a file service would answer. */
+const SUITE_FILES: Readonly<Record<string, { name: string; mimeType: string; sizeBytes: number }>> =
+  {
+    f1: { name: 'one.png', mimeType: 'image/png', sizeBytes: 1 },
+    f2: { name: 'two.png', mimeType: 'image/png', sizeBytes: 2 },
+    f3: { name: 'three.pdf', mimeType: 'application/pdf', sizeBytes: 3 },
+  };
+
+/** The file hook of the suite: it gives the pairs of `SUITE_FILES`; claims are the outbox's. */
+const suiteHook: EntityFileHook = {
+  name: 'main',
+  pairs: (ids) =>
+    Promise.resolve(
+      ids.flatMap((id) => {
+        const file = SUITE_FILES[id];
+        return file === undefined ? [] : [{ id, ...file, url: `suite://${id}` }];
+      }),
+    ),
+  claim: () => Promise.resolve(),
+  release: () => Promise.resolve(),
+};
 
 /** An empty, queryable collection for the suite, with how to remove it afterwards. */
 export interface EntityStoreSuiteTarget {
@@ -710,6 +761,102 @@ export function entityStoreSuite(_file: number, create: EntityStoreSuiteFactory)
       testMatch.same(paths(await errorOf(repo.update(id, { code: 'bad' }))), ['$.code']);
       testMatch.like(await repo.get(id), { code: 'ok', qty: 1, _revision: 1 });
       testMatch.like(await repo.update(id, { qty: 2 }), { code: 'ok', qty: 2, _revision: 2 });
+      await repo.remove(id);
+    });
+  });
+
+  describe(`file relations`, () => {
+    let repo: SuiteAlbumRepo;
+    beforeAll(() => {
+      entityFiles.$testUse({ find: (name) => (name === 'main' ? suiteHook : undefined) });
+      repo = new SuiteAlbumRepo(col);
+    });
+    afterAll(() => {
+      entityFiles.$testUse(undefined);
+    });
+    /** The `entity.files-changed` events of a record, oldest first. */
+    const filesOf = async (id: string): Promise<FilesEventData[]> =>
+      (
+        await col.find({
+          where: [{ path: 'topic', op: 'eq', values: [ENTITY_TOPICS.filesChanged] }],
+          isConsistent: true,
+        })
+      )
+        .map((r) => r.value as unknown as { data: FilesEventData; revision: number })
+        .filter((e) => e.data.id === id)
+        .sort((a, b) => a.revision - b.revision)
+        .map((e) => e.data);
+
+    test(`[entity-t621] a file field stores the portion of its file; a wrapped one keeps its custom values; an unknown file fails the write`, async () => {
+      const album = await repo.insert({
+        cover: { id: 'f1', name: 'sent.png', url: 'x' },
+        photos: [{ id: 'f2' }, { id: 'f2' }, { id: 'f3' }],
+        banner: { pair: { id: 'f3', name: 'b' }, custom: { caption: 'Front' } },
+      });
+      const id = String(album['id']);
+      const stored = await col.get(id);
+      testMatch.like(stored?.value, {
+        cover: { id: 'f1' },
+        photos: [{ id: 'f2' }, { id: 'f3' }],
+        banner: { pair: { id: 'f3' }, custom: { caption: 'Front' } },
+      });
+      assert.equal((stored?.value['cover'] as EntityDocument)['name'], undefined);
+      await assert.rejects(repo.insert({ cover: { id: 'missing' } }), RelationNotFoundError);
+      await assert.rejects(repo.insert({ photos: [{ name: 'x' }] }), InvalidPortionError);
+      await assert.rejects(repo.insert({ banner: { id: 'f1' } }), InvalidPortionError);
+      await repo.remove(id);
+    });
+
+    test(`[entity-t622] a write leaves one files-changed event: the files it gained to claim, the ones it lost to release; a removal releases all`, async () => {
+      const album = await repo.insert({ cover: { id: 'f1' }, photos: [{ id: 'f2' }] });
+      const id = String(album['id']);
+      await repo.update(id, { cover: { id: 'f3' } });
+      // Nothing changed in the files: no event.
+      await repo.update(id, { photos: [{ id: 'f2' }] });
+      await repo.update(id, { photos: null });
+      await repo.remove(id);
+      const events = await filesOf(id);
+      testMatch.same(
+        events.map((e) => e.changes),
+        [
+          [{ hook: 'main', claim: ['f1', 'f2'], release: [] }],
+          [{ hook: 'main', claim: ['f3'], release: ['f1'] }],
+          [{ hook: 'main', claim: [], release: ['f2'] }],
+          [{ hook: 'main', claim: [], release: [], isReleaseAll: true }],
+        ],
+      );
+      testMatch.like(events[0], {
+        entity: 'leyyo.entity.testing.SuiteAlbum',
+        id,
+        owner: { urn: 'leyyo.entity.testing.SuiteAlbum', id },
+      });
+    });
+
+    test(`[entity-t623] reads give the pairs of the files; a wrapped file its pair and custom; a file the hook lacks is named by its id`, async () => {
+      const album = await repo.insert({
+        cover: { id: 'f1' },
+        photos: [{ id: 'f2' }, { id: 'f3' }],
+        banner: { pair: { id: 'f3' }, custom: { caption: 'Front' } },
+      });
+      const id = String(album['id']);
+      const [view] = await repo.views([await repo.get(id)]);
+      testMatch.like(view, {
+        cover: {
+          id: 'f1',
+          name: 'one.png',
+          mimeType: 'image/png',
+          sizeBytes: 1,
+          url: 'suite://f1',
+        },
+        photos: [
+          { id: 'f2', name: 'two.png' },
+          { id: 'f3', name: 'three.pdf' },
+        ],
+        banner: { pair: { id: 'f3', mimeType: 'application/pdf' }, custom: { caption: 'Front' } },
+      });
+      // A file the service lost since.
+      const stale = { ...((await repo.get(id)) as EntityDocument), cover: { id: 'gone' } };
+      testMatch.like((await repo.views([stale]))[0], { cover: { id: 'gone', name: '?gone' } });
       await repo.remove(id);
     });
   });

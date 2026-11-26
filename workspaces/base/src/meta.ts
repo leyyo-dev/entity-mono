@@ -61,6 +61,15 @@ export interface EnumField {
   readonly isMany: boolean;
 }
 
+/** A file field (`@FileRelation`), resolved. */
+export interface FileField {
+  /** The name of its file hook in `fileHooks` of `@leyyo/file`. */
+  readonly hook: string;
+  readonly isMany: boolean;
+  /** Stored as `{ pair: { id }, custom }`. */
+  readonly isWrapped: boolean;
+}
+
 /** A derived field. */
 export interface DerivedField {
   readonly from: readonly string[];
@@ -76,6 +85,8 @@ export interface EntityField {
   readonly relation?: RelationField;
   /** A relation to a record of any entity, `{ entity, id }` (`@Polymorphic`). */
   readonly polymorphic?: { readonly isMany: boolean };
+  /** A file of the file service (`@FileRelation`). */
+  readonly file?: FileField;
   readonly enum?: EnumField;
   readonly derived?: DerivedField;
   /** The pair key the field fills (`@InPair`). */
@@ -338,7 +349,10 @@ class EntityMetaImpl implements EntityMeta {
       const params = { entity: def.fqn, field: field.name };
       const isSystem = SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name);
       const isPortion =
-        field.relation !== undefined || field.enum !== undefined || field.polymorphic !== undefined;
+        field.relation !== undefined ||
+        field.enum !== undefined ||
+        field.polymorphic !== undefined ||
+        field.file !== undefined;
       if (isSystem && isPortion) {
         throw new DeveloperError(
           'leyyo.entity.system-portion',
@@ -555,6 +569,7 @@ class EntityMetaImpl implements EntityMeta {
         ...(field.relation === undefined ? [] : ['@Relation']),
         ...(field.enum === undefined ? [] : ['@Enum']),
         ...(field.polymorphic === undefined ? [] : ['@Polymorphic']),
+        ...(field.file === undefined ? [] : ['@FileRelation']),
         ...(field.exchange === undefined ? [] : ['@Exchange']),
         ...(field.hasDateParts ? ['@DateParts'] : []),
         ...(SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name)
@@ -623,19 +638,20 @@ class EntityMetaImpl implements EntityMeta {
     const enumDef = options(defs.enum);
     const unique = options(defs.unique);
     const polymorphic = options(defs.polymorphic);
+    const file = options(defs.fileRelation);
     const derived = options(defs.derived);
     const inPair = options(defs.inPair);
     const search = options(defs.search);
     const exchange = options(defs.exchange);
-    if ([relation, enumDef, polymorphic].filter((o) => o !== undefined).length > 1) {
+    if ([relation, enumDef, polymorphic, file].filter((o) => o !== undefined).length > 1) {
       throw new DeveloperError(
         'leyyo.entity.invalid-relation',
-        `${getFqn(cls) ?? cls.name}.${name}: a field is one of a relation, an enum or a polymorphic relation`,
+        `${getFqn(cls) ?? cls.name}.${name}: a field is one of a relation, an enum, a polymorphic relation or a file`,
         {
           entity: getFqn(cls) ?? cls.name,
           field: name,
-          hint: 'Each of them stores the field in its own shape ({ id }, { id: key }, { entity, id }), so a field takes only one.',
-          fix: `Keep one of @Relation, @Enum and @Polymorphic on ${name}; use another field for the other.`,
+          hint: 'Each of them stores the field in its own shape ({ id }, { id: key }, { entity, id }, a file portion), so a field takes only one.',
+          fix: `Keep one of @Relation, @Enum, @Polymorphic and @FileRelation on ${name}; use another field for the other.`,
         },
       );
     }
@@ -648,6 +664,15 @@ class EntityMetaImpl implements EntityMeta {
       ...(polymorphic === undefined
         ? {}
         : { polymorphic: { isMany: polymorphic.isMany === true } }),
+      ...(file === undefined
+        ? {}
+        : {
+            file: {
+              hook: file.hook ?? 'main',
+              isMany: file.isMany === true,
+              isWrapped: file.isWrapped === true,
+            },
+          }),
       ...(relation === undefined
         ? {}
         : {

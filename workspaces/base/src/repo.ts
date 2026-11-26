@@ -104,10 +104,13 @@ import { entities, type EntitySearchDocument } from './search.ts';
 import { entitySchema } from './entity-schema.ts';
 import { entityNames } from './entity-names.ts';
 import { encryptedFields } from './encrypted-fields.ts';
+import { entityFiles } from './file-relations.ts';
 import type { EntityEvent } from './entity-event.ts';
 import {
   ENTITY_TOPICS,
   type EntityEventData,
+  type FileChange,
+  type FilesEventData,
   type HistoryValue,
   type OutboxEvent,
   type RecordOutboxEvent,
@@ -1446,6 +1449,7 @@ export abstract class Repo<
     issues.throwIfAny(() => this._issueParams());
     this._checkCode(doc, Object.keys(doc));
     await this._portions(doc, Object.keys(doc));
+    await this._files(doc, Object.keys(doc), undefined);
     await this._checkParent(doc, undefined);
     const now = new Date().toISOString();
     const user = this._user();
@@ -1473,6 +1477,11 @@ export abstract class Repo<
       ? this._event(ENTITY_TOPICS.recordWritten, iso, doc, {})
       : undefined;
     const own = this._ownEvents(doc, options.events);
+    const files = this._filesEvent(
+      iso,
+      doc,
+      entityFiles.changesOf(this.definition, undefined, doc),
+    );
     await this._transaction(async (tx) => {
       await this._claim(tx, col, key, this._sealed(doc), 'id');
       for (const u of keyed) {
@@ -1481,6 +1490,7 @@ export abstract class Repo<
       const emit = this._emitter(tx, iso, doc['_revision'] as number);
       await emit(created);
       await emit(written);
+      await emit(files);
       for (const e of own) {
         await emit(e);
       }
@@ -1564,6 +1574,7 @@ export abstract class Repo<
     issues.throwIfAny(() => this._issueParams());
     this._checkCode(next, changed);
     await this._portions(next, changed);
+    await this._files(next, changed, current);
     await this._checkParent(next, current);
     Object.assign(next, {
       updatedAt: new Date().toISOString(),
@@ -1596,6 +1607,11 @@ export abstract class Repo<
       : undefined;
     const pairChanged = this._pairChanged(current, next) ? this._pairEvent(iso, next) : undefined;
     const own = this._ownEvents(next, options.events);
+    const files = this._filesEvent(
+      iso,
+      next,
+      entityFiles.changesOf(this.definition, current, next),
+    );
     // Every record leaves its lifecycle event, so every update is a transaction.
     const updated = this._lifecycle('record-updated', iso, next, {
       before: current,
@@ -1616,6 +1632,7 @@ export abstract class Repo<
       await emit(event);
       await emit(written);
       await emit(pairChanged);
+      await emit(files);
       for (const e of own) {
         await emit(e);
       }
@@ -2336,8 +2353,55 @@ export abstract class Repo<
         }
       }
     }
-    await Promise.all([this._fill(slots, enums), this._nameWriters(views)]);
+    await Promise.all([this._fill(slots, enums), this._fillFiles(views), this._nameWriters(views)]);
     return views;
+  }
+
+  /**
+   * Turns the file portions of the views into the pairs of their files (`FilePair`, with its media
+   * type, size and link), read once per file hook for all the views, through its pair source
+   * (`pairSources.file`); a wrapped file gets its pair in `pair` and keeps its `custom`. A file the
+   * hook does not give, or a hook that cannot be read, is named `?{id}`, as a relation is.
+   */
+  private async _fillFiles(views: readonly EntityDocument[]): Promise<void> {
+    const fields = entityFiles.fieldsOf(this.definition);
+    if (fields.length === 0) {
+      return;
+    }
+    const byHook = new Map<string, EntityDocument[]>();
+    for (const view of views) {
+      for (const field of fields) {
+        const file = field.file;
+        const value = view[field.name];
+        for (const item of Array.isArray(value) ? (value as unknown[]) : [value]) {
+          const portion =
+            file?.isWrapped === true ? (isObject(item) ? item['pair'] : undefined) : item;
+          if (file !== undefined && isObject(portion) && typeof portion['id'] === 'string') {
+            byHook.set(file.hook, [...(byHook.get(file.hook) ?? []), portion]);
+          }
+        }
+      }
+    }
+    const language = entityContext.language() ?? '';
+    await Promise.all(
+      [...byHook].map(async ([hook, portions]) => {
+        const ids = [...new Set(portions.map((p) => String(p['id'])))];
+        const source = pairSources.file(hook);
+        const pairs =
+          source === undefined
+            ? undefined
+            : await this._pairsOf(source.entity, ids, language, source);
+        for (const portion of portions) {
+          const id = String(portion['id']);
+          const pair = pairs?.get(id);
+          if (pair === undefined) {
+            portion['name'] = `?${id}`;
+          } else {
+            Object.assign(portion, pair);
+          }
+        }
+      }),
+    );
   }
 
   /**
@@ -2544,8 +2608,9 @@ export abstract class Repo<
     entity: string,
     ids: readonly string[],
     language: string,
+    given?: PairSource,
   ): Promise<Map<string, Pair> | undefined> {
-    const source = pairSources.find(entity);
+    const source = given ?? pairSources.find(entity);
     if (source === undefined) {
       log.warn('a relation has no pair source; its records are named by their ids', { entity });
       return undefined;
@@ -3080,6 +3145,14 @@ export abstract class Repo<
       if (read.value['_trashId'] === undefined) {
         await emit(this._pairEvent(iso, { ...read.value, _revision: revision }));
       }
+      // Its files go with it; a trashed record kept them, so it can be recovered.
+      await emit(
+        this._filesEvent(
+          iso,
+          { ...read.value, _revision: revision },
+          entityFiles.releaseAllOf(this.definition),
+        ),
+      );
     });
     if (found === undefined) {
       return false;
@@ -3835,6 +3908,7 @@ export abstract class Repo<
       entityMeta.verify([this.cls]);
       encryptedFields.assertProtection(this.definition);
       encryptedFields.assertHistoryProtection(this.cls, this.definition);
+      entityFiles.assertHooks(this.definition);
       this._isVerified = true;
     }
   }
@@ -4634,6 +4708,83 @@ export abstract class Repo<
       }
       doc[field.name] = isMany ? out : out[0];
     }
+  }
+
+  /**
+   * Turns the file fields among `names` into what is stored (`entityFiles.normalize`) and checks
+   * that the files the write gains (not in `before`) exist: one `pairs` of every new id per hook.
+   * Claiming them is left to the outbox (`entity.files-changed`), after the write.
+   * @throws {InvalidPortionError}, {RelationNotFoundError} for a file the hook does not have;
+   * {DeveloperError} `leyyo.entity.file-hook-missing`.
+   */
+  private async _files(
+    doc: EntityDocument,
+    names: readonly string[],
+    before: EntityDocument | undefined,
+  ): Promise<void> {
+    const def = this.definition;
+    const fields = entityFiles
+      .fieldsOf(def)
+      .filter((f) => names.includes(f.name) && doc[f.name] !== undefined);
+    if (fields.length === 0) {
+      return;
+    }
+    entityFiles.assertHooks(def);
+    for (const field of fields) {
+      const value = entityFiles.normalize(def, field, doc[field.name]);
+      if (value === undefined) {
+        Reflect.deleteProperty(doc, field.name);
+      } else {
+        doc[field.name] = value;
+      }
+    }
+    const known = before === undefined ? [] : entityFiles.itemsOf(def, before);
+    const gained = entityFiles
+      .itemsOf(def, doc)
+      .filter((i) => !known.some((k) => k.hook === i.hook && k.id === i.id));
+    for (const hook of new Set(gained.map((i) => i.hook))) {
+      const items = gained.filter((i) => i.hook === hook);
+      const source = pairSources.file(hook);
+      const found = new Set(
+        (source === undefined ? [] : await source.pairsOf(items.map((i) => i.id))).map((p) => p.id),
+      );
+      const missing = items.find((i) => !found.has(i.id));
+      if (missing !== undefined) {
+        throw new RelationNotFoundError({ entity: def.fqn, field: missing.field, id: missing.id });
+      }
+    }
+  }
+
+  /**
+   * The `entity.files-changed` event of a write, when it changed the files of the record: keyed by
+   * the record's URN with `#files`, so the claims and releases of a record keep their order among
+   * themselves without waiting behind its other events while a file hook is down.
+   */
+  private _filesEvent(
+    iso: readonly string[],
+    doc: EntityDocument,
+    changes: readonly FileChange[],
+  ): OutboxDraft | undefined {
+    if (changes.length === 0) {
+      return undefined;
+    }
+    const def = this.definition;
+    const id = scalar(doc['id']);
+    const data: FilesEventData = {
+      entity: def.fqn,
+      id,
+      revision: doc['_revision'] as number,
+      ...(def.isolation.length === 0 ? {} : { isolation: this._isolationOf(iso) }),
+      owner: { urn: [def.fqn, ...iso].join(':'), id },
+      changes,
+    };
+    return {
+      id: randomUUID(),
+      topic: ENTITY_TOPICS.filesChanged,
+      key: `${this.urn(doc as T)}#files`,
+      data,
+      dataVersion: 1,
+    };
   }
 
   /**

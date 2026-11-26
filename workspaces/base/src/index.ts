@@ -18,6 +18,7 @@ export {
   InPair,
   PlainId,
   Polymorphic,
+  FileRelation,
   Relation,
   Search,
   Sortable,
@@ -32,6 +33,7 @@ export {
   type ExchangeOptions,
   type FilterableOptions,
   type PolymorphicOptions,
+  type FileRelationOptions,
   type RelationDefinition,
   type RelationOptions,
   type UniqueOptions,
@@ -78,6 +80,7 @@ export { UnknownFieldError } from './errors/unknown-field.error.ts';
 export { EntityGraph, type GraphEdge, type GraphPath } from './graph.ts';
 export {
   type EntityMeta,
+  type FileField,
   entityMeta,
   type DerivedField,
   type EntityDefinition,
@@ -100,6 +103,9 @@ export {
   type EntityEventData,
   type HistoryValue,
   type ExchangeEventData,
+  type FileChange,
+  type FileOwnerRef,
+  type FilesEventData,
   type OutboxEvent,
   type OutboxHandler,
   type OutboxRelayOptions,
@@ -153,6 +159,13 @@ export {
   type RemotePairSource,
 } from './relations.ts';
 export { RelationSettings } from './relation.settings.ts';
+export {
+  entityFiles,
+  type EntityFileHook,
+  type EntityFileItem,
+  type EntityFileHooks,
+  type EntityFiles,
+} from './file-relations.ts';
 export { EntityPairListener } from './pair-listener.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
 export { EntitySearchFeeder } from './feeder.ts';

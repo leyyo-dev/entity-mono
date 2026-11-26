@@ -5,6 +5,7 @@ import { entityNames } from './entity-names.ts';
 import type { EntityGraph } from './graph.ts';
 import { entityMeta } from './meta.ts';
 import { entityEventCheck } from './entity-event-check.ts';
+import { entityFiles } from './file-relations.ts';
 import {
   ENTITY_TOPICS,
   type EntityEventData,
@@ -12,6 +13,7 @@ import {
   type OutboxEvent,
   type OutboxHandler,
   type SchemaEventData,
+  type FilesEventData,
 } from './outbox.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 import type { BulkOptions } from './repo.ts';
@@ -172,6 +174,12 @@ export class EntityWorker implements OutboxHandler {
       }
       return;
     }
+    if (topic === ENTITY_TOPICS.filesChanged) {
+      if (entityEventCheck.isFiles(topic, data)) {
+        await this._files(data);
+      }
+      return;
+    }
     const event = entityNames.eventOf(topic);
     // `record-created` and `record-updated` are for history and other listeners, not for jobs.
     if (
@@ -191,6 +199,17 @@ export class EntityWorker implements OutboxHandler {
     const count = (await repo?.upgradeStored(this._bulk())) ?? 0;
     if (count > 0) {
       log.info('stored records upgraded', { entity: data.entity, schema: data.schema, count });
+    }
+  }
+
+  /**
+   * Claims and releases the files of a record through the file hooks, when this service has the
+   * entity's repository (the topic is shared by every service); a failed call fails the event, so
+   * it is tried again: the calls are idempotent.
+   */
+  private async _files(data: FilesEventData): Promise<void> {
+    if (repositories.list().some((r) => r.definition.fqn === data.entity)) {
+      await entityFiles.apply(data);
     }
   }
 

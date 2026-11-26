@@ -11,6 +11,7 @@ import { cache, type CacheBase } from '@leyyo/cache';
 import type { Pair } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
 import { entityNames } from './entity-names.ts';
+import { entityFiles } from './file-relations.ts';
 import { entityMeta } from './meta.ts';
 import { RelationSettings } from './relation.settings.ts';
 import { repositories } from './repositories.ts';
@@ -75,6 +76,13 @@ export interface PairSources {
   remote(entity: AnyClass | string, remote: RemotePairSource): void;
   /** The source of the entity: its local repository, else its remote; `undefined` when none. */
   find(entity: string): PairSource | undefined;
+  /**
+   * The source of the files of a file hook of `@leyyo/file` (`@FileRelation`), by the hook's name:
+   * its pairs (`FilePair`s) in parts of `RelationSettings.partSize`; `undefined` when the hook is
+   * not attached. Its pairs are never cached: a file's link may be signed and expire. It is not in
+   * `entities()`: files have no pair topics.
+   */
+  file(hook: string): PairSource | undefined;
   /** The FQNs of every pair source: the local repositories and the remotes, each once. */
   entities(): readonly string[];
   /**
@@ -170,6 +178,25 @@ class PairSourcesImpl implements PairSources {
       };
     }
     return this._remotes.get(entity);
+  }
+
+  file(hook: string): PairSource | undefined {
+    const found = entityFiles.hookOf(hook);
+    if (found === undefined) {
+      return undefined;
+    }
+    return {
+      entity: `leyyo.file.${hook}`,
+      isLocal: false,
+      // Unknown: the pairs are never kept in the pair caches.
+      isolation: undefined,
+      code: undefined,
+      pairsOf: async (ids) => {
+        const parts = await Promise.all(partsOf(ids).map((part) => found.pairs(part)));
+        return parts.flatMap((p) => [...p]);
+      },
+      portionsOf: (ids) => Promise.resolve(ids.map((id) => ({ id }))),
+    };
   }
 
   entities(): readonly string[] {
