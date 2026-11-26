@@ -11,7 +11,13 @@ import {
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
 import { entityContext } from './context.ts';
-import { defs, type DerivedDefinition, type EntityOptions } from './decorators.ts';
+import {
+  defs,
+  isSystemField,
+  PlainId,
+  type DerivedDefinition,
+  type EntityOptions,
+} from './decorators.ts';
 import type { PairKey } from '@leyyo/entity-types';
 import type { DerivedWhen } from './derived-when.ts';
 import type { SearchLevel } from '@leyyo/entity-types';
@@ -307,7 +313,9 @@ class EntityMetaImpl implements EntityMeta {
   private _verify(cls: AnyClass): void {
     const def = this.of(cls);
     const declared = new Set([
-      ...fieldsOf(cls).map((f) => f.name),
+      ...fieldsOf(cls)
+        .map((f) => f.name)
+        .filter((name) => !isSystemField(cls, name)),
       ...def.fields.keys(),
       ...def.isolation,
     ]);
@@ -478,7 +486,12 @@ class EntityMetaImpl implements EntityMeta {
     }
     for (const spec of fieldsOf(cls)) {
       const field = def.fields.get(spec.name);
-      if (spec.name.endsWith('Id') && field?.relation === undefined && this._isText(spec.node)) {
+      if (
+        spec.name.endsWith('Id') &&
+        field?.relation === undefined &&
+        this._isText(spec.node) &&
+        registry.decoratorsOf(cls, { def: PlainId, member: spec.name }).length === 0
+      ) {
         log.warn('a plain text field ends with Id; is it a relation?', {
           entity: def.fqn,
           field: spec.name,

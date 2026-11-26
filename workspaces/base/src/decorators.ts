@@ -1,7 +1,13 @@
 import {
   builtin,
   DeveloperError,
+  Field,
+  refType,
   registry,
+  ServerSet,
+  toNode,
+  unionType,
+  type TypeInput,
   classFqnOf,
   setFqn,
   type Namespace,
@@ -12,6 +18,7 @@ import {
 } from '@leyyo/core';
 import { PairKeyItems, type PairKey } from '@leyyo/entity-types';
 import './stereotypes.ts';
+import { SysUserDto } from './sys-user.dto.ts';
 import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
@@ -288,9 +295,74 @@ export const Entity = entityDef.factory(
       context.addInitializer(function (this: unknown) {
         setFqn(this as object, name);
         stereotypes.$leyyo.mark(this as object, 'dto', { sub: 'entity' });
+        declareSystemFields(this as AnyClass);
       });
     },
 );
+
+/**
+ * The system fields every stored record carries (the leyyo rule `pag.3`), by their type; the
+ * repository writes them, so they are `@ServerSet` and an input never sets them. `createdBy` and
+ * `updatedBy` hold who wrote as stored, a `SysUserDto` (a named type in GraphQL and OpenAPI); the
+ * routes of `@leyyo/entity-http` send them as pairs. The hidden ones (`_trashId`, `_schema`, `_auth`) are no field.
+ */
+const SYSTEM_FIELDS: readonly (readonly [string, TypeInput])[] = [
+  ['createdAt', 'leyyo.core.PlainText | undefined'],
+  ['createdBy', unionType(toNode(SysUserDto), refType('undefined'))],
+  ['updatedAt', 'leyyo.core.PlainText | undefined'],
+  ['updatedBy', unionType(toNode(SysUserDto), refType('undefined'))],
+  ['_revision', 'leyyo.core.Integer | undefined'],
+];
+
+/**
+ * Declares the system fields on an entity class that does not declare them itself, so a handler
+ * that answers with a record (`repo.insert(...)`) sends them instead of dropping them with a
+ * warning. Called once the class is defined, through the protocol of a TC39 field decorator.
+ */
+function declareSystemFields(cls: AnyClass): void {
+  const added = new Set<string>();
+  addedSystemFields.set(cls, added);
+  const metadata = (cls as { [Symbol.metadata]?: DecoratorMetadataObject | null })[Symbol.metadata];
+  if (metadata === undefined || metadata === null) {
+    return;
+  }
+  for (const [name, type] of SYSTEM_FIELDS) {
+    if (registry.decoratorsOf(cls, { def: Field, member: name }).length > 0) {
+      continue;
+    }
+    const context = {
+      kind: 'field',
+      name,
+      static: false,
+      private: false,
+      metadata,
+      access: { has: () => false, get: () => undefined, set: () => undefined },
+      addInitializer: () => undefined,
+    } as unknown as ClassFieldDecoratorContext;
+    ServerSet()(undefined, context);
+    Field(type)(undefined, context);
+    added.add(name);
+  }
+}
+
+/** The system fields `@Entity` declared on each class (not the ones the class declares itself). */
+const addedSystemFields = new WeakMap<AnyClass, ReadonlySet<string>>();
+
+/**
+ * Whether `name` is a system field `@Entity` declared on `cls` (`createdAt`, `_revision`, ...): a
+ * field of every record, not of the entity, so the checks of the entity's own fields skip it.
+ */
+export function isSystemField(cls: AnyClass, name: string): boolean {
+  return addedSystemFields.get(cls)?.has(name) === true;
+}
+
+/**
+ * The system fields `@Entity` declared on `cls`, for the input DTOs made from an entity class,
+ * which leave them out (the repository writes them).
+ */
+export function systemFieldsOf(cls: AnyClass): readonly string[] {
+  return [...(addedSystemFields.get(cls) ?? [])];
+}
 
 function fieldDef<O>(name: string, validate?: (options: O) => void): DecoratorDef<O> {
   const fqn = `leyyo.entity.${name}`;
@@ -325,6 +397,7 @@ const filterableDef = fieldDef<FilterableOptions | undefined>('Filterable');
 const sortableDef = fieldDef<undefined>('Sortable');
 const inHistoryDef = fieldDef<undefined>('InHistory');
 const inListDef = fieldDef<undefined>('InList');
+const plainIdDef = fieldDef<undefined>('PlainId');
 const clonableDef = fieldDef<undefined>('Clonable');
 const immutableDef = fieldDef<undefined>('Immutable');
 const searchDef = fieldDef<{ readonly level: SearchLevel }>('Search', (o) => {
@@ -376,6 +449,13 @@ export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
  * columns of the entity's list, with `id`. An entity without any sends whole records.
  */
 export const InList = inListDef.factory(() => inListDef.decorate());
+/**
+ * The field is an id of something that is no entity of this service (a payment provider's
+ * customer id, a write of a journal, an id of another product): a plain text on purpose, so the
+ * start leaves out its warning "a plain text field ends with Id; is it a relation?". A record of
+ * an entity is referred to with `@Relation`, which keeps its portion current and its deletes.
+ */
+export const PlainId = plainIdDef.factory(() => plainIdDef.decorate());
 /** The field is copied when a record is cloned. */
 export const Clonable = clonableDef.factory(() => clonableDef.decorate());
 /**

@@ -30,7 +30,7 @@ import {
   Query,
   Status,
 } from '@leyyo/common-http';
-import { entityMeta, type EntityDocument } from '@leyyo/entity';
+import { entityMeta, systemFieldsOf, type EntityDocument } from '@leyyo/entity';
 import type {
   FilterCondition,
   FilterOp,
@@ -271,7 +271,9 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     }
   }
   const record = entity as DtoClass<EntityDocument>;
-  const body = declared.has('id') ? OmitType(record, ['id']) : record;
+  // The repository writes the id of a new record and the system fields of every one.
+  const omitted = [...(declared.has('id') ? ['id'] : []), ...systemFieldsOf(entity)];
+  const body = omitted.length > 0 ? OmitType(record, omitted) : record;
 
   // Sources are declared on subclasses: mapped types copy field types, not HTTP sources.
   class Create extends body {

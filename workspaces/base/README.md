@@ -34,6 +34,16 @@ npm install @leyyo/core @leyyo/entity
 
 ## Relations
 
+A text field whose name ends with `Id` and is no `@Relation` is warned about at start ("a plain
+text field ends with Id; is it a relation?"): a record of another entity is referred to with
+`@Relation`, which keeps its portion current, applies `onDelete` and indexes it. An id of
+something that is no entity of this service (a payment provider's customer id, a journal entry,
+another product's id) says so with `@PlainId()`, and the warning leaves it out:
+
+```ts
+@Field('leyyo.core.PlainText') @PlainId() stripeCustomerId!: string;
+```
+
 - A record is named by `repo.ref(doc)`: `{ entity, id }`, plus `isolation` for an isolated entity;
   `repo.urn(doc)` is only a derived key for event keys and logs.
 - Going in, a related value is `{ id }` (a list `{ id }[]`, never mixed up); an id has the form of
@@ -116,7 +126,11 @@ npm install @leyyo/core @leyyo/entity
   service), `clients.hook(...)` those of `client` (the OIDC service); one object may serve both.
   Without a hook a part is `{ id, name: id }`, an id the hook does not know `{ id, name: '?{id}' }`.
 - Answers carry the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy`,
-  `_revision`); `_trashId`, `_schema` and `_auth` stay inside. `repo.selectOf(fields, 'list')`
+  `_revision`); `_trashId`, `_schema` and `_auth` stay inside. `@Entity` declares them on the class
+  (`@ServerSet`, so an input never sets them; `createdBy` and `updatedBy` as `SysUserDto`, a named
+  type in GraphQL and OpenAPI), so a handler that answers with a record (`return repo.insert(x)`)
+  keeps them; a field the class declares itself stays its own (`systemFieldsOf(cls)` lists the
+  others). The bodies of `@leyyo/entity-http` and `@leyyo/entity-graphql` leave them out. `repo.selectOf(fields, 'list')`
   reads the `fields` of a caller (`@InList` fields by default, `*` the whole record) and
   `repo.actionRules(candidates)` with `repo.actionsFor(doc, rules)` the `_actions` of each record;
   `actionsOf(doc, allowed)` of a repository narrows them by the record's state and refuses the same

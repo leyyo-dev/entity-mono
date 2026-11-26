@@ -16,10 +16,12 @@ export {
   InHistory,
   InList,
   InPair,
+  PlainId,
   Polymorphic,
   Relation,
   Search,
   Sortable,
+  systemFieldsOf,
   Unique,
   type DerivedDefinition,
   type DerivedOptions,
@@ -34,6 +36,7 @@ export {
   type RelationOptions,
   type UniqueOptions,
 } from './decorators.ts';
+export { SysUserDto } from './sys-user.dto.ts';
 export {
   entityContext,
   type ContextReader,

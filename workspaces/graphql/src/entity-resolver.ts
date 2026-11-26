@@ -22,6 +22,7 @@ import { HttpList, PageQuery } from '@leyyo/common-http';
 import {
   entityMeta,
   repositories,
+  systemFieldsOf,
   type EntityDocument,
   type EntityField,
   type Repo,
@@ -157,7 +158,9 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     }
   }
   const record = entity as DtoClass<EntityDocument>;
-  const body = declared.has('id') ? OmitType(record, ['id']) : record;
+  // The repository writes the id of a new record and the system fields of every one.
+  const omitted = [...(declared.has('id') ? ['id'] : []), ...systemFieldsOf(entity)];
+  const body = omitted.length > 0 ? OmitType(record, omitted) : record;
 
   class Create extends body {
     @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined') id?: string | number;

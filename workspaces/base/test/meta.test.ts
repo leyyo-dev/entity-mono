@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { defineNamespace, Field, getFqn, logger } from '@leyyo/core';
+import { defineNamespace, Field, fieldsOf, getFqn, logger, parseInput } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Clonable,
@@ -11,8 +11,11 @@ import {
   Filterable,
   I18n,
   InHistory,
+  PlainId,
   Relation,
   Sortable,
+  SysUserDto,
+  systemFieldsOf,
   Unique,
 } from '@leyyo/entity';
 
@@ -107,6 +110,35 @@ describe('definitions', () => {
       testTool.codeOf(() => entityMeta.of(Date)),
       'leyyo.entity.not-entity',
     );
+  });
+});
+
+describe('system fields', () => {
+  test('[entity-t581] every entity declares the system fields of its records, set by the server only', () => {
+    @Entity('test.entity.Note', { mode: 'current' })
+    class Note {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') text!: string;
+      // A system field the class declares itself stays its own.
+      @Field('date | undefined') updatedAt?: Date;
+    }
+    testMatch.same(systemFieldsOf(Note), ['createdAt', 'createdBy', 'updatedBy', '_revision']);
+    const fields = new Map(fieldsOf(Note).map((f) => [f.name, f]));
+    for (const name of systemFieldsOf(Note)) {
+      assert.equal(fields.get(name)?.serverSet, true, name);
+    }
+    // A named type, so GraphQL and OpenAPI show who wrote with its fields.
+    assert.ok(JSON.stringify(fields.get('createdBy')?.node).includes('SysUserDto'));
+    assert.ok(getFqn(SysUserDto)?.startsWith('leyyo.entity.'));
+    // An input never sets them; the entity's own fields are unchanged.
+    const parsed = parseInput<Record<string, unknown>>(
+      { id: 'n1', text: 'x', createdAt: '2020-01-01T00:00:00Z', _revision: 9 },
+      Note,
+    );
+    assert.equal(parsed['createdAt'], undefined);
+    assert.equal(parsed['_revision'], undefined);
+    assert.equal(parsed['text'], 'x');
+    assert.equal(entityMeta.of(Note).fields.has('createdAt'), false);
   });
 });
 
@@ -332,6 +364,20 @@ describe('rules', () => {
     assert.ok(
       lines.map((l) => l.message).includes('a plain text field ends with Id; is it a relation?'),
     );
+  });
+
+  test('[entity-t582] @PlainId marks an id of something that is no entity, without the warning', () => {
+    const lines = logger.$testCapture();
+    @Entity('test.entity.Payment')
+    class Payment {
+      @Field('leyyo.core.PlainText') @PlainId() stripeCustomerId!: string;
+      @Field('leyyo.core.PlainText') orderId!: string;
+    }
+    entityMeta.verify([Payment]);
+    const warned = lines
+      .filter((l) => l.message === 'a plain text field ends with Id; is it a relation?')
+      .map((l) => (l.fields as { field?: string } | undefined)?.field);
+    testMatch.same(warned, ['orderId']);
   });
 
   test('[entity-t207] system and isolation fields are never relations or enums', () => {
