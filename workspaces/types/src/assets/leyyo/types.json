@@ -146,6 +146,21 @@
         }
       }
     },
+    "leyyo.entity.PairWrap": {
+      "example": "`cover: { pair: { id: 'f1', name: 'cover.jpg' }, custom: { caption: 'Front' } }`",
+      "params": [
+        "T",
+        "E"
+      ],
+      "fields": {
+        "pair": {
+          "type": "T"
+        },
+        "custom": {
+          "type": "E | undefined"
+        }
+      }
+    },
     "leyyo.entity.Portion": {
       "example": "`brand: { id: 'b1', country: { id: 'TR' } }`",
       "params": [

@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, test } from 'vitest';
 import type {
   Pair,
+  PairWrap,
   Portion,
   RecordPortion,
   RecordRef,
@@ -23,6 +24,20 @@ describe('portion and pair', () => {
       bgColor?: string;
       url?: string;
     }>();
+  });
+});
+
+describe('pair wrap', () => {
+  test('[entity-t620] a wrap holds the pair and the optional values of its use', () => {
+    interface ImagePair extends Pair {
+      alt: string;
+    }
+    expectTypeOf<PairWrap<ImagePair, { caption: string }>>().toEqualTypeOf<{
+      pair: ImagePair;
+      custom?: { caption: string };
+    }>();
+    expectTypeOf<{ pair: { id: 'f1'; name: 'a.png' } }>().toExtend<PairWrap<Pair>>();
+    expectTypeOf<{ pair: { id: 'f1' } }>().not.toExtend<PairWrap<Pair>>();
   });
 });
 

@@ -34,6 +34,20 @@ export interface Pair<I extends EntityId = string> {
 }
 
 /**
+ * A pair wrapped with what belongs to its use in one record, not to its source: `pair` is the
+ * related record's pair as reads give it, `custom` the record's own values about it (a caption, an
+ * order, a role). A field of the related thing itself extends the pair type instead
+ * (`interface ImagePair extends FilePair { alt: string }`).
+ * @example `cover: { pair: { id: 'f1', name: 'cover.jpg' }, custom: { caption: 'Front' } }`
+ */
+export interface PairWrap<T extends Pair<EntityId>, E = Record<string, unknown>> {
+  /** The pair of the related record. */
+  pair: T;
+  /** The values of this use of it in the record; missing when it has none. */
+  custom?: E;
+}
+
+/**
  * Who wrote a record, as it is stored and travels in events: plain ids, taken from the token and
  * the call's context. Empty parts are left out: `{}` means nothing was known.
  *

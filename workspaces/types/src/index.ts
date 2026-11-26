@@ -3,6 +3,7 @@ export type {
   EntityId,
   ExchangePortion,
   Pair,
+  PairWrap,
   Portion,
   RecordPortion,
   RecordRef,
