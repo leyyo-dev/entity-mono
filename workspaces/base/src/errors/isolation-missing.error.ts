@@ -1,8 +1,8 @@
 import { ErrorDef, ForbiddenError } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** The call has no value for an isolation of the entity, e.g. no tenant. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: '{{entity}} needs the {{isolation}} of the caller',
-  fqn: 'leyyo.entity.IsolationMissingError',
 })
 export class IsolationMissingError extends ForbiddenError {}

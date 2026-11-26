@@ -1,11 +1,11 @@
 import { ConflictError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /**
  * `insert` found a record with the key already, or a write broke a unique index: then the
  * index is in its params (`index`).
  */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'Record {{key}} already exists in {{collection}}',
-  fqn: 'leyyo.entity.StoreExistsError',
 })
 export class StoreExistsError extends ConflictError {}

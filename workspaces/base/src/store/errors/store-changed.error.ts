@@ -1,8 +1,8 @@
 import { ConflictError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../../namespace.ts';
 
 /** The record changed since it was read: its CAS does not match. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'Record {{key}} in {{collection}} changed since it was read',
-  fqn: 'leyyo.entity.StoreChangedError',
 })
 export class StoreChangedError extends ConflictError {}

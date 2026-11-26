@@ -1,8 +1,8 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** The input has fields the entity does not declare, and the entity rejects them. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: '{{entity}} has no fields {{fields}}',
-  fqn: 'leyyo.entity.UnknownFieldError',
 })
 export class UnknownFieldError extends UnprocessableContentError {}

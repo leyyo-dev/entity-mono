@@ -1,8 +1,8 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** A relation names a record that does not exist. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: '{{entity}}.{{field}} refers to a missing record {{id}}',
-  fqn: 'leyyo.entity.RelationNotFoundError',
 })
 export class RelationNotFoundError extends UnprocessableContentError {}

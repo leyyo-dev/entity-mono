@@ -1,8 +1,8 @@
 import { ConflictError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** Another record of the isolation already has the value of a unique field. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'Another {{entity}} has the same {{field}}',
-  fqn: 'leyyo.entity.UniqueConflictError',
 })
 export class UniqueConflictError extends ConflictError {}

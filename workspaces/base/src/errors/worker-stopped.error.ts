@@ -1,8 +1,8 @@
 import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** The worker stops: the running job ends between two records and its event is left for later. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: 'The worker stops; the job of {{entity}} is left for later',
-  fqn: 'leyyo.entity.WorkerStoppedError',
 })
 export class WorkerStoppedError extends ServiceUnavailableError {}

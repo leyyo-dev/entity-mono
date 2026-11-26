@@ -1,8 +1,8 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
 
 /** An exchange amount has no known currency or no finite amount. */
-@ErrorDef({
+@ErrorDef(FQN, {
   message: '{{entity}}.{{field}} is not a valid exchange amount',
-  fqn: 'leyyo.entity.InvalidExchangeError',
 })
 export class InvalidExchangeError extends UnprocessableContentError {}
