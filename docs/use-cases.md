@@ -813,6 +813,8 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
 
 **entity-u66**
 
+**entity-e603** entity-t600, entity-t601, entity-t602 — The view and the inputs are named after the entity in the documents (`velo.orders.OrderView`, `velo.orders.OrderCreate`); the inputs shared by every entity are one type (`leyyo.entity.http.IdsDto`)
+
 ## Pairs in GraphQL: one `Pair` interface, a pair type per entity (2026-11-19, todo [34])
 
 **Situation.** A bike list in the web shop shows the brand and the model of every bike, and the
@@ -1103,6 +1105,26 @@ purges the search tombstones by age and orders the search writes of one record a
 (external versioning per engine or a lock per record).
 
 **entity-u75**
+
+## A stored record with its system fields typed: `Stored<T>` (2026-11-26)
+
+**Situation.** The repository writes `createdAt`, `createdBy`, `updatedAt`, `updatedBy` and
+`_revision` on every record, but an entity class declares only its own fields, so
+`(await bikes.get(id))._revision` was `unknown` and a class had to write
+`declare readonly _revision: number` to send the revision back with an edit.
+
+**What Leyyo offers.** `Stored<T>` of `@leyyo/entity-types`, `T` with its system fields typed as
+stored (`StoredFields`). The reads and writes of a repository (`find`, `get`, `getMany`, `findBy`,
+`getBy`, `list`, `listInternal`, `insert`, `update`, `replace`, `upsert`, `setInternal`, `readIn`
+and the reads of `across()`) give it (`StoredRecord`). It is additive: a `Stored<Bike>` is still a
+`Bike`, so code that takes a `Bike` compiles as before; a repository without a class (`Repo`,
+documents of any shape) gives the system fields as optional, so casts written before
+(`doc as { id: string }`) compile too.
+
+**Why.** The repository knows these fields are there; the type should say so, instead of every
+entity class repeating it.
+
+**entity-u607** entity-t606
 
 ## At parity with NestJS
 

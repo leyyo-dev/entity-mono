@@ -509,9 +509,8 @@ describe('one read per target', () => {
 describe('who wrote', () => {
   test('[entity-t275] createdBy names user, client and actor; empty parts and an actor equal to the user are left out', async () => {
     const written = async (): Promise<unknown> =>
-      (await countries.insert({ id: `C${String(Date.now())}${String(Math.random())}`, name: 'x' }))[
-        'createdBy'
-      ];
+      (await countries.insert({ id: `C${String(Date.now())}${String(Math.random())}`, name: 'x' }))
+        .createdBy;
     client = undefined;
     user = undefined;
     actor = undefined;
@@ -534,22 +533,22 @@ describe('who wrote', () => {
   test('[entity-t539] createdBy carries the kind of the context and the topic of an event', async () => {
     const id = (): string => `K${String(Date.now())}${String(Math.random())}`;
     const cron = await asl.run('cron', () => countries.insert({ id: id(), name: 'x' }));
-    testMatch.same(cron['createdBy'], { kind: 'cron' });
+    testMatch.same(cron.createdBy, { kind: 'cron' });
     const event = await asl.run('event', async () => {
       messaging.set('destination', 'orders.order-created');
       return countries.insert({ id: id(), name: 'x' });
     });
-    testMatch.same(event['createdBy'], { kind: 'event', source: 'orders.order-created' });
+    testMatch.same(event.createdBy, { kind: 'event', source: 'orders.order-created' });
     // A transport writes the source of its call.
     const job = await asl.run('cron', () => {
       callHandler.set('source', 'nightly-cleanup');
       return countries.insert({ id: id(), name: 'x' });
     });
-    testMatch.same(job['createdBy'], { kind: 'cron', source: 'nightly-cleanup' });
+    testMatch.same(job.createdBy, { kind: 'cron', source: 'nightly-cleanup' });
     entityContext.use({ source: () => 'own-reader' });
     try {
       const own = await asl.run('cron', () => countries.insert({ id: id(), name: 'x' }));
-      testMatch.same(own['createdBy'], { kind: 'cron', source: 'own-reader' });
+      testMatch.same(own.createdBy, { kind: 'cron', source: 'own-reader' });
     } finally {
       entityContext.use({ source: () => undefined });
     }
@@ -644,7 +643,7 @@ describe('who wrote, named in views', () => {
     await countries.views([doc]);
     testMatch.same(asked, [['u7', 'admin'], ['admin']]);
     // The stored record keeps the ids.
-    testMatch.same((await countries.get(doc['id'] as string))['createdBy'], {
+    testMatch.same((await countries.get(doc['id'] as string)).createdBy, {
       user: 'u7',
       client: 'web',
       actor: 'admin',

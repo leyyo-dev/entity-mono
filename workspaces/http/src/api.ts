@@ -30,7 +30,7 @@ import {
   Query,
   Status,
 } from '@leyyo/common-http';
-import { entityMeta, systemFieldsOf, type EntityDocument } from '@leyyo/entity';
+import { entityMeta, entityNames, systemFieldsOf, type EntityDocument } from '@leyyo/entity';
 import type {
   FilterCondition,
   FilterOp,
@@ -134,6 +134,63 @@ export const servedRoutes = new WeakMap<AnyClass, ReadonlySet<EntityRoute>>();
 /** An optional list of a DTO. */
 const listOf = (cls: AnyClass): ReturnType<typeof unionType> =>
   unionType(arrayType(toNode(cls)), refType('undefined'));
+
+/** The id of a record, from the path. Shared by every entity, so a document has it once. */
+class IdOnlyDto {
+  @Path() @Field('leyyo.core.PlainText') id!: string;
+}
+setFqn(IdOnlyDto, 'leyyo.entity.http.IdOnlyDto');
+
+/** The id of a record and how its answer is cut (`GET /:id`). Shared by every entity, so a document has it once. */
+class OneQueryDto extends IdOnlyDto {
+  @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
+  @Query() @Field('boolean | undefined') actions?: boolean;
+}
+setFqn(OneQueryDto, 'leyyo.entity.http.OneQueryDto');
+
+/** A page of views and how they are cut (`GET`). Shared by every entity, so a document has it once. */
+class ViewQueryDto extends PageQuery {
+  @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
+  @Query() @Field('boolean | undefined') actions?: boolean;
+}
+setFqn(ViewQueryDto, 'leyyo.entity.http.ViewQueryDto');
+
+/** A page of pairs and the text searched. Shared by every entity, so a document has it once. */
+class PairSearchDto extends PageQuery {
+  @Query() @Field('leyyo.core.PlainText | undefined') query?: string;
+}
+setFqn(PairSearchDto, 'leyyo.entity.http.PairSearchDto');
+
+/** The ids of `POST .../pairs` and `.../portions`. Shared by every entity, so a document has it once. */
+class IdsDto {
+  @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) ids!: string[];
+}
+setFqn(IdsDto, 'leyyo.entity.http.IdsDto');
+
+/** The codes of `POST .../portions/find`. Shared by every entity, so a document has it once. */
+class CodesDto {
+  @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) codes!: string[];
+}
+setFqn(CodesDto, 'leyyo.entity.http.CodesDto');
+
+/** The search, conditions and sort of `POST .../filter`. Shared by every entity, so a document has it once. */
+class FilterDto extends ViewQueryDto {
+  @Field('leyyo.core.PlainText | undefined') query?: string;
+  @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
+  @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
+}
+setFqn(FilterDto, 'leyyo.entity.http.FilterDto');
+
+/** The groups, values, conditions and sort of `POST .../report`. Shared by every entity, so a document has it once. */
+class ReportDto extends PageQuery {
+  @Field('leyyo.core.PlainText | undefined') yaml?: string;
+  @Field('leyyo.core.PlainText[] | undefined') groupBy?: string[];
+  @Field(listOf(ReportValueDto)) values?: ReportValue[];
+  @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
+  @Field(listOf(FilterConditionDto)) having?: FilterCondition[];
+  @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
+}
+setFqn(ReportDto, 'leyyo.entity.http.ReportDto');
 
 /** The ids whose pairs are wanted (at most 1000). */
 export interface IdsInput {
@@ -294,6 +351,11 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     @Path() @Field('leyyo.core.PlainText') id!: string;
   }
 
+  // Named after the entity in documents: `velo.orders.OrderCreate`, never `Create_2`.
+  entityNames.nameType(Create, entity, 'Create', 'EntityApi');
+  entityNames.nameType(Replace, entity, 'Replace', 'EntityApi');
+  entityNames.nameType(Change, entity, 'Patch', 'EntityApi');
+  entityNames.nameType(Clone, entity, 'Clone', 'EntityApi');
   return { create: Create, replace: Replace, patch: Change, clone: Clone };
 }
 
@@ -327,6 +389,8 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     @Field('leyyo.core.Integer | undefined') _revision?: number;
     @Field('List<leyyo.core.PlainText> | undefined') _actions?: string[];
   }
+  // Its component is `velo.orders.OrderView`, its list `leyyo.http.HttpList_velo.orders.OrderView`.
+  entityNames.nameType(View, entity, 'View', 'EntityApi');
   const view = View;
   const pairs = HttpList.type(PairDto);
   const views = HttpList.type(view);
@@ -343,52 +407,11 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
       }
     };
 
-  class IdOnly {
-    @Path() @Field('leyyo.core.PlainText') id!: string;
-  }
-
-  class OneQuery extends IdOnly {
-    @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
-    @Query() @Field('boolean | undefined') actions?: boolean;
-  }
-
-  class ViewQuery extends PageQuery {
-    @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
-    @Query() @Field('boolean | undefined') actions?: boolean;
-  }
-
-  class PairSearch extends PageQuery {
-    @Query() @Field('leyyo.core.PlainText | undefined') query?: string;
-  }
-
-  class Ids {
-    @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) ids!: string[];
-  }
-
-  class Codes {
-    @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) codes!: string[];
-  }
-
-  class Filter extends ViewQuery {
-    @Field('leyyo.core.PlainText | undefined') query?: string;
-    @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
-    @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
-  }
-
-  class Report extends PageQuery {
-    @Field('leyyo.core.PlainText | undefined') yaml?: string;
-    @Field('leyyo.core.PlainText[] | undefined') groupBy?: string[];
-    @Field(listOf(ReportValueDto)) values?: ReportValue[];
-    @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
-    @Field(listOf(FilterConditionDto)) having?: FilterCondition[];
-    @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
-  }
-
   class Api implements EntityApiShape {
     /**
      *
      */
-    @On('pairs', Get('/pairs'), Input(PairSearch), Output(pairs))
+    @On('pairs', Get('/pairs'), Input(PairSearchDto), Output(pairs))
     pairs(input: PairSearchInput): Promise<HttpList<Pair>> {
       return contract(input);
     }
@@ -396,7 +419,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('pairsOf', Post('/pairs'), Input(Ids), Output(pairs), Status(200))
+    @On('pairsOf', Post('/pairs'), Input(IdsDto), Output(pairs), Status(200))
     pairsOf(input: IdsInput): Promise<HttpList<Pair>> {
       return contract(input);
     }
@@ -404,7 +427,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('pair', Get('/pairs/:id'), Input(IdOnly), Output(PairDto))
+    @On('pair', Get('/pairs/:id'), Input(IdOnlyDto), Output(PairDto))
     pair(input: IdInput): Promise<Pair> {
       return contract(input);
     }
@@ -414,7 +437,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * in their order; missing ones are left out and `pagination` is `{}`. For services only: the
      * controller takes a machine token alone (`@RequireM2m()` of `@leyyo/security`).
      */
-    @On('portionsOf', Post('/portions'), Input(Ids), Output(views), Status(200))
+    @On('portionsOf', Post('/portions'), Input(IdsDto), Output(views), Status(200))
     portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
@@ -426,13 +449,13 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * embeds the entity sends here what `portionsOf` did not find as an id: only this service
      * knows the form of its ids. For services only, like `portionsOf`.
      */
-    @On('portionsByCode', Post('/portions/find'), Input(Codes), Output(views), Status(200))
+    @On('portionsByCode', Post('/portions/find'), Input(CodesDto), Output(views), Status(200))
     portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 
     /** One portion; a missing record is 404. For services only, like `portionsOf`. */
-    @On('portion', Get('/portions/:id'), Input(IdOnly), Output(view))
+    @On('portion', Get('/portions/:id'), Input(IdOnlyDto), Output(view))
     portion(input: IdInput): Promise<EntityDocument> {
       return contract(input);
     }
@@ -440,7 +463,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('filter', Post('/filter'), Input(Filter), Output(views), Status(200))
+    @On('filter', Post('/filter'), Input(FilterDto), Output(views), Status(200))
     filter(input: FilterInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
@@ -449,7 +472,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     @On(
       'report',
       Post('/report'),
-      Input(Report),
+      Input(ReportDto),
       Output(HttpList.type('Record<string, unknown>')),
       Status(200),
     )
@@ -460,7 +483,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('list', Get(), Input(ViewQuery), Output(views))
+    @On('list', Get(), Input(ViewQueryDto), Output(views))
     list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
@@ -476,7 +499,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('one', Get('/:id'), Input(OneQuery), Output(view))
+    @On('one', Get('/:id'), Input(OneQueryDto), Output(view))
     one(input: IdInput & ViewInput): Promise<EntityDocument> {
       return contract(input);
     }
@@ -500,7 +523,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('remove', Delete('/:id'), Input(IdOnly), Output('undefined'))
+    @On('remove', Delete('/:id'), Input(IdOnlyDto), Output('undefined'))
     remove(input: IdInput): Promise<void> {
       return contract(input);
     }
@@ -517,7 +540,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * The record as the store holds it, for an admin or support view (`repo.raw`): every field,
      * personal and secret values included. Needs the permission `<entity FQN>:raw`.
      */
-    @On('raw', Get('/:id/raw'), Input(IdOnly), Output('Record<string, unknown>'))
+    @On('raw', Get('/:id/raw'), Input(IdOnlyDto), Output('Record<string, unknown>'))
     raw(input: IdInput): Promise<EntityDocument> {
       return contract(input);
     }

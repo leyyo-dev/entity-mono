@@ -173,7 +173,7 @@ describe('writes', () => {
       data: {
         entity: 'test.outbox.Country',
         id: 'TR',
-        revision: country['_revision'],
+        revision: country._revision,
         fields: ['region'],
       },
     });
@@ -841,7 +841,7 @@ describe('events of the caller', () => {
         'TR',
         { name: 'Turkey' },
         {
-          revision: (current['_revision'] as number) - 1,
+          revision: Number(current._revision) - 1,
           events: [{ topic: 'velo.geo.country-renamed', data: { id: 'TR' } }],
         },
       ),
@@ -889,7 +889,7 @@ describe('events of the caller', () => {
           data: { write, step: i },
         }));
         const country = await countries.update('TR', { name: `T${String(write)}` }, { events });
-        expected.push(['test.outbox.country.record-updated', country['_revision']]);
+        expected.push(['test.outbox.country.record-updated', country._revision]);
         expected.push(...events.map((e): [string, unknown] => [e.topic, e.data]));
       }
       const stored = await waiting();

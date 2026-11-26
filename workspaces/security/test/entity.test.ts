@@ -102,7 +102,7 @@ class NoteApi {
   @Output('string')
   async updateOwn(): Promise<string> {
     const note = await notes.update('n1', { acl: { allowTokens: ['x', 'y'] } });
-    return String(note['_revision']);
+    return String(note._revision);
   }
 
   @Get('/notes/n2/update')

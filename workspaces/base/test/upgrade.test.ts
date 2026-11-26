@@ -214,23 +214,23 @@ describe('the old order of createdBy and updatedBy', () => {
   });
 
   test('[entity-t408] reads turn the tuples of an older schema into objects; the new schema is left as it is', async () => {
-    testMatch.same((await notes.get('n1'))['createdBy'], { user: 'u1' });
-    testMatch.same((await notes.get('n1'))['updatedBy'], {});
-    testMatch.same((await notes.get('n2'))['createdBy'], {
+    testMatch.same((await notes.get('n1')).createdBy, { user: 'u1' });
+    testMatch.same((await notes.get('n1')).updatedBy, {});
+    testMatch.same((await notes.get('n2')).createdBy, {
       user: 'u1',
       client: 'web',
       actor: 'admin',
     });
-    testMatch.same((await notes.get('n2'))['updatedBy'], { user: 'u1' });
-    testMatch.same((await notes.get('n3'))['createdBy'], {
+    testMatch.same((await notes.get('n2')).updatedBy, { user: 'u1' });
+    testMatch.same((await notes.get('n3')).createdBy, {
       client: 'billing-service',
       kind: 'cron',
     });
   });
 
   test('[entity-t409] userFirstBefore reads the tuples written before it in the older order', async () => {
-    testMatch.same((await memos.get('m1'))['createdBy'], { user: 'u1' });
-    testMatch.same((await memos.get('m1'))['updatedBy'], { client: 'billing-service' });
+    testMatch.same((await memos.get('m1')).createdBy, { user: 'u1' });
+    testMatch.same((await memos.get('m1')).updatedBy, { client: 'billing-service' });
     assert.throws(() => sysUserUpgrade({ userFirstBefore: 'yesterday' }), DeveloperError);
   });
 

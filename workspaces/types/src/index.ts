@@ -6,6 +6,8 @@ export type {
   Portion,
   RecordPortion,
   RecordRef,
+  Stored,
+  StoredFields,
   SysUser,
   SysUserView,
   SystemFields,

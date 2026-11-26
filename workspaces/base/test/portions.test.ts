@@ -151,7 +151,7 @@ describe('date parts', () => {
       total: { currency: { id: 'usd' }, amount: 10 },
     });
     testMatch.like(sale['saleDateParts'], { dateKey: 20261106, year: 2026, hour: 9 });
-    testMatch.same(sale['createdAtParts'], datePartsTool.of(sale['createdAt']));
+    testMatch.same(sale['createdAtParts'], datePartsTool.of(sale.createdAt));
     assert.ok(!('updatedAtParts' in sale));
     const moved = await sales.update('s1', { saleDate: '2026-11-07T10:00:00.000Z' });
     testMatch.like(moved['saleDateParts'], { dateKey: 20261107, dayOfWeek: 6 });

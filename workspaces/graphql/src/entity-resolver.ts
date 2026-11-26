@@ -21,6 +21,7 @@ import {
 import { HttpList, PageQuery } from '@leyyo/common-http';
 import {
   entityMeta,
+  entityNames,
   repositories,
   systemFieldsOf,
   type EntityDocument,
@@ -180,6 +181,11 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     @Field('leyyo.core.PlainText') id!: string;
   }
 
+  // Named after the entity in documents: `velo.orders.OrderCreate`, never `Create_2`.
+  entityNames.nameType(Create, entity, 'Create', 'EntityResolver');
+  entityNames.nameType(Replace, entity, 'Replace', 'EntityResolver');
+  entityNames.nameType(Change, entity, 'Patch', 'EntityResolver');
+  entityNames.nameType(Clone, entity, 'Clone', 'EntityResolver');
   return { create: Create, replace: Replace, patch: Change, clone: Clone };
 }
 

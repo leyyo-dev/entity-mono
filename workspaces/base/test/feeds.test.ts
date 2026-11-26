@@ -197,7 +197,7 @@ describe('the bulk writes of the workers, for a followed entity', () => {
     const p1 = await products.get('p1');
     testMatch.same(p1['brand'], { id: 'b1', country: { id: 'TR', region: { id: 'asia' } } });
     // Each event names the revision the refresh wrote.
-    assert.equal(written.find((d) => d.id === 'p1')?.revision, p1['_revision']);
+    assert.equal(written.find((d) => d.id === 'p1')?.revision, p1._revision);
     testMatch.same(written.find((d) => d.id === 'p1')?.isolation, { tenant: 't1' });
   });
 
@@ -234,7 +234,7 @@ describe('the bulk writes of the workers, for a followed entity', () => {
       {
         entity: 'test.feeds.Product',
         id: 'p4',
-        revision: p4['_revision'],
+        revision: p4._revision,
         isolation: { tenant: 't1' },
       },
     ]);

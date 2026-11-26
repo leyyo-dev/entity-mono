@@ -90,6 +90,32 @@ export interface SystemFields<I extends EntityId = string> {
 }
 
 /**
+ * The system fields of a record as it is stored, the form the repository of `@leyyo/entity` reads
+ * and writes on the server: it writes all of them on the insert and raises `_revision` with every
+ * write. `createdBy` and `updatedBy` are as stored (`SysUser`), not as answers send them
+ * (`SystemFields`, `SysUserView`). The hidden ones (`_trashId`, `_schema`, `_auth`) are not here.
+ */
+export interface StoredFields {
+  /** When it was written first (ISO 8601, UTC). */
+  createdAt: string;
+  createdBy: SysUser;
+  /** When it was written last (ISO 8601, UTC). */
+  updatedAt: string;
+  updatedBy: SysUser;
+  /** The revision: 1 after the insert, raised by every write. */
+  _revision: number;
+}
+
+/**
+ * A record of `T` as it is stored, its system fields typed (`StoredFields`): what the reads and
+ * writes of a repository give (`repo.get(id)._revision` is a `number`), so an entity class need
+ * not declare them (`declare readonly _revision: number`). A field the class declares itself keeps
+ * its own type as well (the two types are joined).
+ * @example `const bike: Stored<Bike> = await bikes.get(id);`
+ */
+export type Stored<T> = T & StoredFields;
+
+/**
  * The identity of a record: the FQN of its entity and its id, plus its isolation values only for
  * an isolated entity (an id is unique within its isolation). The one-string URN is only a derived
  * key for event keys and logs, never stored.

@@ -1,6 +1,16 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { AUTH_CLAIMS, CALL_REQUEST, container, DeveloperError, Field, provider } from '@leyyo/core';
+import {
+  AUTH_CLAIMS,
+  CALL_REQUEST,
+  container,
+  contractNames,
+  DeveloperError,
+  Field,
+  logger,
+  provider,
+  type TypeNode,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { HttpApi, routesOf } from '@leyyo/common-http';
 import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
@@ -128,6 +138,22 @@ afterAll(() => {
   entityContext.$testReset();
 });
 
+/** Names every named type of a type expression in contracts, arguments and items too. */
+function nameAll(node: TypeNode): void {
+  if (node.kind === 'ref') {
+    contractNames.nameOfNode(node);
+    node.args.forEach((a) => {
+      nameAll(a);
+    });
+  } else if (node.kind === 'array') {
+    nameAll(node.item);
+  } else if (node.kind !== 'literal') {
+    node.items.forEach((i) => {
+      nameAll(i);
+    });
+  }
+}
+
 describe('contract', () => {
   test('[entity-t455] has the routes in an order where static paths match first', () => {
     testMatch.same(
@@ -159,6 +185,61 @@ describe('contract', () => {
       @Relation(() => Country) country!: unknown;
     }
     assert.throws(() => EntityApi(Loose), DeveloperError);
+  });
+
+  test('[entity-t600] the view and the inputs are named after the entity, never View_1', () => {
+    const routes = routesOf(ProductApi, '/products');
+    const route = (member: string): (typeof routes)[number] => {
+      const found = routes.find((r) => r.member === member);
+      assert.ok(found, member);
+      return found;
+    };
+    const list = route('list').output;
+    assert.ok(list?.kind === 'ref');
+    const [view] = list.args;
+    assert.ok(view?.kind === 'ref');
+    assert.equal(contractNames.nameOfNode(view), 'test.http.ProductView');
+    assert.equal(
+      contractNames.labelOf(list),
+      'leyyo.http.HttpList<test.http.ProductView (the View type EntityApi made for test.http.Product)>',
+    );
+    const named = (member: string): string =>
+      contractNames.nameOf(route(member).inputClass ?? Object);
+    testMatch.same(['create', 'replace', 'patch', 'clone', 'pairsOf', 'filter'].map(named), [
+      'test.http.ProductCreate',
+      'test.http.ProductReplace',
+      'test.http.ProductPatch',
+      'test.http.ProductClone',
+      'leyyo.entity.http.IdsDto',
+      'leyyo.entity.http.FilterDto',
+    ]);
+  });
+
+  test('[entity-t601] two APIs of one entity give one type; the shared inputs are one class', () => {
+    const again = EntityApi(Product);
+    const viewOf = (api: abstract new () => unknown): string => {
+      const output = routesOf(api, '/x').find((r) => r.member === 'one')?.output;
+      return output === undefined ? '' : contractNames.keyOf(output);
+    };
+    assert.equal(viewOf(again), viewOf(ProductApi));
+    const idsOf = (api: abstract new () => unknown): unknown =>
+      routesOf(api, '/x').find((r) => r.member === 'pairsOf')?.inputClass;
+    assert.equal(idsOf(CountryApi), idsOf(ProductApi));
+  });
+
+  test('[entity-t602] naming every route of an entity warns about no class', () => {
+    const lines = logger.$testCapture();
+    for (const route of routesOf(ProductApi, '/products')) {
+      for (const node of [route.input, route.output]) {
+        if (node !== undefined) {
+          nameAll(node);
+        }
+      }
+      if (route.inputClass !== undefined) {
+        contractNames.nameOf(route.inputClass);
+      }
+    }
+    assert.equal(lines.filter((l) => l.error?.code === 'leyyo.core.fqn.missing').length, 0);
   });
 });
 

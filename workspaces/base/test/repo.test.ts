@@ -52,6 +52,7 @@ import {
   EntityCacheSettings,
   pairSources,
 } from '@leyyo/entity';
+import type { Stored } from '@leyyo/entity-types';
 import { applySchema, openStores } from './stores.ts';
 
 @Entity('test.repo.Country', { mode: 'current' })
@@ -315,10 +316,39 @@ describe('insert and read', () => {
     assert.equal(reads.mock.calls.length, 1);
     // A write is guarded by the revision.
     await assert.rejects(
-      models.update(id, { name: 'Stale' }, { revision: (updated['_revision'] as number) - 1 }),
+      models.update(id, { name: 'Stale' }, { revision: Number(updated._revision) - 1 }),
       RevisionConflictError,
     );
     reads.mockRestore();
+  });
+});
+
+describe('stored records', () => {
+  test('[entity-t606] reads and writes give the record as stored, its system fields typed (Stored)', async () => {
+    @Entity('velo.catalog.Saddle', { mode: 'current' })
+    class Saddle {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') name!: string;
+    }
+    @Injectable()
+    class SaddleRepo extends Repo<Saddle> {
+      constructor() {
+        super(Saddle, { collection: 'saddles' });
+      }
+    }
+    const saddles = new SaddleRepo();
+    // No `declare readonly _revision: number` on the class: the repository types it.
+    const inserted: Stored<Saddle> = await saddles.insert({ name: 'Brooks' });
+    const revision: number = inserted._revision;
+    assert.equal(revision, 1);
+    assert.equal(typeof inserted.createdAt, 'string');
+    const updated = await saddles.update(inserted.id, { name: 'Brooks B17' }, { revision });
+    assert.equal(updated._revision, 2);
+    const read = await saddles.get(inserted.id);
+    assert.equal(read.updatedAt >= read.createdAt, true);
+    // A stored record is still a record of its class: it goes wherever a `Saddle` goes.
+    const plain: Saddle = read;
+    assert.equal(plain.name, 'Brooks B17');
   });
 });
 
@@ -405,8 +435,8 @@ describe('updates', () => {
       createdBy: { user: 'u1' },
       _revision: 3,
     });
-    testMatch.same(next['createdBy'], { user: 'u1' });
-    assert.equal(next['_revision'], 4);
+    testMatch.same(next.createdBy, { user: 'u1' });
+    assert.equal(next._revision, 4);
     await assert.rejects(
       products.update(bike['id'] as string, { color: 'red' }),
       UnknownFieldError,
@@ -499,11 +529,11 @@ describe('projections', () => {
     testMatch.same(countries.view(country), {
       id: 'TR',
       name: 'Türkiye',
-      createdAt: country['createdAt'],
+      createdAt: country.createdAt,
       createdBy: { user: 'u1' },
-      updatedAt: country['updatedAt'],
+      updatedAt: country.updatedAt,
       updatedBy: { user: 'u1' },
-      _revision: country['_revision'],
+      _revision: country._revision,
     });
     testMatch.same(countries.pair(country), { id: 'TR', name: 'Türkiye' });
     testMatch.same(await countries.pairs(['TR', 'XX']), [{ id: 'TR', name: 'Türkiye' }]);
@@ -1001,8 +1031,8 @@ describe('internal fields', () => {
     const acl = { owner: 'us.ada', allowTokens: ['ro.editor~gr.billing'] };
     const written = await products.setInternal(id, '_auth', acl);
     testMatch.same(written['_auth'], acl);
-    assert.equal(written['_revision'], Number(lamp['_revision']) + 1);
-    assert.equal(written['updatedAt'], lamp['updatedAt']);
+    assert.equal(written._revision, Number(lamp._revision) + 1);
+    assert.equal(written.updatedAt, lamp.updatedAt);
     testMatch.same((await products.get(id))['_auth'], acl);
     // Callers cannot set it; updates and replaces keep it.
     await assert.rejects(
@@ -1040,9 +1070,9 @@ describe('internal fields', () => {
   test('[entity-t554] with a revision the internal field is written only on that revision of the record', async () => {
     const id = String(bike['id']);
     const read = await products.get(id);
-    const revision = Number(read['_revision']);
+    const revision = Number(read._revision);
     const written = await products.setInternal(id, '_auth', { owner: 'us.ada' }, { revision });
-    assert.equal(written['_revision'], revision + 1);
+    assert.equal(written._revision, revision + 1);
     // Another writer moved the record: the read revision is stale.
     await assert.rejects(
       products.setInternal(id, '_auth', { owner: 'us.eve' }, { revision }),

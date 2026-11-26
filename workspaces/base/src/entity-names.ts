@@ -1,4 +1,4 @@
-import { DeveloperError } from '@leyyo/core';
+import { contractNames, DeveloperError, type AnyClass } from '@leyyo/core';
 import { EntityEventItems, type EntityEvent } from './entity-event.ts';
 
 /** The suffix of an entity's pair topic: `{entity}.pair-changed`. */
@@ -124,6 +124,22 @@ class EntityNames {
    */
   eventTopic(fqn: string, event: EntityEvent): string {
     return `${this.key(fqn)}.${event}`;
+  }
+
+  /**
+   * Names a class made for an entity (its view, the input of a route) in contracts after the
+   * entity, the same on every run: the view of `velo.orders.Order` is `velo.orders.OrderView`.
+   * Two classes made for one entity with one suffix are one type in a document.
+   * @param cls The class made.
+   * @param entity The entity it is made for.
+   * @param suffix What it is: `View`, `Create`, `Patch`, ...
+   * @param maker What made it, for errors: `EntityApi`, `EntityResolver`.
+   */
+  nameType(cls: AnyClass, entity: AnyClass, suffix: string, maker: string): void {
+    contractNames.derive(cls, {
+      name: (c) => `${c.nameOf(entity)}${suffix}`,
+      origin: (c) => `the ${suffix} type ${maker} made for ${c.nameOf(entity)}`,
+    });
   }
 
   /**

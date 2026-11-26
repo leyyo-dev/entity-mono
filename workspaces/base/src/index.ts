@@ -123,6 +123,7 @@ export {
   type InternalCondition,
   type RepoOptions,
   type RepoStorage,
+  type StoredRecord,
   type UpdateOptions,
 } from './repo.ts';
 export * from './store/index.ts';

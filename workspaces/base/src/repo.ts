@@ -52,6 +52,8 @@ import {
   type RecordRef,
   type ReportRequest,
   type ReportRow,
+  type Stored,
+  type StoredFields,
   type SysUser,
 } from '@leyyo/entity-types';
 import type { CascadeAction } from './cascade-action.ts';
@@ -250,19 +252,19 @@ export interface AcrossOptions {
  * every isolation of the view, which only ids of the form `uuid` allow (a counter or a given id
  * repeats in each isolation).
  */
-export interface AcrossView<T extends EntityDocument> {
+export interface AcrossView<T extends EntityDocument, S extends T = Stored<T>> {
   /** The live record of the id in the view, or `undefined`. */
-  find(id: string | number, isolation?: EntityIsolation): Promise<T | undefined>;
+  find(id: string | number, isolation?: EntityIsolation): Promise<S | undefined>;
   /**
    * The live record of the id in the view.
    * @throws {RecordNotFoundError} When there is none.
    */
-  get(id: string | number, isolation?: EntityIsolation): Promise<T>;
+  get(id: string | number, isolation?: EntityIsolation): Promise<S>;
   /** The live records of the ids in the view, in their order; `undefined` for each missing one. */
   getMany(
     ids: readonly (string | number)[],
     isolation?: EntityIsolation,
-  ): Promise<(T | undefined)[]>;
+  ): Promise<(S | undefined)[]>;
   /** Whether a live record of the id is in the view. */
   exists(id: string | number, isolation?: EntityIsolation): Promise<boolean>;
   /**
@@ -270,10 +272,20 @@ export interface AcrossView<T extends EntityDocument> {
    * text (`query`) is refused, since a search answers in one isolation.
    * @throws {InvalidFilterError}, {FilterFieldError} as `repo.list`, and for a `query`.
    */
-  list(request?: FilterRequest, window?: ListWindow): Promise<ListResponse<T>>;
+  list(request?: FilterRequest, window?: ListWindow): Promise<ListResponse<S>>;
   /** The pairs of the ids in the view, in their order; missing ones are left out. */
   pairs(ids: readonly (string | number)[], isolation?: EntityIsolation): Promise<Pair[]>;
 }
+
+/**
+ * A record as the reads and writes of `Repo<E>` give it: `Stored` of the entity class, its system
+ * fields typed. A repository without a class type (`Repo`, documents of any shape) gives them as
+ * optional, so a cast written before (`doc as { id: string }`) still compiles.
+ */
+export type StoredRecord<
+  E extends object,
+  T extends EntityDocument = E & EntityDocument,
+> = string extends keyof E ? T & Partial<StoredFields> : Stored<T>;
 
 /** Options of `insert`. */
 export interface InsertOptions {
@@ -568,10 +580,10 @@ export abstract class Repo<
    * The live record of the id, or `undefined`. Reads of the same tick are joined into one
    * `getMany`, and the call's memo keeps what was read for the rest of the call.
    */
-  async find(id: string | number): Promise<T | undefined> {
+  async find(id: string | number): Promise<StoredRecord<E, T> | undefined> {
     const iso = this._iso();
     const filter = await this._filter('read');
-    return this._readable(filter, await this._load(iso, String(id)));
+    return this._stored(this._readable(filter, await this._load(iso, String(id))));
   }
 
   /**
@@ -604,8 +616,8 @@ export abstract class Repo<
    * The live record of the id.
    * @throws {RecordNotFoundError} When there is none.
    */
-  async get(id: string | number): Promise<T> {
-    return this._found(await this.find(id), id);
+  async get(id: string | number): Promise<StoredRecord<E, T>> {
+    return this._stored(this._found(await this.find(id), id));
   }
 
   /**
@@ -613,9 +625,9 @@ export abstract class Repo<
    * cache and one of the store (in parts of `RelationSettings.partSize`) for every id that the
    * call's memo does not hold; reads of the same tick are joined.
    */
-  async getMany(ids: readonly (string | number)[]): Promise<(T | undefined)[]> {
+  async getMany(ids: readonly (string | number)[]): Promise<(StoredRecord<E, T> | undefined)[]> {
     const filter = await this._filter('read');
-    return (await this._getMany(ids)).map((d) => this._readable(filter, d));
+    return (await this._getMany(ids)).map((d) => this._stored(this._readable(filter, d)));
   }
 
   /**
@@ -645,9 +657,9 @@ export abstract class Repo<
     field: string,
     value: unknown,
     withValues?: Readonly<Record<string, unknown>>,
-  ): Promise<T | undefined> {
+  ): Promise<StoredRecord<E, T> | undefined> {
     const filter = await this._filter('read');
-    return this._readable(filter, await this._findBy(field, value, withValues));
+    return this._stored(this._readable(filter, await this._findBy(field, value, withValues)));
   }
 
   /** `findBy` without the query filter. */
@@ -736,8 +748,8 @@ export abstract class Repo<
     field: string,
     value: unknown,
     withValues?: Readonly<Record<string, unknown>>,
-  ): Promise<T> {
-    return this._found(await this.findBy(field, value, withValues), scalar(value));
+  ): Promise<StoredRecord<E, T>> {
+    return this._stored(this._found(await this.findBy(field, value, withValues), scalar(value)));
   }
 
   /**
@@ -748,10 +760,18 @@ export abstract class Repo<
    * @throws {InvalidFilterError} For a filter that is not well formed.
    * @throws {FilterFieldError} For a field that is not filterable or sortable, or a search text.
    */
-  async list(request: FilterRequest = {}, window: ListWindow = {}): Promise<ListResponse<T>> {
+  async list(
+    request: FilterRequest = {},
+    window: ListWindow = {},
+  ): Promise<ListResponse<StoredRecord<E, T>>> {
     filterCheck.request(this.definition.fqn, request, this._fieldPolicy());
     const iso = this._iso();
-    return this._list(this._baseWhere(iso), request, window, iso);
+    return (await this._list(
+      this._baseWhere(iso),
+      request,
+      window,
+      iso,
+    )) as unknown as ListResponse<StoredRecord<E, T>>;
   }
 
   /**
@@ -769,7 +789,7 @@ export abstract class Repo<
   async listInternal(
     where: readonly InternalCondition[],
     window: ListWindow = {},
-  ): Promise<ListResponse<T>> {
+  ): Promise<ListResponse<StoredRecord<E, T>>> {
     const def = this.definition;
     const conditions: StoreWhere[] = where.map((c) => {
       const root = c.path.split('.')[0] ?? c.path;
@@ -793,7 +813,12 @@ export abstract class Repo<
       return { path: c.path, op: c.op, ...(c.values === undefined ? {} : { values: c.values }) };
     });
     const iso = this._iso();
-    return this._list([...this._baseWhere(iso), ...conditions], {}, window, iso);
+    return (await this._list(
+      [...this._baseWhere(iso), ...conditions],
+      {},
+      window,
+      iso,
+    )) as unknown as ListResponse<StoredRecord<E, T>>;
   }
 
   /**
@@ -803,7 +828,7 @@ export abstract class Repo<
    * @throws {DeveloperError} `leyyo.entity.across-global` for an entity without isolation,
    * `leyyo.entity.across-invalid-isolation`.
    */
-  across(options: AcrossOptions = {}): AcrossView<T> {
+  across(options: AcrossOptions = {}): AcrossView<T, StoredRecord<E, T>> {
     const def = this.definition;
     if (def.isolation.length === 0) {
       throw new DeveloperError(
@@ -817,14 +842,21 @@ export abstract class Repo<
       );
     }
     const scope = this._acrossScope(options.isolations);
-    const one = async (id: string | number, isolation?: EntityIsolation): Promise<T | undefined> =>
-      (await this._acrossMany('find', scope, [id], isolation))[0];
+    const one = async (
+      id: string | number,
+      isolation?: EntityIsolation,
+    ): Promise<StoredRecord<E, T> | undefined> =>
+      this._stored((await this._acrossMany('find', scope, [id], isolation))[0]);
     return {
       find: one,
-      get: async (id, isolation) => this._found(await one(id, isolation), id),
-      getMany: (ids, isolation) => this._acrossMany('getMany', scope, ids, isolation),
+      get: async (id, isolation) => this._stored(this._found(await one(id, isolation), id)),
+      getMany: async (ids, isolation) =>
+        (await this._acrossMany('getMany', scope, ids, isolation)).map((d) => this._stored(d)),
       exists: async (id, isolation) => (await one(id, isolation)) !== undefined,
-      list: (request = {}, window = {}) => this._acrossList(scope, request, window),
+      list: async (request = {}, window = {}) =>
+        (await this._acrossList(scope, request, window)) as unknown as ListResponse<
+          StoredRecord<E, T>
+        >,
       pairs: async (ids, isolation) =>
         (await this._acrossMany('pairs', scope, ids, isolation)).flatMap((d) =>
           d === undefined ? [] : [this.pair(d)],
@@ -1380,7 +1412,7 @@ export abstract class Repo<
    * field (`fieldGuard.authorizeWrite` of `@leyyo/core`); {RecordOutOfReachError} when the query
    * filter of the call (`write`) would not let the caller act on the record as it is stored.
    */
-  async insert(input: Partial<T>, options: InsertOptions = {}): Promise<T> {
+  async insert(input: Partial<T>, options: InsertOptions = {}): Promise<StoredRecord<E, T>> {
     const def = this.definition;
     options.events?.forEach((e) => {
       entityNames.assertEventTopic(e.topic);
@@ -1457,7 +1489,7 @@ export abstract class Repo<
       }
     }
     await this.afterInsert?.(doc as T);
-    return doc as T;
+    return this._stored(doc as T);
   }
 
   /**
@@ -1470,7 +1502,11 @@ export abstract class Repo<
    * would take the record out of its reach; {RecordActionDeniedError} when the record's state does
    * not allow `update` (`actionsOf`).
    */
-  async update(id: string | number, changes: Partial<T>, options: UpdateOptions = {}): Promise<T> {
+  async update(
+    id: string | number,
+    changes: Partial<T>,
+    options: UpdateOptions = {},
+  ): Promise<StoredRecord<E, T>> {
     this._checkId(id);
     options.events?.forEach((e) => {
       entityNames.assertEventTopic(e.topic);
@@ -1568,7 +1604,7 @@ export abstract class Repo<
     });
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
     await this.afterUpdate?.(next as T, current as T);
-    return next as T;
+    return this._stored(next as T);
   }
 
   /**
@@ -1591,7 +1627,7 @@ export abstract class Repo<
     name: string,
     value: unknown,
     options: SetInternalOptions = {},
-  ): Promise<T> {
+  ): Promise<StoredRecord<E, T>> {
     if (!INTERNAL.test(name) || OWN_INTERNAL.includes(name)) {
       throw new DeveloperError(
         'leyyo.entity.invalid-internal-field',
@@ -1642,7 +1678,7 @@ export abstract class Repo<
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     await this._invalidate(iso, String(id), next['_revision'] as number, []);
-    return next as T;
+    return this._stored(next as T);
   }
 
   /**
@@ -1653,7 +1689,7 @@ export abstract class Repo<
     id: string | number,
     input: Partial<T>,
     options: Omit<UpdateOptions, 'unset'> = {},
-  ): Promise<T> {
+  ): Promise<StoredRecord<E, T>> {
     const given = Object.keys(input);
     // An immutable field left out keeps its value: a replace is not meant to clear it.
     const unset = this._declared().filter(
@@ -1670,7 +1706,11 @@ export abstract class Repo<
    * {UnknownFieldError}, {RecordNotFoundError} for a trashed record; {DeveloperError}
    * `leyyo.entity.upsert-without-given-ids`.
    */
-  async upsert(id: string | number, input: Partial<T>, options: UpdateOptions = {}): Promise<T> {
+  async upsert(
+    id: string | number,
+    input: Partial<T>,
+    options: UpdateOptions = {},
+  ): Promise<StoredRecord<E, T>> {
     if ((this._options.ids ?? 'uuid') !== 'given') {
       throw new DeveloperError(
         'leyyo.entity.upsert-without-given-ids',
@@ -1854,7 +1894,7 @@ export abstract class Repo<
     isolation: EntityIsolation,
     id: string,
     options: { readonly revision?: number } = {},
-  ): Promise<T | undefined> {
+  ): Promise<StoredRecord<E, T> | undefined> {
     const iso = this._isoIn(isolation);
     if (iso === undefined || !this._isId(id)) {
       return undefined;
@@ -1871,7 +1911,7 @@ export abstract class Repo<
     }
     const [doc, write] = this._fromStore(iso, id, record);
     await write;
-    return doc;
+    return this._stored(doc);
   }
 
   /**
@@ -3690,6 +3730,13 @@ export abstract class Repo<
 
   private _outboxCollection(): StoreCollection {
     return this._store().collection(this._options.outboxCollection ?? 'outbox');
+  }
+
+  /** A record as it was read or written: its system fields typed (`StoredRecord`). */
+  private _stored(doc: T): StoredRecord<E, T>;
+  private _stored(doc: T | undefined): StoredRecord<E, T> | undefined;
+  private _stored(doc: T | undefined): StoredRecord<E, T> | undefined {
+    return doc as unknown as StoredRecord<E, T> | undefined;
   }
 
   private _found(doc: T | undefined, id: string | number): T {

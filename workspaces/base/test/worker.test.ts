@@ -175,8 +175,8 @@ describe('propagation', () => {
       for (const p of mine) {
         const now = await products.get(p['id'] as string);
         testMatch.like(now['brand'], { country: { id: 'TR', region: { id: 'asia' } } });
-        assert.equal(now['_revision'], (p['_revision'] as number) + 1);
-        assert.equal(now['updatedAt'], p['updatedAt']);
+        assert.equal(now._revision, (p['_revision'] as number) + 1);
+        assert.equal(now.updatedAt, p['updatedAt']);
       }
       const brand = await brands.get((mine[0]?.['brand'] as { id: string }).id);
       testMatch.same(brand['country'], { id: 'TR', region: { id: 'asia' } });
