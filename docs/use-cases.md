@@ -347,7 +347,10 @@ DynamoDB, Cosmos DB and SQL Server's JSON columns have no unique index for such 
 
 **In NestJS.** The ORMs declare unique columns (`@Column({ unique: true })`, `@@unique`) and the
 database enforces them, which is the best way where it exists. On a store without unique indexes
-the team writes a check-then-insert, which races.
+the team writes a check-then-insert, which races. A form that must say "this e-mail is taken"
+under its field gets an async class-validator constraint that queries the repository before the
+handler (an `@Injectable()` constraint and `useContainer(...)`, nest#528): it still races, costs a
+query per validation and tells strangers which addresses have accounts.
 
 **What Leyyo offers.** `@Unique()` or `@Unique({ with: [...] })` on a field. Where the store has
 unique indexes, they enforce it (`ux_<collection>_<fields>`, partial on live records); elsewhere
@@ -363,6 +366,9 @@ const bike = await bikes.findBy('code', 'foo'); // undefined when missing
 **What it brings.**
 
 - The same guarantee and the same error on ten stores.
+- The write is the check: `UniqueConflictError` (409) names the entity and the field, never the
+  value, and a front end shows it under that field; no async validator (rule-mono's
+  `CONTRIBUTING.md`, "Field rules are synchronous and pure").
 - `getBy` / `findBy` with a typed field name instead of generated `getByCode` methods.
 - A trashed record frees its value; a recover checks it again.
 
