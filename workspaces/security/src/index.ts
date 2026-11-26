@@ -15,6 +15,8 @@ export {
   recordParents,
   type ParentQuestion,
   type ParentRecords,
+  type ParentsBroadcast,
+  type ParentsForgotten,
   type RecordParents,
 } from './record-parents.ts';
 export { recordRefs, type RecordRefOf, type RecordRefs } from './record-refs.ts';

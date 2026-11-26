@@ -160,5 +160,20 @@ recordSubject: async ({ action, cls }) => {
 },
 ```
 
+An ACL write drops the kept parents only on its own pod; another pod would see the old ACL for up
+to 30 s. With more than one pod, give the parents a broadcast at startup: every ACL write publishes
+on the topic, and every pod hears it through the hub of `@leyyo/core` (area `security`) and drops
+its answers. Answers are then kept `SECURITY_RECORD_ACL_PARENTS_BROADCAST_TTL_MS` (10 min; one
+without parents at most 5 min, the `cas` rule); a failed publish is logged, and the other pods keep
+theirs until they expire.
+
+```ts
+hub.useTopics(brokerHubTopics(broker));
+recordParents.broadcast({
+  topic: 'security.record-acl-written',
+  publish: (topic, data) => brokers.get().publish(topic, { data }),
+});
+```
+
 `securityEntity.install()` also registers the index of the unfinished moves (`_auth.isMoving`,
 partial) for `entity.schema`.
