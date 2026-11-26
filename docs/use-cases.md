@@ -1079,6 +1079,23 @@ const low = await fleet.list({ where: [{ name: 'batteryPercent', op: 'lt', value
 
 **entity-u74**
 
+## A job writes a record of a tenant: `entityContext.runIn` (2026-11-26)
+
+**Situation.** A job closes the overdue rentals of each tenant at night, and a timeout of a state
+machine moves a record of a tenant days after the call that set it; neither runs in a call that
+names the tenant, so the isolation readers find nothing and every write fails closed.
+
+**What Leyyo offers.** `entityContext.runIn({ tenant }, work)`: inside `work` the repositories read,
+write and key records in the given isolation, through every await; outside it nothing changes.
+`readIn` and `stateIn` read in a given isolation; `runIn` covers the writes too.
+
+**What it brings.**
+
+- Jobs and event handlers write isolated records without a fake call context.
+- The isolation stays explicit at the place that knows it, and ends with the work.
+
+**entity-u587** entity-t586
+
 ## A trash component (planned, todo [24])
 
 **What Leyyo plans.** A workspace of its own for the trash (decided 2026-11-16), which also

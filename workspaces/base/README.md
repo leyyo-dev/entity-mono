@@ -119,6 +119,10 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Bike, inject(BikeRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).
+- `entityContext.runIn({ tenant: 'velo' }, () => work())` runs `work` with given isolation values,
+  which the readers are not asked for inside it: a job or an event handler that writes a record of
+  a known tenant (a timeout of `@leyyo/flow-entity`) sets it there, since no call carries it.
+  Names it leaves out are read as usual; the values hold for every await inside `work` only.
 - `entityContext.use({ client, user, actor, source, language, isolation })` tells the repositories
   where the caller is; `createdBy` / `updatedBy` are `{ user, client, actor, kind, source }`, each
   part left out when empty (`kind` is `asl.kind`, `source` the route, topic, job or command of the

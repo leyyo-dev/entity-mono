@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { asl, callHandler, DeveloperError, messaging, testResets } from '@leyyo/core';
 
 /** Reads a value of the running call, e.g. `() => caller.userId`. */
@@ -76,6 +77,13 @@ export interface EntityContext {
    */
   isolation(name: string): string | undefined;
   /**
+   * Runs `work` with the given isolation values, which the readers are not asked for inside it:
+   * a job or an event handler that writes a record of a known tenant (a timeout of
+   * `@leyyo/flow-entity`) sets it here, since no call carries it. Names it leaves out are read as
+   * usual; the values hold for every await inside `work` and nowhere else.
+   */
+  runIn<T>(isolation: Readonly<Record<string, string>>, work: () => Promise<T>): Promise<T>;
+  /**
    * The source of exchange currencies and rates.
    * @throws {DeveloperError} `leyyo.entity.no-exchange-source` when none was given.
    */
@@ -86,6 +94,8 @@ export interface EntityContext {
 
 class EntityContextImpl implements EntityContext {
   private _options: EntityContextOptions = {};
+  /** The isolation values of `runIn`, for the work it runs. */
+  private readonly _given = new AsyncLocalStorage<Readonly<Record<string, string>>>();
 
   use(options: EntityContextOptions): void {
     this._options = {
@@ -124,6 +134,10 @@ class EntityContextImpl implements EntityContext {
   }
 
   isolation(name: string): string | undefined {
+    const given = this._given.getStore();
+    if (given !== undefined && Object.hasOwn(given, name)) {
+      return given[name];
+    }
     const reader = this._options.isolation?.[name];
     if (reader === undefined) {
       throw new DeveloperError(
@@ -137,6 +151,11 @@ class EntityContextImpl implements EntityContext {
       );
     }
     return reader();
+  }
+
+  runIn<T>(isolation: Readonly<Record<string, string>>, work: () => Promise<T>): Promise<T> {
+    const outer = this._given.getStore();
+    return this._given.run({ ...outer, ...isolation }, work);
   }
 
   exchange(): ExchangeSource {
