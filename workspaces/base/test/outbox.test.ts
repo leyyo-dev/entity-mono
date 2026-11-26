@@ -627,6 +627,80 @@ describe('relay without a broker', () => {
   });
 });
 
+describe('order across pods', () => {
+  /** An event of `key` at `revision`, written at `at` by the clock of its pod. */
+  const skewed = (id: string, key: string, revision: number, at: number): OutboxEvent => ({
+    id,
+    topic: 'test.outbox.brand.record-updated',
+    key,
+    data: { entity: 'test.outbox.Brand', id, revision },
+    dataVersion: 1,
+    createdAt: new Date(at).toISOString(),
+    revision,
+    seq: 0,
+  });
+  const collect = (got: string[], batchSize: number): OutboxRelay =>
+    new OutboxRelay({
+      batchSize,
+      handlers: [
+        {
+          handle: (_topic, data) => {
+            got.push((data as EntityEventData).id);
+            return Promise.resolve();
+          },
+        },
+      ],
+    });
+
+  test('[entity-t592] the revisions of a record go out in order when the pod of the first had a clock ahead', async () => {
+    await clear();
+    const col = entityStores.get().collection('outbox');
+    const now = Date.now();
+    // Revision 1 came from a pod 2 seconds ahead: its `createdAt` is after revision 2 and after
+    // an event of another record.
+    for (const e of [
+      skewed('a-1', 'urn:skew:a', 1, now - 1000),
+      skewed('a-2', 'urn:skew:a', 2, now - 3000),
+      skewed('b-1', 'urn:skew:b', 1, now - 2000),
+    ]) {
+      await col.insert(e.id, e as unknown as Record<string, unknown>);
+    }
+    const got: string[] = [];
+    const relay = collect(got, 1);
+    for (let round = 0; round < 5 && (await waiting()).length > 0; round++) {
+      await relay.runOnce();
+    }
+    testMatch.same(got, ['a-1', 'a-2', 'b-1']);
+    testMatch.same(await waiting(), []);
+  });
+
+  test('[entity-t593] a lower revision another relay holds keeps the later ones of its record back, not other records', async () => {
+    await clear();
+    const col = entityStores.get().collection('outbox');
+    const now = Date.now();
+    const first = {
+      ...skewed('c-1', 'urn:skew:c', 1, now - 1000),
+      claimedBy: 'another-relay',
+      claimedUntil: new Date(now + 600_000).toISOString(),
+    };
+    for (const e of [
+      first,
+      skewed('c-2', 'urn:skew:c', 2, now - 3000),
+      skewed('d-1', 'urn:skew:d', 1, now - 2000),
+    ]) {
+      await col.insert(e.id, e as unknown as Record<string, unknown>);
+    }
+    const got: string[] = [];
+    assert.equal(await collect(got, 10).runOnce(), 1);
+    testMatch.same(got, ['d-1']);
+    testMatch.same(
+      (await waiting()).map((e) => e.id),
+      ['c-2', 'c-1'],
+    );
+    await clear();
+  });
+});
+
 describe('lifecycle', () => {
   test('[entity-t226] the host starts the loops added when ready and stops them in reverse order at the drain', async () => {
     await clear();

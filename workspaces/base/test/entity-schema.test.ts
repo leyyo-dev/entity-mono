@@ -128,6 +128,7 @@ describe('the plan', () => {
     assert.equal(planned(plan, 'main', 'outbox')?.entities.length, 4);
     testMatch.same(planned(plan, 'main', 'outbox')?.indexes, [
       { name: 'ix_outbox_created_at_revision_seq', fields: ['createdAt', 'revision', 'seq'] },
+      { name: 'ix_outbox_key_revision_seq', fields: ['key', 'revision', 'seq'] },
     ]);
   });
 

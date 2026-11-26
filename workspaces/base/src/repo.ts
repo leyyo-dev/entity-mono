@@ -374,6 +374,17 @@ type EventEmitter = (draft: OutboxDraft | undefined) => Promise<void>;
 /** An exchange field as stored. */
 type StoredExchange = ExchangePortion & { readonly values: Record<string, number> };
 
+/**
+ * What the caller of a call may see, for its filters, sorts and reports (`_viewer`): a path of the
+ * entity, and a field of a class it reaches.
+ */
+interface CallerViewer {
+  /** Whether every step of a path (`brand.name`, `tags[].id`) is a field the caller sees. */
+  isVisible(path: string): boolean;
+  /** Whether the caller sees a field of a class. */
+  sees(cls: AnyClass, field: string): boolean;
+}
+
 /** A record `recover` brought back: its id, its new revision and its unique keys. */
 type RestoredRecord = [string, number, UniqueEntry[]];
 
@@ -383,7 +394,7 @@ const SYSTEM = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
  * `@leyyo/core` tells a caller from the system; an authenticated call (an event with a token) is a
  * caller too.
  */
-const CALLER_KINDS: readonly string[] = ['http', 'graphql', 'ws', 'grpc'];
+const CALLER_KINDS: readonly string[] = ['http', 'graphql', 'ws', 'grpc', 'mqtt'];
 /** The permission that opens the record markers (`@Owner`, `@Parent`, ...) to a caller. */
 const SET_MARKER = 'set-marker';
 /** The `_` fields the repository writes itself; `setInternal` never touches them. */
@@ -985,12 +996,13 @@ export abstract class Repo<
   ): Promise<ListResponse<T>> {
     const where: StoreWhere[] = base;
     const query = (request.query ?? '').trim();
+    const viewer = this._viewer();
     for (const c of request.where ?? []) {
-      this._checkListField(c.name, 'filter');
+      this._checkListField(c.name, 'filter', viewer);
       where.push(this._conditionOf(c.name, c.op, c.values));
     }
     const orderBy: StoreOrder[] = (request.orderBy ?? []).map((o) => {
-      this._checkListField(o.name, 'sort');
+      this._checkListField(o.name, 'sort', viewer);
       return { path: o.name, direction: o.direction };
     });
     const { limit, offset } = this._window(window);
@@ -1248,12 +1260,19 @@ export abstract class Repo<
       }
       return undefined;
     };
+    // The field rules of the caller (a security package): a hidden field is refused like one
+    // that may not be listed, so a report never groups, sums or filters by it.
+    const viewer = this._viewer();
     const columns = [
       ...(request.columns ?? []).map((n) => ({ n, isAsked: true })),
       ...asked.filter((n) => columnOf(n) !== undefined).map((n) => ({ n, isAsked: false })),
     ].map(({ n: name, isAsked }) => {
       const column = columnOf(name, isAsked);
-      if (column === undefined || !this._isColumn(column.target, column.rest)) {
+      if (
+        column === undefined ||
+        !this._isColumn(column.target, column.rest) ||
+        viewer?.isVisible(name) === false
+      ) {
         throw new FilterFieldError({ entity: def.fqn, field: name, use: 'select' });
       }
       return column;
@@ -1261,13 +1280,13 @@ export abstract class Repo<
     const groups = asked
       .filter((n) => columnOf(n) === undefined)
       .map((name) => {
-        this._checkListField(name, 'group');
+        this._checkListField(name, 'group', viewer);
         const node = nodeAt(name);
         return { name, node, path: node === undefined ? name : `${name}.id` };
       });
     const values = (request.values ?? []).map((v) => {
       if (v.name !== undefined) {
-        this._checkListField(v.name, 'filter');
+        this._checkListField(v.name, 'filter', viewer);
       }
       return { as: v.as, fn: v.fn, ...(v.name === undefined ? {} : { path: v.name }) };
     });
@@ -1281,7 +1300,7 @@ export abstract class Repo<
       } else if ((request.having ?? []).includes(c)) {
         throw new FilterFieldError({ entity: def.fqn, field: c.name, use: 'having' });
       } else {
-        this._checkListField(c.name, 'filter');
+        this._checkListField(c.name, 'filter', viewer);
         where.push(this._conditionOf(c.name, c.op, c.values));
       }
     }
@@ -1342,6 +1361,9 @@ export abstract class Repo<
     });
     await this._columns(items, columns);
     await this._fill(slots, enums);
+    if (viewer !== undefined) {
+      this._hideInGroups(items, groups, viewer);
+    }
     return { items, pagination: { limit, offset, total: result.total } };
   }
 
@@ -4052,6 +4074,71 @@ export abstract class Repo<
     );
   }
 
+  /**
+   * What the caller of the active call may see, read once per call from the field rules of a
+   * security package (`fieldGuard.viewerOf` of `@leyyo/core`, once per class): `undefined` without
+   * a security package, and for jobs, tasks, the startup and events without a token, which read as
+   * the system (`_isCaller`, as for writes).
+   */
+  private _viewer(): CallerViewer | undefined {
+    if (!fieldGuard.hasHook || !this._isCaller()) {
+      return undefined;
+    }
+    const byClass = new Map<AnyClass, (field: string) => boolean>();
+    const sees = (cls: AnyClass, field: string): boolean => {
+      let viewerOf = byClass.get(cls);
+      if (viewerOf === undefined) {
+        viewerOf = fieldGuard.viewerOf(cls);
+        byClass.set(cls, viewerOf);
+      }
+      return viewerOf(field);
+    };
+    const root: AnyClass = this.cls;
+    return {
+      sees,
+      isVisible: (path) => {
+        // Each step is a field of the entity it is in: the entity, then the target of a relation.
+        let current: AnyClass | undefined = root;
+        for (const segment of path.replaceAll('[]', '').split('.')) {
+          if (current === undefined) {
+            return true;
+          }
+          if (!sees(current, segment)) {
+            return false;
+          }
+          current = entityMeta.of(current).fields.get(segment)?.relation?.target;
+        }
+        return true;
+      },
+    };
+  }
+
+  /**
+   * Leaves the fields the caller may not see out of the portions of grouped relations in report
+   * rows (the portion of the related entity, filled like in views), as a copy; `id` stays.
+   */
+  private _hideInGroups(
+    rows: readonly ReportRow[],
+    groups: readonly { name: string; node: PortionNode | undefined }[],
+    viewer: CallerViewer,
+  ): void {
+    for (const { name, node } of groups) {
+      const target = node?.kind === 'enum' ? undefined : node?.target;
+      if (target === undefined) {
+        continue;
+      }
+      for (const row of rows) {
+        const portion = row[name];
+        if (!isObject(portion)) {
+          continue;
+        }
+        row[name] = Object.fromEntries(
+          Object.entries(portion).filter(([field]) => field === 'id' || viewer.sees(target, field)),
+        );
+      }
+    }
+  }
+
   /** Whether the caller may set the marked fields (`set-marker`); a permitted write is logged. */
   private _mayMark(id: unknown, fields: readonly string[]): boolean {
     const fqn = this.definition.fqn;
@@ -4868,7 +4955,17 @@ export abstract class Repo<
     return this.definition.fields.get(root)?.flags.isRegexFilterable === true;
   }
 
-  private _checkListField(field: string, use: 'filter' | 'sort' | 'group'): void {
+  /**
+   * Refuses a path a list may not filter, sort or group by: one without `@Filterable` or
+   * `@Sortable`, or one the caller may not see (`viewer`, the field rules of a security package),
+   * with the same error, so a caller cannot tell a hidden field from one that is not listed.
+   * @throws {FilterFieldError}
+   */
+  private _checkListField(
+    field: string,
+    use: 'filter' | 'sort' | 'group',
+    viewer?: CallerViewer,
+  ): void {
     // Only a filter goes through the elements of a list (`tags[].id`); its root field decides.
     if (
       field.includes('[]') &&
@@ -4889,7 +4986,8 @@ export abstract class Repo<
       ALWAYS_LISTABLE.includes(path) ||
       (use === 'filter' && SYS_USER_PATHS.has(path)) ||
       (use === 'sort' ? flags?.isSortable : flags?.isFilterable) === true;
-    if (!ok) {
+    // A date's parts are hidden with the date.
+    if (!ok || viewer?.isVisible(field) === false || viewer?.isVisible(path) === false) {
       throw new FilterFieldError({ entity: this.definition.fqn, field, use });
     }
   }

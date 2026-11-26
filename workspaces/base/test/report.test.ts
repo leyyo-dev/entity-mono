@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { asl, defineLiteral, Field } from '@leyyo/core';
+import { asl, defineLiteral, Field, fieldGuard } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
@@ -19,6 +19,7 @@ import {
   Relation,
   ReportSyntaxError,
   reportYaml,
+  Sortable,
   repositories,
   entityStores,
   StoreCollection,
@@ -48,7 +49,7 @@ class Product {
 class OrderLine {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Product) @Filterable() product!: { id: string };
-  @Field('leyyo.core.Integer') @Filterable() quantity!: number;
+  @Field('leyyo.core.Integer') @Filterable() @Sortable() quantity!: number;
   @Field('leyyo.core.PlainText') note!: string;
 }
 
@@ -376,5 +377,104 @@ describe('requests from callers', () => {
       orderBy: [{ name: 'n', direction: 'up' }],
     });
     await refused({});
+  });
+});
+
+describe('field rules of the caller', () => {
+  /** The classes the hook was asked about, one entry per `viewerOf`. */
+  const asked: string[] = [];
+  const hidden = (e: object): object =>
+    testMatch.error({ name: 'FilterFieldError', params: { ...e } });
+
+  beforeAll(() => {
+    // A caller who may see neither the quantity of a line nor the name of a supplier.
+    fieldGuard.use({
+      viewerOf: (cls) => {
+        asked.push(cls.name);
+        return (field) =>
+          !(cls === OrderLine && field === 'quantity') && !(cls === Supplier && field === 'name');
+      },
+      mayHide: () => true,
+    });
+  });
+
+  afterAll(() => {
+    fieldGuard.$testReset();
+  });
+
+  test('[entity-t594] a caller cannot filter or sort by a field it may not see; the system can', async () => {
+    await asl.run('http', async () => {
+      asked.length = 0;
+      await assert.rejects(
+        lines.list({ where: [{ name: 'quantity', op: 'gt', values: [1] }] }),
+        hidden({ field: 'quantity', use: 'filter' }),
+      );
+      // Asked once for the call, not once per field.
+      testMatch.same(asked, ['OrderLine']);
+      await assert.rejects(
+        lines.list({ orderBy: [{ name: 'quantity', direction: 'desc' }] }),
+        hidden({ field: 'quantity', use: 'sort' }),
+      );
+      const page = await lines.list({ where: [{ name: 'product.id', op: 'eq', values: ['p1'] }] });
+      assert.equal(page.pagination.total, 2);
+    });
+    // A job reads as the system: every field.
+    const page = await lines.list({
+      where: [{ name: 'quantity', op: 'gt', values: [2] }],
+      orderBy: [{ name: 'quantity', direction: 'desc' }],
+    });
+    testMatch.same(
+      page.items.map((i) => i['id']),
+      ['l4', 'l2'],
+    );
+  });
+
+  test('[entity-t595] a report of a caller never groups, sums, filters or reads a hidden field', async () => {
+    await asl.run('http', async () => {
+      const count = [{ as: 'n', fn: 'count' as const }];
+      await assert.rejects(
+        lines.report({ groupBy: ['quantity'], values: count }),
+        hidden({ field: 'quantity', use: 'group' }),
+      );
+      await assert.rejects(
+        lines.report({ values: [{ as: 'total', fn: 'sum', name: 'quantity' }] }),
+        hidden({ field: 'quantity', use: 'filter' }),
+      );
+      await assert.rejects(
+        lines.report({ values: count, where: [{ name: 'quantity', op: 'gt', values: [5] }] }),
+        hidden({ field: 'quantity', use: 'filter' }),
+      );
+      await assert.rejects(
+        lines.report({ groupBy: ['product'], columns: ['product.supplier.name'], values: count }),
+        hidden({ field: 'product.supplier.name', use: 'select' }),
+      );
+      // A grouped relation keeps its id; the hidden fields of its portion are left out.
+      const report = await lines.report({
+        groupBy: ['product.supplier'],
+        values: count,
+        orderBy: [{ name: 'n', direction: 'desc' }],
+      });
+      testMatch.same(report.items, [
+        { 'product.supplier': { id: 's1' }, n: 3 },
+        { 'product.supplier': { id: 's2' }, n: 1 },
+      ]);
+    });
+  });
+
+  test('[entity-t596] without a security package every field may be filtered and reported', async () => {
+    // The last test of the suite: the hook is gone.
+    fieldGuard.$testReset();
+    await asl.run('http', async () => {
+      const report = await lines.report({
+        groupBy: ['product.supplier'],
+        values: [{ as: 'total', fn: 'sum', name: 'quantity' }],
+        where: [{ name: 'quantity', op: 'gt', values: [0] }],
+        orderBy: [{ name: 'total', direction: 'desc' }],
+      });
+      testMatch.same(report.items, [
+        { 'product.supplier': { id: 's2', name: 'Ege' }, total: 10 },
+        { 'product.supplier': { id: 's1', name: 'Anadolu' }, total: 6 },
+      ]);
+    });
   });
 });

@@ -149,8 +149,8 @@ export interface OutboxEvent {
   /**
    * The event's position within its write, from 0 in the order written: the lifecycle event, the
    * repository's other events (`portion-changed`, `entity.record-written`, `pair-changed`), then
-   * the caller's events in the order given. With `createdAt` and `revision` it is the order the
-   * relay sends in (`OutboxRelay`). Missing in events written before 2026-11-19.
+   * the caller's events in the order given. With `revision` it is the order the relay sends the
+   * events of a record in (`OutboxRelay`). Missing in events written before 2026-11-19.
    */
   readonly seq: number;
   /**
@@ -237,12 +237,16 @@ const log = logger.named('leyyo.entity.OutboxRelay');
 
 /**
  * Moves outbox events to the broker, or to handlers in the process when there is no broker:
- * sends them oldest first, then deletes them. "Oldest first" is `createdAt`, then `revision`,
- * then `seq`: the events of one write share `createdAt` and `revision` and go out in the order
- * they were written (`seq`), the writes of one record in the order of their revisions. An event
- * written before these fields existed (2026-11-19) lacks `revision` and `seq`; every store sorts a
- * missing value first (the collation of SQL++, `NULLS FIRST` in SQL, `null` first in MongoDB, the
- * in-memory sort of the scans), so it goes before the new events of its millisecond, which were
+ * sends them in the order of their records, then deletes them. A round takes the records whose
+ * events are due, oldest first by `createdAt`, and sends every unsent event of those records by
+ * `revision`, then `seq`: the events of one write share `revision` and go out in the order they
+ * were written (`seq`), the writes of one record in the order of their revisions. `createdAt` is
+ * the clock of the pod that wrote, so it only picks which records a round takes: two pods with
+ * skewed clocks never send the revisions of one record reversed, and an event of a record never
+ * goes while an event of it with a lower revision waits (2026-11-26). An event written before
+ * these fields existed (2026-11-19) lacks `revision` and `seq`; every store sorts a missing value
+ * first (the collation of SQL++, `NULLS FIRST` in SQL, `null` first in MongoDB, the in-memory sort
+ * of the scans), so it goes before the new events of its record, which were
  * written after it. Delivery is at least once (a crash between sending
  * and deleting, or a send that outlasts its claim, can send an event twice), so consumers are
  * idempotent; the bulk jobs of entities and the search feeder are by design.
@@ -338,7 +342,9 @@ export class OutboxRelay {
         log.info('fewer records wait after a failure; new events are sent again');
       }
     }
-    const records = await col.find({
+    // The records whose events are due, oldest first by `createdAt`: only which records a round
+    // takes, never the order it sends in, since `createdAt` is the clock of the pod that wrote.
+    const due = await col.find({
       where: [
         { path: 'parkedAt', op: 'undefined' },
         isOverHeld
@@ -351,12 +357,32 @@ export class OutboxRelay {
             },
         ...(held.size === 0 ? [] : [{ path: 'key', op: 'not-in' as const, values: [...held] }]),
       ],
-      // Events of one record written in the same millisecond keep their order: by the revision
-      // of their write, then by their place in it (top-level fields, never inside `data`).
       orderBy: [
         { path: 'createdAt', direction: 'asc' },
         { path: 'revision', direction: 'asc' },
         { path: 'seq', direction: 'asc' },
+      ],
+      select: ['key'],
+      limit: this._batchSize(),
+      isConsistent: true,
+    });
+    const keys = [...new Set(due.map((r) => String(r.value['key'])))].filter((k) => !held.has(k));
+    if (keys.length === 0) {
+      return 0;
+    }
+    // Every unsent event of those records, also one that waits or one whose `createdAt` is later
+    // (a pod with a clock ahead), in the order of each record: its revision, then its place in the
+    // write. One order for all records keeps each record's own order, so a page of it holds the
+    // first events of every record it touches; `createdAt` only orders the old events without them.
+    const records = await col.find({
+      where: [
+        { path: 'parkedAt', op: 'undefined' },
+        { path: 'key', op: 'in', values: keys },
+      ],
+      orderBy: [
+        { path: 'revision', direction: 'asc' },
+        { path: 'seq', direction: 'asc' },
+        { path: 'createdAt', direction: 'asc' },
       ],
       limit: this._batchSize(),
       isConsistent: true,
@@ -365,6 +391,13 @@ export class OutboxRelay {
     for (const record of records) {
       const event = record.value as unknown as OutboxEvent;
       if (held.has(event.key)) {
+        continue;
+      }
+      // An earlier event of the record that waits holds the later ones; with too many records held
+      // a round sends only the failed events whose wait is over.
+      const isWaiting = event.retryAt === undefined ? isOverHeld : event.retryAt > now;
+      if (isWaiting) {
+        held.add(event.key);
         continue;
       }
       const claim = await this._claim(col, record, event);

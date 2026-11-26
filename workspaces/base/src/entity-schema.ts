@@ -67,7 +67,7 @@ export interface EntitySchemaOptions {
  *   per related id the workers look records up by (`brand.id`), and one on `_trashId` for an
  *   entity with a trash.
  * - The trash collection (`trashes`) of entities with a trash, by entity and time; the outbox
- *   collection (`outbox`) by time. Collections shared by several entities appear once.
+ *   collection (`outbox`) by time and by record key. Collections shared by several entities appear once.
  * - A list index (`isList`) per path of `useListPaths` in every record collection: the list fields
  *   other packages query with `intersects` or `includes` (the record ACL of `@leyyo/security`).
  * - An index per path of `useInternalPaths` in every record collection (isolation first), partial
@@ -251,6 +251,11 @@ class EntitySchemaImpl implements EntitySchema {
       this._add(
         at(storage.outboxCollection),
         this._index(storage.outboxCollection, ['createdAt', 'revision', 'seq']),
+      );
+      // The relay reads the unsent events of the records it takes by key (`OutboxRelay`).
+      this._add(
+        at(storage.outboxCollection),
+        this._index(storage.outboxCollection, ['key', 'revision', 'seq']),
       );
     }
     // Grouped by store, in the order the stores first appear; collections keep their order.
