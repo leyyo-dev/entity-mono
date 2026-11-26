@@ -118,13 +118,10 @@ export interface RecordOutboxEvent {
   readonly dataVersion?: number;
 }
 
-/** An event waiting in the outbox; written in the same transaction as its record. */
 /** The header of a published outbox event that names the event (its `id`). */
 export const EVENT_ID_HEADER = 'event-id';
 
-/**
- *
- */
+/** An event waiting in the outbox; written in the same transaction as its record. */
 export interface OutboxEvent {
   readonly id: string;
   /**
