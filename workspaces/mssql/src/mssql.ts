@@ -9,7 +9,7 @@ import {
   type SqlSession,
   sqlText,
 } from '@leyyo/entity-sql';
-import { SqlMssql, mssql } from '@leyyo/sql-mssql';
+import { SqlMssql } from '@leyyo/sql-mssql';
 
 // The `type` of an OPENJSON row.
 const TYPE = { null: 0, string: 1, number: 2, boolean: 3, array: 4, object: 5 } as const;
@@ -377,6 +377,8 @@ export class MssqlEntityStore extends SqlEntityStore<SqlMssql> {
 
   /** Runs the work in an mssql transaction, rolled back when it throws. */
   async inTransaction<T>(work: (session: SqlSession) => Promise<T>): Promise<T> {
+    // Loaded already: the pool of SqlMssql is open, so this import only hands over mssql.
+    const { mssql } = await import('@leyyo/sql-mssql/sdk');
     const transaction = new mssql.Transaction(this.native.native);
     return this.stepTransaction(
       {

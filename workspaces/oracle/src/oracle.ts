@@ -9,7 +9,7 @@ import {
   type SqlSession,
   sqlText,
 } from '@leyyo/entity-sql';
-import { SqlOracle, oracledb } from '@leyyo/sql-oracle';
+import { SqlOracle } from '@leyyo/sql-oracle';
 
 // The `type()` of numbers: parsed JSON numbers, and the binary ones of OSON.
 const NUMBER_TYPES = `('number', 'double', 'float')`;
@@ -432,6 +432,8 @@ export class OracleEntityStore extends SqlEntityStore<SqlOracle> {
   /** Runs the work on one connection of the pool in a transaction, rolled back when it throws. */
   async inTransaction<T>(work: (session: SqlSession) => Promise<T>): Promise<T> {
     const database = this.native;
+    // Loaded already: the pool of SqlOracle is open, so this import only hands over oracledb.
+    const { oracledb } = await import('@leyyo/sql-oracle/sdk');
     const connection = await database.native.getConnection().catch((e: unknown) => {
       throw database.mapError(e);
     });
