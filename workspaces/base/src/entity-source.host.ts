@@ -1,0 +1,45 @@
+import { DeveloperError, Injectable, OnReady } from '@leyyo/core';
+import { entityMeta } from './meta.ts';
+import { pairSources } from './relations.ts';
+import { repositories } from './repositories.ts';
+
+/**
+ * Fails the start when a relation of a repository's entity targets an entity with no source: no
+ * repository in this service and no remote (`pairSources.remote`). Its first write would fail
+ * with the same error (`leyyo.entity.no-pair-source`); the usual cause is a repository module
+ * that nothing imports. Runs at the ready stage, after the bootstrap hooks registered their
+ * remotes. Joins the application when the package is imported; never call it yourself.
+ */
+@Injectable()
+export class EntitySourceHost {
+  /**
+   * Checks the relation targets of every repository made so far.
+   * @throws {DeveloperError} `leyyo.entity.no-pair-source`.
+   */
+  @OnReady()
+  check(): void {
+    for (const repo of repositories.list()) {
+      const def = repo.definition;
+      for (const field of def.fields.values()) {
+        const target = field.relation?.target;
+        if (target === undefined) {
+          continue;
+        }
+        const fqn = entityMeta.of(target).fqn;
+        if (pairSources.find(fqn) === undefined) {
+          throw new DeveloperError(
+            'leyyo.entity.no-pair-source',
+            `${def.fqn}.${field.name}: the relation targets ${fqn}, which has no repository or remote (pairSources.remote)`,
+            {
+              entity: def.fqn,
+              field: field.name,
+              target: fqn,
+              hint: 'A relation reads the portions of its target from the local repository or from the remote of the service that owns it; a repository is registered when its module loads, so a module that nothing imports never registers it.',
+              fix: `Import the module of the repository of ${target.name} where the application starts (src/main.ts), create one, or register the owner: pairSources.remote(${target.name}, inject(${target.name}Remote)).`,
+            },
+          );
+        }
+      }
+    }
+  }
+}

@@ -7,6 +7,7 @@ import {
   Entity,
   entityContext,
   entitySchema,
+  EntitySourceHost,
   EntityStoreHost,
   entityStores,
   Filterable,
@@ -416,5 +417,49 @@ describe('list paths', () => {
     ]) {
       await assert.rejects(col.ensureIndex(index), { message: /list index ix_bad of notes/ });
     }
+  });
+});
+
+describe('the writes of a task', () => {
+  test('[entity-t636] a record written by a task of leyyo run names the task as its writer', async () => {
+    let written: unknown;
+    tasks.define({
+      name: 'test.import-countries',
+      description: 'Writes a country, for a test',
+      run: async () => {
+        const countries = repositories.of(Country);
+        written = (await countries.insert({ name: 'Türkiye' })).createdBy;
+      },
+    });
+    tasks.$testRequest('test.import-countries');
+    await lifecycle().start();
+    testMatch.same(written, { user: 'u1', kind: 'task', source: 'test.import-countries' });
+  });
+});
+
+describe('the sources of the relations at start', () => {
+  test('[entity-t639] a relation whose target has no repository or remote fails the start, not the first write', async () => {
+    const started = testTool.lifecycle([EntityStoreHost, EntitySourceHost]);
+    await started.start();
+    await started.stop();
+
+    @Entity('test.schema.Maker', { mode: 'current' })
+    class Maker {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    @Entity('test.schema.Cycle', { mode: 'current' })
+    class Cycle {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Relation(() => Maker) maker!: unknown;
+    }
+    repo(Cycle, 'cycles');
+    const error = await testTool.rejectionOf(
+      testTool.lifecycle([EntityStoreHost, EntitySourceHost]).start(),
+    );
+    testMatch.like(error, { code: 'leyyo.entity.no-pair-source' });
+    repo(Maker, 'makers');
+    const again = testTool.lifecycle([EntityStoreHost, EntitySourceHost]);
+    await again.start();
+    await again.stop();
   });
 });

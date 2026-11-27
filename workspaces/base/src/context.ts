@@ -1,5 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { asl, callHandler, DeveloperError, messaging, testResets } from '@leyyo/core';
+import {
+  appCall,
+  asl,
+  callHandler,
+  DeveloperError,
+  messaging,
+  tasks,
+  testResets,
+} from '@leyyo/core';
 
 /** Reads a value of the running call, e.g. `() => caller.userId`. */
 export type ContextReader = () => string | undefined;
@@ -17,8 +25,9 @@ export interface EntityContextOptions {
   readonly actor?: ContextReader;
   /**
    * What names the call within its kind, `source` of `createdBy` / `updatedBy`. When it reads
-   * nothing, `callHandler.source` of `@leyyo/core` is read, which every transport writes
-   * (`PUT /users`, a topic, a job, a command), and the topic of an `event` or `mqtt` call
+   * nothing, the task of `leyyo run` while it runs is read (`fleet.import-bikes`, kind `task`),
+   * then `callHandler.source` of `@leyyo/core`, which every transport writes (`PUT /users`, a
+   * topic, a job, a command), and the topic of an `event` or `mqtt` call
    * (`messaging.destination`) when a transport did not write it.
    */
   readonly source?: ContextReader;
@@ -65,9 +74,15 @@ export interface EntityContext {
   user(): string | undefined;
   /** Who acts for the user in the call, or `undefined`. */
   actor(): string | undefined;
-  /** The kind of the call's context (`asl.kind` of `@leyyo/core`), or `undefined`. */
+  /**
+   * The kind of the call's context (`asl.kind` of `@leyyo/core`), `task` while a task of
+   * `leyyo run` runs, or `undefined`.
+   */
   kind(): string | undefined;
-  /** What names the call within its kind (the topic, the job), or `undefined`. */
+  /**
+   * What names the call within its kind (the topic, the job, the task of `leyyo run`), or
+   * `undefined`.
+   */
   source(): string | undefined;
   /** The language of the call, or `undefined`. */
   language(): string | undefined;
@@ -118,12 +133,13 @@ class EntityContextImpl implements EntityContext {
   }
 
   kind(): string | undefined {
-    return asl.kind;
+    return this._task() === undefined ? asl.kind : 'task';
   }
 
   source(): string | undefined {
     return (
       this._options.source?.() ??
+      this._task() ??
       callHandler.source ??
       (asl.is('event') || asl.is('mqtt') ? messaging.destination : undefined)
     );
@@ -171,6 +187,15 @@ class EntityContextImpl implements EntityContext {
       );
     }
     return source;
+  }
+
+  /**
+   * The task of `leyyo run` while it runs: the lifecycle runs it in its `app` context at the stage
+   * `lock` (bootstrap done, nothing serves), so `callHandler.source` would name the stage.
+   */
+  private _task(): string | undefined {
+    const name = tasks.requested?.name;
+    return name !== undefined && asl.is('app') && appCall.stage === 'lock' ? name : undefined;
   }
 
   $testReset(): void {

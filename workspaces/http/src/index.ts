@@ -16,6 +16,6 @@ export {
   type PairSearchInput,
   type RevisionInput,
 } from './api.ts';
-export { EntityController } from './controller.ts';
+export { EntityController, EntityControllerHost } from './controller.ts';
 export type { EntityRoute } from './entity-route.ts';
 export { EntityRouteItems } from './entity-route.ts';

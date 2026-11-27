@@ -1,7 +1,8 @@
-import { registry, type AnyClass } from '@leyyo/core';
+import { Injectable, OnReady, registry, type AnyClass } from '@leyyo/core';
 import { HttpList } from '@leyyo/common-http';
 import {
   entityMeta,
+  RecordNotFoundError,
   repositories,
   type ActionRules,
   type EntityDocument,
@@ -26,6 +27,28 @@ import { servedRoutes } from './api.ts';
 /** Actions that never go into `_actions` (the leyyo rule `pag.4.2`). */
 const NOT_OFFERED = new Set(['see', 'create', 'clone']);
 
+/** The entities of every `EntityController`, whose repositories `EntityControllerHost` checks. */
+const servedEntities = new Set<AnyClass>();
+
+/**
+ * Fails the start when an entity served by an `EntityController` has no repository, at the ready
+ * stage where the routes are mounted, instead of its first call (a 500). Joins the application
+ * when the package is imported; never call it yourself.
+ */
+@Injectable()
+export class EntityControllerHost {
+  /**
+   * Checks that the entity of every `EntityController` made so far has its repository.
+   * @throws {DeveloperError} `leyyo.entity.no-repository`.
+   */
+  @OnReady()
+  check(): void {
+    for (const entity of servedEntities) {
+      repositories.of(entity);
+    }
+  }
+}
+
 /** The fields of an input DTO as a plain record, without the ones named. */
 function recordOf(input: object, drop: readonly string[]): EntityDocument {
   return Object.fromEntries(
@@ -35,7 +58,8 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
 
 /**
  * Serves an entity's contract from its repository: views and pairs out, lists with their paging,
- * 201 on create and clone, 204 on delete (to the trash, or for good without one).
+ * 201 on create and clone, 204 on delete (to the trash, or for good without one) and on recover
+ * (back from the trash by the record's id).
  *
  * The portion routes (`portionsOf`, `portionsByCode`, `portion`) are for services only: they
  * authenticate the call (`@Authenticate()` of `@leyyo/security`, the `defaultSchemes` of the
@@ -48,8 +72,14 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
  * ```
  *
  * Own routes are added to the subclass; a route is changed by overriding its method.
+ *
+ * The entity's repository must exist when the application starts: a controller whose entity has
+ * none fails the start (`leyyo.entity.no-repository`, at the ready stage, where the routes are
+ * mounted; `EntityControllerHost`), not its first call; the usual cause is a repository module
+ * nothing imports.
  */
 export function EntityController<A extends EntityApiClass>(api: A, entity: AnyClass): A {
+  servedEntities.add(entity);
   const repo = (): Repo => repositories.of(entity);
   /** The candidates of `_actions` per controller class (a subclass may add routes). */
   const candidates = new WeakMap<AnyClass, readonly string[]>();
@@ -262,6 +292,16 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       } else {
         await r.remove(input.id);
       }
+    }
+
+    /** Finds the trash of the record, then brings back what it holds. */
+    override async recover(input: IdInput): Promise<void> {
+      const r = repo();
+      const trashId = await r.findTrashId(input.id);
+      if (trashId === undefined) {
+        throw new RecordNotFoundError({ entity: r.definition.fqn, id: input.id });
+      }
+      await r.recover(trashId);
     }
 
     /** The record as stored; the repository checks the permission `raw`. */

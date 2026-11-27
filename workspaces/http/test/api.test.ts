@@ -29,7 +29,7 @@ import {
   entitySchema,
   entityStores,
 } from '@leyyo/entity';
-import { EntityApi, EntityController } from '@leyyo/entity-http';
+import { EntityApi, EntityController, EntityControllerHost } from '@leyyo/entity-http';
 import { Authenticate, PlainSecurityProvider } from '@leyyo/security';
 import { Remote } from '@leyyo/http';
 import { FakeHttpClientProvider } from '@leyyo/http/testing';
@@ -173,6 +173,7 @@ describe('contract', () => {
         'PUT /products/:id',
         'PATCH /products/:id',
         'DELETE /products/:id',
+        'POST /products/:id/recover',
         'POST /products/:id/clone',
         'GET /products/:id/raw',
       ],
@@ -313,6 +314,35 @@ describe('records', () => {
     const lamp = created.body['id'] as string;
     assert.equal((await call('DELETE', `/${lamp}`)).status, 204);
     assert.equal((await call('GET', `/${lamp}`)).status, 404);
+  });
+
+  test('[entity-t637] recovers a deleted record by its id with 204; a live or missing one is 404', async () => {
+    const created = await call('POST', '', { name: 'Desk', code: 'D1' });
+    const desk = created.body['id'] as string;
+    assert.equal((await call('POST', `/${desk}/recover`)).status, 404);
+    assert.equal((await call('DELETE', `/${desk}`)).status, 204);
+    assert.equal((await call('POST', `/${desk}/recover`)).status, 204);
+    testMatch.like(await call('GET', `/${desk}`), {
+      status: 200,
+      body: { name: 'Desk', code: 'D1' },
+    });
+    testMatch.like(await call('POST', '/nope/recover'), {
+      status: 404,
+      body: { name: 'leyyo.entity.RecordNotFoundError' },
+    });
+    // Back to the trash, so the lists below count what they did.
+    assert.equal((await call('DELETE', `/${desk}`)).status, 204);
+  });
+
+  test('[entity-t638] an entity without a trash serves no recover, and refuses it in routes', () => {
+    @Entity('test.http.Burnt', { mode: 'current', softDelete: false })
+    class Burnt {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    const paths = routesOf(EntityApi(Burnt), '/burnt').map((r) => `${r.method} ${r.path}`);
+    assert.ok(paths.includes('DELETE /burnt/:id'));
+    assert.ok(!paths.includes('POST /burnt/:id/recover'));
+    assert.throws(() => EntityApi(Burnt, { routes: ['one', 'recover'] }), DeveloperError);
   });
 });
 
@@ -499,6 +529,30 @@ describe('portions', () => {
   });
 });
 
+describe('repositories at start', () => {
+  test('[entity-t640] a controller whose entity has no repository fails the start, not its first call', async () => {
+    const started = testTool.lifecycle([EntityControllerHost]);
+    await started.start();
+    await started.stop();
+
+    @Entity('test.http.Shelf', { mode: 'current' })
+    class Shelf {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    @HttpApi('/shelves')
+    class ShelfApi extends EntityApi(Shelf) {}
+    @Controller()
+    class ShelfController extends EntityController(ShelfApi, Shelf) {}
+    assert.ok(ShelfController);
+    const error = await testTool.rejectionOf(testTool.lifecycle([EntityControllerHost]).start());
+    testMatch.like(error, { code: 'leyyo.entity.no-repository' });
+    repoOf(Shelf, { collection: 'shelves' });
+    const again = testTool.lifecycle([EntityControllerHost]);
+    await again.start();
+    await again.stop();
+  });
+});
+
 describe('route subsets', () => {
   @HttpApi('/products')
   class ReadOnlyProductApi extends EntityApi(Product, {
@@ -532,6 +586,7 @@ describe('route subsets', () => {
         'report',
         'list',
         'one',
+        'recover',
         'raw',
       ],
     );

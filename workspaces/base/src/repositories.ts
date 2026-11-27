@@ -34,8 +34,8 @@ export class RepositoriesImpl implements Repositories {
       const entity = getFqn(cls) ?? cls.name;
       throw new DeveloperError('leyyo.entity.no-repository', `${entity} has no repository`, {
         entity,
-        hint: 'Relations and views find the repository of an entity here; it is registered when the repository is created.',
-        fix: `Create its repository before use: class ${cls.name}Repo extends Repo<${cls.name}> { constructor() { super(${cls.name}, { collection: '...' }); } }; an entity of another service goes through pairSources.remote(...).`,
+        hint: 'Relations, views and the routes of EntityController find the repository of an entity here; it is registered when the repository is created, so a repository module that nothing imports never registers it.',
+        fix: `Import the module of its repository where the application starts (src/main.ts imports the file of ${cls.name}Repo), or create one: class ${cls.name}Repo extends Repo<${cls.name}> { constructor() { super(${cls.name}, { collection: '...' }); } }; an entity of another service goes through pairSources.remote(...).`,
       });
     }
     return found;

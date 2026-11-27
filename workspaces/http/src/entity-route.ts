@@ -14,6 +14,7 @@ const ITEMS = [
   'replace',
   'patch',
   'remove',
+  'recover',
   'clone',
   'raw',
 ] as const;

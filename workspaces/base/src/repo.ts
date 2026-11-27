@@ -1838,6 +1838,25 @@ export abstract class Repo<
   }
 
   /**
+   * The trash id of a record while it is in the trash, which `recover` takes: a caller that knows
+   * only the record (`POST /:id/recover` of `@leyyo/entity-http`) brings back what the `trash`
+   * call that moved it moved. `undefined` for a live or missing record, and for one the query
+   * filter of the call (`write`) hides, so a hidden record does not show its trash id.
+   */
+  async findTrashId(id: string | number): Promise<string | undefined> {
+    if (!this._isId(String(id))) {
+      return undefined;
+    }
+    const filter = await this._filter('write');
+    const found = await this._collection().get(this._docKey(this._iso(), String(id)));
+    const trashId = found?.value['_trashId'];
+    if (found === undefined || typeof trashId !== 'string') {
+      return undefined;
+    }
+    return this._readable(filter, this._live(found.value)) === undefined ? undefined : trashId;
+  }
+
+  /**
    * Deletes a record for good, trashed or not, with its unique keys.
    * @throws {RecordNotFoundError} When there is none, or the query filter of the call (`write`)
    * hides it; {RecordActionDeniedError} when the record's state does not allow `delete`

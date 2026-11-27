@@ -21,6 +21,7 @@ import {
   storeCheck,
   type FilterFieldType,
 } from './store/query.ts';
+import { entityMeta, type PortionNode } from './meta.ts';
 
 /**
  * The most a filter or a report from a caller may hold; more is refused with
@@ -192,9 +193,13 @@ class FilterCheck {
   /**
    * The type of the field at a filter's path (`name`, `address.city`, `tags[].id`), from the
    * `@Field` types of the class and of the DTO classes on the way: `text` for texts (dates too, as
-   * ISO 8601 text), `number`, `boolean`, `array` and `object`; `null` and `undefined` of a nullable
-   * field are left out. `undefined` when no `@Field` says it (`unknown`, a union of several types,
-   * a path the classes don't declare): then only the values themselves are checked.
+   * ISO 8601 text) and the values of a literal or an enum type (`defineLiteral`), `number`,
+   * `boolean`, `array` and `object`; `null` and `undefined` of a nullable field are left out. A
+   * relation or an enum of an entity is read as the repository stores it, its portion: its `id`
+   * has the type of the target's `id` (an enum's is `text`), and the nested relations and enums of
+   * the portion follow (`brand.country.id`). `undefined` when nothing says it (`unknown`, a union of
+   * several types, a path the classes or the portion don't declare): then only the values
+   * themselves are checked.
    */
   typeOf(cls: AnyClass, name: string): FilterFieldType | undefined {
     let known = this._types.get(cls);
@@ -379,7 +384,8 @@ class FilterCheck {
   private _typeOf(cls: AnyClass, name: string): FilterFieldType | undefined {
     let owner: AnyClass | undefined = cls;
     let node: TypeNode | undefined;
-    for (const segment of name.split('.')) {
+    const segments = name.split('.');
+    for (const [at, segment] of segments.entries()) {
       if (node !== undefined) {
         const plain = this._plain(node);
         owner = plain?.kind === 'ref' ? classOfNode(plain) : undefined;
@@ -388,6 +394,11 @@ class FilterCheck {
         return undefined;
       }
       const field = segment.replace(/\[\]$/, '');
+      // A relation or an enum is stored as its portion, whatever its @Field says (`object`).
+      const portion = this._portionOf(owner, field);
+      if (portion !== undefined) {
+        return this._portionKind(portion, segment, segments.slice(at + 1));
+      }
       node = fieldsOf(owner).find((f) => f.name === field)?.node;
       if (node !== undefined && segment.endsWith('[]')) {
         const plain = this._plain(node);
@@ -398,6 +409,53 @@ class FilterCheck {
       }
     }
     return node === undefined ? undefined : this._kind(node);
+  }
+
+  /** The relation or the enum field of an entity as its portion; `undefined` for other fields. */
+  private _portionOf(owner: AnyClass, field: string): PortionNode | undefined {
+    if (!entityMeta.isEntity(owner)) {
+      return undefined;
+    }
+    const found = entityMeta.of(owner).fields.get(field);
+    const { relation } = found ?? {};
+    if (relation !== undefined) {
+      return {
+        kind: 'relation',
+        target: relation.target,
+        mode: relation.mode,
+        isMany: relation.isMany,
+        shape: entityMeta.portion(relation.target),
+      };
+    }
+    const values = found?.enum;
+    return values === undefined
+      ? undefined
+      : { kind: 'enum', mode: values.mode, isMany: values.isMany, shape: {}, keys: values.keys };
+  }
+
+  /**
+   * The type at the rest of a path below a portion (`segment` names the portion, `[]` when it is a
+   * list): `id`, or a nested relation or enum of the portion; the portion itself is an `object`
+   * (`array` for a list).
+   */
+  private _portionKind(
+    node: PortionNode,
+    segment: string,
+    rest: readonly string[],
+  ): FilterFieldType | undefined {
+    const isList = segment.endsWith('[]');
+    const [next, ...more] = rest;
+    if (next === undefined) {
+      return isList ? undefined : node.isMany ? 'array' : 'object';
+    }
+    if (node.isMany !== isList) {
+      return undefined;
+    }
+    if (next === 'id' && more.length === 0) {
+      return node.target === undefined ? 'text' : this.typeOf(node.target, 'id');
+    }
+    const child = node.shape[next.replace(/\[\]$/, '')];
+    return child === undefined ? undefined : this._portionKind(child, next, more);
   }
 
   /** The type of a node, as the operators see it; see `typeOf`. */
@@ -438,11 +496,32 @@ class FilterCheck {
         direction: 'input',
       });
       const type = schema?.['type'];
-      return typeof type === 'string' ? SCHEMA_TYPES[type] : undefined;
+      if (typeof type === 'string') {
+        return SCHEMA_TYPES[type];
+      }
+      // A literal or an enum (`defineLiteral`, `defineEnum`) says its values only.
+      const values = schema?.['enum'];
+      return Array.isArray(values) ? this._valuesKind(values) : undefined;
     } catch {
       // A name no registry knows: nothing to say of its operators.
       return undefined;
     }
+  }
+
+  /** The type of the values of a literal or an enum, when they have one. */
+  private _valuesKind(values: readonly unknown[]): FilterFieldType | undefined {
+    const kinds = new Set(values.map((v) => typeof v));
+    const [only] = kinds;
+    if (kinds.size !== 1) {
+      return undefined;
+    }
+    return only === 'string'
+      ? 'text'
+      : only === 'number'
+        ? 'number'
+        : only === 'boolean'
+          ? 'boolean'
+          : undefined;
   }
 
   /** The node without the `null` and `undefined` of a nullable field. */

@@ -234,6 +234,7 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `replace` | `PUT /:id?revision` | replaces the declared fields |
  * | `patch` | `PATCH /:id?revision` | changes the given fields |
  * | `remove` | `DELETE /:id` | to the trash (hard delete without one); 204 |
+ * | `recover` | `POST /:id/recover` | back from the trash with what its delete moved; 204; only with a trash |
  * | `clone` | `POST /:id/clone` | a new record from the clonable fields and the body; 201 |
  * | `raw` | `GET /:id/raw` | the record as stored; needs `<entity FQN>:raw` |
  */
@@ -252,13 +253,14 @@ export interface EntityApiShape {
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   remove(input: IdInput): Promise<void>;
+  recover(input: IdInput): Promise<void>;
   clone(input: IdInput & EntityDocument): Promise<EntityDocument>;
   raw(input: IdInput): Promise<EntityDocument>;
 }
 
 /**
- * Which standard routes an entity serves; every one by default. Give either `routes` or
- * `except`, not both.
+ * Which standard routes an entity serves; every one by default (`recover` only for an entity with
+ * a trash). Give either `routes` or `except`, not both.
  */
 export interface EntityApiOptions {
   /** Only these routes: `{ routes: ['pairs', 'pairsOf', 'pair', 'list', 'one'] }`. */
@@ -274,7 +276,11 @@ export type EntityApiClass = new () => EntityApiShape;
  * The routes an entity serves, from `EntityApiOptions`.
  * @throws {DeveloperError} `leyyo.entity.http.invalid-routes`.
  */
-function routesOn(fqn: string, options: EntityApiOptions): ReadonlySet<EntityRoute> {
+function routesOn(
+  fqn: string,
+  options: EntityApiOptions,
+  hasTrash: boolean,
+): ReadonlySet<EntityRoute> {
   const { routes, except } = options;
   if (routes !== undefined && except !== undefined) {
     throw new DeveloperError(
@@ -303,7 +309,20 @@ function routesOn(fqn: string, options: EntityApiOptions): ReadonlySet<EntityRou
       },
     );
   }
-  return new Set(routes ?? EntityRouteItems.filter((r) => !named.includes(r)));
+  if (!hasTrash && routes?.includes('recover') === true) {
+    throw new DeveloperError(
+      'leyyo.entity.http.invalid-routes',
+      `${fqn}: recover brings a record back from the trash, and the entity has none`,
+      {
+        entity: fqn,
+        hint: 'An entity declared with softDelete: false deletes for good, so nothing can come back.',
+        fix: 'Leave recover out of routes, or remove softDelete: false from its @Entity.',
+      },
+    );
+  }
+  const served = routes ?? EntityRouteItems.filter((r) => !named.includes(r));
+  // Without a trash there is nothing to bring back.
+  return new Set(hasTrash ? served : served.filter((r) => r !== 'recover'));
 }
 
 /**
@@ -394,7 +413,11 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   const view = View;
   const pairs = HttpList.type(PairDto);
   const views = HttpList.type(view);
-  const served = routesOn(getFqn(entity) ?? entity.name, options);
+  const served = routesOn(
+    getFqn(entity) ?? entity.name,
+    options,
+    entityMeta.of(entity).hasSoftDelete,
+  );
   /** The decorators of a route, applied only when the entity serves it. */
   const On =
     (name: EntityRoute, ...decorators: readonly UniversalDecorator[]): UniversalDecorator =>
@@ -525,6 +548,16 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      */
     @On('remove', Delete('/:id'), Input(IdOnlyDto), Output('undefined'))
     remove(input: IdInput): Promise<void> {
+      return contract(input);
+    }
+
+    /**
+     * Brings the record back from the trash, with what the `DELETE` that moved it moved (the
+     * records its delete trashed with it); a record that is not in the trash is 404. Only for an
+     * entity with a trash.
+     */
+    @On('recover', Post('/:id/recover'), Input(IdOnlyDto), Output('undefined'))
+    recover(input: IdInput): Promise<void> {
       return contract(input);
     }
 

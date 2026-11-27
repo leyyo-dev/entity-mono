@@ -4,6 +4,7 @@ import {
   asl,
   ConflictError,
   connections,
+  defineLiteral,
   definePipe,
   DeveloperError,
   Dto,
@@ -1270,6 +1271,36 @@ class GaugeRepo extends Repo {
   }
 }
 
+// A literal type, a relation to a portion with an enum, and an enum list (entity-629).
+defineLiteral(['city', 'cargo'], 'test.repo.CycleKind');
+
+@Entity('test.repo.Maker', { mode: 'current' })
+class Maker {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('object') @Enum(['IT', 'DK'], { inPortion: true }) country!: { id: string };
+}
+
+@Entity('test.repo.Cycle', { mode: 'current' })
+class Cycle {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('test.repo.CycleKind') @Filterable() kind!: string;
+  @Field('object | undefined') @Relation(() => Maker) @Filterable() maker?: { id: string };
+  @Field('object[] | undefined')
+  @Relation(() => Maker, { isMany: true })
+  @Filterable()
+  makers?: { id: string }[];
+  @Field('object[] | undefined')
+  @Enum(['red', 'blue'], { isMany: true })
+  @Filterable()
+  colors?: { id: string }[];
+}
+
+class CycleRepo extends Repo {
+  constructor() {
+    super(Cycle, { collection: 'cycles', ids: 'given' });
+  }
+}
+
 describe('operators against the types of fields', () => {
   const gauges = (): Repo => repositories.find(Gauge) ?? new GaugeRepo();
   const list = (where: unknown): Promise<unknown> => gauges().list({ where } as never);
@@ -1359,6 +1390,41 @@ describe('operators against the types of fields', () => {
     ];
     for (const where of taken) {
       testMatch.like(await list(where), { items: [] }, JSON.stringify(where));
+    }
+  });
+
+  test('[entity-t635] a literal field and the paths of a portion take the operators of their type', async () => {
+    const cycles = (): Repo => repositories.find(Cycle) ?? new CycleRepo();
+    const of = (where: unknown): Promise<unknown> => cycles().list({ where } as never);
+    const refused: unknown[] = [
+      [{ name: 'kind', op: 'includes', values: ['city'] }],
+      [{ name: 'kind', op: 'eq', values: [1] }],
+      [{ name: 'maker.id', op: 'eq', values: [true] }],
+      [{ name: 'maker.id', op: 'includes', values: ['x'] }],
+      [{ name: 'maker.country.id', op: 'eq', values: [true] }],
+      [{ name: 'maker.country.id', op: 'true' }],
+      [{ name: 'maker', op: 'starts', values: ['x'] }],
+      [{ name: 'makers', op: 'gt', values: ['x'] }],
+      [{ name: 'makers[].id', op: 'eq', values: [1] }],
+      [{ name: 'makers[].country.id', op: 'eq', values: [1] }],
+      [{ name: 'colors[].id', op: 'eq', values: [false] }],
+    ];
+    for (const where of refused) {
+      await assert.rejects(of(where), InvalidFilterError, JSON.stringify(where));
+    }
+    const taken: unknown[] = [
+      [{ name: 'kind', op: 'in', values: ['city', 'cargo'] }],
+      [{ name: 'maker.id', op: 'eq', values: ['m1'] }],
+      [{ name: 'maker.country.id', op: 'eq', values: ['IT'] }],
+      [{ name: 'maker', op: 'null' }],
+      [{ name: 'makers', op: 'empty-array' }],
+      [{ name: 'makers[].country.id', op: 'in', values: ['IT', 'DK'] }],
+      [{ name: 'colors[].id', op: 'eq', values: ['red'] }],
+      // Not in the portion: checked by its values only.
+      [{ name: 'maker.name', op: 'gt', values: [1] }],
+    ];
+    for (const where of taken) {
+      testMatch.like(await of(where), { items: [] }, JSON.stringify(where));
     }
   });
 });
