@@ -130,6 +130,11 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
 - An entity of another service is read through its `@Remote`:
   `pairSources.remote(Bike, inject(BikeRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).
+- A relation whose target has neither a repository in the service nor a remote fails the start
+  (`leyyo.entity.no-pair-source`), checked by `EntitySourceHost` at the ready stage, after the
+  bootstrap hooks registered their remotes; it joins the application with the package. The usual
+  cause is a repository module that nothing imports: import it where the application starts
+  (`src/main.ts`).
 - `entityContext.runIn({ tenant: 'velo' }, () => work())` runs `work` with given isolation values,
   which the readers are not asked for inside it: a job or an event handler that writes a record of
   a known tenant (a timeout of `@leyyo/flow-entity`) sets it there, since no call carries it.
@@ -137,7 +142,7 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
 - `entityContext.use({ client, user, actor, source, language, isolation })` tells the repositories
   where the caller is; `createdBy` / `updatedBy` are `{ user, client, actor, kind, source }`, each
   part left out when empty (`kind` is `asl.kind`, `source` the route, topic, job or command of the
-  call). With `@leyyo/caller`:
+  call; a task of `leyyo run` writes `{ kind: 'task', source: '<task name>' }`). With `@leyyo/caller`:
   `entityContext.use({ client: () => caller.clientId, user: () => caller.userId, actor: () => caller.actorId })`.
   Lists filter on `createdBy.user`, `updatedBy.client` and the like. Records of older versions hold
   tuples; an entity turns them with a schema upgrade:
@@ -302,9 +307,15 @@ field's `@Field` type:
 - The type is read from the `@Field` types of the entity and of the DTOs on the path
   (`address.city`, `parts[].qty`); a date is text (ISO 8601), and the `null` and `undefined` of a
   nullable field are left out (`leyyo.core.Integer | null` is a number).
-- A field whose `@Field` gives no one type (`unknown`, a union of several types, a path below an
-  `object` field) has its values checked only: texts, finite numbers or booleans, of one type for
-  the ordered operators.
+- A literal or an enum type (`defineLiteral`, `defineEnum`) has the type of its values: a literal
+  of texts takes the operators and values of a text.
+- A relation or an enum field is filtered as it is stored, its portion: the field is an `object`
+  (`array` for a list: `makers empty-array`), its `id` has the type of the target's `id`
+  (`maker.id eq 'm1'`; an enum's is text) and the nested relations and enums of the portion
+  follow (`maker.country.id`, `makers[].country.id`); a list needs `[]` in its path.
+- A field whose type is not known (`unknown`, a union of several types, a path below an `object`
+  field, a path below a portion that the portion does not hold) has its values checked only:
+  texts, finite numbers or booleans, of one type for the ordered operators.
 - `matches` takes a `*` `?` pattern of at most 100 characters; a regular expression (`/.../`) only
   on a field of `@Filterable({ isRegex: true })`, and never one that repeats a group holding a
   repeat or alternatives (`(a+)+`).
@@ -342,6 +353,9 @@ it does not restrict the call.
   (`RecordOutOfReachError`, 403): a record planted outside the caller's boundaries or
   classifications, or moved out of them. The bulk jobs of the workers (portions, cascades,
   upgrades, exchange amounts, trash purges) are the system's and never ask.
+- `repo.findTrashId(id)` gives the trash id of a record in the trash, which `recover` takes
+  (`POST /:id/recover` of `@leyyo/entity-http` uses it); it asks with `write` and answers
+  `undefined` for a live, missing or hidden record, so a hidden record shows no trash id.
 - What records show of their targets is not filtered: the relations of writes, views, pairs,
   portions and report columns.
 

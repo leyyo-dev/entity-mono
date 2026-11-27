@@ -332,13 +332,19 @@ const trashId = await orders.trash(orderId); // the order and its lines (onDelet
 await orders.recover(trashId); // the same records, nothing more
 ```
 
+Over HTTP, `POST /orders/:id/recover` of `@leyyo/entity-http` takes the record's id, finds its
+trash (`repo.findTrashId(id)`) and recovers it: 204, or 404 when the record is not in the trash.
+An entity without a trash serves no such route.
+
 **What it brings.**
 
 - Every read excludes trashed records natively (`_trashId` missing), next to the isolation.
 - Trashing clears the cache keys, links and unique keys; a trashed record never blocks a new one.
 - A recover that would break a unique value recovers nothing and reports the conflict.
+- A front end's "undo delete" needs only the id it already has; no route of its own and no read of
+  the trash state.
 
-**entity-u50**
+**entity-u50** entity-t637, entity-t638
 
 ## Unique fields on every store (2026-11-01, unique indexes 2026-11-12)
 
@@ -401,8 +407,10 @@ await orders.update(id, { note: 'gift' }, { revision: 3 });
 - The rule holds in the repository, so jobs and consumers follow it too, not only HTTP.
 - Record markers of `@leyyo/security` (`@Owner`, `@Parent`, ...) need their own permission,
   `set-marker`, so correcting a code never lets someone take a record over.
+- A record written by a task of `leyyo run` (an import, a fix) names the task:
+  `{ kind: 'task', source: 'fleet.import-bikes' }`.
 
-**entity-u52**
+**entity-u52** entity-t636
 
 ## Validation inside the repository (2026-11-12)
 
@@ -786,9 +794,11 @@ orderBy: [-total]
 - Mistakes are `InvalidFilterError` (422), never a server error: `starts` on a number or a number
   for a text field is refused before it reaches the store.
 - The entity path and `httpListFilter` take the same operators on a field.
+- Literal and enum fields and the paths of a portion (`brand.country.id`, `makers[].id`) are
+  checked by their own types too; a path outside the portion is checked by its values only.
 - Reports group by relations and name the groups like views do.
 
-**entity-u65** entity-t533, entity-t534, entity-t535
+**entity-u65** entity-t533, entity-t534, entity-t535, entity-t635
 
 ## Standard HTTP routes and GraphQL fields from the entity (2026-11-12)
 
@@ -814,6 +824,7 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
 
 - One contract for server, client and API document; routes subsets with `{ routes }` or
   `{ except }`.
+- `POST /:id/recover` brings a deleted record back by its id, on every entity with a trash.
 - Bodies are checked against the entity's `@Field`s before the repository sees them.
 - The portion routes take machine tokens only.
 
@@ -1173,6 +1184,37 @@ roughly by creation. Records made before keep their version 4 ids; both are UUID
 form, so reads, pairs, relations and the code check take either.
 
 **entity-u619** entity-t614
+
+## A missing repository fails the start, not the first call (2026-11-27)
+
+**Situation.** Velo's catalog service serves `/bikes` and embeds brands. The file of `BrandRepo`
+is never imported (a refactor moved it), so no repository of `Brand` is ever made. The service
+starts and reports ready; the first write of a bike with a brand fails with a 500 in production.
+The same happens to every route of `/bikes` when the file of `BikeRepo` is the one left out.
+
+**In NestJS.** A provider that is not in a module fails the start with an injection error, but a
+repository found at runtime (by entity name, through a registry or `getRepository`) fails only on
+the call that asks for it.
+
+**What Leyyo offers.** Two checks at the ready stage, after the bootstrap hooks registered their
+remotes. `EntityControllerHost` of `@leyyo/entity-http` checks that the entity of every
+`EntityController` has its repository (`leyyo.entity.no-repository`); `EntitySourceHost` of
+`@leyyo/entity` checks that every relation target of a repository has a repository or a remote
+(`leyyo.entity.no-pair-source`). Both join the application when the package is imported; the
+error's fix names the module to import.
+
+```ts
+// src/main.ts
+import './catalog/brand.repo'; // without it the start fails with leyyo.entity.no-pair-source
+```
+
+**What it brings.**
+
+- A missing repository shows on the developer's machine and in the deploy's start, never on a
+  user's first call.
+- The error names the entity, the field and the target, and says how to fix it.
+
+**entity-u641** entity-t639, entity-t640
 
 ## At parity with NestJS
 

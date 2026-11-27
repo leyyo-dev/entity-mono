@@ -36,8 +36,8 @@
 # @leyyo/entity-http
 
 The standard routes of a Leyyo entity as an HTTP contract of `@leyyo/common-http`: views, lists,
-filters, pairs, portions, create, replace, patch, delete and clone, served from the entity's
-repository.
+filters, pairs, portions, create, replace, patch, delete, recover and clone, served from the
+entity's repository.
 
 ```bash
 npm install @leyyo/core @leyyo/common-http @leyyo/entity @leyyo/entity-http @leyyo/security
@@ -69,6 +69,7 @@ export class BikeRemote extends BikeApi {}
 | `PUT /:id?revision`                        | `replace`        | replaces the declared fields                                                        |
 | `PATCH /:id?revision`                      | `patch`          | changes the given fields                                                            |
 | `DELETE /:id`                              | `remove`         | to the trash, or for good without one; 204                                          |
+| `POST /:id/recover`                        | `recover`        | back from the trash with what its delete moved; 204; only with a trash              |
 | `POST /:id/clone`                          | `clone`          | the clonable fields plus the body; 201                                              |
 | `GET /:id/raw`                             | `raw`            | the record as stored, personal and secret values included; needs `<entity FQN>:raw` |
 
@@ -87,6 +88,19 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
 - The input DTOs come from the entity class, so its `@Field`s are checked before the repository
   sees them; relations and enums need `@Field('object')` (or `'object[]'`) too.
 - Own routes go on the subclass; override a method to change a standard route.
+- `POST /:id/recover` takes the record's id: it finds the trash the record is in
+  (`repo.findTrashId(id)`) and brings back what the `DELETE` that moved it moved, the records its
+  delete cascaded with it included (`repo.recover(trashId)`). A record that is live, missing or
+  hidden by the query filter of the call (`write`) is 404 (`RecordNotFoundError`); a recover whose
+  unique values were taken since recovers nothing and reports the conflict, as `repo.recover`
+  does. An entity without a trash (`softDelete: false`) serves no `recover`, and naming it in
+  `routes` is `leyyo.entity.http.invalid-routes`. An application that lists its routes with
+  `except` serves `recover` too unless it adds it there.
+- The entity of an `EntityController` must have its repository when the application starts:
+  `EntityControllerHost` (it joins the application with the package) checks it at the ready stage,
+  where the routes are mounted, and fails the start with `leyyo.entity.no-repository`, not the
+  first call with a 500. The usual cause is a repository module that nothing imports; import it
+  where the application starts (`src/main.ts`).
 - An entity may serve a subset of the standard routes, named by their methods (`EntityRoute`):
   `EntityApi(Country, { routes: ['pairs', 'pairsOf', 'pair', 'list', 'one'] })` serves only
   those, `EntityApi(Bike, { except: ['remove', 'clone'] })` all but those; not both. The other
