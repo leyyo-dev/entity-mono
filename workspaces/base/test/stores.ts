@@ -226,7 +226,8 @@ const openFirestore: StoreOpener = async (collections, run) => {
 };
 
 const openDynamo: StoreOpener = async (collections, run) => {
-  const { DocumentDynamodb, dynamodb } = await import('@leyyo/document-dynamodb');
+  const { DocumentDynamodb } = await import('@leyyo/document-dynamodb');
+  const { dynamodb } = await import('@leyyo/document-dynamodb/sdk');
   const { DynamoEntityStore } = await import('@leyyo/entity-dynamodb');
   const store = DocumentDynamodb.create('test')
     .configure({

@@ -1,6 +1,7 @@
 import { describe } from 'vitest';
 import { testTool } from '@leyyo/core/testing';
-import { DocumentDynamodb, dynamodb } from '@leyyo/document-dynamodb';
+import { DocumentDynamodb } from '@leyyo/document-dynamodb';
+import { dynamodb } from '@leyyo/document-dynamodb/sdk';
 import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing/suite';
 import { DynamoEntityStore } from '@leyyo/entity-dynamodb';
 
