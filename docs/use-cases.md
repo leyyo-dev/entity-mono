@@ -391,7 +391,8 @@ and versions; who wrote comes from a subscriber that reads the request by hand (
 repository bypasses.
 
 **What Leyyo offers.** The repository writes `createdAt`, `updatedAt`, `createdBy`, `updatedBy`
-(`[client, user?, actor?]` from the token's `azp`, `sub` and `act`) and `_revision`. A write with
+(`{ user, client, actor, kind, source }` from the token's `sub`, `azp` and `act` and the call's
+kind and source, each part left out when empty) and `_revision`. A write with
 another `revision` fails with `RevisionConflictError`; a changed system field or `@Immutable`
 field fails with `FieldNotWritableError`, unless the caller has `set-immutable`.
 
