@@ -31,7 +31,7 @@ The library doesn't pick an engine. The application attaches one of these:
 | Own    | an object implementing `EntityHook`                                                           | the developer's                                                                                                   |
 
 Tests run the shared suite on the memory index of `@leyyo/search` always, and on one real driver
-when its keys are set (Meilisearch through `my-meilisearch` is proposed).
+when its keys are set (Meilisearch through `ly-meilisearch` is proposed).
 
 ## 3. The hook
 
@@ -148,7 +148,7 @@ hook fails), next to today's fire-and-forget `emit`.
 3. `announced` sends the full model list from the first version.
 4. Exactly one attached hook answers `searchIds`; attaching a second one that answers is a
    developer error (`leyyo.entity.search-answered-twice`).
-5. Development and tests use Meilisearch (`my-meilisearch`) besides the memory index; applications
+5. Development and tests use Meilisearch (`ly-meilisearch`) besides the memory index; applications
    choose their own engine.
 
 ## 6. As written (2026-11-08)

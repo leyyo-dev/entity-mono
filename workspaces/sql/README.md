@@ -52,6 +52,8 @@ database, not this package:
 - `matches` runs a `*` `?` pattern as `LIKE`, the wildcards of `LIKE` in it escaped per dialect;
   only a regular expression (`/.../`) goes to the database's regular expressions.
 - `.database(...)` takes the database by its name, a DI token or itself (`PooledEntityStore` of
-  `@leyyo/entity`; a database of another driver is `leyyo.entity.store.wrong-connection`);
+  `@leyyo/entity`; a database of another driver is `leyyo.entity.store.wrong-connection`, and a
+  database with `connectionScope: 'request'` is `leyyo.entity.store.unsupported-scope`: the
+  adapters run on a client for the process only);
   `.schema(...)` the schema of the tables. Tables (`ensureTable`) and indexes (`ensureIndex`) are created by a command, never on
   connect.

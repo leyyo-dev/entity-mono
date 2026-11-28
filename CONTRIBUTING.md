@@ -151,11 +151,13 @@ standard TC39 decorators, `@leyyo/core` imported first.
 
 With `CACHE_REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers are the
 
-containers of `~/projects/manage/docker/README.md`, whose Env blocks give the variables:
-`my-couchbase`, `my-mongo`, `my-postgres`, `my-mysql` (as root: it creates databases),
-`my-mssql` (SQL Server 2025, limited to 2 GB of memory, or Docker kills it),
-`my-oracle` (as SYSTEM: it creates a user per run), `my-firestore-emulator`, `my-dynamodb`,
-`my-cosmos` (it does not check the key), `my-clickhouse` and `my-redis`. SQL Server runs emulated on Apple
+containers of the leyyo catalog (`test-containers/README.md` of leyyo/docker-compose; start one with
+`docker compose -f ~/projects/leyyo/docker-compose/test-containers/compose.yaml --profile <name> up -d`),
+whose Env blocks give the variables:
+`ly-couchbase`, `ly-mongo`, `ly-postgres`, `ly-mysql` (as root: it creates databases),
+`ly-mssql` (SQL Server 2025, limited to 2 GB of memory, or Docker kills it),
+`ly-oracle` (as SYSTEM: it creates a user per run), `ly-firestore-emulator`, `ly-dynamodb`,
+`ly-cosmos` (it does not check the key), `ly-clickhouse` and `ly-redis`. SQL Server runs emulated on Apple
 silicon, so the repository tests of `workspaces/base` need `--no-file-parallelism` on it.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or

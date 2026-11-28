@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-clickhouse",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "description": "Entity stores of @leyyo/entity on ClickHouse, over @leyyo/columnar-clickhouse: a replica of the records fed from the outbox (CDC), with plain columns for date parts and exchange values",
   "keywords": [
     "leyyo",

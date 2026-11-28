@@ -30,7 +30,7 @@ import {
 } from '@leyyo/entity-clickhouse';
 
 // Runs against a real server when COLUMNAR_CLICKHOUSE_URL is set, with the other
-// COLUMNAR_CLICKHOUSE_* keys of @leyyo/columnar-clickhouse's config (my-clickhouse); skipped
+// COLUMNAR_CLICKHOUSE_* keys of @leyyo/columnar-clickhouse's config (ly-clickhouse); skipped
 // otherwise. Each run makes tables of its own in the connection's database and drops them.
 const env = testTool.envOf('COLUMNAR_CLICKHOUSE');
 const isSet = env['url'] !== undefined;

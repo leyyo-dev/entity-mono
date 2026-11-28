@@ -1221,6 +1221,64 @@ import './catalog/brand.repo'; // without it the start fails with leyyo.entity.n
 
 **entity-u641** entity-t639, entity-t640, entity-t642, entity-t643
 
+## The outbox relay and the trash purge on a platform cron (2026-11-28)
+
+**Situation.** A service runs on an edge runtime (Cloudflare Workers) or as a Kubernetes CronJob:
+nothing runs between two calls, so the relay's loop and the hourly trash purge never come round,
+and the outbox fills while the trash is never emptied.
+
+**In NestJS.** `@nestjs/schedule` runs `@Cron` and `@Interval` methods on timers of a long-lived
+process; on a cron platform the application writes its own entry point that calls each job by
+hand, with no deadline and no shared order.
+
+**What Leyyo offers.** `EntityLoopHost` adds the round `leyyo.entity.loops` to `scheduledRounds`
+of `@leyyo/core`; the platform's handler calls `scheduledRounds.run({ at, cron, deadline,
+waitUntil })`, and every loop added with `entityLoops.add` that has a `tick` runs once:
+`relay.tick(deadline)` drains the outbox batch by batch, `worker.tick(deadline)` purges the trash
+at most once per `TrashSettings.intervalMs`.
+
+```ts
+const worker = new EntityWorker();
+entityLoops.add(worker);
+entityLoops.add(new OutboxRelay({ handlers: [worker] })); // without a broker
+// in the Workers `scheduled` handler
+await scheduledRounds.run({ at: new Date(controller.scheduledTime), cron: controller.cron });
+```
+
+**What it brings.**
+
+- One setup for a long-lived pod and a cron platform: a started loop does nothing at a tick, so
+  the same code runs both ways without doing the work twice.
+- No work starts after the deadline of the invocation; what is left goes at the next tick.
+- A failed tick is logged and the other loops still run; the purge keeps its interval even when
+  the cron ticks every minute.
+
+**entity-u649** entity-t645, entity-t646, entity-t647
+
+## A client per request is never kept by an entity store (2026-11-28)
+
+**Situation.** A SQL database or a document store runs with a client per request
+(`connectionScope: 'request'`), because the runtime forbids reusing a socket across requests. An
+entity adapter that keeps the driver's client beyond a request (a statement, a transaction's
+connection) would use the socket of a finished request and fail at random.
+
+**In NestJS.** TypeORM and Mongoose keep one pool for the process; a client per request is wired
+by hand, and nothing tells a repository that the client it holds belongs to a request.
+
+**What Leyyo offers.** `store.connectionScope` tells the scope of the store's connection, and an
+adapter lists the scopes it runs on (`connectionScopes`, `process` only today). A connection
+whose scope its adapter does not run stops the start with `leyyo.entity.store.unsupported-scope`,
+which names the store, the adapter, the scope and the scopes it runs on.
+
+**What it brings.**
+
+- The mismatch shows at the start, before the connection is opened, never as a broken socket on
+  a user's call.
+- An adapter made for a client per request says so in one getter; the others stay safe without a
+  change.
+
+**entity-u650** entity-t644
+
 ## At parity with NestJS
 
 - Named connections opened and closed by the lifecycle, with typed lazy injection: what

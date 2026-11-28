@@ -13,7 +13,7 @@ import { cosmosEntityPartitions, CosmosEntityStore } from '@leyyo/entity-cosmos'
 // Runs against an account or the emulator when DOCUMENT_COSMOS_ENDPOINT is set, with
 // DOCUMENT_COSMOS_KEY and DOCUMENT_COSMOS_DATABASE (`leyyo_test` by default); skipped otherwise.
 // Each run uses a container of its own and deletes it at the end. The Linux emulator (vnext-preview) runs it locally:
-// DOCUMENT_COSMOS_ENDPOINT=http://localhost:8081 and its well-known key.
+// ly-cosmos, DOCUMENT_COSMOS_ENDPOINT=http://localhost:38081 and its well-known key.
 const env = testTool.envOf('DOCUMENT_COSMOS');
 const endpoint = env['endpoint'];
 
