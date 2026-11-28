@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, DeveloperError, Field } from '@leyyo/core';
+import { backgroundWork, config, DeveloperError, Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Entity,
@@ -199,6 +199,29 @@ describe('recordAcls', () => {
       lineage: ['do.p33', 'do.p31', 'do.p32'],
       inheritLineage: ['do.p33', 'do.p31', 'do.p32'],
     });
+  });
+
+  test('[entity-t651] a move past SECURITY_RECORD_ACL_MOVE_SYNC_MAX runs in the background as deferred work the stop waits for', async () => {
+    config.$testReset();
+    config.load({ sources: [testTool.source({ SECURITY_RECORD_ACL_MOVE_SYNC_MAX: '0' })] });
+    try {
+      for (const id of ['p80', 'p81', 'p82']) {
+        await projects.insert({ id, name: id });
+      }
+      await tasks.insert({ id: 't80', name: 'Far' });
+      await recordAcls.set(projects, 'p81', { parent: { repo: projects, id: 'p80' } });
+      await backgroundWork.settle();
+      await recordAcls.set(tasks, 't80', { parent: { repo: projects, id: 'p81' } });
+      await backgroundWork.settle();
+      await recordAcls.set(projects, 'p81', { parent: { repo: projects, id: 'p82' } });
+      assert.equal(backgroundWork.pending, 1);
+      await backgroundWork.settle();
+      testMatch.like(await recordAcls.of(projects, 'p81'), { isMoving: false });
+      testMatch.like(await recordAcls.of(tasks, 't80'), { lineage: ['do.p82', 'do.p81'] });
+    } finally {
+      config.$testReset();
+      config.load({ sources: [testTool.source({})] });
+    }
   });
 
   test('[entity-t571] resume finishes a move whose process stopped', async () => {

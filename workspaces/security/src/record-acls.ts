@@ -1,4 +1,4 @@
-import { config, DeveloperError, logger, tasks } from '@leyyo/core';
+import { backgroundWork, config, DeveloperError, logger, tasks } from '@leyyo/core';
 import { queryFilters, repositories, RevisionConflictError, type Repo } from '@leyyo/entity';
 import { RecordAclCycleError } from './errors/record-acl-cycle.error.ts';
 import { RecordAclMoveError } from './errors/record-acl-move.error.ts';
@@ -254,7 +254,10 @@ class RecordAclsImpl implements RecordAcls {
 
   /**
    * Rewrites the records below a moved record: in the call up to `SECURITY_RECORD_ACL_MOVE_SYNC_MAX`,
-   * otherwise in the background (a failure is logged; `resume` finishes it).
+   * otherwise in the background (a failure is logged; `resume` finishes it). The background move is
+   * deferred work of `@leyyo/core` (`backgroundWork.defer`): an edge call hands it to its
+   * `waitUntil`, and the application's stop waits for it (at most a hook's time; what is left is
+   * logged, and `resume` finishes it).
    */
   private async _move(repo: Repo, id: string): Promise<void> {
     const max = config.get(RecordAclConfig).moveSyncMax;
@@ -267,9 +270,11 @@ class RecordAclsImpl implements RecordAcls {
       return;
     }
     log.info('a large subtree moves in the background', { record, max });
-    void this._finish(repo, id).catch((e: unknown) => {
-      log.error('a move stopped; recordAcls.resume finishes it', e, { record });
-    });
+    backgroundWork.defer(
+      this._finish(repo, id).catch((e: unknown) => {
+        log.error('a move stopped; recordAcls.resume finishes it', e, { record });
+      }),
+    );
   }
 
   /**
