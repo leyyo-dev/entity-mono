@@ -1,4 +1,4 @@
-import { Injectable, OnReady, registry, type AnyClass } from '@leyyo/core';
+import { Injectable, OnVerify, registry, type AnyClass } from '@leyyo/core';
 import { HttpList } from '@leyyo/common-http';
 import {
   entityMeta,
@@ -31,9 +31,10 @@ const NOT_OFFERED = new Set(['see', 'create', 'clone']);
 const servedEntities = new Set<AnyClass>();
 
 /**
- * Fails the start when an entity served by an `EntityController` has no repository, at the ready
- * stage where the routes are mounted, instead of its first call (a 500). Joins the application
- * when the package is imported; never call it yourself.
+ * Fails the start when an entity served by an `EntityController` has no repository, instead of its
+ * first call (a 500). Runs as a verify hook (`@OnVerify` of `@leyyo/core`): after every ready hook
+ * and the loads they deferred, so a repository made in an `@OnReady` hook counts. Joins the
+ * application when the package is imported; never call it yourself.
  */
 @Injectable()
 export class EntityControllerHost {
@@ -41,7 +42,7 @@ export class EntityControllerHost {
    * Checks that the entity of every `EntityController` made so far has its repository.
    * @throws {DeveloperError} `leyyo.entity.no-repository`.
    */
-  @OnReady()
+  @OnVerify()
   check(): void {
     for (const entity of servedEntities) {
       repositories.of(entity);
@@ -74,8 +75,8 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
  * Own routes are added to the subclass; a route is changed by overriding its method.
  *
  * The entity's repository must exist when the application starts: a controller whose entity has
- * none fails the start (`leyyo.entity.no-repository`, at the ready stage, where the routes are
- * mounted; `EntityControllerHost`), not its first call; the usual cause is a repository module
+ * none fails the start (`leyyo.entity.no-repository`, after the ready hooks;
+ * `EntityControllerHost`), not its first call; the usual cause is a repository module
  * nothing imports.
  */
 export function EntityController<A extends EntityApiClass>(api: A, entity: AnyClass): A {

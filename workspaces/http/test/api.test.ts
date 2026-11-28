@@ -7,7 +7,9 @@ import {
   contractNames,
   DeveloperError,
   Field,
+  Injectable,
   logger,
+  OnReady,
   provider,
   type TypeNode,
 } from '@leyyo/core';
@@ -550,6 +552,47 @@ describe('repositories at start', () => {
     const again = testTool.lifecycle([EntityControllerHost]);
     await again.start();
     await again.stop();
+  });
+
+  test('[entity-t643] a repository made in an @OnReady hook counts; a controller without one still fails the start', async () => {
+    @Entity('test.http.Rack', { mode: 'current' })
+    class Rack {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    @HttpApi('/racks')
+    class RackApi extends EntityApi(Rack) {}
+    @Controller()
+    class RackController extends EntityController(RackApi, Rack) {}
+    assert.ok(RackController);
+    // The application makes the repository in its own ready hook, listed after the check: an
+    // @OnReady check would have run before it and failed.
+    @Injectable()
+    class RackRepos {
+      @OnReady()
+      make(): void {
+        if (!repositories.list().some((r) => r.definition.fqn === 'test.http.Rack')) {
+          repoOf(Rack, { collection: 'racks' });
+        }
+      }
+    }
+    const started = testTool.lifecycle([EntityControllerHost, RackRepos]);
+    await started.start();
+    await started.stop();
+
+    @Entity('test.http.Bin', { mode: 'current' })
+    class Bin {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    @HttpApi('/bins')
+    class BinApi extends EntityApi(Bin) {}
+    @Controller()
+    class BinController extends EntityController(BinApi, Bin) {}
+    assert.ok(BinController);
+    const error = await testTool.rejectionOf(
+      testTool.lifecycle([EntityControllerHost, RackRepos]).start(),
+    );
+    testMatch.like(error, { code: 'leyyo.entity.no-repository' });
+    repoOf(Bin, { collection: 'bins' });
   });
 });
 

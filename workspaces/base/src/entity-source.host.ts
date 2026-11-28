@@ -1,4 +1,4 @@
-import { DeveloperError, Injectable, OnReady } from '@leyyo/core';
+import { DeveloperError, Injectable, OnVerify } from '@leyyo/core';
 import { entityMeta } from './meta.ts';
 import { pairSources } from './relations.ts';
 import { repositories } from './repositories.ts';
@@ -7,8 +7,9 @@ import { repositories } from './repositories.ts';
  * Fails the start when a relation of a repository's entity targets an entity with no source: no
  * repository in this service and no remote (`pairSources.remote`). Its first write would fail
  * with the same error (`leyyo.entity.no-pair-source`); the usual cause is a repository module
- * that nothing imports. Runs at the ready stage, after the bootstrap hooks registered their
- * remotes. Joins the application when the package is imported; never call it yourself.
+ * that nothing imports. Runs as a verify hook (`@OnVerify` of `@leyyo/core`): after every ready
+ * hook and the loads they deferred, so a remote or a repository registered in an `@OnReady` hook
+ * counts. Joins the application when the package is imported; never call it yourself.
  */
 @Injectable()
 export class EntitySourceHost {
@@ -16,7 +17,7 @@ export class EntitySourceHost {
    * Checks the relation targets of every repository made so far.
    * @throws {DeveloperError} `leyyo.entity.no-pair-source`.
    */
-  @OnReady()
+  @OnVerify()
   check(): void {
     for (const repo of repositories.list()) {
       const def = repo.definition;

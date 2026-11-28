@@ -1,6 +1,14 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { DeveloperError, Field, type Lifecycle, schemaSteps, tasks } from '@leyyo/core';
+import {
+  DeveloperError,
+  Field,
+  Injectable,
+  type Lifecycle,
+  OnReady,
+  schemaSteps,
+  tasks,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import type { Repo } from '@leyyo/entity';
 import {
@@ -12,7 +20,9 @@ import {
   entityStores,
   Filterable,
   I18n,
+  pairSources,
   Relation,
+  type RemotePairSource,
   repositories,
   Sortable,
   StoreExistsError,
@@ -461,5 +471,56 @@ describe('the sources of the relations at start', () => {
     const again = testTool.lifecycle([EntityStoreHost, EntitySourceHost]);
     await again.start();
     await again.stop();
+  });
+
+  test('[entity-t642] a pair source registered in an @OnReady hook counts; a missing one still fails the start', async () => {
+    @Entity('test.schema.Vendor', { mode: 'current' })
+    class Vendor {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    @Entity('test.schema.Gear', { mode: 'current' })
+    class Gear {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Relation(() => Vendor) vendor!: unknown;
+    }
+    @Entity('test.schema.Ghost', { mode: 'current' })
+    class Ghost {
+      @Field('leyyo.core.PlainText') id!: string;
+    }
+    @Entity('test.schema.Part', { mode: 'current' })
+    class Part {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Relation(() => Ghost) ghost!: unknown;
+    }
+    const remote: RemotePairSource = {
+      pairsOf: () => Promise.resolve({ items: [] }),
+      portionsOf: () => Promise.resolve({ items: [] }),
+    };
+    // The application registers the remote of Vendor in its own ready hook, listed after the
+    // check: an @OnReady check would have run before it and failed.
+    @Injectable()
+    class VendorRemotes {
+      @OnReady()
+      register(): void {
+        if (pairSources.find('test.schema.Vendor') === undefined) {
+          pairSources.remote(Vendor, remote);
+        }
+      }
+    }
+    repo(Gear, 'gears');
+    const started = testTool.lifecycle([EntityStoreHost, EntitySourceHost, VendorRemotes]);
+    await started.start();
+    await started.stop();
+    assert.notEqual(pairSources.find('test.schema.Vendor'), undefined);
+
+    repo(Part, 'parts');
+    const error = await testTool.rejectionOf(
+      testTool.lifecycle([EntityStoreHost, EntitySourceHost, VendorRemotes]).start(),
+    );
+    testMatch.like(error, {
+      code: 'leyyo.entity.no-pair-source',
+      params: { target: 'test.schema.Ghost' },
+    });
+    pairSources.remote(Ghost, remote);
   });
 });
