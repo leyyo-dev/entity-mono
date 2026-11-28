@@ -10,6 +10,7 @@ nothing a CI runs needs it.
 | ----------------------- | -------------------------- | ------------------------------------------------------------ |
 | `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends               |
 | `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories, cache-aside, entity stores |
+| `workspaces/testing`    | `@leyyo/entity-testing`    | the shared store suites, on Vitest (a dev dependency)        |
 | `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract            |
 | `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on the repositories    |
 | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                     |

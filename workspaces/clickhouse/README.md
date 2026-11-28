@@ -70,6 +70,6 @@ currencies)`: the date parts (`sale_date_year`, `created_at_date_key`, ...) and 
   group runs in ClickHouse with the `JSON*` functions.
 - Without a broker the outbox relay hands the events to the mirror:
   `new OutboxRelay({ handlers: [mirror] })`.
-- Its tests run the shared tests of `@leyyo/entity/testing` (without the transaction tests) and
+- Its tests run the shared tests of `@leyyo/entity-testing` (without the transaction tests) and
   the mirror's tests when `COLUMNAR_CLICKHOUSE_URL` is set, with the other
   `COLUMNAR_CLICKHOUSE_*` keys of `@leyyo/columnar-clickhouse`'s config (`ly-clickhouse`).

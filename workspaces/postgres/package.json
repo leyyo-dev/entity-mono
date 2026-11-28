@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-postgres",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "description": "Entity stores of @leyyo/entity on PostgreSQL, over @leyyo/sql-postgres: a (key, value jsonb, cas) table per collection",
   "keywords": [
     "leyyo",

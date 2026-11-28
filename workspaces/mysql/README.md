@@ -55,5 +55,5 @@ MysqlEntityStore.create().database('main').attach(); // the entity store `main`
 - MySQL has no partial indexes: a unique index is a functional index whose fields are NULL outside
   its conditions, and a field is indexed by its type and its first 255 characters.
 - `.schema(...)` names another database of the server for the tables.
-- Its tests run the shared tests of `@leyyo/entity/testing` when `SQL_MYSQL_HOST` is set, with
+- Its tests run the shared tests of `@leyyo/entity-testing` when `SQL_MYSQL_HOST` is set, with
   the other `SQL_MYSQL_*` keys of `@leyyo/sql-mysql`'s config (a user that may create databases).

@@ -53,5 +53,5 @@ MongoEntityStore.create().store('main').attach(); // the entity store `main`
 
 - `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.
 - Collections (and their indexes) are created by a command, never on connect.
-- Its tests run the shared tests of `@leyyo/entity/testing` on a real server; see the workspace's
+- Its tests run the shared tests of `@leyyo/entity-testing` on a real server; see the workspace's
   `test/mongodb.test.ts` for the variables.

@@ -43,6 +43,7 @@ The design is in [`docs/design.md`](docs/design.md), the later phases in
 | ---------- | ----------------------- | -------------------------- | ------------------------------------------------------------------------- |
 | types      | `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends                            |
 | base       | `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories and cache-aside                          |
+| testing    | `workspaces/testing`    | `@leyyo/entity-testing`    | the shared store tests, on Vitest; a dev dependency of tests only         |
 | http       | `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract                         |
 | security   | `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on repositories                     |
 | graphql    | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                                  |

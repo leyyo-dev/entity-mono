@@ -61,6 +61,6 @@ OracleEntityStore.create().database('main').schema('SALES').attach(); // the ent
 - Tables and indexes are made in PL/SQL blocks that skip the ones that exist, since 21c has no
   `IF NOT EXISTS`.
 - `.schema(...)` names the schema (a user) of the tables; names are quoted, so they keep their case.
-- Its tests run the shared tests of `@leyyo/entity/testing` when `SQL_ORACLE_HOST` is set,
+- Its tests run the shared tests of `@leyyo/entity-testing` when `SQL_ORACLE_HOST` is set,
   with the other `SQL_ORACLE_*` keys of `@leyyo/sql-oracle`'s config (a user that may create users,
   e.g. SYSTEM).

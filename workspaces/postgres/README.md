@@ -53,5 +53,5 @@ PostgresEntityStore.create().database('main').schema('sales').attach(); // the e
 
 - Conditions use `#>` paths, `jsonb_typeof` guards and `COLLATE "C"` for strings; unique indexes are
   partial expression indexes.
-- Its tests run the shared tests of `@leyyo/entity/testing` when `SQL_POSTGRES_HOST` is set,
+- Its tests run the shared tests of `@leyyo/entity-testing` when `SQL_POSTGRES_HOST` is set,
   with the other `SQL_POSTGRES_*` keys of `@leyyo/sql-postgres`'s config.

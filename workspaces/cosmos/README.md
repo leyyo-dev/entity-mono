@@ -70,6 +70,6 @@ CosmosEntityStore.create().store('main').attach(); // the entity store `main`
 - A transaction holds at most 100 documents and 2 MB; one write of a repository stays far below.
 - Cosmos DB has no unique indexes after a container is made: `@leyyo/entity` keeps unique fields
   with its own key records.
-- Its tests run the shared tests of `@leyyo/entity/testing` when
+- Its tests run the shared tests of `@leyyo/entity-testing` when
   `DOCUMENT_COSMOS_ENDPOINT` (with `DOCUMENT_COSMOS_KEY`, `DOCUMENT_COSMOS_DATABASE`) names an account
   or the emulator.
