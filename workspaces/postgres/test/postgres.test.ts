@@ -6,7 +6,7 @@ import {
   entityStoreSuite,
   entityStoreUniqueSuite,
   type EntityStoreSuiteFactory,
-} from '@leyyo/entity/testing/suite';
+} from '@leyyo/entity-testing';
 import { PostgresEntityStore } from '@leyyo/entity-postgres';
 import {
   SqlDatabaseError,

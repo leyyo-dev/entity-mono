@@ -24,6 +24,7 @@
   "workspaces": [
     "workspaces/types",
     "workspaces/base",
+    "workspaces/testing",
     "workspaces/http",
     "workspaces/security",
     "workspaces/graphql",

@@ -1,7 +1,7 @@
 import { describe } from 'vitest';
 import { testTool } from '@leyyo/core/testing';
 import { DocumentCouchbase } from '@leyyo/document-couchbase';
-import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing/suite';
+import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity-testing';
 import { CouchbaseEntityStore } from '@leyyo/entity-couchbase';
 
 // Runs against a real server when DOCUMENT_COUCHBASE_URL is set (with DOCUMENT_COUCHBASE_USERNAME,

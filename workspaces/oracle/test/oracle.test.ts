@@ -5,7 +5,7 @@ import {
   entityStoreSuite,
   entityStoreUniqueSuite,
   type EntityStoreSuiteFactory,
-} from '@leyyo/entity/testing/suite';
+} from '@leyyo/entity-testing';
 import { OracleEntityStore } from '@leyyo/entity-oracle';
 import { sqls, type SqlServerOptions } from '@leyyo/sql';
 import { SqlOracle } from '@leyyo/sql-oracle';

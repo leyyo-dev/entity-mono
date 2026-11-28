@@ -1,7 +1,7 @@
 import { describe } from 'vitest';
 import { testTool } from '@leyyo/core/testing';
 import { DocumentFirestore } from '@leyyo/document-firestore';
-import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing/suite';
+import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity-testing';
 import { FirestoreEntityStore } from '@leyyo/entity-firestore';
 
 // Runs against the emulator when FIRESTORE_EMULATOR_HOST is set; skipped otherwise. Each run uses a

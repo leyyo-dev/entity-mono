@@ -2,7 +2,7 @@ import { describe } from 'vitest';
 import { testTool } from '@leyyo/core/testing';
 import { DocumentDynamodb } from '@leyyo/document-dynamodb';
 import { dynamodb } from '@leyyo/document-dynamodb/sdk';
-import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity/testing/suite';
+import { entityStoreSuite, type EntityStoreSuiteFactory } from '@leyyo/entity-testing';
 import { DynamoEntityStore } from '@leyyo/entity-dynamodb';
 
 // Runs against DynamoDB Local when DOCUMENT_DYNAMODB_ENDPOINT is set; skipped otherwise. Each run

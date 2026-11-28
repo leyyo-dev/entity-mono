@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "2.0.55",
+  "version": "2.0.56",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -35,11 +35,6 @@
       "@leyyo/entity-mono": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
-    },
-    "./testing/suite": {
-      "@leyyo/entity-mono": "./src/testing/suite/index.ts",
-      "types": "./dist/testing/suite/index.d.ts",
-      "default": "./dist/testing/suite/index.js"
     },
     "./editor": {
       "@leyyo/entity-mono": "./src/editor/index.ts",
@@ -79,8 +74,7 @@
     "@leyyo/protect": "^2.0.0",
     "@leyyo/search": "^2.0.0",
     "@leyyo/util-retry": "^2.0.0",
-    "@leyyo/util-uuid": "^2.0.7",
-    "vitest": "^5.0.0"
+    "@leyyo/util-uuid": "^2.0.7"
   },
   "devDependencies": {
     "@leyyo/broker": "^2.0.0",
@@ -106,6 +100,7 @@
     "@leyyo/entity-oracle": "*",
     "@leyyo/entity-postgres": "*",
     "@leyyo/entity-sql": "*",
+    "@leyyo/entity-testing": "*",
     "@leyyo/entity-types": "*",
     "@leyyo/file": "^0.1.0",
     "@leyyo/http": "^2.0.0",
@@ -126,9 +121,6 @@
   },
   "peerDependenciesMeta": {
     "@leyyo/broker": {
-      "optional": true
-    },
-    "vitest": {
       "optional": true
     },
     "@leyyo/search": {

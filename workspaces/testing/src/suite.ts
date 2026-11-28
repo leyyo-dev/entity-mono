@@ -26,7 +26,7 @@ import {
   type FilesEventData,
   type StoreCollection,
   type StoreWhere,
-} from '../../index.ts';
+} from '@leyyo/entity';
 
 // Creating and removing the place of a run on a real server takes long (a scope, a database).
 const SETUP_MS = 120_000;

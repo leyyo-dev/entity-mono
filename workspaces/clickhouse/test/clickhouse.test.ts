@@ -22,7 +22,7 @@ import {
   entityStoreSuite,
   entityStoreUniqueSuite,
   type EntityStoreSuiteFactory,
-} from '@leyyo/entity/testing/suite';
+} from '@leyyo/entity-testing';
 import {
   ClickhouseEntityMirror,
   ClickhouseEntityStore,

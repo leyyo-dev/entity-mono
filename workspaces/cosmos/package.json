@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-cosmos",
-  "version": "2.0.20",
+  "version": "2.0.21",
   "description": "Entity stores of @leyyo/entity on Azure Cosmos DB (NoSQL API), over @leyyo/document-cosmos: every collection in one container, one logical partition",
   "keywords": [
     "leyyo",
@@ -68,6 +68,7 @@
     "@leyyo/document-cosmos": "^2.0.0",
     "@leyyo/entity": "*",
     "@leyyo/entity-document": "*",
+    "@leyyo/entity-testing": "*",
     "@leyyo/http": "^2.0.0",
     "@leyyo/server": "^2.0.0",
     "@leyyo/test": "^2.0.0",

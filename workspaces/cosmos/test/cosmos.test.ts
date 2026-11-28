@@ -6,7 +6,7 @@ import {
   entityStoreSuite,
   entityStoreUniqueSuite,
   type EntityStoreSuiteFactory,
-} from '@leyyo/entity/testing/suite';
+} from '@leyyo/entity-testing';
 import { entityStores } from '@leyyo/entity';
 import { cosmosEntityPartitions, CosmosEntityStore } from '@leyyo/entity-cosmos';
 

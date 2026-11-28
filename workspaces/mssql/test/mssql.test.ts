@@ -4,7 +4,7 @@ import {
   entityStoreSuite,
   entityStoreUniqueSuite,
   type EntityStoreSuiteFactory,
-} from '@leyyo/entity/testing/suite';
+} from '@leyyo/entity-testing';
 import { MssqlEntityStore } from '@leyyo/entity-mssql';
 import { sqls, type SqlServerOptions } from '@leyyo/sql';
 import { SqlMssql } from '@leyyo/sql-mssql';

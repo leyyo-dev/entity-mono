@@ -13,7 +13,7 @@ import {
   StoreUnavailableError,
 } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
-import { entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity/testing/suite';
+import { entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity-testing';
 import {
   DocumentEntityStore,
   DocumentEntityStoreSetup,
