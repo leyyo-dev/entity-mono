@@ -13,6 +13,7 @@ import {
   repositories,
   StoreUnavailableError,
   storePatcher,
+  type EntityConnectionScope,
   type StoreCapabilities,
   type StoreCollection,
 } from '@leyyo/entity';
@@ -130,6 +131,13 @@ class TestPooledStore extends PooledEntityStore<TestConnection> {
   }
 }
 
+/** An adapter that runs on a client per request too. */
+class PerRequestPooledStore extends TestPooledStore {
+  protected override get connectionScopes(): readonly EntityConnectionScope[] {
+    return ['process', 'request'];
+  }
+}
+
 /** The key (`code`) of the developer error a call throws. */
 async function keyOf(call: () => unknown): Promise<unknown> {
   try {
@@ -184,6 +192,34 @@ describe('a store over a connection of another pool', () => {
     assert.equal(await keyOf(() => store.connect()), 'leyyo.entity.store.wrong-connection');
     pool.set('main', null);
     assert.equal(await keyOf(() => store.connect()), 'leyyo.entity.store.wrong-connection');
+  });
+
+  test('[entity-t644] the store takes the connection scope of its connection and refuses one its adapter does not run', async () => {
+    const unsaid = new TestConnection();
+    pool.set('main', unsaid);
+    const store = new TestPooledStore();
+    assert.equal(store.connectionScope, 'process');
+    await store.connect();
+    assert.equal(store.isConnected, true);
+    const perProcess = Object.assign(new TestConnection(), { connectionScope: 'process' as const });
+    assert.equal(new TestPooledStore(perProcess).connectionScope, 'process');
+    const perRequest = Object.assign(new TestConnection(), { connectionScope: 'request' as const });
+    const refused = new TestPooledStore(perRequest);
+    assert.equal(refused.connectionScope, 'request');
+    await assert.rejects(
+      refused.connect(),
+      testMatch.error({
+        code: 'leyyo.entity.store.unsupported-scope',
+        params: { store: 'main', tech: 'test', scope: 'request', scopes: ['process'] },
+      }),
+    );
+    assert.equal(refused.isConnected, false);
+    assert.equal(perRequest.isConnected, false);
+    const accepted = new PerRequestPooledStore(perRequest);
+    await accepted.connect();
+    assert.equal(accepted.isConnected, true);
+    assert.equal(accepted.native, perRequest);
+    assert.equal(MemoryEntityStore.create('scoped').attach().connectionScope, 'process');
   });
 
   test("[entity-t393] a connection that cannot open comes out through the adapter's mapping", async () => {

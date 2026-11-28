@@ -97,8 +97,10 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   `routes` is `leyyo.entity.http.invalid-routes`. An application that lists its routes with
   `except` serves `recover` too unless it adds it there.
 - The entity of an `EntityController` must have its repository when the application starts:
-  `EntityControllerHost` (it joins the application with the package) checks it at the ready stage,
-  where the routes are mounted, and fails the start with `leyyo.entity.no-repository`, not the
+  `EntityControllerHost` (it joins the application with the package) checks it in a verify hook
+  (`@OnVerify` of `@leyyo/core`, after every `@OnReady` hook and the loads they defer, so a
+  repository made in an application's own `@OnReady` hook counts) and fails the start with
+  `leyyo.entity.no-repository`, not the
   first call with a 500. The usual cause is a repository module that nothing imports; import it
   where the application starts (`src/main.ts`).
 - An entity may serve a subset of the standard routes, named by their methods (`EntityRoute`):

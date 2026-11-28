@@ -31,6 +31,10 @@
     "record-recovered": "Brought back",
     "record-removed": "Deleted for good"
   },
+  "leyyo.entity.EntityConnectionScope": {
+    "process": "One client for the process",
+    "request": "One client per request"
+  },
   "leyyo.entity.error": {
     "RecordNotFoundError": "{{entity}} {{id}} was not found",
     "RecordOutOfReachError": "{{entity}} {{id}} would be out of your reach",

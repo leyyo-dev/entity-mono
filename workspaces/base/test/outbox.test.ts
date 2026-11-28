@@ -6,6 +6,7 @@ import {
   Field,
   Logger,
   logger,
+  scheduledRounds,
   ServiceUnavailableError,
   settings,
   type DeveloperError,
@@ -754,6 +755,105 @@ describe('lifecycle', () => {
     testMatch.same(entityLoops.loops.length, 3);
     assert.ok(entityLoops.loops.includes(relay));
     entityLoops.$testReset();
+  });
+
+  test('[entity-t645] a relay sends at a tick without a loop of its own: batches until one is short, none after the deadline, nothing while its loop runs', async () => {
+    await clear();
+    entityLoops.$testReset();
+    const col = entityStores.get().collection('outbox');
+    const now = Date.now();
+    const ids = ['k-1', 'k-2', 'k-3', 'k-4', 'k-5'];
+    for (const [index, id] of ids.entries()) {
+      const event: OutboxEvent = {
+        id,
+        topic: 'test.outbox.brand.record-updated',
+        key: `urn:tick:${id}`,
+        data: { entity: 'test.outbox.Brand', id, revision: 1 },
+        dataVersion: 1,
+        createdAt: new Date(now - 10_000 + index).toISOString(),
+        revision: 1,
+        seq: 0,
+      };
+      await col.insert(id, event as unknown as Record<string, unknown>);
+    }
+    const got: string[] = [];
+    const relay = new OutboxRelay({
+      batchSize: 2,
+      intervalMs: 60_000,
+      handlers: [
+        {
+          handle: (_topic, data) => {
+            got.push((data as EntityEventData).id);
+            return Promise.resolve();
+          },
+        },
+      ],
+    });
+    assert.equal(await relay.tick(new Date(Date.now() - 1)), 0);
+    testMatch.same(got, []);
+    assert.equal(await relay.tick(new Date(Date.now() + 60_000)), 5);
+    testMatch.same(got, ids);
+    testMatch.same(await waiting(), []);
+    relay.start();
+    assert.equal(await relay.tick(), 0);
+    await relay.stop();
+  });
+
+  test('[entity-t647] the host adds the round of the loops to the scheduled entry point of core; a tick runs every loop with a tick, a failed one is logged', async () => {
+    await clear();
+    entityLoops.$testReset();
+    const brand = await brands.insert({ name: 'Ticked', country: { id: 'TR' } });
+    await clear();
+    await brands.trash(brand['id'] as string);
+    const got: string[] = [];
+    const deadlines: (Date | undefined)[] = [];
+    const idle = { start: () => undefined, stop: () => Promise.resolve() };
+    entityLoops.add({ ...idle });
+    entityLoops.add({
+      ...idle,
+      tick: () => Promise.reject(new ServiceUnavailableError('broker down')),
+    });
+    entityLoops.add(
+      new OutboxRelay({
+        handlers: [
+          {
+            handle: (topic: string) => {
+              got.push(topic);
+              return Promise.resolve();
+            },
+          },
+        ],
+      }),
+    );
+    entityLoops.add({
+      ...idle,
+      tick: (deadline: Date | undefined) => {
+        deadlines.push(deadline);
+        return Promise.resolve();
+      },
+    });
+    const host = new EntityLoopHost();
+    host.schedule();
+    host.schedule();
+    assert.equal(scheduledRounds.names.filter((n) => n === 'leyyo.entity.loops').length, 1);
+    const lines = logger.$testCapture();
+    try {
+      const deadline = new Date(Date.now() + 60_000);
+      const report = await scheduledRounds.run({ deadline });
+      assert.equal(report.isOk, true);
+      testMatch.same(got, ['test.outbox.brand.record-trashed']);
+      testMatch.same(deadlines, [deadline]);
+      assert.ok(lines.some((l) => l.message === 'an entity loop failed its tick'));
+      // After the deadline no loop is ticked.
+      await scheduledRounds.run({ deadline: new Date(Date.now() - 1) });
+      assert.equal(deadlines.length, 1);
+      host.unschedule();
+      assert.ok(!scheduledRounds.names.includes('leyyo.entity.loops'));
+    } finally {
+      host.unschedule();
+      entityLoops.$testReset();
+      logger.$testReset();
+    }
   });
 
   test('[entity-t227] a failed stop is logged and the other loops still stop', async () => {

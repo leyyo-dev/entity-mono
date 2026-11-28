@@ -1,5 +1,9 @@
 import { container, DeveloperError, Token, type ErrorParams } from '@leyyo/core';
+import type { EntityConnectionScope } from './entity-connection-scope.ts';
 import { EntityStore } from './store.ts';
+
+/** The scopes every adapter runs today. */
+const PROCESS_SCOPE: readonly EntityConnectionScope[] = Object.freeze(['process']);
 
 /**
  * A connection of another package's pool that an entity store works on: a document store of
@@ -12,6 +16,11 @@ export interface PooledConnection {
   connect(): Promise<void>;
   /** Answers when the server does. */
   ping(): Promise<void>;
+  /**
+   * How long its client lives (`connectionScope` of `@leyyo/sql`, `@leyyo/document`): `process`
+   * when it does not say. With `request`, its `native` may belong to the current request only.
+   */
+  readonly connectionScope?: EntityConnectionScope;
 }
 
 /**
@@ -57,7 +66,9 @@ export abstract class PooledEntityStore<N extends PooledConnection> extends Enti
   }
 
   /**
-   * The connection.
+   * The connection. It is one object for the process; its own `native` (the client of the
+   * driver's library) may belong to the current request when its `connectionScope` is `request`:
+   * read that where it is used, never keep it.
    * @throws {DeveloperError} `leyyo.entity.store.not-connected` before `connect`.
    */
   get native(): N {
@@ -76,6 +87,16 @@ export abstract class PooledEntityStore<N extends PooledConnection> extends Enti
     return this._resolved;
   }
 
+  /**
+   * The scope of the connection: `connectionScope` of the connection given to the setup, `process`
+   * when it does not say.
+   * @throws {DeveloperError} The `not-found` error of the pool and
+   * `leyyo.entity.store.wrong-connection`.
+   */
+  override get connectionScope(): EntityConnectionScope {
+    return this.connection.connectionScope ?? 'process';
+  }
+
   /** Whether the entity store is connected and its connection open. */
   get isConnected(): boolean {
     return this._resolved?.isConnected === true;
@@ -83,8 +104,8 @@ export abstract class PooledEntityStore<N extends PooledConnection> extends Enti
 
   /**
    * Opens the connection when it is not open.
-   * @throws {DeveloperError} The `not-found` error of the pool and
-   * `leyyo.entity.store.wrong-connection`.
+   * @throws {DeveloperError} The `not-found` error of the pool,
+   * `leyyo.entity.store.wrong-connection` and `leyyo.entity.store.unsupported-scope`.
    * @throws {StoreUnavailableError} When it cannot be reached.
    */
   async connect(): Promise<void> {
@@ -92,6 +113,7 @@ export abstract class PooledEntityStore<N extends PooledConnection> extends Enti
       return;
     }
     const connection = this.connection;
+    this._checkScope(connection);
     if (!connection.isConnected) {
       await this.mapped({ op: 'connect' }, () => connection.connect());
     }
@@ -102,6 +124,15 @@ export abstract class PooledEntityStore<N extends PooledConnection> extends Enti
   close(): Promise<void> {
     this._resolved = undefined;
     return Promise.resolve();
+  }
+
+  /**
+   * The connection scopes the adapter runs on: `process` only. An adapter that works on a client
+   * per request (its statements and transactions never kept beyond the request) adds `request`.
+   * Asked at `connect`, so a getter, never a field.
+   */
+  protected get connectionScopes(): readonly EntityConnectionScope[] {
+    return PROCESS_SCOPE;
   }
 
   /** Runs a call on the connection; its errors come out as errors of `@leyyo/entity`. */
@@ -129,6 +160,32 @@ export abstract class PooledEntityStore<N extends PooledConnection> extends Enti
 
   protected async sendPing(): Promise<void> {
     await this.mapped({ op: 'ping' }, () => this.native.ping());
+  }
+
+  /**
+   * Refuses a connection whose scope the adapter does not run, so a client per request is never
+   * kept for the process.
+   * @throws {DeveloperError} `leyyo.entity.store.unsupported-scope`.
+   */
+  private _checkScope(connection: N): void {
+    const scope = connection.connectionScope ?? 'process';
+    if (this.connectionScopes.includes(scope)) {
+      return;
+    }
+    const adapter = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.entity.store.unsupported-scope',
+      `The entity store ${this.name} (${adapter}) does not run on a connection with the scope ${scope}`,
+      {
+        store: this.name,
+        tech: this.tech,
+        adapter,
+        scope,
+        scopes: [...this.connectionScopes],
+        hint: 'A connection with a client per request (connectionScope: request, for runtimes that forbid reusing a socket across requests) needs an adapter that never keeps that client beyond the request.',
+        fix: `Leave connectionScope out of the options of the connection of ${this.name} (process), or use an adapter that runs per request.`,
+      },
+    );
   }
 
   /**

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  backgroundWork,
   asl,
   BaseError,
   DeveloperError,
@@ -18,6 +19,7 @@ import {
   type StoreRecord,
 } from './store/index.ts';
 import type { SysUser } from '@leyyo/entity-types';
+import type { EntityLoop } from './loop-host.ts';
 import { OutboxSettings } from './outbox.settings.ts';
 
 /**
@@ -312,12 +314,13 @@ const log = logger.named('leyyo.entity.OutboxRelay');
  * const relay = new OutboxRelay({ broker: brokers.get('main') });
  * entityLoops.add(relay); // started when the application is ready, stopped when it drains
  * // or by hand: relay.start() in @OnReady, await relay.stop() in @OnDrain
+ * // or without a loop of its own, at every tick of a platform cron: await relay.tick(deadline)
  *
  * // Without a broker: the events go straight to the feeder and the worker of this process.
  * new OutboxRelay({ handlers: [feeder, worker] });
  * ```
  */
-export class OutboxRelay {
+export class OutboxRelay implements EntityLoop {
   private readonly _options: OutboxRelayOptions;
   private _running: Promise<void> | undefined;
   private _isStopping = false;
@@ -641,6 +644,27 @@ export class OutboxRelay {
     });
   }
 
+  /**
+   * Sends batches (`runOnce`) until one sends fewer than the batch size, without a loop of its
+   * own; for a platform cron (`entityLoops.tick`). No batch starts after `deadline`. Returns how
+   * many events it sent; sends nothing while the relay runs its own loop (`start`). An
+   * unavailable broker or handler stops it and is thrown, as by `runOnce`.
+   */
+  async tick(deadline?: Date): Promise<number> {
+    if (this._running !== undefined) {
+      return 0;
+    }
+    let sent = 0;
+    while (deadline === undefined || Date.now() < deadline.getTime()) {
+      const published = await this.runOnce();
+      sent += published;
+      if (published < this._batchSize()) {
+        break;
+      }
+    }
+    return sent;
+  }
+
   /** Stops after the running round; a wait between two rounds ends at once. */
   async stop(): Promise<void> {
     this._isStopping = true;
@@ -659,10 +683,15 @@ export class OutboxRelay {
       }
       if (published < this._batchSize() && !this._hasStopped()) {
         const wait = this._options.intervalMs ?? settings.get(OutboxSettings).intervalMs;
+        // On the timers of `backgroundWork`: unref'd on Node.js, due at the next tick on an isolate.
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, wait);
+          const stopWait = backgroundWork.retryLater(
+            'leyyo.entity.OutboxRelay.wait',
+            wait,
+            resolve,
+          );
           this._wake = () => {
-            clearTimeout(timer);
+            stopWait();
             resolve();
           };
         });

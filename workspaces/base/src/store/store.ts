@@ -1,7 +1,11 @@
 import { BaseError, DeveloperError } from '@leyyo/core';
 import type { StoreCollection, StoreRecord, StoreValue } from './collection.ts';
+import type { EntityConnectionScope } from './entity-connection-scope.ts';
 import { StoreFailedError } from './errors/store-failed.error.ts';
 import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
+
+/** The connection scope of a store that does not say (a getter, so adapters can override it). */
+const DEFAULT_SCOPE: EntityConnectionScope = 'process';
 
 /** The name of an entity store created without one, the same as every leyyo connection's. */
 export const ENTITY_DEFAULT_NAME = 'main';
@@ -80,6 +84,16 @@ export abstract class EntityStore<N = unknown> {
 
   /** Whether the store is connected. */
   abstract get isConnected(): boolean;
+
+  /**
+   * How long the client under the store lives: `process` (one client for every call until
+   * shutdown) unless the adapter works on a connection of another package that runs per request
+   * (`PooledEntityStore`). With `request`, what `native` holds may be the client of the current
+   * request only: read it where it is used, never keep it in a field or across requests.
+   */
+  get connectionScope(): EntityConnectionScope {
+    return DEFAULT_SCOPE;
+  }
 
   /** What the adapter supports natively. */
   abstract get capabilities(): StoreCapabilities;

@@ -1,4 +1,16 @@
-import { Injectable, logger, OnDrain, OnReady, testResets } from '@leyyo/core';
+import {
+  Injectable,
+  logger,
+  OnBootstrap,
+  OnDrain,
+  OnReady,
+  OnShutdown,
+  scheduledRounds,
+  testResets,
+} from '@leyyo/core';
+
+/** The name of the round of the entity loops in `scheduledRounds` of `@leyyo/core`. */
+const ROUND = 'leyyo.entity.loops';
 
 /**
  * A loop of the package the lifecycle can start and stop: `OutboxRelay`, `EntityWorker`,
@@ -9,6 +21,14 @@ export interface EntityLoop {
   start(): void | Promise<void>;
   /** Stops the loop and waits for its running round. */
   stop(): Promise<void>;
+  /**
+   * Does the work of one tick of a platform cron and resolves when it is done, without a loop of
+   * its own: the round `leyyo.entity.loops` of `scheduledRounds` calls it (`entityLoops.tick`). It
+   * starts no work after `deadline` (when the platform ends the invocation; none when unknown). A
+   * loop that runs its own loop (started) does nothing here. Optional: a loop without it is left
+   * out of the ticks.
+   */
+  tick?(deadline: Date | undefined): Promise<unknown>;
 }
 
 /**
@@ -39,6 +59,13 @@ export interface EntityLoops {
    * it when the application drains.
    */
   stopAll(): Promise<void>;
+  /**
+   * Runs `tick(deadline)` of every loop added that has one, in the order they were added, each
+   * after the one before; a loop is not ticked once `deadline` passed. A failed tick is logged and
+   * the others still run; it never rejects. The round `leyyo.entity.loops` of `scheduledRounds`
+   * (added by `EntityLoopHost` at bootstrap) calls it at every tick of a platform cron.
+   */
+  tick(deadline?: Date): Promise<void>;
   /** Forgets the loops without stopping them. Only for tests. */
   $testReset(): void;
 }
@@ -100,6 +127,22 @@ class EntityLoopsImpl implements EntityLoops {
     }
   }
 
+  async tick(deadline?: Date): Promise<void> {
+    for (const loop of [...this._loops]) {
+      if (loop.tick === undefined) {
+        continue;
+      }
+      if (deadline !== undefined && Date.now() >= deadline.getTime()) {
+        return;
+      }
+      try {
+        await loop.tick(deadline);
+      } catch (e) {
+        log.error('an entity loop failed its tick', e, { loop: loop.constructor.name });
+      }
+    }
+  }
+
   $testReset(): void {
     this._loops.length = 0;
     this._started.length = 0;
@@ -112,11 +155,26 @@ export const entityLoops: EntityLoops = new EntityLoopsImpl();
 
 /**
  * Puts the loops of `entityLoops` into the lifecycle: started when the application is ready,
- * stopped when it drains. Joins the application when the package is imported; with no loop added
- * it does nothing. Never call it yourself.
+ * stopped when it drains; and into the "scheduled" entry point of `@leyyo/core`: the round
+ * `leyyo.entity.loops` of `scheduledRounds`, added at bootstrap and removed at shutdown, ticks the
+ * loops that do not run their own loop (`entityLoops.tick(deadline)`), so a platform cron (a
+ * Workers `scheduled` handler, a CronJob) runs them. Joins the application when the package is
+ * imported; with no loop added it does nothing. Never call it yourself.
  */
 @Injectable()
 export class EntityLoopHost {
+  /** Removes the round added at bootstrap; a no-op once the rounds of core were reset. */
+  private static _removeRound: (() => void) | undefined;
+
+  /** Adds the round of the loops to `scheduledRounds`, once. */
+  @OnBootstrap()
+  schedule(): void {
+    // Asked of the rounds, not kept here: a test may reset the rounds of core in between.
+    if (!scheduledRounds.names.includes(ROUND)) {
+      EntityLoopHost._removeRound = scheduledRounds.add(ROUND, (t) => entityLoops.tick(t.deadline));
+    }
+  }
+
   /** Starts the loops added. */
   @OnReady()
   async start(): Promise<void> {
@@ -127,6 +185,13 @@ export class EntityLoopHost {
   @OnDrain()
   async stop(): Promise<void> {
     await entityLoops.stopAll();
+  }
+
+  /** Removes the round of the loops from `scheduledRounds`. */
+  @OnShutdown()
+  unschedule(): void {
+    EntityLoopHost._removeRound?.();
+    EntityLoopHost._removeRound = undefined;
   }
 }
 

@@ -131,8 +131,10 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
   `pairSources.remote(Bike, inject(BikeRemote))` (its `pairsOf` and `portionsOf` routes, and
   `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).
 - A relation whose target has neither a repository in the service nor a remote fails the start
-  (`leyyo.entity.no-pair-source`), checked by `EntitySourceHost` at the ready stage, after the
-  bootstrap hooks registered their remotes; it joins the application with the package. The usual
+  (`leyyo.entity.no-pair-source`), checked by `EntitySourceHost` in a verify hook (`@OnVerify` of
+  `@leyyo/core`): after every `@OnReady` hook and the loads they defer, so a remote or a
+  repository registered in an application's own `@OnReady` hook counts, in whatever order the
+  hooks are listed; it joins the application with the package. The usual
   cause is a repository module that nothing imports: import it where the application starts
   (`src/main.ts`).
 - `entityContext.runIn({ tenant: 'velo' }, () => work())` runs `work` with given isolation values,

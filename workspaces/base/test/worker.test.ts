@@ -448,6 +448,35 @@ describe('stale events, stalls and stops', () => {
     }
   });
 
+  test('[entity-t646] a worker purges trash at a tick without a loop of its own: once per interval, never after the deadline', async () => {
+    tenant = 't1';
+    for (let i = 0; i < 2; i++) {
+      await orders.trash((await orders.insert({}))['id'] as string);
+    }
+    const trash = entityStores.get().collection('trashes');
+    const waiting = (): Promise<number> =>
+      trash.count([{ path: 'entity', op: 'eq', values: ['test.worker.Order'] }]);
+    settings.$testSet(TrashSettings, { retentionDays: 0, intervalMs: 3_600_000 });
+    // The cutoff is `createdAt < now`: let the clock pass the last trash record.
+    await testTool.settle(5);
+    const ticking = new EntityWorker();
+    try {
+      assert.equal(await ticking.tick(new Date(Date.now() - 1)), 0);
+      assert.ok((await waiting()) >= 2);
+      assert.ok((await ticking.tick(new Date(Date.now() + 60_000))) >= 2);
+      assert.equal(await waiting(), 0);
+      // Within the interval a tick purges nothing.
+      await orders.trash((await orders.insert({}))['id'] as string);
+      await testTool.settle(5);
+      assert.equal(await ticking.tick(), 0);
+      assert.equal(await waiting(), 1);
+      // Without the purge, neither.
+      assert.equal(await new EntityWorker({ purgesTrash: false }).tick(), 0);
+    } finally {
+      settings.$testReset();
+    }
+  });
+
   test('[entity-t421] a portion event reads its source from the store, never an older cached copy', async () => {
     tenant = 't1';
     await countries.insert({ id: 'NL', region: { id: 'europe' } });

@@ -1197,8 +1197,10 @@ The same happens to every route of `/bikes` when the file of `BikeRepo` is the o
 repository found at runtime (by entity name, through a registry or `getRepository`) fails only on
 the call that asks for it.
 
-**What Leyyo offers.** Two checks at the ready stage, after the bootstrap hooks registered their
-remotes. `EntityControllerHost` of `@leyyo/entity-http` checks that the entity of every
+**What Leyyo offers.** Two checks in verify hooks (`@OnVerify` of `@leyyo/core`), which run after
+every `@OnReady` hook and the loads those defer, before the application reports `running`; a
+remote or a repository that the application registers in its own `@OnReady` hook counts, whatever
+the order of the hooks. `EntityControllerHost` of `@leyyo/entity-http` checks that the entity of every
 `EntityController` has its repository (`leyyo.entity.no-repository`); `EntitySourceHost` of
 `@leyyo/entity` checks that every relation target of a repository has a repository or a remote
 (`leyyo.entity.no-pair-source`). Both join the application when the package is imported; the
@@ -1214,8 +1216,10 @@ import './catalog/brand.repo'; // without it the start fails with leyyo.entity.n
 - A missing repository shows on the developer's machine and in the deploy's start, never on a
   user's first call.
 - The error names the entity, the field and the target, and says how to fix it.
+- A check never runs before the registrations it checks: a ready hook listed after it cannot make
+  it fail.
 
-**entity-u641** entity-t639, entity-t640
+**entity-u641** entity-t639, entity-t640, entity-t642, entity-t643
 
 ## At parity with NestJS
 

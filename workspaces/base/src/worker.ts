@@ -1,4 +1,4 @@
-import { hub, logger, settings, type AnyClass } from '@leyyo/core';
+import { backgroundWork, hub, logger, settings, type AnyClass } from '@leyyo/core';
 import type { CascadeAction } from './cascade-action.ts';
 import type { EntityEvent } from './entity-event.ts';
 import { entityNames } from './entity-names.ts';
@@ -6,6 +6,7 @@ import type { EntityGraph } from './graph.ts';
 import { entityMeta } from './meta.ts';
 import { entityEventCheck } from './entity-event-check.ts';
 import { entityFiles } from './file-relations.ts';
+import type { EntityLoop } from './loop-host.ts';
 import {
   ENTITY_TOPICS,
   type EntityEventData,
@@ -57,13 +58,14 @@ const DELETE_EVENTS: readonly EntityEvent[] = [
  * const worker = new EntityWorker();
  * entityLoops.add(worker); // started when the application is ready, stopped when it drains
  * // or by hand: await worker.start() in @OnReady, await worker.stop() in @OnDrain
+ * // the trash purge without a loop of its own, at a platform cron: await worker.tick(deadline)
  * ```
  *
  * Without a broker it is a handler of the outbox relay (`new OutboxRelay({ handlers: [worker] })`).
  * Owners are updated only through repositories of this service; an owner entity without one is
  * left to the service that has it.
  */
-export class EntityWorker implements OutboxHandler {
+export class EntityWorker implements OutboxHandler, EntityLoop {
   private readonly _options: EntityWorkerOptions;
   /** The needs of the hub, by topic. */
   private readonly _needs = new Map<string, () => void>();
@@ -72,6 +74,8 @@ export class EntityWorker implements OutboxHandler {
   private _graphCache: EntityGraph | undefined;
   private _purging: Promise<void> | undefined;
   private _wake: (() => void) | undefined;
+  /** When the last purge of a tick began (`Date.now()`); a tick purges again after the interval. */
+  private _purgedAt: number | undefined;
   /** Aborted by `stop`, so running jobs end between two records; a new one after it. */
   private _stopper = new AbortController();
 
@@ -122,8 +126,37 @@ export class EntityWorker implements OutboxHandler {
 
   /** Removes expired trash of every repository once; returns how many trash records went. */
   async purgeTrash(): Promise<number> {
+    return this._purge(undefined);
+  }
+
+  /**
+   * Removes expired trash (`purgeTrash`) when `TrashSettings.intervalMs` passed since the last
+   * tick that did, without a loop of its own; for a platform cron (`entityLoops.tick`). No
+   * repository is started after `deadline`. Returns how many trash records went; does nothing
+   * with `purgesTrash: false` or while the worker runs its own purge loop (`start`). The events
+   * still come from the hub (`start`) or the outbox relay.
+   */
+  async tick(deadline?: Date): Promise<number> {
+    if (this._options.purgesTrash === false || this._purging !== undefined) {
+      return 0;
+    }
+    const now = Date.now();
+    const intervalMs = settings.get(TrashSettings).intervalMs;
+    const isLate = deadline !== undefined && now >= deadline.getTime();
+    if (isLate || (this._purgedAt !== undefined && now - this._purgedAt < intervalMs)) {
+      return 0;
+    }
+    this._purgedAt = now;
+    return this._purge(deadline);
+  }
+
+  /** Purges the repositories one by one; none is started after `deadline`. */
+  private async _purge(deadline: Date | undefined): Promise<number> {
     let count = 0;
     for (const repo of repositories.list()) {
+      if (deadline !== undefined && Date.now() >= deadline.getTime()) {
+        break;
+      }
       const purged = await repo.purgeTrash(undefined, this._bulk());
       if (purged > 0) {
         log.info('expired trash removed', { entity: repo.definition.fqn, count: purged });
@@ -236,10 +269,15 @@ export class EntityWorker implements OutboxHandler {
       if (!this._isRunning()) {
         return;
       }
+      // On the timers of `backgroundWork`: unref'd on Node.js, due at the next tick on an isolate.
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, settings.get(TrashSettings).intervalMs);
+        const stopWait = backgroundWork.retryLater(
+          'leyyo.entity.EntityWorker.wait',
+          settings.get(TrashSettings).intervalMs,
+          resolve,
+        );
         this._wake = () => {
-          clearTimeout(timer);
+          stopWait();
           resolve();
         };
       });
