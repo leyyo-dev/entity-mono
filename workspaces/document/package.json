@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/entity-document",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "description": "Entity stores on the document stores of @leyyo/document: the shared part of the Couchbase, MongoDB, Firestore and DynamoDB adapters",
   "keywords": [
     "leyyo",
     "entity",
     "document",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

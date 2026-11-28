@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/entity",
-  "version": "2.0.54",
+  "version": "2.0.55",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
     "entity",
     "repository",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

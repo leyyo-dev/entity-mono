@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/entity-dynamodb",
-  "version": "2.0.18",
+  "version": "2.0.19",
   "description": "Entity stores of @leyyo/entity on DynamoDB, over @leyyo/document-dynamodb",
   "keywords": [
     "leyyo",
     "entity",
     "dynamodb",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

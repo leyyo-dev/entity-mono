@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/entity-mongodb",
-  "version": "2.0.18",
+  "version": "2.0.19",
   "description": "Entity stores of @leyyo/entity on MongoDB, over @leyyo/document-mongodb",
   "keywords": [
     "leyyo",
     "entity",
     "mongodb",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/entity-types",
-  "version": "2.0.21",
+  "version": "2.0.22",
   "description": "Entity types of the Leyyo platform, for Node.js and front ends alike: portions, pairs, system users and lists",
   "keywords": [
     "leyyo",
     "entity",
     "types",
+    "stable",
     "typescript",
     "x-js-component",
     "x-mr-child"

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/security-entity",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "description": "Applies the record rules of the Leyyo security (@AuthorizeQuery, @AuthorizeRecord) to the repositories of @leyyo/entity, as conditions of their queries",
   "keywords": [
     "leyyo",
@@ -8,6 +8,7 @@
     "authorization",
     "entity",
     "acl",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

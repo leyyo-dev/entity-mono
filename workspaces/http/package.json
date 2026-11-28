@@ -1,11 +1,12 @@
 {
   "name": "@leyyo/entity-http",
-  "version": "2.0.32",
+  "version": "2.0.33",
   "description": "The standard endpoints of a Leyyo entity as an HTTP contract: lists, filters, views and pairs",
   "keywords": [
     "leyyo",
     "entity",
     "http",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"
