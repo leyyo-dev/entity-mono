@@ -9,7 +9,7 @@ import {
   EntityTextListener,
   entityStores,
   I18n,
-  InPair,
+  InLookup,
   Repo,
   repositories,
   TextSettings,
@@ -19,7 +19,7 @@ import {
 @Entity('test.text.Product')
 class Product {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('unknown') @I18n() @InPair('name') name!: unknown;
+  @Field('unknown') @I18n() @InLookup('name') name!: unknown;
   @Field('leyyo.core.PlainText') sku!: string;
 }
 
@@ -101,7 +101,7 @@ describe('resource texts', () => {
     const record = (await products.get('42')) as unknown as Record<string, unknown>;
     testMatch.same(record['name'], { tr: 'Yeni', en: 'New' });
     assert.equal(record['sku'], 'A-1');
-    assert.equal(products.pair(record).name, 'Yeni');
+    assert.equal(products.lookup(record).name, 'Yeni');
     await listener.stop();
     assert.equal(channel.listeners.size, 0);
   });

@@ -36,7 +36,7 @@ nothing a CI runs needs it.
   of leyyo/document-mono, `@leyyo/sql-*` of leyyo/sql-mono) and on the shared adapter of its kind
   (`@leyyo/entity-document`, `@leyyo/entity-sql`). The cache is `@leyyo/cache` of leyyo/cache-mono.
 - `@leyyo/entity-http` builds on `@leyyo/common-http` and `@leyyo/security` (from the registry;
-  the portion routes take a machine token only) and `@leyyo/entity` (linked with `"*"`), all peer
+  the ref routes take a machine token only) and `@leyyo/entity` (linked with `"*"`), all peer
   dependencies.
 - `@leyyo/security-entity` (moved from leyyo/security-mono on 2026-11-16, same name) builds on
   `@leyyo/security` (from the registry) and `@leyyo/entity` (linked with `"*"`), both peer
@@ -56,7 +56,7 @@ nothing a CI runs needs it.
 - `@leyyo/file` (leyyo/file-mono) is no dependency of `@leyyo/entity`, not even an optional peer
   (2026-11-27): the repository finds `fileHooks` on `globalThis`
   (`Symbol.for('@leyyo/file/hooks')`) and calls a hook by its shape (`EntityFileHook`), so the key
-  and the shape of `pairs`, `claim` and `release` change together in both repositories. It is a
+  and the shape of `lookups`, `claim` and `release` change together in both repositories. It is a
   dev dependency of `workspaces/base` for the tests of `@FileRelation` (`FileHookMemory`).
 - There is no `entity-contracts`.
 - Inside this repository packages resolve to their source through the `@leyyo/entity-mono`
@@ -78,24 +78,24 @@ standard TC39 decorators, `@leyyo/core` imported first.
   the first import of its `index.ts`.
 - Document fields written by the repository start with `_` (`_revision`, `_trashId`,
   `_schema`); an exception to the naming rules for document fields only.
-- Relations read their targets through `pairSources` of `@leyyo/entity`: the local repository or
+- Relations read their targets through `lookupSources` of `@leyyo/entity`: the local repository or
   a `@Remote`. `@leyyo/entity` never imports `@leyyo/entity-http`; it takes a remote by its shape
-  (`RemotePairSource`: `pairsOf`, `portionsOf` and the optional `portionsByCode`, answering
-  `{ items }`), so the routes of `EntityApi` and `RemotePairSource` change together.
-- A record's pair change goes on a topic of its entity, `{entity}.pair-changed` (the leyyo rule
-  `nam.3`; `entityNames.pairTopic(fqn)`), only with `RelationSettings.pairEvents` on (off by
-  default). `EntityPairListener` needs the topics of every pair source, local and remote, from the
+  (`RemoteLookupSource`: `lookupsOf`, `refsOf` and the optional `refsByCode`, answering
+  `{ items }`), so the routes of `EntityApi` and `RemoteLookupSource` change together.
+- A record's lookup change goes on a topic of its entity, `{entity}.lookup-changed` (the leyyo rule
+  `nam.3`; `entityNames.lookupTopic(fqn)`), only with `RelationSettings.lookupEvents` on (off by
+  default). `EntityLookupListener` needs the topics of every lookup source, local and remote, from the
   hub of `@leyyo/core` (`hub.need('entity', ...)`, every pod; the application gives the hub its
-  broker with `hub.useTopics(brokerHubTopics(broker))`), and clears the local pair cache and the
-  service's own shared pair cache; services never share a cache prefix for pairs.
-- The events of an entity go on topics of their entity too: `{entity}.portion-changed` and the
+  broker with `hub.useTopics(brokerHubTopics(broker))`), and clears the local lookup cache and the
+  service's own shared lookup cache; services never share a cache prefix for lookups.
+- The events of an entity go on topics of their entity too: `{entity}.ref-changed` and the
   lifecycle of every record, `{entity}.record-created`, `.record-updated`, `.record-trashed`,
   `.record-recovered`, `.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal
   `EntityEvent`; since 2026-11-18 every write leaves its lifecycle event, design 4.3.5);
   `ENTITY_TOPICS` keeps only the shared `entity.record-written`, `entity.schema-outdated`,
   `entity.exchange-outdated` and `entity.files-changed`. `EntityWorker` and `EntitySearchFeeder` take no broker: they need
   their topics from the hub (`hub.need('entity', ..., { mode: 'shared' })`, one pod of the
-  service per event, a failure retried by the broker), the worker only the portion topics of
+  service per event, a failure retried by the broker), the worker only the ref topics of
   sources of a `current` path and the delete topics of sources with an `onDelete` other than
   `keep`, the feeder the delete topics of the entities with search fields. Both follow the
   repositories made after `start`, and their `handle(topic, data)` routes by the event of the

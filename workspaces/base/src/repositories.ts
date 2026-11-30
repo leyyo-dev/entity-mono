@@ -15,8 +15,8 @@ export interface Repositories {
   /** Every repository, in the order they were made. */
   list(): readonly Repo[];
   /**
-   * Calls back for every repository made from now on; returns what stops it. `pairSources` uses
-   * it, so the pair listener hears a repository made after its start.
+   * Calls back for every repository made from now on; returns what stops it. `lookupSources` uses
+   * it, so the lookup listener hears a repository made after its start.
    */
   onAdded(callback: (repo: Repo) => void): () => void;
   /** Only for tests: forgets every repository. */
@@ -35,7 +35,7 @@ export class RepositoriesImpl implements Repositories {
       throw new DeveloperError('leyyo.entity.no-repository', `${entity} has no repository`, {
         entity,
         hint: 'Relations, views and the routes of EntityController find the repository of an entity here; it is registered when the repository is created, so a repository module that nothing imports never registers it.',
-        fix: `Import the module of its repository where the application starts (src/main.ts imports the file of ${cls.name}Repo), or create one: class ${cls.name}Repo extends Repo<${cls.name}> { constructor() { super(${cls.name}, { collection: '...' }); } }; an entity of another service goes through pairSources.remote(...).`,
+        fix: `Import the module of its repository where the application starts (src/main.ts imports the file of ${cls.name}Repo), or create one: class ${cls.name}Repo extends Repo<${cls.name}> { constructor() { super(${cls.name}, { collection: '...' }); } }; an entity of another service goes through lookupSources.remote(...).`,
       });
     }
     return found;

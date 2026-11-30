@@ -13,7 +13,7 @@ export {
   type IdsInput,
   type PageInput,
   type ViewInput,
-  type PairSearchInput,
+  type LookupSearchInput,
   type RevisionInput,
 } from './api.ts';
 export { EntityController, EntityControllerHost } from './controller.ts';

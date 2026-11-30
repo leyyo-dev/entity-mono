@@ -183,7 +183,7 @@ function searchFlow(prefix: string, makeEngine: () => SearchBase): void {
     assert.equal((await found('phone')).length, 2);
     testMatch.same(await found('acme'), testMatch.someOf([phone['id'], case_['id']]));
     testMatch.same(await found('leather'), [case_['id']]);
-    // The pair search looks at high and middle only.
+    // The lookup search looks at high and middle only.
     testMatch.same(await found('leather', 'suggest'), []);
     testMatch.same(await found('SP-1', 'suggest'), [phone['id']]);
 
@@ -223,7 +223,7 @@ describe('memory index', () => {
 });
 
 describe('documents', () => {
-  test('[entity-t371] carry the relations as search pairs and a hook gets them awaited', async () => {
+  test('[entity-t371] carry the relations as search lookups and a hook gets them awaited', async () => {
     const got: EntitySearchDocument[] = [];
     const hook: EntityHook = {
       documentUpserted: (d) => {

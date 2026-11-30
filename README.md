@@ -30,7 +30,7 @@
 # @leyyo/entity-mono
 
 Entities of the Leyyo platform for Node.js. One entity definition, with metadata per field,
-drives the shapes that leave a service (view, pair, portion), reads without joins, cache-aside,
+drives the shapes that leave a service (view, lookup, ref), reads without joins, cache-aside,
 isolation (crossed only through `repo.across()`, permission-checked and logged), soft delete,
 system fields, schema versions and the lifecycle events of every record in a transactional outbox
 (`{entity}.record-created`, `.record-updated`, ...; a history service listens). The stores sit on the drivers of

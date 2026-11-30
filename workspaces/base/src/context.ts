@@ -31,7 +31,7 @@ export interface EntityContextOptions {
    * (`messaging.destination`) when a transport did not write it.
    */
   readonly source?: ContextReader;
-  /** The language of views and pairs, for I18n fields. */
+  /** The language of views and lookups, for I18n fields. */
   readonly language?: ContextReader;
   /** One reader per isolation name, e.g. `{ tenant: () => ctx.tenantId }`. */
   readonly isolation?: Readonly<Record<string, ContextReader>>;

@@ -34,7 +34,7 @@ export interface EntitySearchDocument extends EntityDocumentKey {
   /** The paths of the `middle` fields. */
   readonly middle: readonly string[];
   /**
-   * The record's view, its relations as search pairs: `{ id, name, code? }` with `name` in every
+   * The record's view, its relations as search lookups: `{ id, name, code? }` with `name` in every
    * language the target has.
    */
   readonly data: Readonly<Record<string, unknown>>;
@@ -48,7 +48,7 @@ export interface EntityIdSearch {
   readonly isolation: Readonly<Record<string, string>>;
   /** The search text, trimmed, 1 to 200 characters. */
   readonly query: string;
-  /** `all`: a list search over every text; `suggest`: a pair search over `high` and `middle`. */
+  /** `all`: a list search over every text; `suggest`: a lookup search over `high` and `middle`. */
   readonly scope: 'all' | 'suggest';
   /** How many ids at most, 1 to 1000. */
   readonly limit: number;
@@ -67,10 +67,10 @@ export interface EntityModelInfo {
   /** The FQN of the entity. */
   readonly entity: string;
   readonly isolation: readonly string[];
-  /** The pair keys and the fields they come from; computed keys are named without a field. */
-  readonly pair: Readonly<Record<string, string | null>>;
-  /** The fields of the portion other entities embed. */
-  readonly portion: readonly string[];
+  /** The lookup keys and the fields they come from; computed keys are named without a field. */
+  readonly lookup: Readonly<Record<string, string | null>>;
+  /** The fields of the ref other entities embed. */
+  readonly ref: readonly string[];
   /** The search paths by level. */
   readonly search: { readonly high: readonly string[]; readonly middle: readonly string[] };
   readonly filterable: readonly string[];
@@ -288,7 +288,7 @@ class EntityHooksImpl implements EntityHooks {
         `No entity hook answers searches of ${request.entity}; attach one with entities.hook(...)`,
         {
           entity: request.entity,
-          hint: 'A search text and the pair search ask a search hook for ids; the entity has @Search fields but no hook answers.',
+          hint: 'A search text and the lookup search ask a search hook for ids; the entity has @Search fields but no hook answers.',
           fix: "Attach a search hook at startup: entities.hook(searchIndexHook(searches.get('main'))), or a transport to a search server.",
         },
       );

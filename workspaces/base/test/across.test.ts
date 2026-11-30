@@ -91,7 +91,7 @@ afterAll(() => {
 });
 
 describe('reads across isolations', () => {
-  test('[entity-t122] with the permission, find, get, getMany, exists and pairs read the records of every branch', async () => {
+  test('[entity-t122] with the permission, find, get, getMany, exists and lookups read the records of every branch', async () => {
     granted = [`${veloFqns.rental}:across`];
     const across = rentals.across();
     const [other = ''] = byBranch.get(amsterdam) ?? [];
@@ -106,7 +106,7 @@ describe('reads across isolations', () => {
       [...branches.map((b) => ({ id: b })), undefined],
     );
     testMatch.same(
-      (await across.pairs(ids)).map((p) => p.id),
+      (await across.lookups(ids)).map((p) => p.id),
       ids,
     );
     // The isolation given names the record's: another branch does not have it.
@@ -159,7 +159,7 @@ describe('reads across isolations', () => {
 describe('refusals', () => {
   test('[entity-t125] without the permission, or without a security hook, every read is refused', async () => {
     const across = rentals.across();
-    for (const call of [() => across.find('x'), () => across.list(), () => across.pairs(['x'])]) {
+    for (const call of [() => across.find('x'), () => across.list(), () => across.lookups(['x'])]) {
       const error = await testTool.rejectionOf(call());
       assert.ok(error instanceof AcrossDeniedError);
       testMatch.like(error.params, {

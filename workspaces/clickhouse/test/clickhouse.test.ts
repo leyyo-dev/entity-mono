@@ -4,7 +4,7 @@ import { container, DeveloperError, Field, token } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { columnars } from '@leyyo/columnar';
 import { ColumnarClickhouse, type ColumnarClickhouseOptions } from '@leyyo/columnar-clickhouse';
-import type { ExchangePortion } from '@leyyo/entity-types';
+import type { MultiCurrencyAmount } from '@leyyo/entity-types';
 import type { Repo } from '@leyyo/entity';
 import {
   DateParts,
@@ -67,7 +67,7 @@ describe.skipIf(!isSet)('clickhouse', () => {
 class Sale {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @DateParts() saleDate!: string;
-  @Field('object') @Exchange({ at: 'saleDate' }) total!: ExchangePortion;
+  @Field('object') @Exchange({ at: 'saleDate' }) total!: MultiCurrencyAmount;
   @Field('leyyo.core.PlainText | undefined') note?: string;
 }
 

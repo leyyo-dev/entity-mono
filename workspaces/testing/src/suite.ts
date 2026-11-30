@@ -13,7 +13,7 @@ import {
   ENTITY_TOPICS,
   entityFiles,
   FileRelation,
-  InvalidPortionError,
+  InvalidRefError,
   RelationNotFoundError,
   Repo,
   StoreChangedError,
@@ -108,7 +108,7 @@ const SUITE_FILES: Readonly<Record<string, { name: string; mimeType: string; siz
     f3: { name: 'three.pdf', mimeType: 'application/pdf', sizeBytes: 3 },
   };
 
-/** The file hook of the suite: it gives the pairs of `SUITE_FILES`; claims are the outbox's. */
+/** The file hook of the suite: it gives the lookups of `SUITE_FILES`; claims are the outbox's. */
 const suiteHook: EntityFileHook = {
   name: 'main',
   pairs: (ids) =>
@@ -787,23 +787,23 @@ export function entityStoreSuite(_file: number, create: EntityStoreSuiteFactory)
         .sort((a, b) => a.revision - b.revision)
         .map((e) => e.data);
 
-    test(`[entity-t621] a file field stores the portion of its file; a wrapped one keeps its custom values; an unknown file fails the write`, async () => {
+    test(`[entity-t621] a file field stores the ref of its file; a wrapped one keeps its custom values; an unknown file fails the write`, async () => {
       const album = await repo.insert({
         cover: { id: 'f1', name: 'sent.png', url: 'x' },
         photos: [{ id: 'f2' }, { id: 'f2' }, { id: 'f3' }],
-        banner: { pair: { id: 'f3', name: 'b' }, custom: { caption: 'Front' } },
+        banner: { lookup: { id: 'f3', name: 'b' }, custom: { caption: 'Front' } },
       });
       const id = String(album['id']);
       const stored = await col.get(id);
       testMatch.like(stored?.value, {
         cover: { id: 'f1' },
         photos: [{ id: 'f2' }, { id: 'f3' }],
-        banner: { pair: { id: 'f3' }, custom: { caption: 'Front' } },
+        banner: { lookup: { id: 'f3' }, custom: { caption: 'Front' } },
       });
       assert.equal((stored?.value['cover'] as EntityDocument)['name'], undefined);
       await assert.rejects(repo.insert({ cover: { id: 'missing' } }), RelationNotFoundError);
-      await assert.rejects(repo.insert({ photos: [{ name: 'x' }] }), InvalidPortionError);
-      await assert.rejects(repo.insert({ banner: { id: 'f1' } }), InvalidPortionError);
+      await assert.rejects(repo.insert({ photos: [{ name: 'x' }] }), InvalidRefError);
+      await assert.rejects(repo.insert({ banner: { id: 'f1' } }), InvalidRefError);
       await repo.remove(id);
     });
 
@@ -832,11 +832,11 @@ export function entityStoreSuite(_file: number, create: EntityStoreSuiteFactory)
       });
     });
 
-    test(`[entity-t623] reads give the pairs of the files; a wrapped file its pair and custom; a file the hook lacks is named by its id`, async () => {
+    test(`[entity-t623] reads give the lookups of the files; a wrapped file its lookup and custom; a file the hook lacks is named by its id`, async () => {
       const album = await repo.insert({
         cover: { id: 'f1' },
         photos: [{ id: 'f2' }, { id: 'f3' }],
-        banner: { pair: { id: 'f3' }, custom: { caption: 'Front' } },
+        banner: { lookup: { id: 'f3' }, custom: { caption: 'Front' } },
       });
       const id = String(album['id']);
       const [view] = await repo.views([await repo.get(id)]);
@@ -852,7 +852,7 @@ export function entityStoreSuite(_file: number, create: EntityStoreSuiteFactory)
           { id: 'f2', name: 'two.png' },
           { id: 'f3', name: 'three.pdf' },
         ],
-        banner: { pair: { id: 'f3', mimeType: 'application/pdf' }, custom: { caption: 'Front' } },
+        banner: { lookup: { id: 'f3', mimeType: 'application/pdf' }, custom: { caption: 'Front' } },
       });
       // A file the service lost since.
       const stale = { ...((await repo.get(id)) as EntityDocument), cover: { id: 'gone' } };

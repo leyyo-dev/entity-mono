@@ -41,13 +41,14 @@ Stability: stable — follows semantic versioning from 1.0.
 Entity types of the Leyyo platform, for Node.js and front ends alike. Types and the lists
 of its literals only: no other runtime code and no dependencies.
 
-| Type             | What it is                                                                 |
-| ---------------- | -------------------------------------------------------------------------- |
-| `EntityId`       | the id of an entity: a string, a number or a `bigint` (sent as string)     |
-| `Portion`        | a relation or enum value embedded in another entity: `{ id }`              |
-| `Pair`           | the short form for combos and auto-suggest: `{ id, name }`                 |
-| `SysUser`        | who wrote a record, stored: `{ user, client, actor, kind, source }`, ids   |
-| `SysUserView`    | who wrote a record, in responses: `user`, `client`, `actor` as pairs       |
-| `RecordRef`      | a record's identity: `{ entity, id, isolation? }` (FQN, isolated only)     |
-| `RecordPortion`  | a polymorphic relation as stored: `{ entity, id }`                         |
-| `PairWrap<T, E>` | a pair with the values of its use in one record: `{ pair: T, custom?: E }` |
+| Type               | What it is                                                                     |
+| ------------------ | ------------------------------------------------------------------------------ |
+| `EntityId`         | the id of an entity: a string, a number or a `bigint` (sent as string)         |
+| `BaseRef`          | a ref: a relation or enum value stored in another record: `{ id }`             |
+| `BaseLookup`       | a lookup: the short form for combos and auto-suggest: `{ id, name }`           |
+| `DisplayLookup`    | a lookup with `icon`, `color`, `bgColor`, `url` for menus, combos and badges   |
+| `SysUser`          | who wrote a record, stored: `{ user, client, actor, kind, source }`, ids       |
+| `SysUserView`      | who wrote a record, in responses: `user`, `client`, `actor` as lookups         |
+| `RecordIdentity`   | a record's identity: `{ entity, id, isolation? }` (FQN, isolated only)         |
+| `RecordRef`        | a polymorphic relation as stored: `{ entity, id }`                             |
+| `LookupWrap<T, E>` | a lookup with the values of its use in one record: `{ lookup: T, custom?: E }` |

@@ -7,17 +7,17 @@ developer writes) is one of its implementations.
 
 ## 1. What search does here
 
-- A list with a `query` (`FilterRequest.query`) and the pair search (`GET .../pairs?query=`, autosuggest)
+- A list with a `query` (`FilterRequest.query`) and the lookup search (`GET .../lookups?query=`, autosuggest)
   ask the search side for **ids only**, then read the records from the store by those ids with
   the filters, the sort and the paging of the request. Search never answers a list and never sees
   the user's filters.
 - The search side holds a **search document** per record, sent by the entity's service after each
   write and removed after trash or remove. It is a projection; the store stays the source.
-- Fields have two levels, `high` and `middle`; every other text of the document is low. The pair
+- Fields have two levels, `high` and `middle`; every other text of the document is low. The lookup
   search looks at `high` and `middle` only (prefix), a list search at every level.
 - At most 1000 ids per search, the best ones, with `more` when more matched (`pag.2.7`). Without
   `orderBy`, a list with a `query` keeps the order of the ids (relevance).
-- Literals and enums never go to search: their pair search runs in memory over their values and
+- Literals and enums never go to search: their lookup search runs in memory over their values and
   texts.
 
 ## 2. Where it can run
@@ -63,14 +63,14 @@ interface EntitySearchDocument extends EntityDocumentKey {
   readonly revision: number; // an older one never replaces a newer one
   readonly high: readonly string[]; // paths: 'name', 'code', 'brand.name', 'tags.name'
   readonly middle: readonly string[];
-  readonly data: object; // the record's view; relations as search pairs
+  readonly data: object; // the record's view; relations as search lookups
 }
 
 interface EntityIdSearch {
   readonly entity: string;
   readonly isolation: Readonly<Record<string, string>>;
   readonly query: string; // trimmed, 1..200 characters
-  readonly scope: 'all' | 'suggest'; // list search, or pair search (high and middle, prefix)
+  readonly scope: 'all' | 'suggest'; // list search, or lookup search (high and middle, prefix)
   readonly limit: number; // 1..1000
 }
 
@@ -82,7 +82,7 @@ interface EntityIdSearchResult {
 interface EntityAnnounced {
   readonly service: string;
   readonly version: string;
-  readonly models: readonly EntityModelInfo[]; // FQN, path, isolation, pair, portion, search levels, filterable and sortable fields
+  readonly models: readonly EntityModelInfo[]; // FQN, path, isolation, lookup, ref, search levels, filterable and sortable fields
   readonly at: string;
 }
 ```
@@ -92,14 +92,14 @@ sent; `entity.search-ids` is a request (`request('entity.search-ids', search)`),
 `EntityIdSearchResult`. Over the broker the topics are `leyyo.entity.*`, keyed by
 `{entity}:{isolation}:{id}`, so the documents of one record stay in order.
 
-- `data` is the view with relations turned into **search pairs**: `{ id, name, code? }` with `name`
+- `data` is the view with relations turned into **search lookups**: `{ id, name, code? }` with `name`
   in every language the source has (`I18nText` or a string), so names of other models are
-  searchable without the server knowing them. A remote model's search pairs come through
-  `@Remote`. Search pairs exist only in search documents; answers keep the flattened pair. The
+  searchable without the server knowing them. A remote model's search lookups come through
+  `@Remote`. Search lookups exist only in search documents; answers keep the flattened lookup. The
   related records are read once per target entity over every relation field, all targets at the
   same time (design 4.5).
 - The server indexes strings, i18n texts (each language its own analyzer) and the `name` and
-  `code` of pairs; numbers, dates, booleans and ids are skipped.
+  `code` of lookups; numbers, dates, booleans and ids are skipped.
 - Fields are marked on the model: `@Search('high')`, `@Search('middle')`; a model without them
   sends no documents and refuses a `query` (`FilterFieldError`), as today.
 
@@ -131,7 +131,7 @@ Search documents must not be lost, so they don't take the best-effort path of th
 This needs an awaited emit in core's `HookSet` (`$leyyo.deliver(event, data)`, rejecting when a
 hook fails), next to today's fire-and-forget `emit`.
 
-- **Relation renames:** when a related record's portion changes, `{entity}.portion-changed` already
+- **Relation renames:** when a related record's ref changes, `{entity}.ref-changed` already
   updates the owners; their revision changes, so their documents are sent again. A renamed brand
   is found under its new name in the bikes that point to it. (Accepted as stale in other
   designs; here it comes for free.)
@@ -160,7 +160,7 @@ hook fails), next to today's fire-and-forget `emit`.
   Documents go to every hook with `documentUpserted` and to every transport.
 - A searched entity (it has `@Search` fields and a hook takes documents) writes
   `entity.record-written` in the record's transaction on insert and update, and on the bulk
-  writes of the workers (portion refresh, marks, schema upgrades, exchange fills) and `setInternal`
+  writes of the workers (ref refresh, marks, schema upgrades, exchange fills) and `setInternal`
   (built on 2026-11-13: one event per changed live record, each record in a transaction of its
   own); trash, recover and remove write their events for it too.
 - `EntitySearchFeeder` needs `entity.record-written` and the `{entity}.record-trashed`,
@@ -174,8 +174,8 @@ hook fails), next to today's fire-and-forget `emit`.
   middle); the document id is a digest of the entity, the isolation and the id; isolation values
   are keywords (`tenant=t1`) every search is limited to.
 - `repo.list({ query })` asks for up to 1000 ids, then reads the records by id with the filters;
-  without `orderBy` the order of the ids is kept. The pair route passes `scope: 'suggest'`.
-  `repo.reindex()`, `repo.searchDocument(doc)` and `repo.searchPair(isolation, id)` are public.
+  without `orderBy` the order of the ids is kept. The lookup route passes `scope: 'suggest'`.
+  `repo.reindex()`, `repo.searchDocument(doc)` and `repo.searchLookup(isolation, id)` are public.
 - Hook levels (2026-11-08, as `docs/hooks.md` section 1.1 of leyyo/common-mono):
   `entities.hook(h, { override? })` is a default of every entity; `entities.hook(h, { models:
 [Bike] })` gives those entities hooks of their own. An entity with hooks of its own sends its

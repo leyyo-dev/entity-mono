@@ -28,7 +28,7 @@ Stability: stable — follows semantic versioning from 1.0.
 
 # @leyyo/entity
 
-Entities of the Leyyo platform for Node.js: definitions, repositories, portions, isolation,
+Entities of the Leyyo platform for Node.js: definitions, repositories, refs, isolation,
 trash and cache-aside. Work in progress; see the design in leyyo/entity-mono's `docs/design.md`.
 
 ```bash
@@ -39,7 +39,7 @@ npm install @leyyo/core @leyyo/entity
 
 A text field whose name ends with `Id` and is no `@Relation` is warned about at start ("a plain
 text field ends with Id; is it a relation?"): a record of another entity is referred to with
-`@Relation`, which keeps its portion current, applies `onDelete` and indexes it. An id of
+`@Relation`, which keeps its ref current, applies `onDelete` and indexes it. An id of
 something that is no entity of this service (a payment provider's customer id, a journal entry,
 another product's id) says so with `@PlainId()`, and the warning leaves it out:
 
@@ -47,38 +47,38 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
 @Field('leyyo.core.PlainText') @PlainId() stripeCustomerId!: string;
 ```
 
-- A record is named by `repo.ref(doc)`: `{ entity, id }`, plus `isolation` for an isolated entity;
+- A record is named by `repo.identity(doc)`: `{ entity, id }`, plus `isolation` for an isolated entity;
   `repo.urn(doc)` is only a derived key for event keys and logs.
 - Going in, a related value is `{ id }` (a list `{ id }[]`, never mixed up); an id has the form of
   the target's ids, anything else is a code read through the target's `@Unique({ isCode: true })`
   field. `@Polymorphic()` stores a record of any entity as `{ entity, id }`.
-- Going out, views name every relation with the pair of its source; a missing or unreadable source
+- Going out, views name every relation with the lookup of its source; a missing or unreadable source
   is `{ id: '55', name: '?55' }`.
 - `@FileRelation()` (`{ hook, isMany, isWrapped }`) keeps a file of the file service behind a file
-  hook of `@leyyo/file`: `{ id }`, a list, or `{ pair: { id }, custom }`. A write checks the files
+  hook of `@leyyo/file`: `{ id }`, a list, or `{ lookup: { id }, custom }`. A write checks the files
   it gains and leaves one `entity.files-changed` in its transaction (the files to claim and to
   release per hook), which `EntityWorker` hands to the hook after the write; a removed record
-  releases all its files, a trashed one keeps them. Views give the `FilePair` of each file (a wrap
-  its pair and `custom`). The hook must be attached at the start; `@leyyo/entity` finds it on
+  releases all its files, a trashed one keeps them. Views give the `FileLookup` of each file (a wrap
+  its lookup and `custom`). The hook must be attached at the start; `@leyyo/entity` finds it on
   `globalThis` and never imports `@leyyo/file`.
 - Each target is read once per write, view list or report (`getMany` in parts of 500, reads of a
-  tick joined, the call's `asl.memo`, a local pair cache of 5 minutes: `RelationSettings`).
-- Pairs can be shared by the pods of a service through a cache connection of `@leyyo/cache`, each
+  tick joined, the call's `asl.memo`, a local lookup cache of 5 minutes: `RelationSettings`).
+- Lookups can be shared by the pods of a service through a cache connection of `@leyyo/cache`, each
   service with its own prefix:
-  `{ "leyyo.entity.RelationSettings": { "sharedPairCache": "pairs", "pairEvents": true } }`, with
-  `CacheRedis.create('pairs').configure({ url })`. The writer retires its shared key; with
-  `pairEvents` (off by default) an update of the pair, a trash and a remove leave
-  `{entity}.pair-changed` (`velo.catalog.brand.pair-changed`) in the outbox, and
-  `new EntityPairListener().start()` (it needs the pair topics of every local and remote pair
+  `{ "leyyo.entity.RelationSettings": { "sharedLookupCache": "lookups", "lookupEvents": true } }`, with
+  `CacheRedis.create('lookups').configure({ url })`. The writer retires its shared key; with
+  `lookupEvents` (off by default) an update of the lookup, a trash and a remove leave
+  `{entity}.lookup-changed` (`velo.catalog.brand.lookup-changed`) in the outbox, and
+  `new EntityLookupListener().start()` (it needs the lookup topics of every local and remote lookup
   source from the hub of `@leyyo/core`, which the application gives a broker:
-  `hub.useTopics(brokerHubTopics(broker))`) clears the record from the local pair cache and from
+  `hub.useTopics(brokerHubTopics(broker))`) clears the record from the local lookup cache and from
   the service's own shared cache in every pod.
 - `repo.clearCache({ isolation, ids })` clears cached records by hand: the ids with their links, or
   every record of the entity (of one isolation) where the cache can list its keys (Redis alone or
   a cluster). The central application sends it on the hub's `entity.clear-cache`
   (`{ entity, isolation?, ids? }`) when the settings allow it
   (`{ "leyyo.entity.EntityCacheSettings": { "canClearFromHub": true } }`, off by default): one pod
-  clears the shared cache, every pod its local pair cache.
+  clears the shared cache, every pod its local lookup cache.
 - Texts translated on the text server (leyyo/i18n-mono) reach the `@I18n` fields of the records
   with `TextSettings.shouldTakeResourceTexts` on (off by default):
   `new EntityTextListener({ channel: textHub }).start()` listens to the resources of
@@ -87,7 +87,7 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
   are read from `@leyyo/common-i18n` at every read.
 - `new EntityWorker().start()` runs the bulk jobs of the events that records of other entities act
   on, each on a topic of its entity (`entityNames.eventTopic(fqn, event)`):
-  `{entity}.portion-changed` refreshes the portions of the owners that follow it, and
+  `{entity}.ref-changed` refreshes the refs of the owners that follow it, and
   `{entity}.record-trashed`, `.record-recovered` and `.record-removed` mark or cascade the owners
   of a relation with `onDelete` `mark` or `cascade`; the shared `entity.schema-outdated` and
   `entity.exchange-outdated` upgrade stored records. It needs these topics from the hub of
@@ -100,7 +100,7 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
   again. `stop()` ends
   a running job between two records with `WorkerStoppedError`, so its event is tried again; a job
   that cannot go on fails with `BulkStalledError`.
-- `entityLoops.add(loop)` hands the relay, the worker, the feeder or the pair listener to the
+- `entityLoops.add(loop)` hands the relay, the worker, the feeder or the lookup listener to the
   lifecycle (`EntityLoopHost`): started when the application is ready, in the order added, and
   stopped when it drains, the last added first (add the relay last). Opt-in; a loop not added is
   started and stopped by the application:
@@ -126,7 +126,7 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
     passed since the last tick that purged, starting no repository after the deadline; it does
     nothing with `purgesTrash: false`. The bulk jobs of the events still come from the hub
     (`worker.start()`) or from the relay, as its handler.
-  - `tick` is optional on `EntityLoop`: the feeder and the pair listener have none and are left
+  - `tick` is optional on `EntityLoop`: the feeder and the lookup listener have none and are left
     out of the ticks.
   ```ts
   // a Cloudflare Workers entry point
@@ -143,7 +143,7 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
 - An event keeps the correlation id of the call that wrote it (`correlationId` of its outbox row);
   the relay sends it in a context of that id, so the history and the other services see the
   request that made the change, and with its own id as the `event-id` header (`EVENT_ID_HEADER`).
-  A delete or portion event that misses a value of its entity's isolation is skipped with a
+  A delete or ref event that misses a value of its entity's isolation is skipped with a
   warning: its jobs would reach the owners of every tenant.
 - The outbox relay takes the records whose events are due, oldest first by `createdAt`, and sends
   the events of each record by the record's `revision` of the write, then `seq`, the event's place
@@ -163,10 +163,10 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
 'velo.sales.place-order.completed', data }] })`, the same for `insert`. A topic a broker
   refuses (not dotted kebab-case, `leyyo.`, `.dlq`) is `leyyo.entity.invalid-event-topic`.
 - An entity of another service is read through its `@Remote`:
-  `pairSources.remote(Bike, inject(BikeRemote))` (its `pairsOf` and `portionsOf` routes, and
-  `portionsByCode` for codes: what the owner did not find as an id is asked for as a code).
+  `lookupSources.remote(Bike, inject(BikeRemote))` (its `lookupsOf` and `refsOf` routes, and
+  `refsByCode` for codes: what the owner did not find as an id is asked for as a code).
 - A relation whose target has neither a repository in the service nor a remote fails the start
-  (`leyyo.entity.no-pair-source`), checked by `EntitySourceHost` in a verify hook (`@OnVerify` of
+  (`leyyo.entity.no-lookup-source`), checked by `EntitySourceHost` in a verify hook (`@OnVerify` of
   `@leyyo/core`): after every `@OnReady` hook and the loads they defer, so a remote or a
   repository registered in an application's own `@OnReady` hook counts, in whatever order the
   hooks are listed; it joins the application with the package. The usual
@@ -184,7 +184,7 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
   Lists filter on `createdBy.user`, `updatedBy.client` and the like. Records of older versions hold
   tuples; an entity turns them with a schema upgrade:
   `@Entity(fqn, { schema: 2, upgrades: { 2: sysUserUpgrade() } })` (design section 7.2).
-- Views name who wrote: `users.hook(...)` gives the pairs of `user` and `actor` (the users
+- Views name who wrote: `users.hook(...)` gives the lookups of `user` and `actor` (the users
   service), `clients.hook(...)` those of `client` (the OIDC service); one object may serve both.
   Without a hook a part is `{ id, name: id }`, an id the hook does not know `{ id, name: '?{id}' }`.
 - Answers carry the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy`,
@@ -218,7 +218,7 @@ them; keeping the history is not this package's job.
   developer error `leyyo.entity.history-without-protection` at the repository's first use.
 - One outbox row per record write, written by every path (`insert`, `update`, `replace`,
   `upsert`, `setInternal`, the bulk jobs, cascades, `trash`, `recover`, `remove`, `purgeTrash`).
-  Consumers subscribe to the topics they need: `EntityWorker`, `EntitySearchFeeder`, the pair
+  Consumers subscribe to the topics they need: `EntityWorker`, `EntitySearchFeeder`, the lookup
   listener and the ClickHouse mirror skip `record-created` and `record-updated`.
 - Handlers check the shape of an event's data first (`entityEventCheck`); data of another shape
   is logged and skipped.
@@ -236,7 +236,7 @@ await fleet.list({ where: [{ name: 'batteryPercent', op: 'lt', values: [20] }] }
 await fleet.find(id); // uuid ids; a counter or given id needs its isolation: find(id, { branch })
 ```
 
-- `find`, `get`, `getMany`, `exists`, `list` (no search text) and `pairs`; no writes.
+- `find`, `get`, `getMany`, `exists`, `list` (no search text) and `lookups`; no writes.
 - Every call asks `permissionCheck` of `@leyyo/core` for `<entity FQN>:across` with no fallback:
   without a security hook, or without the permission, it fails with `AcrossDeniedError` (403).
 - Every call is logged (`info`, `records are read across isolations`) with the caller and what it
@@ -268,8 +268,8 @@ dataProtection.configure({ store: new EntityKeyStore() }); // @leyyo/protect, @l
   of `@leyyo/protect`), and so does a stored value that is not a payload (a record written before
   the field became encrypted: move such records yourself first).
 - The field is never `@Filterable`, `@Sortable`, `@Unique` (or in the `with` of one), `@Search`,
-  `@InPair`, a relation, an enum, a polymorphic relation, an exchange amount, `@DateParts`, a
-  system or an isolation field: `leyyo.entity.encrypted-field` when the entity is verified. A pair
+  `@InLookup`, a relation, an enum, a polymorphic relation, an exchange amount, `@DateParts`, a
+  system or an isolation field: `leyyo.entity.encrypted-field` when the entity is verified. A lookup
   function, a derived field or an event written from the clear value copies it out in clear; keep
   them on fields that are not secret.
 - Without data protection set up (`@leyyo/protect` loaded with a key store), the entity store host
@@ -346,12 +346,12 @@ field's `@Field` type:
   nullable field are left out (`leyyo.core.Integer | null` is a number).
 - A literal or an enum type (`defineLiteral`, `defineEnum`) has the type of its values: a literal
   of texts takes the operators and values of a text.
-- A relation or an enum field is filtered as it is stored, its portion: the field is an `object`
+- A relation or an enum field is filtered as it is stored, its ref: the field is an `object`
   (`array` for a list: `makers empty-array`), its `id` has the type of the target's `id`
-  (`maker.id eq 'm1'`; an enum's is text) and the nested relations and enums of the portion
+  (`maker.id eq 'm1'`; an enum's is text) and the nested relations and enums of the ref
   follow (`maker.country.id`, `makers[].country.id`); a list needs `[]` in its path.
 - A field whose type is not known (`unknown`, a union of several types, a path below an `object`
-  field, a path below a portion that the portion does not hold) has its values checked only:
+  field, a path below a ref that the ref does not hold) has its values checked only:
   texts, finite numbers or booleans, of one type for the ordered operators.
 - `matches` takes a `*` `?` pattern of at most 100 characters; a regular expression (`/.../`) only
   on a field of `@Filterable({ isRegex: true })`, and never one that repeats a group holding a
@@ -364,7 +364,7 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
   per call): in a caller's call (HTTP, GraphQL, WebSocket, gRPC, MQTT, or one with a token) a
   filter, a sort, a report group, value, condition or column on a field the caller may not see is
   `FilterFieldError`, as for a field that is not listed, so a hidden value cannot be found by
-  narrowing a filter; the portion of a grouped relation in a report leaves the hidden fields of its
+  narrowing a filter; the ref of a grouped relation in a report leaves the hidden fields of its
   entity out. Jobs and events without a token read as the system; without a security package
   nothing changes.
 - The operator table is the one of `httpListFilter` of `@leyyo/common-http` for texts, numbers and
@@ -388,13 +388,13 @@ it does not restrict the call.
   revision is compared), so a hidden record is never changed and looks like a missing one;
   `insert` and `update` refuse a record that would not match as it is stored
   (`RecordOutOfReachError`, 403): a record planted outside the caller's boundaries or
-  classifications, or moved out of them. The bulk jobs of the workers (portions, cascades,
+  classifications, or moved out of them. The bulk jobs of the workers (refs, cascades,
   upgrades, exchange amounts, trash purges) are the system's and never ask.
 - `repo.findTrashId(id)` gives the trash id of a record in the trash, which `recover` takes
   (`POST /:id/recover` of `@leyyo/entity-http` uses it); it asks with `write` and answers
   `undefined` for a live, missing or hidden record, so a hidden record shows no trash id.
-- What records show of their targets is not filtered: the relations of writes, views, pairs,
-  portions and report columns.
+- What records show of their targets is not filtered: the relations of writes, views, lookups,
+  refs and report columns.
 
 ## Record markers
 
@@ -418,7 +418,7 @@ decides it); jobs and events without a token write them as the system.
 Fields marked `@Search('high' | 'middle')` go into a search document per record; an attached hook
 keeps them (`entities.hook(searchIndexHook(searches.get('main')))` over `@leyyo/search`, or a
 transport; `{ models: [Bike] }` gives entities hooks of their own, `{ override: true }` a default
-that wins over them) and answers `list({ query })` and the pair search with ids. Documents go through the
+that wins over them) and answers `list({ query })` and the lookup search with ids. Documents go through the
 outbox (`entity.record-written`, `{entity}.record-trashed`, ...) and `new EntitySearchFeeder()`,
 which the application starts like `EntityWorker`; `repo.reindex()` sends them all again. A search
 document never holds an `@Encrypted` field, nor a `@Pii` field that is not a `@Search` field. The design is in

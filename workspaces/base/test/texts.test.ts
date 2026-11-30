@@ -10,10 +10,10 @@ import {
   EntityEventItems,
   FilterFieldError,
   ReportSyntaxError,
-  InvalidPortionError,
+  InvalidRefError,
   IsolationMissingError,
   OnDeleteItems,
-  PortionModeItems,
+  RefModeItems,
   RecordNotFoundError,
   RelationNotFoundError,
   RevisionConflictError,
@@ -33,7 +33,7 @@ describe('en texts', () => {
       assert.equal(getFqn(items), fqn, fqn);
       testMatch.same(Object.keys(texts[fqn] ?? {}).sort(), [...items].sort(), fqn);
     };
-    check('leyyo.entity.PortionMode', PortionModeItems);
+    check('leyyo.entity.RefMode', RefModeItems);
     check('leyyo.entity.UnknownFieldPolicy', UnknownFieldPolicyItems);
     check('leyyo.entity.DerivedWhen', DerivedWhenItems);
     check('leyyo.entity.OnDelete', OnDeleteItems);
@@ -47,7 +47,7 @@ describe('en texts', () => {
       AcrossDeniedError,
       FilterFieldError,
       ReportSyntaxError,
-      InvalidPortionError,
+      InvalidRefError,
       IsolationMissingError,
       RecordNotFoundError,
       RelationNotFoundError,

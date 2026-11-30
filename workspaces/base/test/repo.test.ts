@@ -34,7 +34,7 @@ import {
   I18n,
   InvalidFilterError,
   Immutable,
-  InvalidPortionError,
+  InvalidRefError,
   IsolationMissingError,
   RecordNotFoundError,
   Relation,
@@ -51,7 +51,7 @@ import {
   StoreCollection,
   entityCacheClearer,
   EntityCacheSettings,
-  pairSources,
+  lookupSources,
 } from '@leyyo/entity';
 import type { Stored } from '@leyyo/entity-types';
 import { applySchema, openStores } from './stores.ts';
@@ -66,7 +66,7 @@ class Country {
 class Brand {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
-  @Relation(() => Country, { inPortion: true }) country!: unknown;
+  @Relation(() => Country, { inRef: true }) country!: unknown;
 }
 
 @Entity('test.repo.Product', {
@@ -92,7 +92,7 @@ class Product {
   })
   slug!: string;
   @Relation(() => Brand, { mode: 'current' }) brand!: unknown;
-  @Enum(['active', 'passive'], { inPortion: true }) @Filterable() status!: unknown;
+  @Enum(['active', 'passive'], { inRef: true }) @Filterable() status!: unknown;
   @Field('leyyo.core.PlainText | undefined') label?: string;
 }
 
@@ -247,7 +247,7 @@ afterAll(async () => {
 });
 
 describe('insert and read', () => {
-  test('[entity-t290] fills the id, isolation, derived fields, portions and system fields', () => {
+  test('[entity-t290] fills the id, isolation, derived fields, refs and system fields', () => {
     assert.equal(typeof bike['id'], 'string');
     testMatch.like(bike, {
       tenant: { id: 't1' },
@@ -463,7 +463,7 @@ describe('updates', () => {
   });
 });
 
-describe('portions', () => {
+describe('refs', () => {
   test('[entity-t305] refuses missing relations, unknown enum keys and plain values', async () => {
     await assert.rejects(
       products.insert({ name: 'A', code: 'A1', brand: { id: 'nope' } }),
@@ -471,11 +471,11 @@ describe('portions', () => {
     );
     await assert.rejects(
       products.insert({ name: 'A', code: 'A1', status: { id: 'gone' } }),
-      InvalidPortionError,
+      InvalidRefError,
     );
     await assert.rejects(
       products.insert({ name: 'A', code: 'A1', brand: acme['id'] }),
-      InvalidPortionError,
+      InvalidRefError,
     );
   });
 });
@@ -527,7 +527,7 @@ describe('lists', () => {
 });
 
 describe('projections', () => {
-  test('[entity-t309] views, pairs and portions', async () => {
+  test('[entity-t309] views, lookups and refs', async () => {
     const country = await countries.get('TR');
     testMatch.same(countries.view(country), {
       id: 'TR',
@@ -538,23 +538,23 @@ describe('projections', () => {
       updatedBy: { user: 'u1' },
       _revision: country._revision,
     });
-    testMatch.same(countries.pair(country), { id: 'TR', name: 'Türkiye' });
-    testMatch.same(await countries.pairs(['TR', 'XX']), [{ id: 'TR', name: 'Türkiye' }]);
-    testMatch.same(brands.portion(acme), { id: acme['id'], country: { id: 'TR' } });
+    testMatch.same(countries.lookup(country), { id: 'TR', name: 'Türkiye' });
+    testMatch.same(await countries.lookups(['TR', 'XX']), [{ id: 'TR', name: 'Türkiye' }]);
+    testMatch.same(brands.ref(acme), { id: acme['id'], country: { id: 'TR' } });
     const view = products.view(bike);
     testMatch.same(
       Object.keys(view).filter((k) => k.startsWith('_')),
       ['_revision'],
     );
-    // The URN is a derived key for events and logs; a record is named by its ref.
+    // The URN is a derived key for events and logs; a record is named by its identity.
     assert.equal(view['urn'], undefined);
     assert.equal(products.urn(bike), `product:t1:${String(bike['id'])}`);
-    testMatch.same(products.ref(bike), {
+    testMatch.same(products.identity(bike), {
       entity: 'test.repo.Product',
       id: bike['id'],
       isolation: { tenant: 't1' },
     });
-    testMatch.same(countries.ref(country), { entity: 'test.repo.Country', id: 'TR' });
+    testMatch.same(countries.identity(country), { entity: 'test.repo.Country', id: 'TR' });
   });
 });
 
@@ -611,7 +611,7 @@ describe('hooks', () => {
 });
 
 describe('filled views', () => {
-  test("[entity-t313] fills nested portions with their sources' pairs, one read per target", async () => {
+  test("[entity-t313] fills nested refs with their sources' lookups, one read per target", async () => {
     const brand = await brands.insert({ name: 'Globex', country: { id: 'TR' } });
     const a = await products.insert({ name: 'Kettle', code: 'K1', brand: { id: brand['id'] } });
     const b = await products.insert({ name: 'Toaster', code: 'T1', brand: { id: brand['id'] } });
@@ -637,7 +637,7 @@ describe('filled views', () => {
     );
   });
 
-  test('[entity-t314] a deleted source is named by its id, never marked, and the record keeps its portion', async () => {
+  test('[entity-t314] a deleted source is named by its id, never marked, and the record keeps its ref', async () => {
     const brand = await brands.insert({ name: 'Initech', country: { id: 'TR' } });
     const item = await products.insert({ name: 'Stapler', code: 'S1', brand: { id: brand['id'] } });
     await brands.trash(brand['id'] as string);
@@ -832,8 +832,8 @@ describe('FQNs that give topics', () => {
     return undefined;
   };
   const remote = {
-    pairsOf: () => Promise.resolve({ items: [] }),
-    portionsOf: () => Promise.resolve({ items: [] }),
+    lookupsOf: () => Promise.resolve({ items: [] }),
+    refsOf: () => Promise.resolve({ items: [] }),
   };
 
   test('[entity-t324] an FQN with signs a topic does not take is refused when its repository is made', () => {
@@ -848,7 +848,7 @@ describe('FQNs that give topics', () => {
     }
     const error = errorOf(() => new OddLineRepo());
     assert.equal(error?.code, 'leyyo.entity.invalid-topic-fqn');
-    assert.equal(error.params['topic'], 'test.repo.order_line.pair-changed');
+    assert.equal(error.params['topic'], 'test.repo.order_line.lookup-changed');
     assert.equal(
       repositories.list().some((r) => r.definition.fqn === 'test.repo.order_line'),
       false,
@@ -868,17 +868,17 @@ describe('FQNs that give topics', () => {
     assert.equal(errorOf(() => new OwnRepo())?.code, 'leyyo.entity.invalid-topic-fqn');
     assert.equal(
       errorOf(() => {
-        pairSources.remote('leyyo.repo.Remote', remote);
+        lookupSources.remote('leyyo.repo.Remote', remote);
       })?.code,
       'leyyo.entity.invalid-topic-fqn',
     );
     assert.equal(
       errorOf(() => {
-        pairSources.remote('test.repo.$Remote', remote);
+        lookupSources.remote('test.repo.$Remote', remote);
       })?.code,
       'leyyo.entity.invalid-topic-fqn',
     );
-    assert.ok(!pairSources.entities().includes('leyyo.repo.Remote'));
+    assert.ok(!lookupSources.entities().includes('leyyo.repo.Remote'));
   });
 
   test('[entity-t326] an entity a leyyo package ships may start with leyyo. (leyyoOwned)', () => {
@@ -1003,10 +1003,10 @@ describe('projected reads', () => {
     testMatch.same(page.items, [{ id: 'old2', label: 'From v1 too' }]);
   });
 
-  test('[entity-t333] pairSelect names the fields of a pair; a computed pair key reads all', () => {
-    testMatch.same(brands.pairSelect(), ['id', 'name']);
+  test('[entity-t333] lookupSelect names the fields of a lookup; a computed lookup key reads all', () => {
+    testMatch.same(brands.lookupSelect(), ['id', 'name']);
     @Entity('test.repo.Person', {
-      pair: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
+      lookup: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
     })
     class Person {
       @Field('leyyo.core.PlainText') id!: string;
@@ -1018,7 +1018,7 @@ describe('projected reads', () => {
         super(Person, { collection: 'notes' });
       }
     }
-    assert.equal((repositories.find(Person) ?? new PersonRepo()).pairSelect(), undefined);
+    assert.equal((repositories.find(Person) ?? new PersonRepo()).lookupSelect(), undefined);
   });
 });
 
@@ -1271,13 +1271,13 @@ class GaugeRepo extends Repo {
   }
 }
 
-// A literal type, a relation to a portion with an enum, and an enum list (entity-629).
+// A literal type, a relation to a ref with an enum, and an enum list (entity-629).
 defineLiteral(['city', 'cargo'], 'test.repo.CycleKind');
 
 @Entity('test.repo.Maker', { mode: 'current' })
 class Maker {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Enum(['IT', 'DK'], { inPortion: true }) country!: { id: string };
+  @Field('object') @Enum(['IT', 'DK'], { inRef: true }) country!: { id: string };
 }
 
 @Entity('test.repo.Cycle', { mode: 'current' })
@@ -1393,7 +1393,7 @@ describe('operators against the types of fields', () => {
     }
   });
 
-  test('[entity-t635] a literal field and the paths of a portion take the operators of their type', async () => {
+  test('[entity-t635] a literal field and the paths of a ref take the operators of their type', async () => {
     const cycles = (): Repo => repositories.find(Cycle) ?? new CycleRepo();
     const of = (where: unknown): Promise<unknown> => cycles().list({ where } as never);
     const refused: unknown[] = [
@@ -1420,7 +1420,7 @@ describe('operators against the types of fields', () => {
       [{ name: 'makers', op: 'empty-array' }],
       [{ name: 'makers[].country.id', op: 'in', values: ['IT', 'DK'] }],
       [{ name: 'colors[].id', op: 'eq', values: ['red'] }],
-      // Not in the portion: checked by its values only.
+      // Not in the ref: checked by its values only.
       [{ name: 'maker.name', op: 'gt', values: [1] }],
     ];
     for (const where of taken) {

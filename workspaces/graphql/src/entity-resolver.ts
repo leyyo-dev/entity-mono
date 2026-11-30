@@ -28,18 +28,18 @@ import {
   type EntityField,
   type Repo,
 } from '@leyyo/entity';
-import type { FilterCondition, FilterOrder, Pair } from '@leyyo/entity-types';
+import type { FilterCondition, FilterOrder, DisplayLookup } from '@leyyo/entity-types';
 import { graphqlEngine, GraphqlField, GraphqlMutation, GraphqlQuery } from '@leyyo/graphql';
 import { FilterConditionDto } from './filter-condition.dto.ts';
 import { FilterOrderDto } from './filter-order.dto.ts';
-import { pairTypes } from './pair-types.ts';
+import { lookupTypes } from './lookup-types.ts';
 
 /** The id of a record. */
 export interface IdInput {
   id: string;
 }
 
-/** The ids whose pairs are wanted (at most 1000). */
+/** The ids whose lookups are wanted (at most 1000). */
 export interface IdsInput {
   ids: string[];
 }
@@ -55,8 +55,8 @@ export interface PageInput {
   offset: number;
 }
 
-/** A page of pairs; `query` is the search text (refused until search exists). */
-export interface PairSearchInput extends PageInput {
+/** A page of lookups; `query` is the search text (refused until search exists). */
+export interface LookupSearchInput extends PageInput {
   query?: string;
 }
 
@@ -67,7 +67,7 @@ export interface FilterInput extends PageInput {
   orderBy?: FilterOrder[];
 }
 
-/** The most ids of one `<name>PairsOf`, as `POST .../pairs` of `@leyyo/entity-http`. */
+/** The most ids of one `<name>LookupsOf`, as `POST .../lookups` of `@leyyo/entity-http`. */
 const MAX_IDS = 1000;
 
 /** A list has at most this many items; more is a `ValidationError` of the input. */
@@ -94,9 +94,9 @@ export interface EntityResolverOptions {
  * | `one` | `product(id)` | one view |
  * | `list` | `products(limit, offset)` | a page of views |
  * | `filter` | `productsFilter(query, where, orderBy, limit, offset)` | a page of the views that match |
- * | `pairs` | `productPairs(query, limit, offset)` | a page of pairs |
- * | `pairsOf` | `productPairsOf(ids)` | the pairs of the ids (at most 1000), in their order |
- * | `pair` | `productPair(id)` | one pair |
+ * | `lookups` | `productLookups(query, limit, offset)` | a page of lookups |
+ * | `lookupsOf` | `productLookupsOf(ids)` | the lookups of the ids (at most 1000), in their order |
+ * | `lookup` | `productLookup(id)` | one lookup |
  * | `create` | `createProduct(...)` | inserts |
  * | `replace` | `replaceProduct(id, revision, ...)` | replaces the declared fields |
  * | `patch` | `patchProduct(id, revision, ...)` | changes the given fields |
@@ -107,9 +107,9 @@ export interface EntityResolverShape {
   one(input: IdInput): Promise<EntityDocument>;
   list(input: PageInput): Promise<HttpList<EntityDocument>>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
-  pairs(input: PairSearchInput): Promise<HttpList<Pair>>;
-  pairsOf(input: IdsInput): Promise<HttpList<Pair>>;
-  pair(input: IdInput): Promise<Pair>;
+  lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>>;
+  lookupsOf(input: IdsInput): Promise<HttpList<DisplayLookup>>;
+  lookup(input: IdInput): Promise<DisplayLookup>;
   create(input: EntityDocument): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
@@ -191,8 +191,8 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
 
 /** The ids of the related records a parent holds in a relation field (`{ id }` or `{ id }[]`). */
 function idsOf(value: unknown): string[] {
-  const portions = Array.isArray(value) ? (value as unknown[]) : [value];
-  return portions.flatMap((p) => {
+  const refs = Array.isArray(value) ? (value as unknown[]) : [value];
+  return refs.flatMap((p) => {
     const id = typeof p === 'object' && p !== null ? (p as { id?: unknown }).id : undefined;
     return typeof id === 'string' || typeof id === 'number' ? [String(id)] : [];
   });
@@ -238,67 +238,67 @@ function withRelation(base: EntityResolverClass, field: EntityField): EntityReso
 }
 
 /**
- * Types a relation field as the pair it carries: `brand` (`{ id }` as stored, `JSON` as the
- * entity's `@Field('object')` declares it) is `brand: BrandPair`, a relation of many
- * `[BrandPair!]`. The views fill the pairs already (`repo.views`: one read per target entity
- * through its pair source and the pair cache), so the field only hands them on, once for every
+ * Types a relation field as the lookup it carries: `brand` (`{ id }` as stored, `JSON` as the
+ * entity's `@Field('object')` declares it) is `brand: BrandLookup`, a relation of many
+ * `[BrandLookup!]`. The views fill the lookups already (`repo.views`: one read per target entity
+ * through its lookup source and the lookup cache), so the field only hands them on, once for every
  * parent of the operation, and reads nothing.
  */
-function withPair(base: EntityResolverClass, field: EntityField): EntityResolverClass {
+function withLookup(base: EntityResolverClass, field: EntityField): EntityResolverClass {
   if (field.relation === undefined) {
     return base;
   }
-  const pair = toNode(pairTypes.of(field.relation.target));
-  const item = unionType(field.relation.isMany ? arrayType(pair) : pair, refType('undefined'));
+  const lookup = toNode(lookupTypes.of(field.relation.target));
+  const item = unionType(field.relation.isMany ? arrayType(lookup) : lookup, refType('undefined'));
   const name = field.name;
 
-  class WithPair extends base {
-    /** The pairs the views filled the relation with, of every parent of the operation. */
+  class WithLookup extends base {
+    /** The lookups the views filled the relation with, of every parent of the operation. */
     @GraphqlField({ name, isBatch: true })
     @Output(arrayType(item))
     @NoInput()
-    [`${name}Pair`](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {
+    [`${name}Lookup`](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {
       const parents = (graphqlEngine.parentsOf(ctx) ?? []) as EntityDocument[];
       return Promise.resolve(parents.map((p) => p[name]));
     }
   }
 
-  return WithPair;
+  return WithLookup;
 }
 
 /**
- * Types an enum field as the pair of its list: `category` (`{ id }` as stored, `JSON` as the
- * entity's `@Field('object')` declares it) is `category: BikeCategoryPair`, an enum of many
- * `[BikeCategoryPair!]`; `id` is the key, `name` its text. The views fill the pairs already, so the
+ * Types an enum field as the lookup of its list: `category` (`{ id }` as stored, `JSON` as the
+ * entity's `@Field('object')` declares it) is `category: BikeCategoryLookup`, an enum of many
+ * `[BikeCategoryLookup!]`; `id` is the key, `name` its text. The views fill the lookups already, so the
  * field only hands them on, once for every parent of the operation.
  */
-function withEnumPair(base: EntityResolverClass, field: EntityField): EntityResolverClass {
+function withEnumLookup(base: EntityResolverClass, field: EntityField): EntityResolverClass {
   if (field.enum === undefined) {
     return base;
   }
-  const pair = toNode(pairTypes.ofEnum(field.enum.keys));
-  const item = unionType(field.enum.isMany ? arrayType(pair) : pair, refType('undefined'));
+  const lookup = toNode(lookupTypes.ofEnum(field.enum.keys));
+  const item = unionType(field.enum.isMany ? arrayType(lookup) : lookup, refType('undefined'));
   const name = field.name;
 
-  class WithEnumPair extends base {
-    /** The pairs the views filled the enum with, of every parent of the operation. */
+  class WithEnumLookup extends base {
+    /** The lookups the views filled the enum with, of every parent of the operation. */
     @GraphqlField({ name, isBatch: true })
     @Output(arrayType(item))
     @NoInput()
-    [`${name}Pair`](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {
+    [`${name}Lookup`](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {
       const parents = (graphqlEngine.parentsOf(ctx) ?? []) as EntityDocument[];
       return Promise.resolve(parents.map((p) => p[name]));
     }
   }
 
-  return WithEnumPair;
+  return WithEnumLookup;
 }
 
 /**
  * The standard GraphQL fields of an entity, served from its repository; per relation its field
- * typed as the target's pair (`customer: CustomerPair`, filled by the views) and a batch field
- * that loads the related records (`customerRecord`); per enum its field typed as the pair of its
- * list (`category: BikeCategoryPair`). The resolver's type is the entity:
+ * typed as the target's lookup (`customer: CustomerLookup`, filled by the views) and a batch field
+ * that loads the related records (`customerRecord`); per enum its field typed as the lookup of its
+ * list (`category: BikeCategoryLookup`). The resolver's type is the entity:
  *
  * ```ts
  * @GraphqlResolver(Product)
@@ -318,7 +318,7 @@ export function EntityResolver(
   const plural = options.plural ?? pluralOf(name);
   const pascal = name.charAt(0).toUpperCase() + name.slice(1);
   const repo = (): Repo => repositories.of(entity);
-  const pair = pairTypes.of(entity);
+  const lookup = lookupTypes.of(entity);
 
   class IdOnly {
     @Field('leyyo.core.PlainText') id!: string;
@@ -328,7 +328,7 @@ export function EntityResolver(
     @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) ids!: string[];
   }
 
-  class PairSearch extends PageQuery {
+  class LookupSearch extends PageQuery {
     @Field('leyyo.core.PlainText | undefined') query?: string;
   }
 
@@ -386,13 +386,13 @@ export function EntityResolver(
     /**
      *
      */
-    @GraphqlQuery(`${name}Pairs`)
-    @Input(PairSearch)
-    @Output(generic(HttpList, pair))
-    async pairs(input: PairSearchInput): Promise<HttpList<Pair>> {
+    @GraphqlQuery(`${name}Lookups`)
+    @Input(LookupSearch)
+    @Output(generic(HttpList, lookup))
+    async lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>> {
       const r = repo();
-      // As `GET .../pairs`: the high and middle fields are searched, only the pair fields read.
-      const select = r.pairSelect();
+      // As `GET .../lookups`: the high and middle fields are searched, only the lookup fields read.
+      const select = r.lookupSelect();
       const page = await r.list(input.query === undefined ? {} : { query: input.query }, {
         limit: input.limit,
         offset: input.offset,
@@ -400,32 +400,32 @@ export function EntityResolver(
         ...(select === undefined ? {} : { select }),
       });
       return HttpList.of(
-        page.items.map((d) => r.pair(d)),
+        page.items.map((d) => r.lookup(d)),
         page.pagination,
       );
     }
 
     /**
-     * The pairs of the ids, in their order, as `POST .../pairs`: read with the query filter, so a
+     * The lookups of the ids, in their order, as `POST .../lookups`: read with the query filter, so a
      * missing record, a trashed one or one the caller may not read is left out; `pagination` is
      * empty.
      */
-    @GraphqlQuery(`${name}PairsOf`)
+    @GraphqlQuery(`${name}LookupsOf`)
     @Input(Ids)
-    @Output(generic(HttpList, pair))
-    async pairsOf(input: IdsInput): Promise<HttpList<Pair>> {
+    @Output(generic(HttpList, lookup))
+    async lookupsOf(input: IdsInput): Promise<HttpList<DisplayLookup>> {
       const r = repo();
       const docs = await r.getMany(input.ids);
-      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.pair(d)])));
+      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.lookup(d)])));
     }
 
-    /** One pair; a missing record is `RecordNotFoundError`, as `GET .../pairs/:id`. */
-    @GraphqlQuery(`${name}Pair`)
+    /** One lookup; a missing record is `RecordNotFoundError`, as `GET .../lookups/:id`. */
+    @GraphqlQuery(`${name}Lookup`)
     @Input(IdOnly)
-    @Output(pair)
-    async pair(input: IdInput): Promise<Pair> {
+    @Output(lookup)
+    async lookup(input: IdInput): Promise<DisplayLookup> {
       const r = repo();
-      return r.pair(await r.get(input.id));
+      return r.lookup(await r.get(input.id));
     }
 
     /**
@@ -499,7 +499,7 @@ export function EntityResolver(
   }
 
   return [...entityMeta.of(entity).fields.values()].reduce<EntityResolverClass>(
-    (base, field) => withEnumPair(withPair(withRelation(base, field), field), field),
+    (base, field) => withEnumLookup(withLookup(withRelation(base, field), field), field),
     Resolver,
   );
 }

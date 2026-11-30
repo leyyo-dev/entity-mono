@@ -8,7 +8,7 @@ import {
   type AnyClass,
 } from '@leyyo/core';
 import { cache, type CacheBase } from '@leyyo/cache';
-import type { Pair } from '@leyyo/entity-types';
+import type { DisplayLookup } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
 import { entityNames } from './entity-names.ts';
 import { entityFiles } from './file-relations.ts';
@@ -17,77 +17,75 @@ import { RelationSettings } from './relation.settings.ts';
 import { repositories } from './repositories.ts';
 
 /**
- * Where the relations to an entity read its records: the pairs going out (views, reports) and the
- * portions going in (writes). The local repository of an entity is one; an entity of another
- * service is read through its `@Remote` (`pairSources.remote(...)`). Both answer the same shapes,
+ * Where the relations to an entity read its records: the lookups going out (views, reports) and the
+ * refs going in (writes). The local repository of an entity is one; an entity of another
+ * service is read through its `@Remote` (`lookupSources.remote(...)`). Both answer the same shapes,
  * so a relation works alike for a local and a remote target.
  */
-export interface PairSource {
+export interface LookupSource {
   /** The FQN of the entity. */
   readonly entity: string;
   /** Whether the entity is this service's own (a repository of the process). */
   readonly isLocal: boolean;
   /**
    * The isolation names of the entity (`[]` for a global one); `undefined` for a remote given by
-   * its FQN only, whose pairs are then never kept in the local pair cache.
+   * its FQN only, whose lookups are then never kept in the local lookup cache.
    */
   readonly isolation: readonly string[] | undefined;
-  /** The pairs of the live records of the ids, in their order; missing ones are left out. */
-  pairsOf(ids: readonly string[]): Promise<Pair[]>;
-  /** The portions of the live records of the ids, in their order; missing ones are left out. */
-  portionsOf(ids: readonly string[]): Promise<EntityDocument[]>;
+  /** The lookups of the live records of the ids, in their order; missing ones are left out. */
+  lookupsOf(ids: readonly string[]): Promise<DisplayLookup[]>;
+  /** The refs of the live records of the ids, in their order; missing ones are left out. */
+  refsOf(ids: readonly string[]): Promise<EntityDocument[]>;
   /**
    * The code field of the entity (`@Unique({ isCode: true })`); `undefined` when it has none or it
    * is not known (a remote given by its FQN only).
    */
   readonly code: string | undefined;
   /**
-   * The portions of the live records of the codes, each with its code under the code field's name;
-   * missing ones are left out. Missing on a remote without the route (`POST .../portions/find`).
+   * The refs of the live records of the codes, each with its code under the code field's name;
+   * missing ones are left out. Missing on a remote without the route (`POST .../refs/find`).
    */
-  readonly portionsByCode?: (codes: readonly string[]) => Promise<EntityDocument[]>;
+  readonly refsByCode?: (codes: readonly string[]) => Promise<EntityDocument[]>;
 }
 
 /**
  * The routes of another service's entity that a relation reads, as its `@Remote` of
- * `@leyyo/entity-http` has them (`ProductRemote extends ProductApi`): `POST .../pairs` and
- * `POST .../portions` (and `POST .../portions/find` for codes), each answering `{ items }`.
+ * `@leyyo/entity-http` has them (`ProductRemote extends ProductApi`): `POST .../lookups` and
+ * `POST .../refs` (and `POST .../refs/find` for codes), each answering `{ items }`.
  */
-export interface RemotePairSource {
-  pairsOf(input: { ids: string[] }): Promise<{ readonly items: readonly Pair[] }>;
-  portionsOf(input: { ids: string[] }): Promise<{ readonly items: readonly EntityDocument[] }>;
+export interface RemoteLookupSource {
+  lookupsOf(input: { ids: string[] }): Promise<{ readonly items: readonly DisplayLookup[] }>;
+  refsOf(input: { ids: string[] }): Promise<{ readonly items: readonly EntityDocument[] }>;
   /**
-   * `POST .../portions/find` with `{ codes }`: the portions of the codes, each with its code under
+   * `POST .../refs/find` with `{ codes }`: the refs of the codes, each with its code under
    * the code field's name. Optional, so a remote of an older contract still takes ids.
    */
-  portionsByCode?(input: {
-    codes: string[];
-  }): Promise<{ readonly items: readonly EntityDocument[] }>;
+  refsByCode?(input: { codes: string[] }): Promise<{ readonly items: readonly EntityDocument[] }>;
 }
 
-/** The pair sources of the entities, by FQN. */
-export interface PairSources {
+/** The lookup sources of the entities, by FQN. */
+export interface LookupSources {
   /**
    * Reads the entity (its class, or its FQN) through the `@Remote` of the service that owns it:
-   * `pairSources.remote(Product, inject(ProductRemote))`. A local repository of the entity wins.
+   * `lookupSources.remote(Product, inject(ProductRemote))`. A local repository of the entity wins.
    * The address comes from the `@Remote`'s config.
-   * @throws {DeveloperError} `leyyo.entity.duplicate-pair-source`, `leyyo.entity.invalid-topic-fqn`.
+   * @throws {DeveloperError} `leyyo.entity.duplicate-lookup-source`, `leyyo.entity.invalid-topic-fqn`.
    */
-  remote(entity: AnyClass | string, remote: RemotePairSource): void;
+  remote(entity: AnyClass | string, remote: RemoteLookupSource): void;
   /** The source of the entity: its local repository, else its remote; `undefined` when none. */
-  find(entity: string): PairSource | undefined;
+  find(entity: string): LookupSource | undefined;
   /**
    * The source of the files of a file hook of `@leyyo/file` (`@FileRelation`), by the hook's name:
-   * its pairs (`FilePair`s) in parts of `RelationSettings.partSize`; `undefined` when the hook is
-   * not attached. Its pairs are never cached: a file's link may be signed and expire. It is not in
-   * `entities()`: files have no pair topics.
+   * its lookups (`FileLookup`s) in parts of `RelationSettings.partSize`; `undefined` when the hook is
+   * not attached. Its lookups are never cached: a file's link may be signed and expire. It is not in
+   * `entities()`: files have no lookup topics.
    */
-  file(hook: string): PairSource | undefined;
-  /** The FQNs of every pair source: the local repositories and the remotes, each once. */
+  file(hook: string): LookupSource | undefined;
+  /** The FQNs of every lookup source: the local repositories and the remotes, each once. */
   entities(): readonly string[];
   /**
-   * Calls back with the FQN of every pair source added from now on (a repository made, a remote
-   * registered); returns what stops it. `EntityPairListener` subscribes to their topics with it.
+   * Calls back with the FQN of every lookup source added from now on (a repository made, a remote
+   * registered); returns what stops it. `EntityLookupListener` subscribes to their topics with it.
    */
   onAdded(callback: (entity: string) => void): () => void;
   /** Only for tests: forgets every remote. */
@@ -104,55 +102,53 @@ export function partsOf<T>(items: readonly T[]): T[][] {
   return parts;
 }
 
-class RemoteSource implements PairSource {
+class RemoteSource implements LookupSource {
   readonly isLocal = false;
-  readonly portionsByCode?: (codes: readonly string[]) => Promise<EntityDocument[]>;
+  readonly refsByCode?: (codes: readonly string[]) => Promise<EntityDocument[]>;
 
   constructor(
     readonly entity: string,
     readonly isolation: readonly string[] | undefined,
     readonly code: string | undefined,
-    private readonly _remote: RemotePairSource,
+    private readonly _remote: RemoteLookupSource,
   ) {
-    const byCode = _remote.portionsByCode?.bind(_remote);
+    const byCode = _remote.refsByCode?.bind(_remote);
     if (byCode !== undefined) {
-      this.portionsByCode = async (codes) => {
+      this.refsByCode = async (codes) => {
         const parts = await Promise.all(partsOf(codes).map((part) => byCode({ codes: part })));
         return parts.flatMap((p) => [...p.items]);
       };
     }
   }
 
-  async pairsOf(ids: readonly string[]): Promise<Pair[]> {
+  async lookupsOf(ids: readonly string[]): Promise<DisplayLookup[]> {
     const parts = await Promise.all(
-      partsOf(ids).map((part) => this._remote.pairsOf({ ids: part })),
+      partsOf(ids).map((part) => this._remote.lookupsOf({ ids: part })),
     );
     return parts.flatMap((p) => [...p.items]);
   }
 
-  async portionsOf(ids: readonly string[]): Promise<EntityDocument[]> {
-    const parts = await Promise.all(
-      partsOf(ids).map((part) => this._remote.portionsOf({ ids: part })),
-    );
+  async refsOf(ids: readonly string[]): Promise<EntityDocument[]> {
+    const parts = await Promise.all(partsOf(ids).map((part) => this._remote.refsOf({ ids: part })));
     return parts.flatMap((p) => [...p.items]);
   }
 }
 
-class PairSourcesImpl implements PairSources {
-  private readonly _remotes = new Map<string, PairSource>();
+class LookupSourcesImpl implements LookupSources {
+  private readonly _remotes = new Map<string, LookupSource>();
   private readonly _callbacks = new Set<(entity: string) => void>();
 
-  remote(entity: AnyClass | string, remote: RemotePairSource): void {
+  remote(entity: AnyClass | string, remote: RemoteLookupSource): void {
     const fqn = typeof entity === 'string' ? entity : (getFqn(entity) ?? entity.name);
     entityNames.assertTopics(fqn);
     if (this._remotes.has(fqn)) {
       throw new DeveloperError(
-        'leyyo.entity.duplicate-pair-source',
-        `${fqn} has a remote pair source already`,
+        'leyyo.entity.duplicate-lookup-source',
+        `${fqn} has a remote lookup source already`,
         {
           entity: fqn,
-          hint: 'Relations read the pairs and portions of an entity from one source, so it is registered once.',
-          fix: 'Call pairSources.remote(Product, inject(ProductRemote)) once at startup, not per module or request.',
+          hint: 'Relations read the lookups and refs of an entity from one source, so it is registered once.',
+          fix: 'Call lookupSources.remote(Product, inject(ProductRemote)) once at startup, not per module or request.',
         },
       );
     }
@@ -164,7 +160,7 @@ class PairSourcesImpl implements PairSources {
     }
   }
 
-  find(entity: string): PairSource | undefined {
+  find(entity: string): LookupSource | undefined {
     const repo = repositories.findByFqn(entity);
     if (repo !== undefined) {
       return {
@@ -172,15 +168,15 @@ class PairSourcesImpl implements PairSources {
         isLocal: true,
         isolation: repo.definition.isolation,
         code: repo.definition.code,
-        pairsOf: (ids) => repo.pairs(ids),
-        portionsOf: (ids) => repo.portions(ids),
-        portionsByCode: (codes) => repo.portionsByCode(codes),
+        lookupsOf: (ids) => repo.lookups(ids),
+        refsOf: (ids) => repo.refs(ids),
+        refsByCode: (codes) => repo.refsByCode(codes),
       };
     }
     return this._remotes.get(entity);
   }
 
-  file(hook: string): PairSource | undefined {
+  file(hook: string): LookupSource | undefined {
     const found = entityFiles.hookOf(hook);
     if (found === undefined) {
       return undefined;
@@ -188,14 +184,14 @@ class PairSourcesImpl implements PairSources {
     return {
       entity: `leyyo.file.${hook}`,
       isLocal: false,
-      // Unknown: the pairs are never kept in the pair caches.
+      // Unknown: the lookups are never kept in the lookup caches.
       isolation: undefined,
       code: undefined,
-      pairsOf: async (ids) => {
+      lookupsOf: async (ids) => {
         const parts = await Promise.all(partsOf(ids).map((part) => found.pairs(part)));
         return parts.flatMap((p) => [...p]);
       },
-      portionsOf: (ids) => Promise.resolve(ids.map((id) => ({ id }))),
+      refsOf: (ids) => Promise.resolve(ids.map((id) => ({ id }))),
     };
   }
 
@@ -221,23 +217,26 @@ class PairSourcesImpl implements PairSources {
   }
 }
 
-/** The pair sources of the entities, by FQN. */
-export const pairSources: PairSources = new PairSourcesImpl();
+/** The lookup sources of the entities, by FQN. */
+export const lookupSources: LookupSources = new LookupSourcesImpl();
 
 /**
- * The local pair cache of the process: the pairs read for views and reports, by entity, isolation,
- * id and language, for `RelationSettings.pairCacheTtlMs`. A write of this process clears its
- * record; writes of other pods and services clear it through `{entity}.pair-changed`
- * (`RelationSettings.pairEvents`, `EntityPairListener`), else through the time to live. Missing
+ * The local lookup cache of the process: the lookups read for views and reports, by entity, isolation,
+ * id and language, for `RelationSettings.lookupCacheTtlMs`. A write of this process clears its
+ * record; writes of other pods and services clear it through `{entity}.lookup-changed`
+ * (`RelationSettings.lookupEvents`, `EntityLookupListener`), else through the time to live. Missing
  * records are never kept.
  */
-class PairCache {
+class LookupCache {
   // key -> language -> entry; a Map keeps the insertion order, so the oldest go first.
-  private readonly _entries = new Map<string, Map<string, { pair: Pair; until: number }>>();
+  private readonly _entries = new Map<
+    string,
+    Map<string, { lookup: DisplayLookup; until: number }>
+  >();
   private _size = 0;
 
-  /** The cached pair, or `undefined`. */
-  get(entity: string, iso: string, id: string, language: string): Pair | undefined {
+  /** The cached lookup, or `undefined`. */
+  get(entity: string, iso: string, id: string, language: string): DisplayLookup | undefined {
     const entry = this._entries.get(this._key(entity, iso, id))?.get(language);
     if (entry === undefined) {
       return undefined;
@@ -246,24 +245,25 @@ class PairCache {
       this.clear(entity, iso, id);
       return undefined;
     }
-    return entry.pair;
+    return entry.lookup;
   }
 
-  /** Keeps a pair. */
-  set(entity: string, iso: string, language: string, pair: Pair): void {
-    const { pairCacheTtlMs, pairCacheMax } = settings.get(RelationSettings);
-    if (pairCacheTtlMs <= 0 || pairCacheMax <= 0) {
+  /** Keeps a lookup. */
+  set(entity: string, iso: string, language: string, lookup: DisplayLookup): void {
+    const { lookupCacheTtlMs, lookupCacheMax } = settings.get(RelationSettings);
+    if (lookupCacheTtlMs <= 0 || lookupCacheMax <= 0) {
       return;
     }
-    const key = this._key(entity, iso, pair.id);
-    const byLanguage = this._entries.get(key) ?? new Map<string, { pair: Pair; until: number }>();
+    const key = this._key(entity, iso, lookup.id);
+    const byLanguage =
+      this._entries.get(key) ?? new Map<string, { lookup: DisplayLookup; until: number }>();
     if (!byLanguage.has(language)) {
       this._size++;
     }
-    byLanguage.set(language, { pair, until: Date.now() + pairCacheTtlMs });
+    byLanguage.set(language, { lookup, until: Date.now() + lookupCacheTtlMs });
     this._entries.delete(key);
     this._entries.set(key, byLanguage);
-    while (this._size > pairCacheMax) {
+    while (this._size > lookupCacheMax) {
       const [oldest, entries] = this._entries.entries().next().value ?? [];
       if (oldest === undefined || entries === undefined) {
         break;
@@ -302,55 +302,55 @@ class PairCache {
   }
 }
 
-/** The local pair cache of the process. */
-export const pairCache: PairCache = new PairCache();
+/** The local lookup cache of the process. */
+export const lookupCache: LookupCache = new LookupCache();
 
-/** The pairs of one record in the shared pair cache, by language (`''` for none). */
-export type SharedPairs = Record<string, Pair>;
+/** The lookups of one record in the shared lookup cache, by language (`''` for none). */
+export type SharedLookups = Record<string, DisplayLookup>;
 
 /** A key the writer retired stays closed to readers this long, in seconds. */
-const PAIR_GUARD_SECONDS = 60;
+const LOOKUP_GUARD_SECONDS = 60;
 
-const log = logger.named('leyyo.entity.SharedPairCache');
+const log = logger.named('leyyo.entity.SharedLookupCache');
 
 /**
- * The shared pair cache: the second level after the local pair cache, on the cache connection
- * named in `RelationSettings.sharedPairCache` (none when it is empty), shared by the pods of the
- * service under its own prefix. One key per record holds its pairs by language:
- * `<prefix>:<entity>:<isolation>:pair:<id>`, `<entity>` the FQN with every part in kebab-case
+ * The shared lookup cache: the second level after the local lookup cache, on the cache connection
+ * named in `RelationSettings.sharedLookupCache` (none when it is empty), shared by the pods of the
+ * service under its own prefix. One key per record holds its lookups by language:
+ * `<prefix>:<entity>:<isolation>:lookup:<id>`, `<entity>` the FQN with every part in kebab-case
  * (`velo.shop.order-line`), `<isolation>` the values joined with `.` (`-` for a global
  * entity), each encoded by `entityNames.keyPart`, so no value can stand for two. Missing records are never kept (a missing source is named `?{id}`).
  *
  * The writer retires the key after every write of the record (`retire`): the value goes and the
- * key refuses readers' writes for `PAIR_GUARD_SECONDS`, so a read that started before the write
- * cannot put the old pair back. Every other service (and every pod) retires its own key when
- * `EntityPairListener` hears the record's `{entity}.pair-changed`. An unavailable cache only costs
+ * key refuses readers' writes for `LOOKUP_GUARD_SECONDS`, so a read that started before the write
+ * cannot put the old lookup back. Every other service (and every pod) retires its own key when
+ * `EntityLookupListener` hears the record's `{entity}.lookup-changed`. An unavailable cache only costs
  * a read of the source.
  */
-class SharedPairCache {
-  /** The connection of the shared pair cache, or `undefined` when none is named. */
+class SharedLookupCache {
+  /** The connection of the shared lookup cache, or `undefined` when none is named. */
   connection(): CacheBase | undefined {
-    const name = settings.get(RelationSettings).sharedPairCache;
+    const name = settings.get(RelationSettings).sharedLookupCache;
     return name === '' ? undefined : cache.get(name);
   }
 
   /**
-   * The key of a record; `iso` as the local pair cache has it (`entityNames.isolationKey`: each
+   * The key of a record; `iso` as the local lookup cache has it (`entityNames.isolationKey`: each
    * value encoded, so it holds neither `.` nor `:`).
    */
   key(entity: string, iso: string, id: string): string {
     const isolation = iso === '' ? '-' : iso.split('::').join('.');
-    return [entityNames.key(entity), isolation, 'pair', id].join(':');
+    return [entityNames.key(entity), isolation, 'lookup', id].join(':');
   }
 
-  /** The pairs of the records found, by id; empty when the cache is unavailable. */
+  /** The lookups of the records found, by id; empty when the cache is unavailable. */
   async read(
     conn: CacheBase,
     entity: string,
     iso: string,
     ids: readonly string[],
-  ): Promise<Map<string, SharedPairs>> {
-    const out = new Map<string, SharedPairs>();
+  ): Promise<Map<string, SharedLookups>> {
+    const out = new Map<string, SharedLookups>();
     if (ids.length === 0) {
       return out;
     }
@@ -373,7 +373,7 @@ class SharedPairCache {
     if (corrupt.length > 0) {
       // A corrupt or foreign value is a miss: the source is read, and the key goes so the next
       // read writes a good one instead of failing again until its TTL.
-      log.warn('the shared pair cache holds values that are not pairs; they are dropped', {
+      log.warn('the shared lookup cache holds values that are not lookups; they are dropped', {
         entity,
         keys: corrupt,
       });
@@ -382,8 +382,8 @@ class SharedPairCache {
     return out;
   }
 
-  /** The pairs of a cached value, or `undefined` when it is not JSON of an object. */
-  private _parse(value: string): SharedPairs | undefined {
+  /** The lookups of a cached value, or `undefined` when it is not JSON of an object. */
+  private _parse(value: string): SharedLookups | undefined {
     let parsed: unknown;
     try {
       parsed = JSON.parse(value);
@@ -391,12 +391,12 @@ class SharedPairCache {
       return undefined;
     }
     return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as SharedPairs)
+      ? (parsed as SharedLookups)
       : undefined;
   }
 
   /**
-   * Keeps the pairs read from the source in one language, next to the languages the key held
+   * Keeps the lookups read from the source in one language, next to the languages the key held
    * (`known`); a key the writer retired meanwhile refuses them.
    */
   async write(
@@ -404,19 +404,19 @@ class SharedPairCache {
     entity: string,
     iso: string,
     language: string,
-    pairs: readonly Pair[],
-    known: ReadonlyMap<string, SharedPairs>,
+    lookups: readonly DisplayLookup[],
+    known: ReadonlyMap<string, SharedLookups>,
   ): Promise<void> {
-    const ttl = Math.ceil(settings.get(RelationSettings).sharedPairCacheTtlMs / 1000);
-    if (ttl <= 0 || pairs.length === 0) {
+    const ttl = Math.ceil(settings.get(RelationSettings).sharedLookupCacheTtlMs / 1000);
+    if (ttl <= 0 || lookups.length === 0) {
       return;
     }
     await this._call(entity, () =>
       Promise.all(
-        pairs.map((pair) =>
+        lookups.map((lookup) =>
           conn.setIfNewer(
-            this.key(entity, iso, pair.id),
-            JSON.stringify({ ...known.get(pair.id), [language]: pair }),
+            this.key(entity, iso, lookup.id),
+            JSON.stringify({ ...known.get(lookup.id), [language]: lookup }),
             0,
             ttl,
           ),
@@ -426,8 +426,8 @@ class SharedPairCache {
   }
 
   /**
-   * After a write of the record, or its pair event: the key of this service goes, closed to readers
-   * for a moment. Returns whether it is done (also without a shared pair cache); `false` when the
+   * After a write of the record, or its lookup event: the key of this service goes, closed to readers
+   * for a moment. Returns whether it is done (also without a shared lookup cache); `false` when the
    * cache was unavailable, so the writer can do it again later.
    */
   async retire(entity: string, iso: string, id: string): Promise<boolean> {
@@ -436,7 +436,7 @@ class SharedPairCache {
       return true;
     }
     const done = await this._call(entity, async () => {
-      await conn.retire(this.key(entity, iso, id), 1, PAIR_GUARD_SECONDS);
+      await conn.retire(this.key(entity, iso, id), 1, LOOKUP_GUARD_SECONDS);
       return true;
     });
     return done === true;
@@ -460,7 +460,7 @@ class SharedPairCache {
       return;
     }
     if (!conn.canScan) {
-      log.warn('the shared pair cache cannot list its keys; the pairs leave with their TTL', {
+      log.warn('the shared lookup cache cannot list its keys; the lookups leave with their TTL', {
         entity,
       });
       return;
@@ -474,9 +474,9 @@ class SharedPairCache {
       return await call();
     } catch (e) {
       // Any failure of the cache but a mistake in the code (`DeveloperError`) is skipped: the
-      // shared pair cache only keeps copies of the source (`cas.1.3`).
+      // shared lookup cache only keeps copies of the source (`cas.1.3`).
       if (!(e instanceof DeveloperError)) {
-        log.warn('the shared pair cache failed, reading the source', BaseError.cast(e), {
+        log.warn('the shared lookup cache failed, reading the source', BaseError.cast(e), {
           entity,
         });
         return undefined;
@@ -486,11 +486,11 @@ class SharedPairCache {
   }
 }
 
-/** The shared pair cache of the services. */
-export const sharedPairCache: SharedPairCache = new SharedPairCache();
+/** The shared lookup cache of the services. */
+export const sharedLookupCache: SharedLookupCache = new SharedLookupCache();
 
 // Back to the start in a test: testResets.$testRun() of @leyyo/core.
 testResets.register('leyyo.entity.relations', () => {
-  pairSources.$testReset();
-  pairCache.reset();
+  lookupSources.$testReset();
+  lookupCache.reset();
 });

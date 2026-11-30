@@ -1,14 +1,14 @@
 import { hub, logger, settings, systemInfo } from '@leyyo/core';
 import { entityNames } from './entity-names.ts';
 import { EntityCacheSettings } from './entity-cache.settings.ts';
-import { pairCache, sharedPairCache } from './relations.ts';
+import { lookupCache, sharedLookupCache } from './relations.ts';
 import { repositories } from './repositories.ts';
 
 /**
  * A clear of the cache of records, sent down by the central application on `entity.clear-cache`
  * (`docs/hooks.md` 6.10 of leyyo/common-mono): the records of an entity whose cached value is
  * wrong. Every service that holds them clears them: the one with the entity's repository its
- * records, every service its pairs of them.
+ * records, every service its lookups of them.
  */
 export interface EntityCacheClear {
   /** The service; every service without it. */
@@ -47,8 +47,8 @@ class EntityCacheClearerImpl implements EntityCacheClearer {
       return;
     }
     const repo = repositories.findByFqn(clear.entity);
-    // The isolation of the pair caches: the values in the order of the entity's names. The names
-    // of an entity of another service are not known here: its pairs go for every isolation.
+    // The isolation of the lookup caches: the values in the order of the entity's names. The names
+    // of an entity of another service are not known here: its lookups go for every isolation.
     const names = repo?.definition.isolation;
     const iso =
       clear.isolation === undefined || names === undefined
@@ -56,10 +56,10 @@ class EntityCacheClearerImpl implements EntityCacheClearer {
         : entityNames.isolationKey(names.map((n) => clear.isolation?.[n] ?? ''));
     if (!isShared) {
       if (clear.ids === undefined || iso === undefined) {
-        pairCache.clearEntity(clear.entity, iso);
+        lookupCache.clearEntity(clear.entity, iso);
       } else {
         for (const id of clear.ids) {
-          pairCache.clear(clear.entity, iso, id);
+          lookupCache.clear(clear.entity, iso, id);
         }
       }
       return;
@@ -74,7 +74,7 @@ class EntityCacheClearerImpl implements EntityCacheClearer {
       ...(clear.isolation === undefined ? {} : { isolation: clear.isolation }),
       ...(clear.ids === undefined ? {} : { ids: clear.ids }),
     });
-    await sharedPairCache.clear(clear.entity, iso, clear.ids);
+    await sharedLookupCache.clear(clear.entity, iso, clear.ids);
   }
 
   $testApply(clear: EntityCacheClear, isShared: boolean): Promise<void> {

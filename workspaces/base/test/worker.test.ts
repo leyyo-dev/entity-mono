@@ -35,13 +35,13 @@ const RegionItems = ['europe', 'asia'] as const;
 @Entity('test.worker.Country', { mode: 'current' })
 class Country {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
+  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
 }
 
 @Entity('test.worker.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
+  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
 }
 
 @Entity('test.worker.Product', { isolation: ['tenant'], mode: 'current' })
@@ -66,7 +66,7 @@ class OrderLine {
 class Shop {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('object[]')
-  @Relation(() => Country, { isMany: true, inPortion: true, onDelete: 'mark' })
+  @Relation(() => Country, { isMany: true, inRef: true, onDelete: 'mark' })
   countries!: { id: string }[];
 }
 
@@ -156,7 +156,7 @@ afterAll(async () => {
 });
 
 describe('propagation', () => {
-  test('[entity-t411] a changed portion reaches every owner that follows it, in every tenant', async () => {
+  test('[entity-t411] a changed ref reaches every owner that follows it, in every tenant', async () => {
     await countries.insert({ id: 'TR', region: { id: 'europe' } });
     const made: EntityDocument[] = [];
     for (const t of ['t1', 't2']) {
@@ -255,7 +255,7 @@ describe('cascade', () => {
 });
 
 describe('lists', () => {
-  test('[entity-t414] a changed portion reaches its elements in lists, two lists deep; the others stay', async () => {
+  test('[entity-t414] a changed ref reaches its elements in lists, two lists deep; the others stay', async () => {
     tenant = 't1';
     await countries.insert({ id: 'DE', region: { id: 'europe' } });
     await countries.insert({ id: 'FR', region: { id: 'europe' } });
@@ -296,7 +296,7 @@ describe('lists', () => {
     ]);
   });
 
-  test('[entity-t416] an owner of a list portion written meanwhile is read again and refreshed', async () => {
+  test('[entity-t416] an owner of a list ref written meanwhile is read again and refreshed', async () => {
     tenant = 't1';
     const shop = await shops.insert({ countries: [{ id: 'FR' }] });
     const mall = await malls.insert({ shops: [{ id: shop['id'] }] });
@@ -332,7 +332,7 @@ describe('lists', () => {
 });
 
 describe('topics', () => {
-  test('[entity-t417] the worker needs a portion topic only for a current path, delete topics only when an owner acts', async () => {
+  test('[entity-t417] the worker needs a ref topic only for a current path, delete topics only when an owner acts', async () => {
     await hub.whenSynced();
     const topics = hub.topics;
     // The shared topics.
@@ -346,7 +346,7 @@ describe('topics', () => {
     );
     // Sources of a current path; Country and Brand also have owners that mark, Order owners that cascade.
     for (const source of ['country', 'brand', 'order', 'shop']) {
-      assert.ok(topics.includes(`test.worker.${source}.portion-changed`));
+      assert.ok(topics.includes(`test.worker.${source}.ref-changed`));
     }
     for (const source of ['country', 'brand', 'order']) {
       for (const event of ['record-trashed', 'record-recovered', 'record-removed']) {
@@ -477,7 +477,7 @@ describe('stale events, stalls and stops', () => {
     }
   });
 
-  test('[entity-t421] a portion event reads its source from the store, never an older cached copy', async () => {
+  test('[entity-t421] a ref event reads its source from the store, never an older cached copy', async () => {
     tenant = 't1';
     await countries.insert({ id: 'NL', region: { id: 'europe' } });
     const brand = await brands.insert({ country: { id: 'NL' } });
@@ -493,7 +493,7 @@ describe('stale events, stalls and stops', () => {
     });
     // An event newer than what the store gives is rejected, so it is delivered again.
     await assert.rejects(
-      worker.handle('test.worker.country.portion-changed', {
+      worker.handle('test.worker.country.ref-changed', {
         entity: 'test.worker.Country',
         id: 'NL',
         revision: 9,

@@ -46,7 +46,7 @@ export interface QueryFilters {
    * `write`: `update`, `replace`, `upsert`, `setInternal`, `trash`, `recover` and `remove` treat a
    * record that does not match as missing (`RecordNotFoundError`), and `insert` and `update` refuse
    * a record that would not match as it is stored (`RecordOutOfReachError`). The bulk jobs of the
-   * workers (portions, cascades, upgrades, trash purges) never ask it.
+   * workers (refs, cascades, upgrades, trash purges) never ask it.
    * @throws {DeveloperError} `leyyo.entity.query-filter-set` when one is set.
    */
   use(filter: QueryFilter): void;

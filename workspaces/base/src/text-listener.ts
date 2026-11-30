@@ -46,7 +46,7 @@ const log = logger.named('leyyo.entity.EntityTextListener');
  * resources of its entity (`{entity}.i18n-resources-changed`, the leyyo rule `nam.3.6`) and writes
  * each changed field of a resource into the field of the same name of the record, whole (every
  * language). The write is an ordinary update, so the record's revision, events and outbox follow,
- * and its `{entity}.pair-changed` clears the pairs other services hold.
+ * and its `{entity}.lookup-changed` clears the lookups other services hold.
  *
  * ```ts
  * const listener = new EntityTextListener({ channel: textHub });

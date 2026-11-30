@@ -27,18 +27,18 @@ export class EntityHookHost {
   private _model(cls: Parameters<typeof entityMeta.of>[0]): EntityModelInfo {
     const def = entityMeta.of(cls);
     const fields = [...def.fields.values()];
-    const pair: Record<string, string | null> = {};
-    for (const [key, field] of Object.entries(def.pair.fields)) {
-      pair[key] = field;
+    const lookup: Record<string, string | null> = {};
+    for (const [key, field] of Object.entries(def.lookup.fields)) {
+      lookup[key] = field;
     }
-    for (const key of Object.keys(def.pair.computed)) {
-      pair[key] = null;
+    for (const key of Object.keys(def.lookup.computed)) {
+      lookup[key] = null;
     }
     return {
       entity: def.fqn,
       isolation: def.isolation,
-      pair,
-      portion: Object.keys(entityMeta.portion(cls)),
+      lookup,
+      ref: Object.keys(entityMeta.ref(cls)),
       search: def.search,
       filterable: fields.filter((f) => f.flags.isFilterable).map((f) => f.name),
       sortable: fields.filter((f) => f.flags.isSortable).map((f) => f.name),

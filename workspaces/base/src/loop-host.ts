@@ -14,7 +14,7 @@ const ROUND = 'leyyo.entity.loops';
 
 /**
  * A loop of the package the lifecycle can start and stop: `OutboxRelay`, `EntityWorker`,
- * `EntitySearchFeeder`, `EntityPairListener`, or one of the application with the same shape.
+ * `EntitySearchFeeder`, `EntityLookupListener`, or one of the application with the same shape.
  */
 export interface EntityLoop {
   /** Starts the loop; it runs until `stop`. */

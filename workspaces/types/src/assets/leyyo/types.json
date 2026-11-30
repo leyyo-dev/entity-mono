@@ -1,12 +1,38 @@
 {
   "version": 1,
   "package": {
-    "name": "@leyyo/entity-types"
+    "name": "@leyyo/entity-types",
+    "version": "2.0.22"
   },
   "packages": {},
   "versions": {},
   "types": {
-    "leyyo.entity.DatePortion": {
+    "leyyo.entity.BaseLookup": {
+      "example": "`{ id: 'b1', name: 'Acme' }`",
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "id": {
+          "type": "I"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "leyyo.entity.BaseRef": {
+      "example": "`brand: { id: 'b1', country: { id: 'TR' } }`",
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "id": {
+          "type": "I"
+        }
+      }
+    },
+    "leyyo.entity.DateParts": {
       "fields": {
         "dateKey": {
           "type": "number"
@@ -37,22 +63,28 @@
         }
       }
     },
-    "leyyo.entity.ExchangePortion": {
+    "leyyo.entity.DisplayLookup": {
       "params": [
-        "C"
+        "I"
       ],
       "fields": {
-        "currency": {
-          "type": "leyyo.entity.Portion<C>"
+        "id": {
+          "type": "I"
         },
-        "amount": {
-          "type": "number"
-        },
-        "rateAt": {
+        "name": {
           "type": "string"
         },
-        "values": {
-          "type": "Partial<Record<C, number>>"
+        "icon": {
+          "type": "string | undefined"
+        },
+        "color": {
+          "type": "string | undefined"
+        },
+        "bgColor": {
+          "type": "string | undefined"
+        },
+        "url": {
+          "type": "string | undefined"
         }
       }
     },
@@ -105,6 +137,40 @@
         }
       }
     },
+    "leyyo.entity.LookupWrap": {
+      "example": "`cover: { lookup: { id: 'f1', name: 'cover.jpg' }, custom: { caption: 'Front' } }`",
+      "params": [
+        "T",
+        "E"
+      ],
+      "fields": {
+        "lookup": {
+          "type": "T"
+        },
+        "custom": {
+          "type": "E | undefined"
+        }
+      }
+    },
+    "leyyo.entity.MultiCurrencyAmount": {
+      "params": [
+        "C"
+      ],
+      "fields": {
+        "currency": {
+          "type": "leyyo.entity.BaseRef<C>"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "rateAt": {
+          "type": "string"
+        },
+        "values": {
+          "type": "Partial<Record<C, number>>"
+        }
+      }
+    },
     "leyyo.entity.Pagination": {
       "fields": {
         "limit": {
@@ -121,72 +187,7 @@
         }
       }
     },
-    "leyyo.entity.Pair": {
-      "params": [
-        "I"
-      ],
-      "fields": {
-        "id": {
-          "type": "I"
-        },
-        "name": {
-          "type": "string"
-        },
-        "icon": {
-          "type": "string | undefined"
-        },
-        "color": {
-          "type": "string | undefined"
-        },
-        "bgColor": {
-          "type": "string | undefined"
-        },
-        "url": {
-          "type": "string | undefined"
-        }
-      }
-    },
-    "leyyo.entity.PairWrap": {
-      "example": "`cover: { pair: { id: 'f1', name: 'cover.jpg' }, custom: { caption: 'Front' } }`",
-      "params": [
-        "T",
-        "E"
-      ],
-      "fields": {
-        "pair": {
-          "type": "T"
-        },
-        "custom": {
-          "type": "E | undefined"
-        }
-      }
-    },
-    "leyyo.entity.Portion": {
-      "example": "`brand: { id: 'b1', country: { id: 'TR' } }`",
-      "params": [
-        "I"
-      ],
-      "fields": {
-        "id": {
-          "type": "I"
-        }
-      }
-    },
-    "leyyo.entity.RecordPortion": {
-      "example": "`subject: { entity: 'velo.shop.Order', id: '42' }`",
-      "params": [
-        "I"
-      ],
-      "fields": {
-        "entity": {
-          "type": "string"
-        },
-        "id": {
-          "type": "I"
-        }
-      }
-    },
-    "leyyo.entity.RecordRef": {
+    "leyyo.entity.RecordIdentity": {
       "example": "`{ entity: 'velo.shop.Product', id: '42', isolation: { tenant: 't1' } }`",
       "params": [
         "I"
@@ -200,6 +201,20 @@
         },
         "isolation": {
           "type": "Record<string, string> | undefined"
+        }
+      }
+    },
+    "leyyo.entity.RecordRef": {
+      "example": "`subject: { entity: 'velo.shop.Order', id: '42' }`",
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "entity": {
+          "type": "string"
+        },
+        "id": {
+          "type": "I"
         }
       }
     },
@@ -246,7 +261,10 @@
       "params": [
         "T"
       ],
-      "alias": "T & leyyo.entity.StoredFields"
+      "extends": [
+        "leyyo.entity.StoredFields"
+      ],
+      "fields": {}
     },
     "leyyo.entity.StoredFields": {
       "fields": {
@@ -317,13 +335,13 @@
     "leyyo.entity.SysUserView": {
       "fields": {
         "user": {
-          "type": "leyyo.entity.Pair | undefined"
+          "type": "leyyo.entity.DisplayLookup | undefined"
         },
         "client": {
-          "type": "leyyo.entity.Pair | undefined"
+          "type": "leyyo.entity.DisplayLookup | undefined"
         },
         "actor": {
-          "type": "leyyo.entity.Pair | undefined"
+          "type": "leyyo.entity.DisplayLookup | undefined"
         },
         "kind": {
           "type": "string | undefined"

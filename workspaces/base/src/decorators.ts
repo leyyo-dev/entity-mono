@@ -16,13 +16,13 @@ import {
   type UniversalDecorator,
   stereotypes,
 } from '@leyyo/core';
-import { PairKeyItems, type PairKey } from '@leyyo/entity-types';
+import { LookupKeyItems, type LookupKey } from '@leyyo/entity-types';
 import './stereotypes.ts';
 import { SysUserDto } from './sys-user.dto.ts';
 import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
-import { PortionModeItems, type PortionMode } from './portion-mode.ts';
+import { RefModeItems, type RefMode } from './ref-mode.ts';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
 
 registry.defineCategory('entity');
@@ -43,7 +43,7 @@ export interface EntityOptions {
    */
   readonly actions?: readonly string[];
   /** The mode of the entity's relations that set none. */
-  readonly mode?: PortionMode;
+  readonly mode?: RefMode;
   /** What a deleted source does to this entity, for relations that set none; `keep` by default. */
   readonly onDelete?: OnDelete;
   /** Stored fields the entity does not declare; `preserve` by default. */
@@ -53,10 +53,13 @@ export interface EntityOptions {
   /** The step to each version above 1, keyed by the version it produces. */
   readonly upgrades?: Readonly<Record<number, (doc: EntityDocument) => void>>;
   /**
-   * Pair fields computed from the document, e.g. `{ name: (d) => \`${d.first} ${d.last}\`` }` or a
-   * color from a status; a key comes from a function here or from one `@InPair` field, not both.
+   * Lookup keys computed from the document, e.g. `{ name: (d) => \`${d.first} ${d.last}\`` }` or a
+   * color from a status; a key comes from a function here or from one `@InLookup` field, not both.
+   * A display key (`icon`, `color`, `bgColor`, `url`) puts the entity on `DisplayLookup`.
    */
-  readonly pair?: Readonly<Partial<Record<PairKey, (doc: EntityDocument) => string | undefined>>>;
+  readonly lookup?: Readonly<
+    Partial<Record<LookupKey, (doc: EntityDocument) => string | undefined>>
+  >;
   /**
    * System dates whose parts are stored next to them, like `@DateParts` fields:
    * `['createdAt']` writes `createdAtParts`.
@@ -71,11 +74,11 @@ export interface EntityOptions {
 
 /** Options of `@Relation`. */
 export interface RelationOptions {
-  /** Whether the embedded portion follows the source; the entity's `mode` when missing. */
-  readonly mode?: PortionMode;
-  /** The field is part of this entity's own portion, so entities that embed it see it too. */
-  readonly inPortion?: boolean;
-  /** The field holds many portions: `{ id }[]`. */
+  /** Whether the embedded ref follows the source; the entity's `mode` when missing. */
+  readonly mode?: RefMode;
+  /** The field is part of this entity's own ref, so entities that embed it see it too. */
+  readonly inRef?: boolean;
+  /** The field holds many refs: `{ id }[]`. */
   readonly isMany?: boolean;
   /** How many levels of the same entity are expanded on a cycle before it stays `{ id }`; 0 by default. */
   readonly cycleDepth?: number;
@@ -92,9 +95,9 @@ export interface RelationDefinition extends RelationOptions {
 /** Options of `@Enum`. */
 export interface EnumOptions {
   /** Whether the value follows a renamed key; the entity's `mode` when missing. */
-  readonly mode?: PortionMode;
-  /** The field is part of this entity's own portion. */
-  readonly inPortion?: boolean;
+  readonly mode?: RefMode;
+  /** The field is part of this entity's own ref. */
+  readonly inRef?: boolean;
   /** The field holds many values: `{ id }[]`. */
   readonly isMany?: boolean;
 }
@@ -127,11 +130,11 @@ export interface PolymorphicOptions {
 export interface FileRelationOptions {
   /** The file hook of `@leyyo/file` the files belong to, by its name in `fileHooks`; `main`. */
   readonly hook?: string;
-  /** The field holds many files: `FilePortion[]` (or `FilePortionWrap[]`). */
+  /** The field holds many files: `FileRef[]` (or `FileRefWrap[]`). */
   readonly isMany?: boolean;
   /**
-   * The file is wrapped with the values of its use in the record: `{ pair: { id }, custom }`
-   * (`FilePortionWrap`); reads give `{ pair: FilePair, custom }` (`FileWrap`).
+   * The file is wrapped with the values of its use in the record: `{ lookup: { id }, custom }`
+   * (`FileRefWrap`); reads give `{ lookup: FileLookup, custom }` (`FileWrap`).
    */
   readonly isWrapped?: boolean;
 }
@@ -161,13 +164,13 @@ export interface DerivedDefinition extends DerivedOptions {
 const NAME = /^[a-z][A-Za-z0-9]*$/;
 
 function checkMode(mode: string | undefined): void {
-  if (mode !== undefined && !(PortionModeItems as readonly string[]).includes(mode)) {
+  if (mode !== undefined && !(RefModeItems as readonly string[]).includes(mode)) {
     throw new DeveloperError(
       'leyyo.entity.invalid-mode',
       `The mode is historical or current, not ${mode}`,
       {
         mode,
-        hint: 'A portion either keeps the value it was written with (historical) or follows its source (current).',
+        hint: 'A ref either keeps the value it was written with (historical) or follows its source (current).',
         fix: "Set mode: 'historical' or mode: 'current', or leave it out to take the entity's mode.",
       },
     );
@@ -190,15 +193,15 @@ function checkOnDelete(onDelete: string | undefined): void {
 
 function checkEntity(options: EntityOptions): void {
   checkOnDelete(options.onDelete);
-  for (const [key, compute] of Object.entries(options.pair ?? {})) {
-    if (!(PairKeyItems as readonly string[]).includes(key) || typeof compute !== 'function') {
+  for (const [key, compute] of Object.entries(options.lookup ?? {})) {
+    if (!(LookupKeyItems as readonly string[]).includes(key) || typeof compute !== 'function') {
       throw new DeveloperError(
-        'leyyo.entity.invalid-pair',
-        `pair maps name, icon, color, bgColor or url to a function; ${key} is not one`,
+        'leyyo.entity.invalid-lookup',
+        `lookup maps name, icon, color, bgColor or url to a function; ${key} is not one`,
         {
           key,
-          hint: 'A pair has the fixed fields id, name, icon, color, bgColor and url; each computed one is a function of the document.',
-          fix: 'Use one of the keys with a function: @Entity(fqn, { pair: { name: (d) => `${d.first} ${d.last}` } }).',
+          hint: 'A lookup has the fixed fields id and name, and a display lookup icon, color, bgColor and url; each computed one is a function of the document.',
+          fix: 'Use one of the keys with a function: @Entity(fqn, { lookup: { name: (d) => `${d.first} ${d.last}` } }).',
         },
       );
     }
@@ -317,7 +320,7 @@ export const Entity = entityDef.factory(
  * The system fields every stored record carries (the leyyo rule `pag.3`), by their type; the
  * repository writes them, so they are `@ServerSet` and an input never sets them. `createdBy` and
  * `updatedBy` hold who wrote as stored, a `SysUserDto` (a named type in GraphQL and OpenAPI); the
- * routes of `@leyyo/entity-http` send them as pairs. The hidden ones (`_trashId`, `_schema`, `_auth`) are no field.
+ * routes of `@leyyo/entity-http` send them as lookups. The hidden ones (`_trashId`, `_schema`, `_auth`) are no field.
  */
 const SYSTEM_FIELDS: readonly (readonly [string, TypeInput])[] = [
   ['createdAt', 'leyyo.core.PlainText | undefined'],
@@ -420,22 +423,22 @@ const searchDef = fieldDef<{ readonly level: SearchLevel }>('Search', (o) => {
       `A search level is high or middle, not ${o.level}`,
       {
         level: o.level,
-        hint: 'The search document has two levels: high (names, codes) and middle; the pair search looks at both.',
+        hint: 'The search document has two levels: high (names, codes) and middle; the lookup search looks at both.',
         fix: "Write @Search('high') or @Search('middle').",
       },
     );
   }
 });
 const i18nDef = fieldDef<undefined>('I18n');
-const inPairDef = fieldDef<{ readonly key: PairKey }>('InPair', (o) => {
-  if (!(PairKeyItems as readonly string[]).includes(o.key)) {
+const inLookupDef = fieldDef<{ readonly key: LookupKey }>('InLookup', (o) => {
+  if (!(LookupKeyItems as readonly string[]).includes(o.key)) {
     throw new DeveloperError(
-      'leyyo.entity.invalid-pair',
-      `A pair field is name, icon, color, bgColor or url, not ${o.key}`,
+      'leyyo.entity.invalid-lookup',
+      `A lookup field is name, icon, color, bgColor or url, not ${o.key}`,
       {
         key: o.key,
-        hint: 'A pair has the fixed fields id, name, icon, color, bgColor and url; @InPair fills one of them.',
-        fix: "Write @InPair('name'), @InPair('icon'), @InPair('color'), @InPair('bgColor') or @InPair('url').",
+        hint: 'A lookup has the fixed fields id and name, and a display lookup icon, color, bgColor and url; @InLookup fills one of them.',
+        fix: "Write @InLookup('name'), @InLookup('icon'), @InLookup('color'), @InLookup('bgColor') or @InLookup('url').",
       },
     );
   }
@@ -466,7 +469,7 @@ export const InList = inListDef.factory(() => inListDef.decorate());
  * The field is an id of something that is no entity of this service (a payment provider's
  * customer id, a write of a journal, an id of another product): a plain text on purpose, so the
  * start leaves out its warning "a plain text field ends with Id; is it a relation?". A record of
- * an entity is referred to with `@Relation`, which keeps its portion current and its deletes.
+ * an entity is referred to with `@Relation`, which keeps its ref current and its deletes.
  */
 export const PlainId = plainIdDef.factory(() => plainIdDef.decorate());
 /** The field is copied when a record is cloned. */
@@ -479,18 +482,20 @@ export const Clonable = clonableDef.factory(() => clonableDef.decorate());
 export const Immutable = immutableDef.factory(() => immutableDef.decorate());
 /**
  * The field goes into the record's search document at a level: `@Search('high')` (names, codes),
- * `@Search('middle')`; the pair search looks at these two, a list search at every text. On a
+ * `@Search('middle')`; the lookup search looks at these two, a list search at every text. On a
  * relation the target's name is searched (`brand.name`). An entity without such fields sends no
  * search documents and refuses a search text.
  */
 export const Search = searchDef.factory((level: SearchLevel) => searchDef.decorate({ level }));
-/** The value is an I18n map, flattened to the caller's language in views and pairs. */
+/** The value is an I18n map, flattened to the caller's language in views and lookups. */
 export const I18n = i18nDef.factory(() => i18nDef.decorate());
 /**
- * The field fills a field of the entity's pair (`{ id, name, icon, color, bgColor, url }`): a text,
- * or an I18n text for `name`. Without a name the pair takes the `name` field, else the id.
+ * The field fills a key of the entity's lookup (`{ id, name }`, with `icon`, `color`, `bgColor` and
+ * `url` a `DisplayLookup`): a text, or an I18n text for `name`. Without a name the lookup takes the
+ * `name` field, else the id. A display key puts the entity on `DisplayLookup`; without one its
+ * lookup is a `BaseLookup`.
  */
-export const InPair = inPairDef.factory((key: PairKey) => inPairDef.decorate({ key }));
+export const InLookup = inLookupDef.factory((key: LookupKey) => inLookupDef.decorate({ key }));
 
 const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
   checkMode(o.mode);
@@ -520,7 +525,7 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
 });
 
 /**
- * A relation to another entity, stored as its portion: `@Relation(() => Brand, { mode: 'current' })`.
+ * A relation to another entity, stored as its ref: `@Relation(() => Brand, { mode: 'current' })`.
  * @throws {DeveloperError} `leyyo.entity.invalid-mode`, `invalid-relation`, `invalid-cycle-depth`.
  */
 export const Relation = relationDef.factory(
@@ -572,9 +577,9 @@ export const Unique = uniqueDef.factory((options: UniqueOptions = {}) =>
 const polymorphicDef = fieldDef<PolymorphicOptions>('Polymorphic');
 
 /**
- * A relation to a record of any entity, stored as `{ entity, id }` (`RecordPortion`), e.g. what a
+ * A relation to a record of any entity, stored as `{ entity, id }` (`RecordRef`), e.g. what a
  * notification is about: `@Polymorphic()`. The record is in the owner's isolation or global; going
- * in it must exist, going out it gets the pair of its record. It follows nothing (historical) and
+ * in it must exist, going out it gets the lookup of its record. It follows nothing (historical) and
  * a deleted record leaves it as it is.
  */
 export const Polymorphic = polymorphicDef.factory((options: PolymorphicOptions = {}) =>
@@ -596,11 +601,11 @@ const fileRelationDef = fieldDef<FileRelationOptions>('FileRelation', (o) => {
 });
 
 /**
- * A file of the file service behind a file hook of `@leyyo/file`, stored as its portion
- * (`FilePortion`, `{ id }`), a list of them (`isMany`), or wrapped with the values of its use in the
- * record (`isWrapped`: `{ pair: { id }, custom }`): `@FileRelation()`. A write checks that the
+ * A file of the file service behind a file hook of `@leyyo/file`, stored as its ref
+ * (`FileRef`, `{ id }`), a list of them (`isMany`), or wrapped with the values of its use in the
+ * record (`isWrapped`: `{ lookup: { id }, custom }`): `@FileRelation()`. A write checks that the
  * files it gains exist and claims them, the ones it loses are released, a removed record releases
- * them all (`entity.files-changed` through the outbox); reads give the file's `FilePair`. The
+ * them all (`entity.files-changed` through the outbox); reads give the file's `FileLookup`. The
  * entity's service needs the hook attached at its start.
  * @throws {DeveloperError} `leyyo.entity.invalid-file-relation`.
  */
@@ -649,8 +654,8 @@ const encryptedDef = fieldDef<undefined>('Encrypted');
  * `entity.<entity FQN>.<field>` and, for an isolated entity, one nested purpose per isolation value
  * (`tenant=t1`), so a value copied to another field, entity or tenant cannot be read; unprotected on
  * every read. Records in memory, views and hooks hold the clear value; the store and the cache hold
- * the payload. The field cannot be found, sorted, unique, searched, in the pair or in a portion
- * (`@Filterable`, `@Sortable`, `@Unique`, `@Search`, `@InPair`, `@Relation`, `@Enum`,
+ * the payload. The field cannot be found, sorted, unique, searched, in the lookup or in a ref
+ * (`@Filterable`, `@Sortable`, `@Unique`, `@Search`, `@InLookup`, `@Relation`, `@Enum`,
  * `@Polymorphic`, `@Exchange`, `@DateParts`): `leyyo.entity.encrypted-field` when the entity is
  * verified. An entity with such a field needs data protection
  * (`leyyo.entity.encrypted-without-protection`).
@@ -660,7 +665,7 @@ export const Encrypted = encryptedDef.factory(() => encryptedDef.decorate());
 const datePartsDef = fieldDef<undefined>('DateParts');
 
 /**
- * The parts of the date (an ISO 8601 text) are stored next to it as a `DatePortion`: `saleDate` →
+ * The parts of the date (an ISO 8601 text) are stored next to it as a `DateParts`: `saleDate` →
  * `saleDateParts: { dateKey, year, quarter, month, week, weekYear, day, dayOfWeek, hour }`, always
  * UTC. The repository writes them on every write; input for them is ignored.
  * @see ISO 8601
@@ -670,7 +675,7 @@ export const DateParts = datePartsDef.factory(() => datePartsDef.decorate());
 const exchangeDef = fieldDef<ExchangeOptions>('Exchange');
 
 /**
- * An amount stored with its value in every exchange currency, as an `ExchangePortion`: clients
+ * An amount stored with its value in every exchange currency, as an `MultiCurrencyAmount`: clients
  * write `{ currency: { id }, amount }`, the repository adds `values` and `rateAt` at the rates of the
  * day of `at` (or of the write) and keeps them until the amount, the currency or that date changes:
  * `@Exchange({ at: 'saleDate' })`. The currencies and rates come from `entityContext.use({ exchange })`.
@@ -690,7 +695,7 @@ export const defs = {
   immutable: immutableDef,
   search: searchDef,
   i18n: i18nDef,
-  inPair: inPairDef,
+  inLookup: inLookupDef,
   relation: relationDef,
   enum: enumDef,
   unique: uniqueDef,

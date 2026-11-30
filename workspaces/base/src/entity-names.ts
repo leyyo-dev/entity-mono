@@ -1,8 +1,8 @@
 import { contractNames, DeveloperError, type AnyClass } from '@leyyo/core';
 import { EntityEventItems, type EntityEvent } from './entity-event.ts';
 
-/** The suffix of an entity's pair topic: `{entity}.pair-changed`. */
-export const PAIR_CHANGED_SUFFIX = '.pair-changed';
+/** The suffix of an entity's lookup topic: `{entity}.lookup-changed`. */
+export const LOOKUP_CHANGED_SUFFIX = '.lookup-changed';
 
 /** A segment of a broker topic (the leyyo rule `nam.9.1`): lowercase kebab-case. */
 const SEGMENT = '[a-z0-9]+(-[a-z0-9]+)*';
@@ -12,8 +12,8 @@ const TOPIC_KEY = new RegExp(`^${SEGMENT}(\\.${SEGMENT})*$`);
 const LEYYO_PREFIX = 'leyyo.';
 
 /**
- * Names derived from an entity's FQN, the same in every service: the shared pair cache keys, the
- * pair topics and the event topics use them.
+ * Names derived from an entity's FQN, the same in every service: the shared lookup cache keys, the
+ * lookup topics and the event topics use them.
  */
 class EntityNames {
   /**
@@ -52,11 +52,11 @@ class EntityNames {
       'leyyo.entity.invalid-topic-fqn',
       isLeyyo
         ? `${fqn} starts with leyyo., whose topics are Leyyo's own`
-        : `${fqn} gives the topic ${this.pairTopic(fqn)}, which a broker refuses`,
+        : `${fqn} gives the topic ${this.lookupTopic(fqn)}, which a broker refuses`,
       {
         entity: fqn,
-        topic: this.pairTopic(fqn),
-        hint: 'The events of an entity go to topics named after its FQN ({entity}.pair-changed, {entity}.record-trashed); a topic is dotted lowercase kebab-case, and topics starting with leyyo. are kept for Leyyo itself.',
+        topic: this.lookupTopic(fqn),
+        hint: 'The events of an entity go to topics named after its FQN ({entity}.lookup-changed, {entity}.record-trashed); a topic is dotted lowercase kebab-case, and topics starting with leyyo. are kept for Leyyo itself.',
         fix: isLeyyo
           ? `Name the entity after your own domain: @Entity('velo.sales.Product') instead of @Entity('${fqn}').`
           : `Write each part of the FQN with letters and digits only, e.g. @Entity('velo.sales.OrderLine') instead of an FQN with _, $ or other signs.`,
@@ -103,7 +103,7 @@ class EntityNames {
   }
 
   /**
-   * The isolation of the pair caches: the values, each a `keyPart`, joined with `::` (`''` for a
+   * The isolation of the lookup caches: the values, each a `keyPart`, joined with `::` (`''` for a
    * global entity), so two isolations never give the same text.
    */
   isolationKey(values: readonly string[]): string {
@@ -111,11 +111,11 @@ class EntityNames {
   }
 
   /**
-   * The topic of the entity's pair changes, `{key}.pair-changed`:
-   * `velo.catalog.Brand` -> `velo.catalog.brand.pair-changed`.
+   * The topic of the entity's lookup changes, `{key}.lookup-changed`:
+   * `velo.catalog.Brand` -> `velo.catalog.brand.lookup-changed`.
    */
-  pairTopic(fqn: string): string {
-    return `${this.key(fqn)}${PAIR_CHANGED_SUFFIX}`;
+  lookupTopic(fqn: string): string {
+    return `${this.key(fqn)}${LOOKUP_CHANGED_SUFFIX}`;
   }
 
   /**

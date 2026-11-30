@@ -14,7 +14,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 /**
  * Checks the shape of the data of an entity event before a handler reads it (`EntityWorker`,
- * `EntitySearchFeeder`, `EntityPairListener`, the ClickHouse mirror): the data comes from a broker
+ * `EntitySearchFeeder`, `EntityLookupListener`, the ClickHouse mirror): the data comes from a broker
  * or the outbox, so a handler never assumes its shape. Data of another shape is logged (`warn`,
  * with the topic only) and skipped: delivering it again never changes it.
  */

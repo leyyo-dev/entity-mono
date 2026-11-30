@@ -33,7 +33,7 @@ class Country {
 @Entity('test.entity.Brand', { mode: 'current' })
 class Brand {
   @Field('leyyo.core.PlainText') id!: string;
-  @Relation(() => Country, { inPortion: true }) country!: unknown;
+  @Relation(() => Country, { inRef: true }) country!: unknown;
 }
 
 @Entity('test.entity.Product', { isolation: ['tenant'], mode: 'historical' })
@@ -45,18 +45,18 @@ class Product {
   @Derived((d) => String(d['name']).toLowerCase(), { from: ['name'], when: 'insert' })
   slug!: string;
   @Relation(() => Brand, { mode: 'current' }) brand!: unknown;
-  @Enum(['active', 'passive'], { inPortion: true }) @Clonable() status!: unknown;
+  @Enum(['active', 'passive'], { inRef: true }) @Clonable() status!: unknown;
   @Relation(() => Country, { isMany: true }) markets!: unknown;
 }
 
 @Entity('test.entity.Category', { mode: 'current' })
 class Category {
-  @Relation(() => Category, { inPortion: true }) parent!: unknown;
+  @Relation(() => Category, { inRef: true }) parent!: unknown;
 }
 
 @Entity('test.entity.Region', { mode: 'current' })
 class Region {
-  @Relation(() => Region, { inPortion: true, cycleDepth: 1 }) parent!: unknown;
+  @Relation(() => Region, { inRef: true, cycleDepth: 1 }) parent!: unknown;
 }
 
 describe('definitions', () => {
@@ -96,7 +96,7 @@ describe('definitions', () => {
     testMatch.like(fields.get('brand')?.relation, {
       target: Brand,
       mode: 'current',
-      isInPortion: false,
+      isInRef: false,
     });
     testMatch.like(fields.get('markets')?.relation, { mode: 'historical', isMany: true });
     testMatch.like(fields.get('status')?.enum, {
@@ -142,12 +142,12 @@ describe('system fields', () => {
   });
 });
 
-describe('portions', () => {
-  test('[entity-t195] a portion holds only the relations and enums marked inPortion', () => {
-    testMatch.same(entityMeta.portion(Brand), {
+describe('refs', () => {
+  test('[entity-t195] a ref holds only the relations and enums marked inRef', () => {
+    testMatch.same(entityMeta.ref(Brand), {
       country: { kind: 'relation', target: Country, mode: 'current', isMany: false, shape: {} },
     });
-    testMatch.same(entityMeta.portion(Product), {
+    testMatch.same(entityMeta.ref(Product), {
       status: {
         kind: 'enum',
         mode: 'historical',
@@ -156,17 +156,17 @@ describe('portions', () => {
         shape: {},
       },
     });
-    testMatch.same(entityMeta.portion(Country), {});
+    testMatch.same(entityMeta.ref(Country), {});
   });
 
-  test('[entity-t196] a cycle stays a basic portion by default', () => {
-    testMatch.same(entityMeta.portion(Category)['parent']?.shape, {});
+  test('[entity-t196] a cycle stays a basic ref by default', () => {
+    testMatch.same(entityMeta.ref(Category)['parent']?.shape, {});
   });
 
   test('[entity-t197] cycleDepth expands the same entity that many more levels', () => {
-    const parent = entityMeta.portion(Region)['parent'];
+    const parent = entityMeta.ref(Region)['parent'];
     testMatch.same(parent?.shape['parent']?.shape, {});
-    assert.equal(entityMeta.depth(entityMeta.portion(Region)), 2);
+    assert.equal(entityMeta.depth(entityMeta.ref(Region)), 2);
   });
 
   test('[entity-t198] valid entities pass the verification', () => {
@@ -393,13 +393,13 @@ describe('rules', () => {
       testTool.codeOf(() => {
         entityMeta.verify([SystemRelation]);
       }),
-      'leyyo.entity.system-portion',
+      'leyyo.entity.system-ref',
     );
     assert.equal(
       testTool.codeOf(() => {
         entityMeta.verify([IsolationRelation]);
       }),
-      'leyyo.entity.system-portion',
+      'leyyo.entity.system-ref',
     );
   });
 

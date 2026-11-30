@@ -21,7 +21,7 @@ import {
   storeCheck,
   type FilterFieldType,
 } from './store/query.ts';
-import { entityMeta, type PortionNode } from './meta.ts';
+import { entityMeta, type RefNode } from './meta.ts';
 
 /**
  * The most a filter or a report from a caller may hold; more is refused with
@@ -195,10 +195,10 @@ class FilterCheck {
    * `@Field` types of the class and of the DTO classes on the way: `text` for texts (dates too, as
    * ISO 8601 text) and the values of a literal or an enum type (`defineLiteral`), `number`,
    * `boolean`, `array` and `object`; `null` and `undefined` of a nullable field are left out. A
-   * relation or an enum of an entity is read as the repository stores it, its portion: its `id`
+   * relation or an enum of an entity is read as the repository stores it, its ref: its `id`
    * has the type of the target's `id` (an enum's is `text`), and the nested relations and enums of
-   * the portion follow (`brand.country.id`). `undefined` when nothing says it (`unknown`, a union of
-   * several types, a path the classes or the portion don't declare): then only the values
+   * the ref follow (`brand.country.id`). `undefined` when nothing says it (`unknown`, a union of
+   * several types, a path the classes or the ref don't declare): then only the values
    * themselves are checked.
    */
   typeOf(cls: AnyClass, name: string): FilterFieldType | undefined {
@@ -394,10 +394,10 @@ class FilterCheck {
         return undefined;
       }
       const field = segment.replace(/\[\]$/, '');
-      // A relation or an enum is stored as its portion, whatever its @Field says (`object`).
-      const portion = this._portionOf(owner, field);
-      if (portion !== undefined) {
-        return this._portionKind(portion, segment, segments.slice(at + 1));
+      // A relation or an enum is stored as its ref, whatever its @Field says (`object`).
+      const ref = this._refOf(owner, field);
+      if (ref !== undefined) {
+        return this._refFieldKind(ref, segment, segments.slice(at + 1));
       }
       node = fieldsOf(owner).find((f) => f.name === field)?.node;
       if (node !== undefined && segment.endsWith('[]')) {
@@ -411,8 +411,8 @@ class FilterCheck {
     return node === undefined ? undefined : this._kind(node);
   }
 
-  /** The relation or the enum field of an entity as its portion; `undefined` for other fields. */
-  private _portionOf(owner: AnyClass, field: string): PortionNode | undefined {
+  /** The relation or the enum field of an entity as its ref; `undefined` for other fields. */
+  private _refOf(owner: AnyClass, field: string): RefNode | undefined {
     if (!entityMeta.isEntity(owner)) {
       return undefined;
     }
@@ -424,7 +424,7 @@ class FilterCheck {
         target: relation.target,
         mode: relation.mode,
         isMany: relation.isMany,
-        shape: entityMeta.portion(relation.target),
+        shape: entityMeta.ref(relation.target),
       };
     }
     const values = found?.enum;
@@ -434,12 +434,12 @@ class FilterCheck {
   }
 
   /**
-   * The type at the rest of a path below a portion (`segment` names the portion, `[]` when it is a
-   * list): `id`, or a nested relation or enum of the portion; the portion itself is an `object`
+   * The type at the rest of a path below a ref (`segment` names the ref, `[]` when it is a
+   * list): `id`, or a nested relation or enum of the ref; the ref itself is an `object`
    * (`array` for a list).
    */
-  private _portionKind(
-    node: PortionNode,
+  private _refFieldKind(
+    node: RefNode,
     segment: string,
     rest: readonly string[],
   ): FilterFieldType | undefined {
@@ -455,7 +455,7 @@ class FilterCheck {
       return node.target === undefined ? 'text' : this.typeOf(node.target, 'id');
     }
     const child = node.shape[next.replace(/\[\]$/, '')];
-    return child === undefined ? undefined : this._portionKind(child, next, more);
+    return child === undefined ? undefined : this._refFieldKind(child, next, more);
   }
 
   /** The type of a node, as the operators see it; see `typeOf`. */

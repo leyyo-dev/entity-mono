@@ -15,7 +15,7 @@ import { entityStores } from './store/pool.ts';
 export interface EntityUniqueIndex {
   /** The `@Unique` field. */
   readonly field: string;
-  /** Where its value is compared: the field, or the id of a portion (`brand.id`). */
+  /** Where its value is compared: the field, or the id of a ref (`brand.id`). */
   readonly path: string;
   /** The paths of its `with` fields, in their order, compared the same way. */
   readonly withPaths: readonly string[];
@@ -459,11 +459,11 @@ class EntitySchemaImpl implements EntitySchema {
     return def.isolation.map((name) => `${name}.id`);
   }
 
-  /** Where a field's value is compared: the id of a portion, else the field. */
+  /** Where a field's value is compared: the id of a ref, else the field. */
   private _path(field: EntityField): string {
-    const isPortion =
+    const isRef =
       field.relation !== undefined || field.enum !== undefined || field.polymorphic !== undefined;
-    return isPortion && !this._isMany(field) ? `${field.name}.id` : field.name;
+    return isRef && !this._isMany(field) ? `${field.name}.id` : field.name;
   }
 
   private _isMany(field: EntityField): boolean {

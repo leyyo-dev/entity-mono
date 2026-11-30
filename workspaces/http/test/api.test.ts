@@ -21,7 +21,8 @@ import {
   Entity,
   entityContext,
   Filterable,
-  pairSources,
+  InLookup,
+  lookupSources,
   queryFilters,
   Relation,
   Repo,
@@ -43,12 +44,20 @@ class Country {
   @Field('leyyo.core.PlainText') name!: string;
 }
 
+/** A brand with a logo: its lookup has a display key. */
+@Entity('test.http.Brand', { mode: 'current' })
+class Brand {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText | undefined') @InLookup('icon') logo?: string;
+}
+
 @Entity('test.http.Product', { mode: 'current' })
 class Product {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @Filterable() @Sortable() @Clonable() name!: string;
   @Field('leyyo.core.PlainText') @Unique({ isCode: true }) code!: string;
-  @Field('object | undefined') @Relation(() => Country, { inPortion: true }) country?: unknown;
+  @Field('object | undefined') @Relation(() => Country, { inRef: true }) country?: unknown;
 }
 
 class CountryRepo extends Repo {
@@ -71,7 +80,7 @@ class ProductController extends EntityController(ProductApi, Product) {}
 
 @HttpApi('/countries')
 class CountryApi extends EntityApi(Country, {
-  routes: ['pairs', 'pairsOf', 'pair', 'list', 'one'],
+  routes: ['lookups', 'lookupsOf', 'lookup', 'list', 'one'],
 }) {}
 
 @Controller()
@@ -161,12 +170,12 @@ describe('contract', () => {
     testMatch.same(
       routesOf(ProductApi, '/products').map((r) => `${r.method} ${r.path}`),
       [
-        'GET /products/pairs',
-        'POST /products/pairs',
-        'GET /products/pairs/:id',
-        'POST /products/portions',
-        'POST /products/portions/find',
-        'GET /products/portions/:id',
+        'GET /products/lookups',
+        'POST /products/lookups',
+        'GET /products/lookups/:id',
+        'POST /products/refs',
+        'POST /products/refs/find',
+        'GET /products/refs/:id',
         'POST /products/filter',
         'POST /products/report',
         'GET /products',
@@ -208,7 +217,7 @@ describe('contract', () => {
     );
     const named = (member: string): string =>
       contractNames.nameOf(route(member).inputClass ?? Object);
-    testMatch.same(['create', 'replace', 'patch', 'clone', 'pairsOf', 'filter'].map(named), [
+    testMatch.same(['create', 'replace', 'patch', 'clone', 'lookupsOf', 'filter'].map(named), [
       'test.http.ProductCreate',
       'test.http.ProductReplace',
       'test.http.ProductPatch',
@@ -216,6 +225,15 @@ describe('contract', () => {
       'leyyo.entity.http.IdsDto',
       'leyyo.entity.http.FilterDto',
     ]);
+  });
+
+  test('[entity-t653] the lookup routes send a BaseLookup, or a DisplayLookup when the entity has a display key', () => {
+    const lookupOf = (api: abstract new () => unknown, path: string): string => {
+      const output = routesOf(api, path).find((r) => r.member === 'lookup')?.output;
+      return output?.kind === 'ref' ? contractNames.nameOfNode(output) : '';
+    };
+    assert.equal(lookupOf(CountryApi, '/countries'), 'leyyo.entity.http.LookupDto');
+    assert.equal(lookupOf(EntityApi(Brand), '/brands'), 'leyyo.entity.http.DisplayLookupDto');
   });
 
   test('[entity-t601] two APIs of one entity give one type; the shared inputs are one class', () => {
@@ -226,7 +244,7 @@ describe('contract', () => {
     };
     assert.equal(viewOf(again), viewOf(ProductApi));
     const idsOf = (api: abstract new () => unknown): unknown =>
-      routesOf(api, '/x').find((r) => r.member === 'pairsOf')?.inputClass;
+      routesOf(api, '/x').find((r) => r.member === 'lookupsOf')?.inputClass;
     assert.equal(idsOf(CountryApi), idsOf(ProductApi));
   });
 
@@ -348,7 +366,7 @@ describe('records', () => {
   });
 });
 
-describe('lists and pairs', () => {
+describe('lists and lookups', () => {
   test('[entity-t464] lists a page with the paging used', async () => {
     const reply = await call('GET', '?limit=1');
     assert.equal(reply.status, 200);
@@ -372,19 +390,19 @@ describe('lists and pairs', () => {
     testMatch.like(refused, { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 
-  test('[entity-t466] answers pairs: a page, by ids and one', async () => {
-    const page = await call('GET', '/pairs');
+  test('[entity-t466] answers lookups: a page, by ids and one', async () => {
+    const page = await call('GET', '/lookups');
     testMatch.same(
       (page.body['items'] as { name: string }[]).map((p) => p.name),
       ['Bike', 'Bike'],
     );
     const first = (page.body['items'] as { id: string }[])[0]?.id ?? '';
-    const byIds = await call('POST', '/pairs', { ids: [first, 'nope'] });
+    const byIds = await call('POST', '/lookups', { ids: [first, 'nope'] });
     testMatch.like(byIds, {
       status: 200,
       body: { items: [{ id: first, name: 'Bike' }], pagination: {} },
     });
-    testMatch.same((await call('GET', `/pairs/${first}`)).body, { id: first, name: 'Bike' });
+    testMatch.same((await call('GET', `/lookups/${first}`)).body, { id: first, name: 'Bike' });
   });
 
   test('[entity-t467] reports from a request or from YAML', async () => {
@@ -467,7 +485,7 @@ describe('lists and pairs', () => {
   });
 });
 
-describe('portions', () => {
+describe('refs', () => {
   let id: string;
 
   beforeAll(async () => {
@@ -475,37 +493,37 @@ describe('portions', () => {
     id = created.body['id'] as string;
   });
 
-  test('[entity-t469] answers the portions of the ids without paging', async () => {
-    const reply = await call('POST', '/portions', { ids: [id, 'nope'] }, SERVICE);
+  test('[entity-t469] answers the refs of the ids without paging', async () => {
+    const reply = await call('POST', '/refs', { ids: [id, 'nope'] }, SERVICE);
     testMatch.same(reply, {
       status: 200,
       body: { items: [{ id, country: { id: 'TR' } }], pagination: {} },
     });
   });
 
-  test('[entity-t470] answers one portion; a missing one is 404', async () => {
-    const reply = await call('GET', `/portions/${id}`, undefined, SERVICE);
+  test('[entity-t470] answers one ref; a missing one is 404', async () => {
+    const reply = await call('GET', `/refs/${id}`, undefined, SERVICE);
     testMatch.same(reply, { status: 200, body: { id, country: { id: 'TR' } } });
-    testMatch.like(await call('GET', '/portions/nope', undefined, SERVICE), {
+    testMatch.like(await call('GET', '/refs/nope', undefined, SERVICE), {
       status: 404,
       body: { name: 'leyyo.entity.RecordNotFoundError' },
     });
   });
 
-  test('[entity-t471] answers the portions of the codes, each with its code, without paging', async () => {
-    const reply = await call('POST', '/portions/find', { codes: ['nope', 'D1', 'D1'] }, SERVICE);
+  test('[entity-t471] answers the refs of the codes, each with its code, without paging', async () => {
+    const reply = await call('POST', '/refs/find', { codes: ['nope', 'D1', 'D1'] }, SERVICE);
     testMatch.same(reply, {
       status: 200,
       body: { items: [{ id, code: 'D1', country: { id: 'TR' } }], pagination: {} },
     });
-    assert.equal((await call('POST', '/portions/find', { ids: [id] }, SERVICE)).status, 422);
+    assert.equal((await call('POST', '/refs/find', { ids: [id] }, SERVICE)).status, 422);
   });
 
   test('[entity-t472] are for services only: no token is 401, a user token 403', async () => {
     const routes: readonly (readonly [string, string, unknown])[] = [
-      ['POST', '/portions', { ids: [id] }],
-      ['POST', '/portions/find', { codes: ['D1'] }],
-      ['GET', `/portions/${id}`, undefined],
+      ['POST', '/refs', { ids: [id] }],
+      ['POST', '/refs/find', { codes: ['D1'] }],
+      ['GET', `/refs/${id}`, undefined],
     ];
     for (const [method, path, body] of routes) {
       assert.equal((await call(method, path, body)).status, 401);
@@ -518,10 +536,10 @@ describe('portions', () => {
 
   test('[entity-t473] the other routes keep the security of the service', async () => {
     assert.equal((await call('GET', `/${id}`)).status, 200);
-    assert.equal((await call('POST', '/pairs', { ids: [id] }, USER)).status, 200);
+    assert.equal((await call('POST', '/lookups', { ids: [id] }, USER)).status, 200);
   });
 
-  test('[entity-t474] a controller authenticated as a whole keeps the checks of the portion routes', () => {
+  test('[entity-t474] a controller authenticated as a whole keeps the checks of the ref routes', () => {
     assert.doesNotThrow(() => {
       @Controller()
       @Authenticate()
@@ -606,9 +624,9 @@ describe('route subsets', () => {
     testMatch.same(
       routesOf(CountryApi).map((r) => `${r.method} ${r.path}`),
       [
-        'GET /countries/pairs',
-        'POST /countries/pairs',
-        'GET /countries/pairs/:id',
+        'GET /countries/lookups',
+        'POST /countries/lookups',
+        'GET /countries/lookups/:id',
         'GET /countries',
         'GET /countries/:id',
       ],
@@ -619,12 +637,12 @@ describe('route subsets', () => {
     testMatch.same(
       routesOf(ReadOnlyProductApi).map((r) => r.member),
       [
-        'pairs',
-        'pairsOf',
-        'pair',
-        'portionsOf',
-        'portionsByCode',
-        'portion',
+        'lookups',
+        'lookupsOf',
+        'lookup',
+        'refsOf',
+        'refsByCode',
+        'ref',
         'filter',
         'report',
         'list',
@@ -665,15 +683,15 @@ describe('route subsets', () => {
 });
 
 describe('input from callers', () => {
-  test('[entity-t479] pairs by ids are read with the query filter, like one pair', async () => {
-    const page = await call('GET', '/pairs');
+  test('[entity-t479] lookups by ids are read with the query filter, like one lookup', async () => {
+    const page = await call('GET', '/lookups');
     const ids = (page.body['items'] as { id: string }[]).map((p) => p.id);
     const [first] = ids;
     queryFilters.use((q) =>
       q.use === 'read' ? [{ path: 'id', op: 'eq', values: [first ?? ''] }] : undefined,
     );
     try {
-      const byIds = await call('POST', '/pairs', { ids });
+      const byIds = await call('POST', '/lookups', { ids });
       testMatch.same(
         (byIds.body['items'] as { id: string }[]).map((p) => p.id),
         [first],
@@ -686,15 +704,15 @@ describe('input from callers', () => {
   test('[entity-t480] more than 1000 ids or codes are refused with 4xx', async () => {
     const ids = Array.from({ length: 1001 }, (_, i) => `x${String(i)}`);
     for (const [path, body] of [
-      ['/pairs', { ids }],
-      ['/portions', { ids }],
-      ['/portions/find', { codes: ids }],
+      ['/lookups', { ids }],
+      ['/refs', { ids }],
+      ['/refs/find', { codes: ids }],
     ] as const) {
       const reply = await call('POST', path, body, SERVICE);
       assert.ok(reply.status >= 400, path);
       assert.ok(reply.status < 500, path);
     }
-    assert.equal((await call('POST', '/pairs', { ids: ids.slice(0, 1000) })).status, 200);
+    assert.equal((await call('POST', '/lookups', { ids: ids.slice(0, 1000) })).status, 200);
   });
 
   test('[entity-t481] a filter or a report of the wrong shape is 4xx, never 500', async () => {
@@ -718,7 +736,7 @@ describe('input from callers', () => {
 
   test('[entity-t482] an id no record can have is 404', async () => {
     assert.equal((await call('GET', '/a::b')).status, 404);
-    assert.equal((await call('GET', '/pairs/a::b')).status, 404);
+    assert.equal((await call('GET', '/lookups/a::b')).status, 404);
   });
 });
 
@@ -751,7 +769,7 @@ describe('relations to another service', () => {
     fake.answer = (request) => {
       const { ids } = JSON.parse(FakeHttpClientProvider.textOf(request)) as { ids: string[] };
       const known = ids.filter((i) => catalog.has(i));
-      const items = request.url.endsWith('/pairs')
+      const items = request.url.endsWith('/lookups')
         ? known.map((i) => ({ id: i, name: catalog.get(i) }))
         : known.map((i) => ({ id: i }));
       return FakeHttpClientProvider.reply(200, { items, pagination: {} });
@@ -768,7 +786,7 @@ describe('relations to another service', () => {
       }
 
       // main.ts, once: the catalog's own entity, through its @Remote
-      pairSources.remote(BikeModel, container.get(BikeModelRemote));
+      lookupSources.remote(BikeModel, container.get(BikeModelRemote));
       // leyyo-sample-end
       const lines = repoOf(OrderLine, { collection: 'order_lines' });
       const docs = [
@@ -808,13 +826,13 @@ describe('relations to another service', () => {
         { model: { id: 'corvelli-rondine', name: 'Rondine' }, quantity: 1 },
         { model: { id: 'corvelli-gheppio', name: '?corvelli-gheppio' }, quantity: 1 },
       ]);
-      // One call of the pair route for every model of the list.
+      // One call of the lookup route for every model of the list.
       testMatch.same(
         fake.sent.map((r) => [r.method, r.url]),
-        [['POST', 'http://gw/catalog-service/bike-models/pairs']],
+        [['POST', 'http://gw/catalog-service/bike-models/lookups']],
       );
     } finally {
-      pairSources.$testReset();
+      lookupSources.$testReset();
       provider.$testClear('http-client');
     }
   });

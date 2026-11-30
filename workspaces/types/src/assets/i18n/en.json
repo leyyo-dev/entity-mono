@@ -33,7 +33,7 @@
     "exists": "has the keys",
     "not-exists": "lacks the keys"
   },
-  "leyyo.entity.PairKey": {
+  "leyyo.entity.LookupKey": {
     "name": "Name",
     "icon": "Icon",
     "color": "Color",

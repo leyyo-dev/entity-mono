@@ -131,7 +131,7 @@ describe('encrypted fields', () => {
     assert.ok(error instanceof ProtectedPayloadInvalidError);
   });
 
-  test('[entity-t137] an encrypted field that is also filterable, unique or in a portion is a developer error', () => {
+  test('[entity-t137] an encrypted field that is also filterable, unique or in a ref is a developer error', () => {
     @Entity('test.encrypted.Wrong')
     class Wrong {
       @Field('leyyo.core.PlainText') id!: string;
@@ -147,7 +147,7 @@ describe('encrypted fields', () => {
     ]);
   });
 
-  test('[entity-t589] an encrypted field that is the pair source by its name is a developer error; the search document leaves encrypted fields out', async () => {
+  test('[entity-t589] an encrypted field that is the lookup source by its name is a developer error; the search document leaves encrypted fields out', async () => {
     @Entity('test.encrypted.SecretName')
     class SecretName {
       @Field('leyyo.core.PlainText') id!: string;
@@ -157,7 +157,9 @@ describe('encrypted fields', () => {
       entityMeta.verify([SecretName]);
     });
     assert.equal((error as { code?: string }).code, 'leyyo.entity.encrypted-field');
-    assert.deepEqual((error as { params: Record<string, unknown> }).params['clashes'], ['@InPair']);
+    assert.deepEqual((error as { params: Record<string, unknown> }).params['clashes'], [
+      '@InLookup',
+    ]);
     const customer = await customers.insert({ name: 'Cem', iban: 'TR1' });
     const doc = await customers.searchDocument(customer);
     assert.equal('iban' in doc.data, false);

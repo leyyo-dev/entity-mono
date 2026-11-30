@@ -175,8 +175,8 @@ describe('cache keys of the isolation', () => {
     });
   });
 
-  test('[entity-t185] the isolation of the pair caches holds no . or :, so no two give one text', () => {
-    const pairs = [
+  test('[entity-t185] the isolation of the lookup caches holds no . or :, so no two give one text', () => {
+    const lookups = [
       [
         ['acme.com', 'x'],
         ['acme', 'com.x'],
@@ -190,9 +190,9 @@ describe('cache keys of the isolation', () => {
         ['a', '::b'],
       ],
     ] as const;
-    for (const [a, b] of pairs) {
+    for (const [a, b] of lookups) {
       assert.notEqual(entityNames.isolationKey(a), entityNames.isolationKey(b));
-      // The shared pair cache joins the parts with `.`; every part is free of `.` and `:`.
+      // The shared lookup cache joins the parts with `.`; every part is free of `.` and `:`.
       for (const part of [...a, ...b]) {
         assert.doesNotMatch(entityNames.keyPart(part), /[.:]/);
       }

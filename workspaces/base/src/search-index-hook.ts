@@ -11,7 +11,7 @@ import type {
 /** Options of `searchIndexHook`. */
 export interface SearchIndexHookOptions {
   /**
-   * The index of the documents, snake_case; `entity_search` by default. The pair search uses a
+   * The index of the documents, snake_case; `entity_search` by default. The lookup search uses a
    * second one, `{index}_suggest`, with the `high` and `middle` texts only.
    */
   readonly index?: string;

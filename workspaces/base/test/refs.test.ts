@@ -5,7 +5,7 @@ import { DeveloperError, Field, hub } from '@leyyo/core';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
-import type { ExchangePortion } from '@leyyo/entity-types';
+import type { MultiCurrencyAmount } from '@leyyo/entity-types';
 import type { Repo } from '@leyyo/entity';
 import {
   DateParts,
@@ -28,20 +28,20 @@ import {
 import { openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
-@Entity('test.portions.Sale', { isolation: ['tenant'], dateParts: ['createdAt'] })
+@Entity('test.refs.Sale', { isolation: ['tenant'], dateParts: ['createdAt'] })
 class Sale {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @DateParts() @Filterable() saleDate!: string;
-  @Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: ExchangePortion;
-  @Field('object | undefined') @Exchange() fee?: ExchangePortion;
+  @Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: MultiCurrencyAmount;
+  @Field('object | undefined') @Exchange() fee?: MultiCurrencyAmount;
 }
 
-@Entity('test.portions.Basket', { isolation: ['tenant'], mode: 'current' })
+@Entity('test.refs.Basket', { isolation: ['tenant'], mode: 'current' })
 class Basket {
   @Field('leyyo.core.PlainText') id!: string;
 }
 
-@Entity('test.portions.BasketItem', { isolation: ['tenant'], mode: 'current' })
+@Entity('test.refs.BasketItem', { isolation: ['tenant'], mode: 'current' })
 class BasketItem {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Basket, { onDelete: 'cascade' }) basket!: { id: string };
@@ -70,10 +70,7 @@ async function settle(): Promise<void> {
 }
 
 beforeAll(async () => {
-  closeStores = await openStores(
-    ['sales', 'baskets', 'basket_items', 'outbox', 'trashes'],
-    'portions',
-  );
+  closeStores = await openStores(['sales', 'baskets', 'basket_items', 'outbox', 'trashes'], 'refs');
   col = entityStores.get().collection('sales');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
@@ -174,7 +171,7 @@ describe('date parts', () => {
   });
 
   test('[entity-t239] an entity cannot declare the parts of a date itself', () => {
-    @Entity('test.portions.Bad', {})
+    @Entity('test.refs.Bad', {})
     class Bad {
       @Field('leyyo.core.PlainText') @DateParts() day!: string;
       @Field('object') dayParts!: object;
@@ -185,7 +182,7 @@ describe('date parts', () => {
   });
 });
 
-describe('exchange portions', () => {
+describe('exchange refs', () => {
   test('[entity-t240] stores the amount in every currency at the rates of the day of its date', async () => {
     const sale = await sales.insert({
       id: 's2',
@@ -204,7 +201,7 @@ describe('exchange portions', () => {
     const changed = await sales.update('s2', {
       total: { currency: { id: 'usd' }, amount: 100 },
     });
-    assert.equal((changed['total'] as ExchangePortion).values['try'], 3450);
+    assert.equal((changed['total'] as MultiCurrencyAmount).values['try'], 3450);
     const moved = await sales.update('s2', { saleDate: '2026-11-07T08:00:00.000Z' });
     testMatch.like(moved['total'], { rateAt: '2026-11-07', values: { try: 3500 } });
     const more = await sales.update('s2', {
@@ -308,7 +305,7 @@ describe('trash purge', () => {
       .collection('trashes')
       .insert('t1::old', {
         id: 'old',
-        entity: 'test.portions.Basket',
+        entity: 'test.refs.Basket',
         ids: ['b3'],
         count: 1,
         createdAt: '2026-01-01T00:00:00.000Z',

@@ -101,7 +101,7 @@ describe('schema', () => {
     );
     assert.ok(sdl.includes('productsFilter('));
     assert.ok(sdl.includes('where: [FilterConditionInput!]'));
-    assert.ok(sdl.includes('productPairs('));
+    assert.ok(sdl.includes('productLookups('));
     for (const mutation of [
       'createProduct',
       'replaceProduct',
@@ -111,8 +111,8 @@ describe('schema', () => {
     ]) {
       assert.ok(sdl.includes(`  ${mutation}(`));
     }
-    assert.ok(sdl.includes('  country: CountryPair\n'));
-    assert.ok(sdl.includes('  markets: [CountryPair!]\n'));
+    assert.ok(sdl.includes('  country: CountryLookup\n'));
+    assert.ok(sdl.includes('  markets: [CountryLookup!]\n'));
     assert.ok(sdl.includes('  countryRecord: Country\n'));
     assert.ok(sdl.includes('  marketsRecord: [Country!]\n'));
     assert.ok(sdl.includes('  op: FilterOp!'));
@@ -177,7 +177,7 @@ describe('operations', () => {
     assert.equal(typeof gone.errors?.[0]?.message, 'string');
   });
 
-  test('[entity-t442] lists, filters and pairs with paging', async () => {
+  test('[entity-t442] lists, filters and lookups with paging', async () => {
     await run('mutation { createProduct(name: "Coffee", price: 30) { id } }');
     await run('mutation { createProduct(name: "Cocoa", price: 20) { id } }');
     const list = await run('{ products(limit: 1) { items { name } pagination { limit total } } }');
@@ -191,9 +191,9 @@ describe('operations', () => {
       productsFilter: { items: [{ name: 'Cocoa' }, { name: 'Coffee' }] },
     });
 
-    const pairs = await run('{ productPairs { items { id name } } }');
+    const lookups = await run('{ productLookups { items { id name } } }');
     testMatch.same(
-      (pairs.data?.['productPairs'] as { items: { name: string }[] }).items.map((p) => p.name),
+      (lookups.data?.['productLookups'] as { items: { name: string }[] }).items.map((p) => p.name),
       testMatch.someOf(['Coffee', 'Cocoa']),
     );
   });
@@ -205,7 +205,7 @@ describe('operations', () => {
     await run('mutation { createProduct(name: "Salt", country: { id: "TR" }) { id } }');
     const where =
       'where: [{ name: "name", op: IN, values: ["Bread", "Salt"] }], orderBy: [{ name: "name", direction: "asc" }]';
-    // The views of the products read their countries too (portions of the current mode).
+    // The views of the products read their countries too (refs of the current mode).
     countryLoads = 0;
     await run(`{ productsFilter(${where}) { items { name } } }`);
     const baseline = countryLoads;

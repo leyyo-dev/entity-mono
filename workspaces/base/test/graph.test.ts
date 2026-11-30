@@ -12,7 +12,7 @@ class Country {
 
 @Entity('test.graph.Brand', { mode: 'current' })
 class Brand {
-  @Relation(() => Country, { inPortion: true, onDelete: 'mark' }) country!: unknown;
+  @Relation(() => Country, { inRef: true, onDelete: 'mark' }) country!: unknown;
 }
 
 @Entity('test.graph.Product', { mode: 'current', onDelete: 'mark' })
@@ -34,7 +34,7 @@ class Line {
 
 @Entity('test.graph.Category', { mode: 'current' })
 class Category {
-  @Relation(() => Category, { inPortion: true }) parent!: unknown;
+  @Relation(() => Category, { inRef: true }) parent!: unknown;
 }
 
 const graph = entityMeta.graph([Country, Brand, Product, Sale, Line, Category]);
@@ -63,7 +63,7 @@ describe('edges', () => {
     );
   });
 
-  test('[entity-t166] mark needs a portion that follows its source', () => {
+  test('[entity-t166] mark needs a ref that follows its source', () => {
     assert.equal(
       testTool.codeOf(() => {
         @Entity('test.graph.BadMark', { mode: 'historical' })
@@ -82,14 +82,14 @@ describe('edges', () => {
 });
 
 describe('paths', () => {
-  test('[entity-t167] finds a source in nested portions; a historical hop stops following it', () => {
+  test('[entity-t167] finds a source in nested refs; a historical hop stops following it', () => {
     testMatch.same(summary(Country), [
       'Brand.country current mark',
       'Product.brand.country current mark',
       'Product.markets current mark',
       'Sale.brand.country historical mark',
     ]);
-    // Product puts nothing in its own portion, so a sale stores only the product's id.
+    // Product puts nothing in its own ref, so a sale stores only the product's id.
     testMatch.same(
       graph.pathsTo(Product).map((p) => p.path),
       ['product'],
@@ -104,7 +104,7 @@ describe('paths', () => {
     assert.equal(graph.pathsTo(Country).find((p) => p.path === 'markets')?.isMany, true);
   });
 
-  test('[entity-t168] a cycle is cut like the portion', () => {
+  test('[entity-t168] a cycle is cut like the ref', () => {
     testMatch.same(summary(Category), [
       'Category.parent current keep',
       'Category.parent.parent current keep',

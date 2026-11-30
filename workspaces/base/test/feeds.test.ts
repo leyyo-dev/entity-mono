@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
-import type { ExchangePortion } from '@leyyo/entity-types';
+import type { MultiCurrencyAmount } from '@leyyo/entity-types';
 import type { Repo } from '@leyyo/entity';
 import {
   entities,
@@ -35,20 +35,20 @@ const RegionItems = ['europe', 'asia'] as const;
 @Entity('test.feeds.Country', { mode: 'current' })
 class Country {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
+  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
 }
 
 @Entity('test.feeds.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
+  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
 }
 
 @Entity('test.feeds.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Brand, { onDelete: 'mark' }) brand!: { id: string };
-  @Field('object | undefined') @Exchange() price?: ExchangePortion;
+  @Field('object | undefined') @Exchange() price?: MultiCurrencyAmount;
 }
 
 // Version 1 had `title`; 2 renamed it to `label`.
@@ -188,7 +188,7 @@ afterEach(() => {
 });
 
 describe('the bulk writes of the workers, for a followed entity', () => {
-  test('[entity-t159] a portion refresh leaves one event per changed owner; an entity not followed none', async () => {
+  test('[entity-t159] a ref refresh leaves one event per changed owner; an entity not followed none', async () => {
     follow(Product);
     await countries.update('TR', { region: { id: 'asia' } });
     await settle();

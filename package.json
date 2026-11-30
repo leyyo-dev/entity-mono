@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-mono",
-  "description": "Entities of the Leyyo platform for Node.js: portions, projections, isolation, trash and cache-aside over document stores",
+  "description": "Entities of the Leyyo platform for Node.js: refs, projections, isolation, trash and cache-aside over document stores",
   "private": true,
   "keywords": [
     "leyyo",

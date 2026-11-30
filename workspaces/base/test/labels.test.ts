@@ -28,13 +28,13 @@ const StatusItems = ['draft', 'active'] as const;
 @Entity('test.labels.Country', { mode: 'current' })
 class Country {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
+  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
 }
 
 @Entity('test.labels.Product', { mode: 'current' })
 class Product {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
+  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
   @Field('object[]') @Enum(RegionItems, { isMany: true }) markets!: { id: string }[];
   @Field('object') @Enum(StatusItems) status!: { id: string };
 }

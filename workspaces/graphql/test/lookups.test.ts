@@ -8,17 +8,17 @@ import {
   entityContext,
   entityStores,
   Enum,
-  InPair,
-  pairSources,
+  InLookup,
+  lookupSources,
   Relation,
   RelationSettings,
   Repo,
   repositories,
   type EntityDocument,
-  type RemotePairSource,
+  type RemoteLookupSource,
 } from '@leyyo/entity';
-import type { Pair } from '@leyyo/entity-types';
-import { EntityResolver, pairTypes } from '@leyyo/entity-graphql';
+import type { DisplayLookup } from '@leyyo/entity-types';
+import { EntityResolver, lookupTypes } from '@leyyo/entity-graphql';
 import { graphqlEngine, GraphqlResolver, type GraphqlRuntime } from '@leyyo/graphql';
 import { BikeCategoryItems, veloBrands, veloFqns, veloModels } from '@leyyo/test-velo';
 import { printSchema } from 'graphql';
@@ -26,25 +26,26 @@ import { printSchema } from 'graphql';
 // The catalog service of Velo: bikes and their models are its own, the brands belong to the
 // supplier service and are read through its remote.
 
-/** A brand of another service: read through its remote only. */
+/** A brand of another service: read through its remote only; its logo makes it a display lookup. */
 @Entity(veloFqns.brand, { mode: 'current' })
 class Brand {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText | undefined') @InLookup('icon') logo?: string;
 }
 
 @Entity(veloFqns.model, { mode: 'current' })
 class BikeModel {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
-  @Field('object | undefined') @Relation(() => Brand, { inPortion: true }) brand?: unknown;
-  @Field('object | undefined') @Enum(BikeCategoryItems, { inPortion: true }) category?: unknown;
+  @Field('object | undefined') @Relation(() => Brand, { inRef: true }) brand?: unknown;
+  @Field('object | undefined') @Enum(BikeCategoryItems, { inRef: true }) category?: unknown;
 }
 
 @Entity(veloFqns.bike, { mode: 'current' })
 class Bike {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InPair('name') frameNumber!: string;
+  @Field('leyyo.core.PlainText') @InLookup('name') frameNumber!: string;
   @Field('object | undefined') @Relation(() => Brand) brand?: unknown;
   @Field('object | undefined') @Relation(() => BikeModel) model?: unknown;
   @Field('object[] | undefined') @Relation(() => BikeModel, { isMany: true }) fits?: unknown;
@@ -63,17 +64,17 @@ const MODELS = BRANDS.flatMap((b) => veloModels.filter((m) => m.brand === b.id).
 const remoteBrands = new Map(BRANDS.map((b) => [b.id, b.name]));
 /** The calls of the remote: the route and the ids of each. */
 const remoteCalls: { route: string; ids: string[] }[] = [];
-const brandRemote: RemotePairSource = {
-  pairsOf: ({ ids }) => {
-    remoteCalls.push({ route: 'pairsOf', ids });
-    const items: Pair[] = ids.flatMap((id) => {
+const brandRemote: RemoteLookupSource = {
+  lookupsOf: ({ ids }) => {
+    remoteCalls.push({ route: 'lookupsOf', ids });
+    const items: DisplayLookup[] = ids.flatMap((id) => {
       const name = remoteBrands.get(id);
       return name === undefined ? [] : [{ id, name }];
     });
     return Promise.resolve({ items });
   },
-  portionsOf: ({ ids }) => {
-    remoteCalls.push({ route: 'portionsOf', ids });
+  refsOf: ({ ids }) => {
+    remoteCalls.push({ route: 'refsOf', ids });
     const items: EntityDocument[] = ids.flatMap((id) => (remoteBrands.has(id) ? [{ id }] : []));
     return Promise.resolve({ items });
   },
@@ -114,7 +115,7 @@ beforeAll(async () => {
   config.load({ sources: [testTool.source()] });
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({ user: () => 'u1', language: () => 'en' });
-  pairSources.remote(Brand, brandRemote);
+  lookupSources.remote(Brand, brandRemote);
   const models = new (class extends Repo {
     constructor() {
       super(BikeModel, { collection: 'models', ids: 'given' });
@@ -154,20 +155,20 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  // No pair is kept, so every read goes to its source: the counts are those of a cold pair cache.
-  settings.$testSet(RelationSettings, { pairCacheTtlMs: 0 });
+  // No lookup is kept, so every read goes to its source: the counts are those of a cold lookup cache.
+  settings.$testSet(RelationSettings, { lookupCacheTtlMs: 0 });
 });
 
 afterAll(() => {
   entityStores.$testReset();
   repositories.$testReset();
-  pairSources.$testReset();
+  lookupSources.$testReset();
   entityContext.$testReset();
   settings.$testReset();
   config.$testReset();
 });
 
-/** The block of one type in the SDL, e.g. `type BikePair implements Pair { ... }`. */
+/** The block of one type in the SDL, e.g. `type BikeLookup implements Lookup { ... }`. */
 function block(sdl: string, head: string): string {
   const start = sdl.indexOf(`${head} {`);
   assert.ok(start >= 0, head);
@@ -175,43 +176,53 @@ function block(sdl: string, head: string): string {
 }
 
 describe('schema', () => {
-  test('[entity-t444] one interface Pair, a pair type per entity, relations typed as their pairs', () => {
+  test('[entity-t444] interfaces Lookup and DisplayLookup, a lookup type per entity, relations typed as their lookups', () => {
     const sdl = printSchema(runtime.schema);
     assert.equal(
-      block(sdl, 'interface Pair'),
-      'interface Pair {\n  id: ID!\n  name: String!\n  icon: String\n  color: String\n  bgColor: String\n  url: String\n}',
+      block(sdl, 'interface Lookup'),
+      'interface Lookup {\n  id: ID!\n  name: String!\n}',
+    );
+    assert.equal(
+      block(sdl, 'interface DisplayLookup implements Lookup'),
+      'interface DisplayLookup implements Lookup {\n  id: ID!\n  name: String!\n  icon: String\n  color: String\n  bgColor: String\n  url: String\n}',
+    );
+    // A brand has a display key (its logo), a model none.
+    assert.ok(
+      block(sdl, 'type BrandLookup implements DisplayLookup & Lookup').includes('  icon: String\n'),
     );
     // Nothing tells a related record that is gone from one that never existed.
     assert.ok(!sdl.includes('isDeleted'));
-    // A relation of the model's portion is a field of its pair type.
-    assert.ok(block(sdl, 'type BikeModelPair implements Pair').includes('  brand: BrandPair\n'));
+    // A relation of the model's ref is a field of its lookup type.
+    assert.ok(
+      block(sdl, 'type BikeModelLookup implements Lookup').includes('  brand: BrandLookup\n'),
+    );
     const bike = block(sdl, 'type Bike');
     for (const field of [
-      '  brand: BrandPair\n',
-      '  model: BikeModelPair\n',
-      '  fits: [BikeModelPair!]\n',
+      '  brand: BrandLookup\n',
+      '  model: BikeModelLookup\n',
+      '  fits: [BikeModelLookup!]\n',
       '  brandRecord: Brand\n',
-      '  category: BikeCategoryPair\n',
-      '  uses: [BikeCategoryPair!]\n',
+      '  category: BikeCategoryLookup\n',
+      '  uses: [BikeCategoryLookup!]\n',
     ]) {
       assert.ok(bike.includes(field), field);
     }
-    assert.ok(sdl.includes('  bikePair(id: String!): BikePair\n'));
-    assert.ok(sdl.includes('  bikePairsOf(\n'));
-    assert.ok(sdl.includes('): BikePairHttpList\n'));
+    assert.ok(sdl.includes('  bikeLookup(id: String!): BikeLookup\n'));
+    assert.ok(sdl.includes('  bikeLookupsOf(\n'));
+    assert.ok(sdl.includes('): BikeLookupHttpList\n'));
   });
 });
 
-describe('pairs', () => {
-  test('[entity-t445] pairsOf answers the pairs of the ids in their order, without missing ones', async () => {
+describe('lookups', () => {
+  test('[entity-t445] lookupsOf answers the lookups of the ids in their order, without missing ones', async () => {
     const [first, second, third] = bikeIds;
     const result = await run(
-      'query ($ids: [String!]!) { bikePairsOf(ids: $ids) { items { id name } pagination { limit total } } }',
+      'query ($ids: [String!]!) { bikeLookupsOf(ids: $ids) { items { id name } pagination { limit total } } }',
       { ids: [third, 'gone', first, second] },
     );
     assert.equal(result.errors, undefined);
     testMatch.same(result.data, {
-      bikePairsOf: {
+      bikeLookupsOf: {
         items: [
           { id: third, name: 'VL-2026-000003' },
           { id: first, name: 'VL-2026-000001' },
@@ -222,31 +233,31 @@ describe('pairs', () => {
     });
   });
 
-  test('[entity-t446] pairsOf takes at most 1000 ids', async () => {
+  test('[entity-t446] lookupsOf takes at most 1000 ids', async () => {
     const ids = Array.from({ length: 1001 }, (_, i) => `bike-${String(i)}`);
     const result = await run(
-      'query ($ids: [String!]!) { bikePairsOf(ids: $ids) { items { id } } }',
+      'query ($ids: [String!]!) { bikeLookupsOf(ids: $ids) { items { id } } }',
       {
         ids,
       },
     );
-    testMatch.same(result.data, { bikePairsOf: null });
+    testMatch.same(result.data, { bikeLookupsOf: null });
     assert.equal(result.errors?.length, 1);
   });
 
-  test('[entity-t447] pair answers one pair; a missing record is an error', async () => {
-    const one = await run('query ($id: String!) { bikePair(id: $id) { __typename id name } }', {
+  test('[entity-t447] lookup answers one lookup; a missing record is an error', async () => {
+    const one = await run('query ($id: String!) { bikeLookup(id: $id) { __typename id name } }', {
       id: bikeIds[0],
     });
     testMatch.same(one.data, {
-      bikePair: { __typename: 'BikePair', id: bikeIds[0], name: 'VL-2026-000001' },
+      bikeLookup: { __typename: 'BikeLookup', id: bikeIds[0], name: 'VL-2026-000001' },
     });
-    const gone = await run('{ bikePair(id: "gone") { id } }');
-    testMatch.same(gone.data, { bikePair: null });
+    const gone = await run('{ bikeLookup(id: "gone") { id } }');
+    testMatch.same(gone.data, { bikeLookup: null });
     assert.equal(gone.errors?.length, 1);
   });
 
-  test('[entity-t448] a relation is its pair, nested relations too; one fragment reads any pair', async () => {
+  test('[entity-t448] a relation is its lookup, nested relations too; one fragment reads any lookup', async () => {
     const result = await run(
       `query ($id: String!) {
         bike(id: $id) {
@@ -255,7 +266,7 @@ describe('pairs', () => {
           fits { __typename name }
         }
       }
-      fragment short on Pair { id name }`,
+      fragment short on Lookup { id name }`,
       { id: bikeIds[0] },
     );
     assert.equal(result.errors, undefined);
@@ -265,7 +276,7 @@ describe('pairs', () => {
       bike: {
         brand: { id: brand?.id, name: brand?.name },
         model: { id: model?.id, name: model?.name, brand: { id: brand?.id, name: brand?.name } },
-        fits: [{ __typename: 'BikeModelPair', name: model?.name }],
+        fits: [{ __typename: 'BikeModelLookup', name: model?.name }],
       },
     });
   });
@@ -312,7 +323,7 @@ describe('reads', () => {
     // The three brands of the six bikes in one call of the remote.
     testMatch.same(
       remoteCalls.map((c) => ({ route: c.route, ids: [...c.ids].sort() })),
-      [{ route: 'pairsOf', ids: BRANDS.map((b) => b.id).sort() }],
+      [{ route: 'lookupsOf', ids: BRANDS.map((b) => b.id).sort() }],
     );
   });
 
@@ -324,27 +335,29 @@ describe('reads', () => {
     testMatch.same(storeReads(), {
       'bikes.find': 1,
       'bikes.count': 1,
-      // The pairs of the views, then the records of modelRecord.
+      // The lookups of the views, then the records of modelRecord.
       'models.getMany': 2,
     });
   });
 });
 
 describe('enums', () => {
-  test('[entity-t452] an enum list has its own pair type with the key as ID', () => {
+  test('[entity-t452] an enum list has its own lookup type with the key as ID', () => {
     const sdl = printSchema(runtime.schema);
     assert.equal(
-      block(sdl, 'type BikeCategoryPair implements Pair'),
-      'type BikeCategoryPair implements Pair {\n  id: ID!\n  name: String!\n  icon: String\n  color: String\n  bgColor: String\n  url: String\n}',
+      block(sdl, 'type BikeCategoryLookup implements Lookup'),
+      'type BikeCategoryLookup implements Lookup {\n  id: ID!\n  name: String!\n}',
     );
-    // An enum of a portion is a field of its pair type.
+    // An enum of a ref is a field of its lookup type.
     assert.ok(
-      block(sdl, 'type BikeModelPair implements Pair').includes('  category: BikeCategoryPair\n'),
+      block(sdl, 'type BikeModelLookup implements Lookup').includes(
+        '  category: BikeCategoryLookup\n',
+      ),
     );
-    assert.equal(pairTypes.ofEnum(BikeCategoryItems), pairTypes.ofEnum(BikeCategoryItems));
+    assert.equal(lookupTypes.ofEnum(BikeCategoryItems), lookupTypes.ofEnum(BikeCategoryItems));
   });
 
-  test('[entity-t453] enum fields answer the pairs the views fill', async () => {
+  test('[entity-t453] enum fields answer the lookups the views fill', async () => {
     const result = await run(
       `query ($id: String!) {
         bike(id: $id) {
@@ -358,13 +371,13 @@ describe('enums', () => {
     assert.equal(result.errors, undefined);
     const bike = result.data?.['bike'] as Record<string, Record<string, unknown> | undefined>;
     const category = bike['category'] ?? {};
-    testMatch.like(category, { __typename: 'BikeCategoryPair', id: 'gravel' });
+    testMatch.like(category, { __typename: 'BikeCategoryLookup', id: 'gravel' });
     assert.equal(typeof category['name'], 'string');
     testMatch.same(bike['uses'], [{ id: 'city' }, { id: 'touring' }]);
     testMatch.same(bike['model'], { category: { id: 'road' } });
   });
 
   test('[entity-t454] an enum list without an FQN is a developer error', () => {
-    assert.throws(() => pairTypes.ofEnum(['a', 'b']), DeveloperError);
+    assert.throws(() => lookupTypes.ofEnum(['a', 'b']), DeveloperError);
   });
 });

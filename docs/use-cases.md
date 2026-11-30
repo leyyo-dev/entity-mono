@@ -6,40 +6,40 @@ each API. One section per feature: the situation a team meets, what a NestJS tea
 today, what Leyyo offers, and what it brings. The design behind each one is in `design.md` and
 `search.md`; the section numbers below point there.
 
-## One definition drives every shape: view, pair, portion (2026-11-01)
+## One definition drives every shape: view, lookup, ref (2026-11-01)
 
 **Situation.** A record leaves a service in several shapes: the full record for a detail page, a
 small `{ id, name }` item for combo boxes and auto-suggest, and a copy embedded in other records.
-Teams write `toView`, `toPair` and `toPortion` by hand for every entity, and the copies drift: a
+Teams write `toView`, `toLookup` and `toRef` by hand for every entity, and the copies drift: a
 field added to the entity is forgotten in one of them.
 
 **In NestJS.** `class-transformer` with `@Expose({ groups })` and `ClassSerializerInterceptor` hides
-or shows fields of one class, which works well for views. A pair or an embedded copy is a new
+or shows fields of one class, which works well for views. A lookup or an embedded copy is a new
 shape, so it is a second DTO and a mapping function, written and tested by hand per entity.
 
 **What Leyyo offers.** The field decorators say what belongs where; the repository projects every
-shape from the one class (`repo.view`, `repo.views`, `repo.pair`, `repo.pairs`, `repo.portion`).
+shape from the one class (`repo.view`, `repo.views`, `repo.lookup`, `repo.lookups`, `repo.ref`).
 
 ```ts
 @Entity('velo.catalog.Bike', { isolation: ['tenant'], mode: 'current' })
 class Bike {
-  @Field('leyyo.core.PlainText') @InPair('name') @Filterable() @Sortable() title!: string;
-  @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
-  @Field('object') @Enum(BikeStatusItems, { inPortion: true }) status!: { id: string };
+  @Field('leyyo.core.PlainText') @InLookup('name') @Filterable() @Sortable() title!: string;
+  @Field('object') @Relation(() => Supplier, { inRef: true }) supplier!: { id: string };
+  @Field('object') @Enum(BikeStatusItems, { inRef: true }) status!: { id: string };
 }
 ```
 
 **What it brings.**
 
 - No hand-written mapping code per entity; a new field is placed once.
-- A portion holds only ids by construction (`inPortion` on `@Relation` or `@Enum`), checked at
+- A ref holds only ids by construction (`inRef` on `@Relation` or `@Enum`), checked at
   startup with a developer error, so embedded copies never carry stale names.
-- `entityMeta.of(cls)` and `entityMeta.portion(cls)` give the same metadata to every other layer
+- `entityMeta.of(cls)` and `entityMeta.ref(cls)` give the same metadata to every other layer
   (HTTP, GraphQL, search, indexes, the build manifest).
 
 **entity-u39**
 
-## A pair looks the same for every entity (2026-11-01, built 2026-11-08)
+## A lookup looks the same for every entity (2026-11-01, built 2026-11-08)
 
 **Situation.** Every list on screen needs a short label for related records: a combo box, a chip,
 an auto-suggest. When each entity answers its own shape (`label`, `title`, `displayName`), the
@@ -48,27 +48,27 @@ front end writes a mapper per entity and a generic combo is impossible.
 **In NestJS.** Nothing fixes such a shape; each team defines its own "lookup" DTO and route per
 entity.
 
-**What Leyyo offers.** A pair has fixed keys, `id`, `name` and the optional `icon`, `color`,
-`bgColor`, `url`, all strings, and every entity serves the same pair routes
-(`GET /bikes/pairs?query=`, `POST /bikes/pairs` with ids, `GET /bikes/pairs/:id`).
+**What Leyyo offers.** A lookup has fixed keys, `id`, `name` and the optional `icon`, `color`,
+`bgColor`, `url`, all strings, and every entity serves the same lookup routes
+(`GET /bikes/lookups?query=`, `POST /bikes/lookups` with ids, `GET /bikes/lookups/:id`).
 
 ```ts
-@Entity('velo.Status', { pair: { color: (d) => (d.isActive ? '#2e7d32' : '#c62828') } })
+@Entity('velo.Status', { lookup: { color: (d) => (d.isActive ? '#2e7d32' : '#c62828') } })
 class Status {
-  @Field('unknown') @I18n() @InPair('name') title!: Record<string, string>;
-  @Field('leyyo.core.PlainText | undefined') @InPair('icon') icon?: string;
+  @Field('unknown') @I18n() @InLookup('name') title!: Record<string, string>;
+  @Field('leyyo.core.PlainText | undefined') @InLookup('icon') icon?: string;
 }
 ```
 
 **What it brings.**
 
-- One combo component and one pair pool in the front end serve every entity.
+- One combo component and one lookup pool in the front end serve every entity.
 - `I18n` names come out in the caller's language; enum values get their label as the name.
 - A missing related record still shows: `{ id: '55', name: '?55' }` instead of a failed page.
 
 **entity-u40**
 
-## Relations embedded as portions: reads without joins (2026-11-01)
+## Relations embedded as refs: reads without joins (2026-11-01)
 
 **Situation.** Lists filter and group by related data: bikes by the country of their supplier,
 sales by brand. With foreign keys only, every such list is a join, and on a document store
@@ -78,14 +78,14 @@ sales by brand. With foreign keys only, every such list is a join, and on a docu
 MikroORM populate) and that is the right tool there. On document stores Mongoose has subdocuments
 and `populate`, but what is copied into a subdocument, and keeping it current, is the team's job.
 
-**What Leyyo offers.** A relation is always an object and its portion is embedded in the owner:
+**What Leyyo offers.** A relation is always an object and its ref is embedded in the owner:
 `supplier: { id, city: { id, country: { id } } }`. Filters and indexes use the paths
 (`supplier.city.country.id`) directly; views fill the names in when read (section 4, 5.1.1).
 
 **What it brings.**
 
 - Filters and groupings over related data run in one query on any document or JSON store.
-- Starting with `{ id }` keeps data future-proof: a portion can grow nested ids without breaking
+- Starting with `{ id }` keeps data future-proof: a ref can grow nested ids without breaking
   readers.
 - Cycles are cut by definition (`cycleDepth`), so the shape is fixed and indexable.
 
@@ -103,7 +103,7 @@ hand-written job: a Mongoose post-save hook or a queue consumer that pages throu
 offset and a checkpoint.
 
 **What Leyyo offers.** Each edge says `mode: 'historical'` or `'current'`. A change of a source's
-portion writes `{entity}.portion-changed` to the outbox; `EntityWorker` updates the owners in
+ref writes `{entity}.ref-changed` to the outbox; `EntityWorker` updates the owners in
 batches selected by a condition the batch makes false, so every batch is idempotent.
 
 ```ts
@@ -137,7 +137,7 @@ MikroORM), done by the database, which is simpler and better for relational data
 stores, and for a soft delete, nothing marks or cascades; it is written by hand.
 
 **What Leyyo offers.** `onDelete` sits on the edge: `keep` (default, nothing is written), `mark`
-(the owner's portion gets the source's trash id, `brand: { id: 'b1', _trashId: 't-42' }`) or
+(the owner's ref gets the source's trash id, `brand: { id: 'b1', _trashId: 't-42' }`) or
 `cascade` (owners go to the same trash and come back with it). `entityMeta.graph()` builds the
 dependency graph that every cross-entity feature reads.
 
@@ -181,7 +181,7 @@ deleted or cannot be read, so the answer gives nothing away about other records.
 
 **entity-u44**
 
-## One read per target entity: batches, request memo, pair caches (2026-11-08)
+## One read per target entity: batches, request memo, lookup caches (2026-11-08)
 
 **Situation.** A page of 100 bikes with a supplier, a city and a country each is the classic
 N+1: hundreds of reads for names. GraphQL makes it worse.
@@ -192,46 +192,46 @@ cache of names across pods is written by hand.
 
 **What Leyyo offers.** The relation map of an entity collects the ids per target over every
 record and field and reads each target once, all targets at the same time. Reads of one tick are
-joined into one `getMany`; what a call read stays in its context (`asl.memo`); pairs stay in a
-local pair cache (5 minutes) and, opt-in, in a shared pair cache on `@leyyo/cache`
-(`RelationSettings.sharedPairCache`), cleared by `{entity}.pair-changed` events.
+joined into one `getMany`; what a call read stays in its context (`asl.memo`); lookups stay in a
+local lookup cache (5 minutes) and, opt-in, in a shared lookup cache on `@leyyo/cache`
+(`RelationSettings.sharedLookupCache`), cleared by `{entity}.lookup-changed` events.
 
 **What it brings.**
 
 - No dataloader wiring: `repo.views(docs)` and search documents batch by themselves.
-- A renamed brand reaches every pod and every service that holds its pair, through one topic per
+- A renamed brand reaches every pod and every service that holds its lookup, through one topic per
   entity.
 - A write retires the shared key (`retire`), so a read that started before the write cannot put
-  the old pair back.
+  the old lookup back.
 
 **entity-u45**
 
 ## Entities of another service as relation targets (2026-11-08)
 
 **Situation.** An order service stores bikes of a catalog service. It needs to check the
-bike exists, embed its portion, and show its name, without copying the catalog's code or
+bike exists, embed its ref, and show its name, without copying the catalog's code or
 database.
 
 **In NestJS.** An HTTP client per service, hand-written lookups, and a cache of names with its own
 invalidation; nothing ties it to the relation on the entity.
 
-**What Leyyo offers.** Every entity FQN has a pair source: the local repository, or the remote of
+**What Leyyo offers.** Every entity FQN has a lookup source: the local repository, or the remote of
 another service, registered once. The remote is the same `EntityApi` contract the other service
-serves, so `pairsOf`, `portionsOf` and `portionsByCode` answer the same shapes as a local
+serves, so `lookupsOf`, `refsOf` and `refsByCode` answer the same shapes as a local
 repository.
 
 ```ts
 @Remote({ baseUrl: () => config.get(ShopConfig).url })
 export class BikeRemote extends BikeApi {}
 
-pairSources.remote(Bike, inject(BikeRemote));
+lookupSources.remote(Bike, inject(BikeRemote));
 ```
 
 **What it brings.**
 
 - A relation to a remote entity works like a local one, going in and going out.
-- The remote's pairs go through the same local and shared pair caches, cleared by its pair events.
-- The portion routes take a machine token only, so users never read portions directly.
+- The remote's lookups go through the same local and shared lookup caches, cleared by its lookup events.
+- The ref routes take a machine token only, so users never read refs directly.
 
 **entity-u46**
 
@@ -244,7 +244,7 @@ invoice, a customer.
 `entityType` and `entityId` columns and resolve them by hand.
 
 **What Leyyo offers.** `@Polymorphic()` stores `{ entity, id }` (the FQN and the id), checks that
-the record exists going in, fills its pair going out, and filters by `about.entity` and `about.id`.
+the record exists going in, fills its lookup going out, and filters by `about.entity` and `about.id`.
 
 ```ts
 @Field('object') @Polymorphic() @Filterable() about!: { entity: string; id: string };
@@ -446,7 +446,7 @@ a date; `@Exchange` stores an amount in every currency of the application at the
 
 ```ts
 @Field('leyyo.core.PlainText') @DateParts() @Filterable() saleDate!: string;
-@Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: ExchangePortion;
+@Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: MultiCurrencyAmount;
 // stored: total.values = { try: 3450, usd: 100, eur: 86.25, inr: 8625 }
 ```
 
@@ -468,7 +468,7 @@ values must be translated too, and a list should answer in the caller's language
 record fields are a JSON column flattened by hand in every serializer.
 
 **What Leyyo offers.** `@I18n()` fields hold `{ en, tr, ... }` and come out flat in the caller's
-language in views and pairs; labels live in `assets/i18n/{language}.json` under the entity's FQN
+language in views and lookups; labels live in `assets/i18n/{language}.json` under the entity's FQN
 (`meta`, `property`, `actions`, with `#hint`-style variations), read through `@leyyo/common-i18n`.
 
 **What it brings.**
@@ -636,7 +636,7 @@ class Customer {
 - The store, its backups and the cache hold AES-256-GCM payloads only; changing one is detected.
 - A tenant's payload copied into another tenant's record fails to read.
 - Mistakes are found at start: an encrypted field that is also filterable, unique, searched, in the
-  pair or in a portion, and an entity with encrypted fields but no data protection, are developer
+  lookup or in a ref, and an entity with encrypted fields but no data protection, are developer
   errors.
 
 **entity-u60**
@@ -681,7 +681,7 @@ awaited and retried by `EntitySearchFeeder`. A list with `query` asks the search
 only, then reads the records with the filters of the request.
 
 ```ts
-@Field('leyyo.core.PlainText') @Search('high') @InPair('name') title!: string;
+@Field('leyyo.core.PlainText') @Search('high') @InLookup('name') title!: string;
 
 entities.hook(searchIndexHook(engine));
 ```
@@ -795,8 +795,8 @@ orderBy: [-total]
 - Mistakes are `InvalidFilterError` (422), never a server error: `starts` on a number or a number
   for a text field is refused before it reaches the store.
 - The entity path and `httpListFilter` take the same operators on a field.
-- Literal and enum fields and the paths of a portion (`brand.country.id`, `makers[].id`) are
-  checked by their own types too; a path outside the portion is checked by its values only.
+- Literal and enum fields and the paths of a ref (`brand.country.id`, `makers[].id`) are
+  checked by their own types too; a path outside the ref is checked by its values only.
 - Reports group by relations and name the groups like views do.
 
 **entity-u65** entity-t533, entity-t534, entity-t535, entity-t635
@@ -804,7 +804,7 @@ orderBy: [-total]
 ## Standard HTTP routes and GraphQL fields from the entity (2026-11-12)
 
 **Situation.** Every entity needs the same dozen routes: list, filter, one, create, replace,
-patch, remove, clone, pairs, portions. Each service writes them again, with small differences.
+patch, remove, clone, lookups, refs. Each service writes them again, with small differences.
 
 **In NestJS.** `@nestjsx/crud` did this for TypeORM and is no longer maintained; `nestjs-query`
 covers GraphQL and REST with its own model.
@@ -827,36 +827,40 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
   `{ except }`.
 - `POST /:id/recover` brings a deleted record back by its id, on every entity with a trash.
 - Bodies are checked against the entity's `@Field`s before the repository sees them.
-- The portion routes take machine tokens only.
+- The ref routes take machine tokens only.
 
 **entity-u66**
 
 **entity-e603** entity-t600, entity-t601, entity-t602 — The view and the inputs are named after the entity in the documents (`velo.orders.OrderView`, `velo.orders.OrderCreate`); the inputs shared by every entity are one type (`leyyo.entity.http.IdsDto`)
 
-## Pairs in GraphQL: one `Pair` interface, a pair type per entity (2026-11-19, todo [34])
+## Lookups in GraphQL: one `Lookup` interface, a lookup type per entity (2026-11-19, todo [34])
 
 **Situation.** A bike list in the web shop shows the brand and the model of every bike, and the
 brand's name inside the model too. Over GraphQL the relation was `brand: JSON`: the front end got
-the filled pair but no type for it, so its codegen typed it `any`, and a combo of brands had no
-query for the pairs of the ids it holds.
+the filled lookup but no type for it, so its codegen typed it `any`, and a combo of brands had no
+query for the lookups of the ids it holds.
 
 **In NestJS.** `@nestjs/graphql` resolves `brand` with a `@ResolveField` and a DataLoader that each
 team writes, and declares a `BrandSummary` object type by hand; a shared summary shape across
 entities is an interface each type has to repeat.
 
-**What Leyyo offers.** `EntityResolver(Bike)` types every relation as the pair the views fill it
-with: `brand: BrandPair`, `model: BikeModelPair` with its own `brand: BrandPair`, a relation of
-many `[BikeModelPair!]`. Every pair type implements `interface Pair { id name icon color bgColor
-url }`, so one front-end component and one fragment render any of them. The pair queries follow
-the REST routes: `bikePairs(query)`, `bikePairsOf(ids)` (at most 1000, in the order of the ids,
-records that are gone left out) and `bikePair(id)`.
+**What Leyyo offers.** `EntityResolver(Bike)` types every relation as the lookup the views fill it
+with: `brand: BrandLookup`, `model: BikeModelLookup` with its own `brand: BrandLookup`, a relation of
+many `[BikeModelLookup!]`. Every lookup type implements `interface Lookup { id name }`, and the
+lookup type of an entity with a display key (a logo, a status color) also
+`interface DisplayLookup { id name icon color bgColor url }` (2026-11-30), so one front-end
+component and one fragment render any of them. The lookup queries follow
+the REST routes: `bikeLookups(query)`, `bikeLookupsOf(ids)` (at most 1000, in the order of the ids,
+records that are gone left out) and `bikeLookup(id)`.
 
 ```graphql
-fragment short on Pair {
+fragment short on Lookup {
   id
   name
-  icon
-  color
+  ... on DisplayLookup {
+    icon
+    color
+  }
 }
 
 {
@@ -879,12 +883,12 @@ fragment short on Pair {
 
 **What it brings.**
 
-- No extra read: the pairs come from the views, one read per target entity for the whole page
-  through the pair cache or the remote's `pairsOf`, never one per bike (20 bikes of 3 brands: the
-  page, one read of the models, one `pairsOf` call for the brands).
-- Codegen sees `BrandPair` and `Pair`; `brandRecord` still loads the full brand when a screen needs
+- No extra read: the lookups come from the views, one read per target entity for the whole page
+  through the lookup cache or the remote's `lookupsOf`, never one per bike (20 bikes of 3 brands: the
+  page, one read of the models, one `lookupsOf` call for the brands).
+- Codegen sees `BrandLookup`, `Lookup` and `DisplayLookup`; `brandRecord` still loads the full brand when a screen needs
   it.
-- Portions stay inside the services: GraphQL shows only pairs.
+- Refs stay inside the services: GraphQL shows only lookups.
 
 **entity-u67**
 
@@ -950,7 +954,7 @@ CouchbaseEntityStore.create().store('main').attach(); // the entity store `main`
 
 ## Loops in the application lifecycle (2026-11-16)
 
-**Situation.** The relay, the worker, the search feeder and the pair listener must start when the
+**Situation.** The relay, the worker, the search feeder and the lookup listener must start when the
 application is ready and stop in the right order on shutdown, or events are sent to handlers that
 already stopped.
 
@@ -1062,7 +1066,7 @@ class RepairTicket {
 - Every write path, workers and cascades included, marked as system changes.
 - Personal values never leave the service in clear.
 - One outbox row per record write: the cost of a history; consumers subscribe to the topics they
-  need, so the portion workers, the search feeder and the ClickHouse mirror are not woken by them.
+  need, so the ref workers, the search feeder and the ClickHouse mirror are not woken by them.
 
 **entity-u73** entity-t170, entity-t171, entity-t172
 
@@ -1081,7 +1085,7 @@ needs it; nothing asks for a permission or logs it.
 
 **What Leyyo offers.** `repo.across(options?)` gives a read-only view over every isolation, or a
 given set (`{ isolations: [{ branch: 'velo-istanbul' }, { branch: 'velo-kobenhavn' }] }`): `find`,
-`get`, `getMany`, `exists`, `list` and `pairs`. Every call asks `permissionCheck` for
+`get`, `getMany`, `exists`, `list` and `lookups`. Every call asks `permissionCheck` for
 `<entity FQN>:across` with no fallback (a service without a security hook refuses it,
 `AcrossDeniedError`) and is logged (`info`) with the caller and what it read. There are no writes.
 
@@ -1182,7 +1186,7 @@ creation.
 **What Leyyo offers.** `ids: 'uuid'`, the default, makes a UUID version 7 (RFC 9562, the `v7` of
 `@leyyo/util-uuid`): it starts with the time, so new ids go into the index in order and sort
 roughly by creation. Records made before keep their version 4 ids; both are UUIDs of the same
-form, so reads, pairs, relations and the code check take either.
+form, so reads, lookups, relations and the code check take either.
 
 **entity-u619** entity-t614
 
@@ -1203,12 +1207,12 @@ remote or a repository that the application registers in its own `@OnReady` hook
 the order of the hooks. `EntityControllerHost` of `@leyyo/entity-http` checks that the entity of every
 `EntityController` has its repository (`leyyo.entity.no-repository`); `EntitySourceHost` of
 `@leyyo/entity` checks that every relation target of a repository has a repository or a remote
-(`leyyo.entity.no-pair-source`). Both join the application when the package is imported; the
+(`leyyo.entity.no-lookup-source`). Both join the application when the package is imported; the
 error's fix names the module to import.
 
 ```ts
 // src/main.ts
-import './catalog/brand.repo'; // without it the start fails with leyyo.entity.no-pair-source
+import './catalog/brand.repo'; // without it the start fails with leyyo.entity.no-lookup-source
 ```
 
 **What it brings.**

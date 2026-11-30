@@ -8,7 +8,7 @@ import {
   Entity,
   entityContext,
   entityNames,
-  EntityPairListener,
+  EntityLookupListener,
   EntitySearchFeeder,
   entityStores,
   EntityWorker,
@@ -258,7 +258,7 @@ describe('lifecycle events', () => {
   test('[entity-t175] a worker job writes record-updated as the system', async () => {
     const ticket = await newTicket();
     await clear();
-    // A mark job of a relation (here called by hand): the owner's portion gets the trash id.
+    // A mark job of a relation (here called by hand): the owner's ref gets the trash id.
     const bikeId = (ticket['bike'] as { id: string }).id;
     assert.equal(await tickets.markOwners('bike', bikeId, { branch }, 'trash-velo-1', true), 1);
     const [updated] = await ticketEvents('record-updated');
@@ -286,13 +286,13 @@ describe('protection', () => {
 });
 
 describe('event data of another shape', () => {
-  test('[entity-t177] the worker, the search feeder and the pair listener skip it without a native error', async () => {
+  test('[entity-t177] the worker, the search feeder and the lookup listener skip it without a native error', async () => {
     const lines = logger.$testCapture();
     const topic = entityNames.eventTopic(veloFqns.bike, 'record-trashed');
     const handlers = [
       new EntityWorker({ purgesTrash: false }),
       new EntitySearchFeeder(),
-      new EntityPairListener(),
+      new EntityLookupListener(),
     ];
     try {
       for (const handler of handlers) {
@@ -304,7 +304,7 @@ describe('event data of another shape', () => {
         ]) {
           await handler.handle(topic, data as unknown as OutboxEvent['data']);
           await handler.handle(
-            entityNames.pairTopic(veloFqns.bike),
+            entityNames.lookupTopic(veloFqns.bike),
             data as unknown as OutboxEvent['data'],
           );
         }

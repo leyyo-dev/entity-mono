@@ -1,11 +1,11 @@
 {
   "leyyo.entity.http.EntityRoute": {
-    "pairs": "Search pairs",
-    "pairsOf": "Pairs by id",
-    "pair": "One pair",
-    "portionsOf": "Portions by id",
-    "portionsByCode": "Portions by code",
-    "portion": "One portion",
+    "lookups": "Search lookups",
+    "lookupsOf": "Lookups by id",
+    "lookup": "One lookup",
+    "refsOf": "Refs by id",
+    "refsByCode": "Refs by code",
+    "ref": "One ref",
     "filter": "Filter",
     "report": "Report",
     "list": "List",

@@ -1,11 +1,11 @@
 // leyyo-define:literal
 const ITEMS = [
-  'pairs',
-  'pairsOf',
-  'pair',
-  'portionsOf',
-  'portionsByCode',
-  'portion',
+  'lookups',
+  'lookupsOf',
+  'lookup',
+  'refsOf',
+  'refsByCode',
+  'ref',
   'filter',
   'report',
   'list',

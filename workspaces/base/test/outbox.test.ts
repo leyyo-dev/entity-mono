@@ -43,14 +43,14 @@ const RegionItems = ['europe', 'asia'] as const;
 class Country {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
-  @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
+  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
 }
 
 @Entity('test.outbox.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
-  @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
+  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
 }
 
 @Entity('test.outbox.Product', { isolation: ['tenant'], mode: 'current' })
@@ -158,17 +158,17 @@ describe('writes', () => {
     });
   });
 
-  test('[entity-t209] a change of a followed portion field writes an event with its record', async () => {
+  test('[entity-t209] a change of a followed ref field writes an event with its record', async () => {
     await clear();
     const country = await countries.update('TR', { region: { id: 'asia' } });
     const events = await waiting();
-    // The record's lifecycle event first, then the portion event.
+    // The record's lifecycle event first, then the ref event.
     testMatch.same(
       events.map((e) => e.topic),
-      ['test.outbox.country.record-updated', 'test.outbox.country.portion-changed'],
+      ['test.outbox.country.record-updated', 'test.outbox.country.ref-changed'],
     );
     testMatch.like(events[1], {
-      topic: 'test.outbox.country.portion-changed',
+      topic: 'test.outbox.country.ref-changed',
       key: countries.urn(country),
       dataVersion: 1,
       data: {
@@ -182,7 +182,7 @@ describe('writes', () => {
     assert.ok(!('isolation' in (events[1]?.data ?? {})));
   });
 
-  test('[entity-t210] a change outside the portion writes only the record-updated of its record', async () => {
+  test('[entity-t210] a change outside the ref writes only the record-updated of its record', async () => {
     await clear();
     await countries.update('TR', { name: 'Turkey' });
     const events = await waiting();
@@ -238,7 +238,7 @@ describe('relay', () => {
     await broker.subscribe<EntityEventData>({
       topics: [
         ...Object.values(ENTITY_TOPICS),
-        'test.outbox.country.portion-changed',
+        'test.outbox.country.ref-changed',
         'test.outbox.country.record-updated',
         'test.outbox.brand.record-trashed',
         'test.outbox.brand.record-recovered',
@@ -328,7 +328,7 @@ describe('settings', () => {
     await clear();
     await countries.update('TR', { region: { id: 'asia' } });
     await countries.update('TR', { region: { id: 'europe' } });
-    // Each update writes its record-updated and its portion-changed.
+    // Each update writes its record-updated and its ref-changed.
     settings.$testSet(OutboxSettings, { batchSize: 1 });
     const relay = new OutboxRelay({ broker });
     assert.equal(await relay.runOnce(), 1);
@@ -375,7 +375,7 @@ describe('relay without a broker', () => {
     // Unavailable: the round stops and the event counts no attempt.
     await assert.rejects(relay.runOnce(), ServiceUnavailableError);
     assert.equal((await waiting())[0]?.attempts, undefined);
-    // Its record-updated and its portion-changed.
+    // Its record-updated and its ref-changed.
     assert.equal((await waiting()).length, 2);
     isDown = false;
     assert.equal(await relay.runOnce(), 2);

@@ -71,7 +71,7 @@ describe('files through the memory hook', () => {
   test('[entity-t624] an upload gives a newly file; a record that keeps it claims it after the write', async () => {
     const cover = await upload('cover.txt', 'cover');
     testMatch.like(await hook.info(cover.id), { state: 'newly', owners: [] });
-    // The front end sends the pair the upload gave; only its id is stored.
+    // The front end sends the lookup the upload gave; only its id is stored.
     const bike = await bikes.insert({ name: 'VX', cover });
     const id = String(bike['id']);
     testMatch.same(bike['cover'], { id: cover.id });
@@ -104,7 +104,7 @@ describe('files through the memory hook', () => {
     testMatch.same(
       hook.calls
         .slice(before)
-        // The write checks the file it gains first (`pairs`); the outbox claims and releases.
+        // The write checks the file it gains first (`pairs` of the file hook); the outbox claims and releases.
         .filter((c) => c.op !== 'pairs')
         .map((c) => [c.op, [...c.files].sort()]),
       [
@@ -121,7 +121,7 @@ describe('files through the memory hook', () => {
     await drainOutbox(relay);
   });
 
-  test('[entity-t626] reads give the pairs of the files; a deleted record releases them all; a trashed one keeps them', async () => {
+  test('[entity-t626] reads give the lookups of the files; a deleted record releases them all; a trashed one keeps them', async () => {
     const [cover, manual] = await Promise.all([
       upload('cover.txt', 'cover'),
       upload('manual.txt', 'manual'),
@@ -129,7 +129,7 @@ describe('files through the memory hook', () => {
     const bike = await bikes.insert({
       name: 'VX',
       cover: { id: cover.id },
-      manual: { pair: manual, custom: { caption: 'Service manual' } },
+      manual: { lookup: manual, custom: { caption: 'Service manual' } },
     });
     const id = String(bike['id']);
     await drainOutbox(relay);
@@ -137,7 +137,7 @@ describe('files through the memory hook', () => {
     testMatch.like(view, {
       cover: { id: cover.id, name: 'cover.txt', mimeType: 'text/plain', sizeBytes: 5 },
       manual: {
-        pair: { id: manual.id, name: 'manual.txt' },
+        lookup: { id: manual.id, name: 'manual.txt' },
         custom: { caption: 'Service manual' },
       },
     });

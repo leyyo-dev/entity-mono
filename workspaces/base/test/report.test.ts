@@ -13,7 +13,7 @@ import {
   Filterable,
   FilterFieldError,
   InHistory,
-  InPair,
+  InLookup,
   InvalidFilterError,
   queryFilters,
   Relation,
@@ -32,16 +32,16 @@ defineLiteral(StatusItems, 'test.report.ProductStatus');
 @Entity('test.report.Supplier', { isolation: ['tenant'], mode: 'current' })
 class Supplier {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InPair('name') name!: string;
+  @Field('leyyo.core.PlainText') @InLookup('name') name!: string;
 }
 
 @Entity('test.report.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InPair('name') title!: string;
-  @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
-  @Field('object') @Enum(StatusItems, { inPortion: true }) status!: { id: string };
-  /** An entity field, but neither filterable nor in the pair or the portion: others never read it. */
+  @Field('leyyo.core.PlainText') @InLookup('name') title!: string;
+  @Field('object') @Relation(() => Supplier, { inRef: true }) supplier!: { id: string };
+  @Field('object') @Enum(StatusItems, { inRef: true }) status!: { id: string };
+  /** An entity field, but neither filterable nor in the lookup or the ref: others never read it. */
   @Field('leyyo.core.PlainText | undefined') @InHistory() cost?: string;
 }
 
@@ -104,7 +104,7 @@ afterAll(() => {
 });
 
 describe('reports', () => {
-  test('[entity-t354] a YAML report groups by a relation in a portion and names it', async () => {
+  test('[entity-t354] a YAML report groups by a relation in a ref and names it', async () => {
     const report = await lines.report(`
 from: test.report.OrderLine
 select:
@@ -224,7 +224,7 @@ offset: 10
 });
 
 describe('columns', () => {
-  test('[entity-t360] a field below a grouped relation that its portion does not hold is read from the records', async () => {
+  test('[entity-t360] a field below a grouped relation that its ref does not hold is read from the records', async () => {
     const report = await lines.report(`
 select:
   - product
@@ -255,7 +255,7 @@ orderBy: [product]
     ]);
   });
 
-  test('[entity-t361] columns of a request: a relation at the end gives its pair; unknown fields are refused', async () => {
+  test('[entity-t361] columns of a request: a relation at the end gives its lookup; unknown fields are refused', async () => {
     const report = await lines.report({
       groupBy: ['product'],
       columns: ['product.supplier'],
@@ -314,7 +314,7 @@ select:
 });
 
 describe('requests from callers', () => {
-  test('[entity-t364] a column is a field its entity shows: filterable, in its pair or its portion', async () => {
+  test('[entity-t364] a column is a field its entity shows: filterable, in its lookup or its ref', async () => {
     await assert.rejects(
       lines.report({
         groupBy: ['product'],
@@ -448,7 +448,7 @@ describe('field rules of the caller', () => {
         lines.report({ groupBy: ['product'], columns: ['product.supplier.name'], values: count }),
         hidden({ field: 'product.supplier.name', use: 'select' }),
       );
-      // A grouped relation keeps its id; the hidden fields of its portion are left out.
+      // A grouped relation keeps its id; the hidden fields of its ref are left out.
       const report = await lines.report({
         groupBy: ['product.supplier'],
         values: count,

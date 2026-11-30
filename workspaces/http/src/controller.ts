@@ -9,7 +9,7 @@ import {
   type Repo,
 } from '@leyyo/entity';
 import { AllowM2m, Authenticate, AuthorizeRecord, RequireM2m } from '@leyyo/security';
-import type { Pair, ReportRequest, ReportRow } from '@leyyo/entity-types';
+import type { DisplayLookup, ReportRequest, ReportRow } from '@leyyo/entity-types';
 import type {
   CodesInput,
   EntityApiClass,
@@ -18,7 +18,7 @@ import type {
   IdInput,
   IdsInput,
   PageInput,
-  PairSearchInput,
+  LookupSearchInput,
   RevisionInput,
   ViewInput,
 } from './api.ts';
@@ -58,11 +58,11 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
 }
 
 /**
- * Serves an entity's contract from its repository: views and pairs out, lists with their paging,
+ * Serves an entity's contract from its repository: views and lookups out, lists with their paging,
  * 201 on create and clone, 204 on delete (to the trash, or for good without one) and on recover
  * (back from the trash by the record's id).
  *
- * The portion routes (`portionsOf`, `portionsByCode`, `portion`) are for services only: they
+ * The ref routes (`refsOf`, `refsByCode`, `ref`) are for services only: they
  * authenticate the call (`@Authenticate()` of `@leyyo/security`, the `defaultSchemes` of the
  * security provider) and take only a machine token (`@RequireM2m()`, a user's token is 403),
  * which passes the permission rules of the class (`@AllowM2m()`).
@@ -136,11 +136,11 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async pairs(input: PairSearchInput): Promise<HttpList<Pair>> {
+    override async lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>> {
       const r = repo();
-      // A pair search looks at the high and middle fields only.
-      // Only the fields of a pair are read (all of them when a pair key is computed).
-      const select = r.pairSelect();
+      // A lookup search looks at the high and middle fields only.
+      // Only the fields of a lookup are read (all of them when a lookup key is computed).
+      const select = r.lookupSelect();
       const page = await r.list(input.query === undefined ? {} : { query: input.query }, {
         limit: input.limit,
         offset: input.offset,
@@ -148,7 +148,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         ...(select === undefined ? {} : { select }),
       });
       return HttpList.of(
-        page.items.map((d) => r.pair(d)),
+        page.items.map((d) => r.lookup(d)),
         page.pagination,
       );
     }
@@ -156,46 +156,46 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async pairsOf(input: IdsInput): Promise<HttpList<Pair>> {
-      // The caller's ids: read with the query filter, like `pair`.
+    override async lookupsOf(input: IdsInput): Promise<HttpList<DisplayLookup>> {
+      // The caller's ids: read with the query filter, like `lookup`.
       const r = repo();
       const docs = await r.getMany(input.ids);
-      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.pair(d)])));
+      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.lookup(d)])));
     }
 
     /**
      *
      */
-    override async pair(input: IdInput): Promise<Pair> {
+    override async lookup(input: IdInput): Promise<DisplayLookup> {
       const r = repo();
-      return r.pair(await r.get(input.id));
+      return r.lookup(await r.get(input.id));
     }
 
     /** For services only: a machine token. */
     @Authenticate()
     @RequireM2m()
     @AllowM2m()
-    override async portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
+    override async refsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
       const r = repo();
       const docs = await r.getMany(input.ids);
-      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.portion(d)])));
+      return HttpList.of(docs.flatMap((d) => (d === undefined ? [] : [r.ref(d)])));
     }
 
     /** For services only: a machine token. */
     @Authenticate()
     @RequireM2m()
     @AllowM2m()
-    override async portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
-      return HttpList.of(await repo().portionsByCode(input.codes));
+    override async refsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
+      return HttpList.of(await repo().refsByCode(input.codes));
     }
 
     /** For services only: a machine token. */
     @Authenticate()
     @RequireM2m()
     @AllowM2m()
-    override async portion(input: IdInput): Promise<EntityDocument> {
+    override async ref(input: IdInput): Promise<EntityDocument> {
       const r = repo();
-      return r.portion(await r.get(input.id));
+      return r.ref(await r.get(input.id));
     }
 
     /**

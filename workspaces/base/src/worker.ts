@@ -41,7 +41,7 @@ const DELETE_EVENTS: readonly EntityEvent[] = [
 ];
 
 /**
- * Runs the bulk jobs that entity events start: propagation of changed portions to the owners that
+ * Runs the bulk jobs that entity events start: propagation of changed refs to the owners that
  * follow them, and the `mark` and `cascade` of deleted sources. Every job reads the current state of
  * the source, never the event's copy, and works in batches that a crash or a second delivery
  * continues safely.
@@ -50,8 +50,8 @@ const DELETE_EVENTS: readonly EntityEvent[] = [
  * pod of the service takes each event, and a job that fails fails the event, so the broker tries it
  * again and moves it to its dead letters at last). The application gives the hub where topics are
  * heard (`hub.useTopics(brokerHubTopics(broker))`). The topics are the shared ones of
- * `ENTITY_TOPICS`, the `{entity}.portion-changed` of every entity another one follows through a
- * `current` portion path, and the `{entity}.record-trashed`, `.record-recovered` and
+ * `ENTITY_TOPICS`, the `{entity}.ref-changed` of every entity another one follows through a
+ * `current` ref path, and the `{entity}.record-trashed`, `.record-recovered` and
  * `.record-removed` of every entity a relation with an `onDelete` other than `keep` points to.
  *
  * ```ts
@@ -291,7 +291,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
   }
 
   /**
-   * Needs every topic of the graph not needed yet: the shared topics, the portion topic of every
+   * Needs every topic of the graph not needed yet: the shared topics, the ref topic of every
    * source of a `current` path, the delete topics of every source whose deletes owners act on.
    */
   private _follow(): void {
@@ -300,7 +300,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     for (const source of graph.nodes) {
       const fqn = entityMeta.of(source).fqn;
       if (graph.currentPathsTo(source).length > 0) {
-        topics.push(entityNames.eventTopic(fqn, 'portion-changed'));
+        topics.push(entityNames.eventTopic(fqn, 'ref-changed'));
       }
       if (graph.edgesTo(source).some((e) => e.onDelete !== 'keep')) {
         topics.push(...DELETE_EVENTS.map((event) => entityNames.eventTopic(fqn, event)));
@@ -330,7 +330,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       return;
     }
     switch (event) {
-      case 'portion-changed':
+      case 'ref-changed':
         await this._propagate(source, data);
         return;
       case 'record-trashed':
@@ -358,7 +358,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     }
     const isolation = data.isolation ?? {};
     // From the store, never the cache, and not behind the event (`RecordBehindError` rejects it, so
-    // it comes again): an older portion written into the owners would stay there for good.
+    // it comes again): an older ref written into the owners would stay there for good.
     const current = await sourceRepo.readIn(isolation, data.id, { revision: data.revision });
     if (current === undefined) {
       // Deleted meanwhile; its delete event does what is left.
@@ -368,9 +368,9 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       const owner = repositories.find(path.owner);
       for (const field of data.fields ?? []) {
         const count =
-          (await owner?.refreshPortions(path, field, current, isolation, this._bulk())) ?? 0;
+          (await owner?.refreshRefs(path, field, current, isolation, this._bulk())) ?? 0;
         if (count > 0) {
-          log.info('portions refreshed', {
+          log.info('refs refreshed', {
             entity: data.entity,
             id: data.id,
             path: path.path,

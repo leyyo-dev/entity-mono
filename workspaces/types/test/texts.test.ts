@@ -1,6 +1,6 @@
 import { describe, test } from 'vitest';
 import { testMatch } from '@leyyo/core/testing';
-import { FilterOpItems, PairKeyItems, ReportFnItems } from '@leyyo/entity-types';
+import { FilterOpItems, LookupKeyItems, ReportFnItems } from '@leyyo/entity-types';
 import en from '../src/assets/i18n/en.json' with { type: 'json' };
 
 // Every exported literal value and error class has an en text (the leyyo `txt` rule).
@@ -12,7 +12,7 @@ describe('en texts', () => {
       testMatch.same(Object.keys(texts[fqn] ?? {}).sort(), [...items].sort(), fqn);
     };
     check('leyyo.entity.FilterOp', FilterOpItems);
-    check('leyyo.entity.PairKey', PairKeyItems);
+    check('leyyo.entity.LookupKey', LookupKeyItems);
     check('leyyo.entity.ReportFn', ReportFnItems);
   });
 });

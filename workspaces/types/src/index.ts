@@ -1,12 +1,13 @@
 export type {
-  DatePortion,
+  DateParts,
   EntityId,
-  ExchangePortion,
-  Pair,
-  PairWrap,
-  Portion,
-  RecordPortion,
+  MultiCurrencyAmount,
+  BaseLookup,
+  DisplayLookup,
+  LookupWrap,
+  BaseRef,
   RecordRef,
+  RecordIdentity,
   Stored,
   StoredFields,
   SysUser,
@@ -14,7 +15,7 @@ export type {
   SystemFields,
 } from './entity.ts';
 export { FilterOpItems, type FilterOp } from './filter-op.ts';
-export { PairKeyItems, type PairKey } from './pair-key.ts';
+export { LookupKeyItems, type LookupKey } from './lookup-key.ts';
 export { ReportFnItems, type ReportFn } from './report-fn.ts';
 export { SearchLevelItems, type SearchLevel } from './search-level.ts';
 export type { ReportRequest, ReportRow, ReportValue } from './report.ts';

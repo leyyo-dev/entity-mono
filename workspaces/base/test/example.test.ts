@@ -1,5 +1,5 @@
 /**
- * An example schema with portions four levels deep: a product stores its supplier, the supplier's
+ * An example schema with refs four levels deep: a product stores its supplier, the supplier's
  * city, the city's country and the country's region. Order lines keep the product as it was sold.
  */
 import { afterAll, beforeAll, describe, test } from 'vitest';
@@ -15,7 +15,7 @@ import {
   Enum,
   Filterable,
   I18n,
-  InPair,
+  InLookup,
   Relation,
   Repo,
   repositories,
@@ -35,16 +35,16 @@ const ProductStatusItems = ['draft', 'active', 'retired'] as const;
 @Entity('velo.shop.Country', { mode: 'current' })
 class Country {
   @Field('leyyo.core.PlainText') id!: string;
-  @Field('unknown') @I18n() @InPair('name') name!: Record<string, string>;
-  @Field('leyyo.core.PlainText') @InPair('icon') flag!: string;
-  @Field('object') @Enum(RegionItems, { inPortion: true }) region!: { id: string };
+  @Field('unknown') @I18n() @InLookup('name') name!: Record<string, string>;
+  @Field('leyyo.core.PlainText') @InLookup('icon') flag!: string;
+  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
 }
 
 @Entity('velo.shop.City', { mode: 'current' })
 class City {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
-  @Field('object') @Relation(() => Country, { inPortion: true }) country!: { id: string };
+  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
 }
 
 // ── Data of a tenant ─────────────────────────────────────────────────────
@@ -53,7 +53,7 @@ class City {
 class Supplier {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @Unique() name!: string;
-  @Field('object') @Relation(() => City, { inPortion: true }) city!: { id: string };
+  @Field('object') @Relation(() => City, { inRef: true }) city!: { id: string };
 }
 
 @Entity('velo.shop.Category', { isolation: ['tenant'], mode: 'current' })
@@ -61,7 +61,7 @@ class Category {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
   @Field('object | undefined')
-  @Relation(() => Category, { inPortion: true, cycleDepth: 1 })
+  @Relation(() => Category, { inRef: true, cycleDepth: 1 })
   parent?: { id: string };
 }
 
@@ -69,10 +69,10 @@ class Category {
 class Product {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @Unique() code!: string;
-  @Field('leyyo.core.PlainText') @InPair('name') @Filterable() @Sortable() title!: string;
-  @Field('object') @Relation(() => Supplier, { inPortion: true }) supplier!: { id: string };
-  @Field('object') @Relation(() => Category, { inPortion: true }) category!: { id: string };
-  @Field('object') @Enum(ProductStatusItems, { inPortion: true }) @Filterable() status!: {
+  @Field('leyyo.core.PlainText') @InLookup('name') @Filterable() @Sortable() title!: string;
+  @Field('object') @Relation(() => Supplier, { inRef: true }) supplier!: { id: string };
+  @Field('object') @Relation(() => Category, { inRef: true }) category!: { id: string };
+  @Field('object') @Enum(ProductStatusItems, { inRef: true }) @Filterable() status!: {
     id: string;
   };
 }
@@ -161,7 +161,7 @@ beforeAll(async () => {
   await categories.insert({ id: 'c2', name: 'Erkek', parent: { id: 'c1' } });
   await categories.insert({ id: 'c3', name: 'Gömlek', parent: { id: 'c2' } });
 
-  // Only ids go in; the repository fills every portion from the stored sources.
+  // Only ids go in; the repository fills every ref from the stored sources.
   product = await products.insert({
     code: 'SH-1',
     title: 'Keten Gömlek',
@@ -184,7 +184,7 @@ afterAll(() => {
   entityContext.$testReset();
 });
 
-describe('stored portions', () => {
+describe('stored refs', () => {
   test('[entity-t154] a product stores its supplier four levels deep, and the category twice up', () => {
     testMatch.same(product['supplier'], {
       id: testMatch.anyOf(String),
@@ -193,7 +193,7 @@ describe('stored portions', () => {
     testMatch.same(product['category'], { id: 'c3', parent: { id: 'c2', parent: { id: 'c1' } } });
   });
 
-  test('[entity-t155] an order line stores the product as it was sold, its portion included', () => {
+  test('[entity-t155] an order line stores the product as it was sold, its ref included', () => {
     testMatch.same(line['product'], {
       id: product['id'],
       supplier: product['supplier'],
@@ -204,7 +204,7 @@ describe('stored portions', () => {
 });
 
 describe('filled views', () => {
-  test('[entity-t156] every level gets its pair, in the caller language', async () => {
+  test('[entity-t156] every level gets its lookup, in the caller language', async () => {
     const view = await lines.viewOf(line);
     testMatch.like(view['product'], {
       name: 'Keten Gömlek',

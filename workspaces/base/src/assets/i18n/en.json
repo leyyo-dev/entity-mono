@@ -1,5 +1,5 @@
 {
-  "leyyo.entity.PortionMode": {
+  "leyyo.entity.RefMode": {
     "historical": "Historical",
     "current": "Current"
   },
@@ -24,7 +24,7 @@
     "remove": "Delete for good"
   },
   "leyyo.entity.EntityEvent": {
-    "portion-changed": "Portion changed",
+    "ref-changed": "BaseRef changed",
     "record-created": "Created",
     "record-updated": "Changed",
     "record-trashed": "Moved to the trash",
@@ -43,7 +43,7 @@
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",
     "RelationNotFoundError": "{{entity}}.{{field}} refers to a missing record {{id}}",
-    "InvalidPortionError": "{{entity}}.{{field}} is not a valid portion",
+    "InvalidRefError": "{{entity}}.{{field}} is not a valid ref",
     "InvalidCodeError": "{{entity}}.{{field}} has the form of an id",
     "UnknownFieldError": "{{entity}} has no fields {{fields}}",
     "FilterFieldError": "{{entity}} cannot {{use}} by {{field}}",

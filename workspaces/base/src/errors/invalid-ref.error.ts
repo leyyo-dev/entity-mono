@@ -3,6 +3,6 @@ import { FQN } from '../namespace.ts';
 
 /** A relation or enum value is not `{ id }` (or `{ id }[]`), or the enum has no such key. */
 @ErrorDef(FQN, {
-  message: '{{entity}}.{{field}} is not a valid portion',
+  message: '{{entity}}.{{field}} is not a valid ref',
 })
-export class InvalidPortionError extends UnprocessableContentError {}
+export class InvalidRefError extends UnprocessableContentError {}

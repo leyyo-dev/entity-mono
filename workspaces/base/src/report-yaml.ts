@@ -37,7 +37,7 @@ export interface ReportQuery {
  * ```
  *
  * `groupBy` defaults to the fields of `select`; there a field below a grouped relation that its
- * portion does not hold is a column, read from the related records (`product.title`). With an
+ * ref does not hold is a column, read from the related records (`product.title`). With an
  * explicit `groupBy`, the other fields of `select` are columns. An operator without values takes `true`
  * (`{ not-null: true }`), one with several takes a list (`{ in: [a, b] }`).
  */

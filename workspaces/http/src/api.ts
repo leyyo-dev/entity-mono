@@ -35,7 +35,7 @@ import type {
   FilterCondition,
   FilterOp,
   FilterOrder,
-  Pair,
+  DisplayLookup,
   ReportFn,
   ReportRequest,
   ReportRow,
@@ -68,12 +68,12 @@ export interface ViewInput {
   actions?: boolean;
 }
 
-/** A page of pairs; `query` searches the high and middle fields (needs `entities.hook(...)`). */
-export interface PairSearchInput extends PageInput {
+/** A page of lookups; `query` searches the high and middle fields (needs `entities.hook(...)`). */
+export interface LookupSearchInput extends PageInput {
   query?: string;
 }
 
-/** The most ids (or codes) of one `POST .../pairs`, `.../portions` or `.../portions/find`. */
+/** The most ids (or codes) of one `POST .../lookups`, `.../refs` or `.../refs/find`. */
 const MAX_IDS = 1000;
 
 /** A list has at most this many items; more is a `ValidationError` (4xx) of the input. */
@@ -107,22 +107,30 @@ class ReportValueDto {
 }
 setFqn(ReportValueDto, 'leyyo.entity.http.ReportValueDto');
 
-/** A pair as the routes send it (`Pair` of `@leyyo/entity-types`): the id and the display keys. */
-class PairDto {
+/** A lookup as the routes send it (`BaseLookup` of `@leyyo/entity-types`): the id and the name. */
+class LookupDto {
   @Field('leyyo.core.PlainText | leyyo.core.Integer') id!: string | number;
   @Field('leyyo.core.PlainText') name!: string;
+}
+setFqn(LookupDto, 'leyyo.entity.http.LookupDto');
+
+/**
+ * A lookup with the display keys (`DisplayLookup` of `@leyyo/entity-types`): of an entity whose
+ * lookup has a display key, and of who wrote.
+ */
+class DisplayLookupDto extends LookupDto {
   @Field('leyyo.core.PlainText | undefined') icon?: string;
   @Field('leyyo.core.PlainText | undefined') color?: string;
   @Field('leyyo.core.PlainText | undefined') bgColor?: string;
   @Field('leyyo.core.PlainText | undefined') url?: string;
 }
-setFqn(PairDto, 'leyyo.entity.http.PairDto');
+setFqn(DisplayLookupDto, 'leyyo.entity.http.DisplayLookupDto');
 
 /** Who wrote, as the routes send it (`SysUserView` of `@leyyo/entity-types`). */
 class SysUserViewDto {
-  @Field('leyyo.entity.http.PairDto | undefined') user?: Pair;
-  @Field('leyyo.entity.http.PairDto | undefined') client?: Pair;
-  @Field('leyyo.entity.http.PairDto | undefined') actor?: Pair;
+  @Field('leyyo.entity.http.DisplayLookupDto | undefined') user?: DisplayLookup;
+  @Field('leyyo.entity.http.DisplayLookupDto | undefined') client?: DisplayLookup;
+  @Field('leyyo.entity.http.DisplayLookupDto | undefined') actor?: DisplayLookup;
   @Field('leyyo.core.PlainText | undefined') kind?: string;
   @Field('leyyo.core.PlainText | undefined') source?: string;
 }
@@ -155,19 +163,19 @@ class ViewQueryDto extends PageQuery {
 }
 setFqn(ViewQueryDto, 'leyyo.entity.http.ViewQueryDto');
 
-/** A page of pairs and the text searched. Shared by every entity, so a document has it once. */
-class PairSearchDto extends PageQuery {
+/** A page of lookups and the text searched. Shared by every entity, so a document has it once. */
+class LookupSearchDto extends PageQuery {
   @Query() @Field('leyyo.core.PlainText | undefined') query?: string;
 }
-setFqn(PairSearchDto, 'leyyo.entity.http.PairSearchDto');
+setFqn(LookupSearchDto, 'leyyo.entity.http.LookupSearchDto');
 
-/** The ids of `POST .../pairs` and `.../portions`. Shared by every entity, so a document has it once. */
+/** The ids of `POST .../lookups` and `.../refs`. Shared by every entity, so a document has it once. */
 class IdsDto {
   @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) ids!: string[];
 }
 setFqn(IdsDto, 'leyyo.entity.http.IdsDto');
 
-/** The codes of `POST .../portions/find`. Shared by every entity, so a document has it once. */
+/** The codes of `POST .../refs/find`. Shared by every entity, so a document has it once. */
 class CodesDto {
   @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) codes!: string[];
 }
@@ -192,12 +200,12 @@ class ReportDto extends PageQuery {
 }
 setFqn(ReportDto, 'leyyo.entity.http.ReportDto');
 
-/** The ids whose pairs are wanted (at most 1000). */
+/** The ids whose lookups are wanted (at most 1000). */
 export interface IdsInput {
   ids: string[];
 }
 
-/** The codes whose portions are wanted (`@Unique({ isCode: true })`, at most 1000). */
+/** The codes whose refs are wanted (`@Unique({ isCode: true })`, at most 1000). */
 export interface CodesInput {
   codes: string[];
 }
@@ -220,12 +228,12 @@ export interface ReportInput extends PageInput, ReportRequest {
  *
  * | Method | Path | Does |
  * | --- | --- | --- |
- * | `pairs` | `GET /pairs?limit&offset` | a page of pairs |
- * | `pairsOf` | `POST /pairs` | the pairs of the ids in the body |
- * | `pair` | `GET /pairs/:id` | one pair |
- * | `portionsOf` | `POST /portions` | the portions of the ids in the body; services only |
- * | `portionsByCode` | `POST /portions/find` | the portions of the codes in the body; services only |
- * | `portion` | `GET /portions/:id` | one portion; services only |
+ * | `lookups` | `GET /lookups?limit&offset` | a page of lookups |
+ * | `lookupsOf` | `POST /lookups` | the lookups of the ids in the body |
+ * | `lookup` | `GET /lookups/:id` | one lookup |
+ * | `refsOf` | `POST /refs` | the refs of the ids in the body; services only |
+ * | `refsByCode` | `POST /refs/find` | the refs of the codes in the body; services only |
+ * | `ref` | `GET /refs/:id` | one ref; services only |
  * | `filter` | `POST /filter?limit&offset` | a page of views that match the filter in the body |
  * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
  * | `list` | `GET ?limit&offset` | a page of views |
@@ -239,12 +247,12 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `raw` | `GET /:id/raw` | the record as stored; needs `<entity FQN>:raw` |
  */
 export interface EntityApiShape {
-  pairs(input: PairSearchInput): Promise<HttpList<Pair>>;
-  pairsOf(input: IdsInput): Promise<HttpList<Pair>>;
-  pair(input: IdInput): Promise<Pair>;
-  portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>>;
-  portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>>;
-  portion(input: IdInput): Promise<EntityDocument>;
+  lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>>;
+  lookupsOf(input: IdsInput): Promise<HttpList<DisplayLookup>>;
+  lookup(input: IdInput): Promise<DisplayLookup>;
+  refsOf(input: IdsInput): Promise<HttpList<EntityDocument>>;
+  refsByCode(input: CodesInput): Promise<HttpList<EntityDocument>>;
+  ref(input: IdInput): Promise<EntityDocument>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
   list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>>;
@@ -263,7 +271,7 @@ export interface EntityApiShape {
  * a trash). Give either `routes` or `except`, not both.
  */
 export interface EntityApiOptions {
-  /** Only these routes: `{ routes: ['pairs', 'pairsOf', 'pair', 'list', 'one'] }`. */
+  /** Only these routes: `{ routes: ['lookups', 'lookupsOf', 'lookup', 'list', 'one'] }`. */
   readonly routes?: readonly EntityRoute[];
   /** Every route but these: `{ except: ['remove', 'clone'] }`. */
   readonly except?: readonly EntityRoute[];
@@ -388,14 +396,14 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
  *
  * // A subset: the other methods stay on the class, but are no routes (the server answers 404).
  * @HttpApi('/countries')
- * export class CountryApi extends EntityApi(Country, { routes: ['pairs', 'pairsOf', 'pair', 'list', 'one'] }) {}
+ * export class CountryApi extends EntityApi(Country, { routes: ['lookups', 'lookupsOf', 'lookup', 'list', 'one'] }) {}
  * ```
  * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.http.missing-field-type`,
  * `leyyo.entity.http.invalid-routes`.
  */
 export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): EntityApiClass {
   const inputs = inputsOf(entity);
-  // What the routes send: a view or a portion is a part of the record, its fields as declared,
+  // What the routes send: a view or a ref is a part of the record, its fields as declared,
   // with the system fields of every entity (the leyyo rule `pag.3`).
   // Who wrote, by its class: an FQN held only weakly by an older @leyyo/core lost a class named by
   // text alone at a collection (common-1339); the class is kept alive here too.
@@ -411,7 +419,9 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   // Its component is `velo.orders.OrderView`, its list `leyyo.http.HttpList_velo.orders.OrderView`.
   entityNames.nameType(View, entity, 'View', 'EntityApi');
   const view = View;
-  const pairs = HttpList.type(PairDto);
+  // The entity's lookup: with the display keys only when one of them has a source.
+  const lookup = entityMeta.of(entity).lookup.isDisplay ? DisplayLookupDto : LookupDto;
+  const lookups = HttpList.type(lookup);
   const views = HttpList.type(view);
   const served = routesOn(
     getFqn(entity) ?? entity.name,
@@ -434,52 +444,52 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('pairs', Get('/pairs'), Input(PairSearchDto), Output(pairs))
-    pairs(input: PairSearchInput): Promise<HttpList<Pair>> {
+    @On('lookups', Get('/lookups'), Input(LookupSearchDto), Output(lookups))
+    lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>> {
       return contract(input);
     }
 
     /**
      *
      */
-    @On('pairsOf', Post('/pairs'), Input(IdsDto), Output(pairs), Status(200))
-    pairsOf(input: IdsInput): Promise<HttpList<Pair>> {
+    @On('lookupsOf', Post('/lookups'), Input(IdsDto), Output(lookups), Status(200))
+    lookupsOf(input: IdsInput): Promise<HttpList<DisplayLookup>> {
       return contract(input);
     }
 
     /**
      *
      */
-    @On('pair', Get('/pairs/:id'), Input(IdOnlyDto), Output(PairDto))
-    pair(input: IdInput): Promise<Pair> {
+    @On('lookup', Get('/lookups/:id'), Input(IdOnlyDto), Output(lookup))
+    lookup(input: IdInput): Promise<DisplayLookup> {
       return contract(input);
     }
 
     /**
-     * The portions of the ids, as other entities embed them (`{ id }` and the portion's fields),
+     * The refs of the ids, as other entities embed them (`{ id }` and the ref's fields),
      * in their order; missing ones are left out and `pagination` is `{}`. For services only: the
      * controller takes a machine token alone (`@RequireM2m()` of `@leyyo/security`).
      */
-    @On('portionsOf', Post('/portions'), Input(IdsDto), Output(views), Status(200))
-    portionsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
+    @On('refsOf', Post('/refs'), Input(IdsDto), Output(views), Status(200))
+    refsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 
     /**
-     * The portions of the codes (`@Unique({ isCode: true })`), each with its code under the code
+     * The refs of the codes (`@Unique({ isCode: true })`), each with its code under the code
      * field's name, so the caller can tell which code named which record; missing ones are left
      * out, an entity without a code field answers no items, `pagination` is `{}`. A service that
-     * embeds the entity sends here what `portionsOf` did not find as an id: only this service
-     * knows the form of its ids. For services only, like `portionsOf`.
+     * embeds the entity sends here what `refsOf` did not find as an id: only this service
+     * knows the form of its ids. For services only, like `refsOf`.
      */
-    @On('portionsByCode', Post('/portions/find'), Input(CodesDto), Output(views), Status(200))
-    portionsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
+    @On('refsByCode', Post('/refs/find'), Input(CodesDto), Output(views), Status(200))
+    refsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 
-    /** One portion; a missing record is 404. For services only, like `portionsOf`. */
-    @On('portion', Get('/portions/:id'), Input(IdOnlyDto), Output(view))
-    portion(input: IdInput): Promise<EntityDocument> {
+    /** One ref; a missing record is 404. For services only, like `refsOf`. */
+    @On('ref', Get('/refs/:id'), Input(IdOnlyDto), Output(view))
+    ref(input: IdInput): Promise<EntityDocument> {
       return contract(input);
     }
 

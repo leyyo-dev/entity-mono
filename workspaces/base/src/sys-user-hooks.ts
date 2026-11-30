@@ -1,22 +1,22 @@
 import { attachGuard, DeveloperError, isHookTransport, logger, testResets } from '@leyyo/core';
 import type { HookTransport } from '@leyyo/core';
-import type { Pair } from '@leyyo/entity-types';
+import type { DisplayLookup } from '@leyyo/entity-types';
 
 const log = logger.named('leyyo.entity.SysUserHooks');
 
-/** How long a pair a hook gave is kept in the process (`cas.1.5`): 10 minutes. */
+/** How long a lookup a hook gave is kept in the process (`cas.1.5`): 10 minutes. */
 const TTL_MS = 600_000;
-/** At most this many pairs are kept; the oldest go first. */
+/** At most this many lookups are kept; the oldest go first. */
 const MAX_KEPT = 10_000;
 
 /**
- * Names the users (or the clients) of `createdBy` / `updatedBy` in responses: their pairs by id.
+ * Names the users (or the clients) of `createdBy` / `updatedBy` in responses: their lookups by id.
  * The users come from the service of the users, the clients from the OIDC service; one object may
  * serve both (`users.hook(iam)` and `clients.hook(iam)`).
  */
 export interface SysUserHook {
-  /** The pairs of the ids it knows, in any order; an id it does not know is left out. */
-  pairs(ids: readonly string[]): Promise<readonly Pair[]>;
+  /** The lookups of the ids it knows, in any order; an id it does not know is left out. */
+  lookups(ids: readonly string[]): Promise<readonly DisplayLookup[]>;
 }
 
 /**
@@ -25,11 +25,11 @@ export interface SysUserHook {
  */
 export interface SysUserHooksLeyyo {
   /**
-   * The pairs of the ids, in their order: `{ id, name: id }` for every id while no hook is
+   * The lookups of the ids, in their order: `{ id, name: id }` for every id while no hook is
    * attached, `{ id, name: '?{id}' }` for an id the hook does not know or when it fails. Never
    * rejects.
    */
-  pairs(ids: readonly string[]): Promise<Pair[]>;
+  lookups(ids: readonly string[]): Promise<DisplayLookup[]>;
 }
 
 /**
@@ -39,13 +39,13 @@ export interface SysUserHooksLeyyo {
 export interface SysUserHooks {
   /**
    * Attaches the hook: a `SysUserHook`, or a transport whose `request` answers
-   * `entity.user-pairs` / `entity.client-pairs` with `{ ids }`. One hook answers; only the
+   * `entity.user-lookups` / `entity.client-lookups` with `{ ids }`. One hook answers; only the
    * application attaches.
    * @throws {DeveloperError} `leyyo.entity.sys-user-hooked-twice` for a second hook; the errors of
    * `attachGuard`.
    */
   hook(value: SysUserHook | HookTransport): void;
-  /** Only for tests: forgets the hook and the pairs kept. */
+  /** Only for tests: forgets the hook and the lookups kept. */
   $testReset(): void;
   /**
    * The view for the packages of leyyo.
@@ -54,9 +54,9 @@ export interface SysUserHooks {
   readonly $leyyo: SysUserHooksLeyyo;
 }
 
-/** A pair a hook gave, and until when it is kept. */
+/** A lookup a hook gave, and until when it is kept. */
 interface Kept {
-  readonly pair: Pair;
+  readonly lookup: DisplayLookup;
   readonly until: number;
 }
 
@@ -68,7 +68,7 @@ class SysUserHooksImpl implements SysUserHooks {
 
   constructor(part: 'user' | 'client') {
     this._part = part;
-    this._view = { pairs: (ids) => this._pairs(ids) };
+    this._view = { lookups: (ids) => this._lookups(ids) };
   }
 
   get $leyyo(): SysUserHooksLeyyo {
@@ -97,27 +97,27 @@ class SysUserHooksImpl implements SysUserHooks {
     this._kept.clear();
   }
 
-  private async _pairs(ids: readonly string[]): Promise<Pair[]> {
+  private async _lookups(ids: readonly string[]): Promise<DisplayLookup[]> {
     const hook = this._hook;
     if (hook === undefined) {
       return ids.map((id) => ({ id, name: id }));
     }
     const now = Date.now();
-    const found = new Map<string, Pair>();
+    const found = new Map<string, DisplayLookup>();
     const missing: string[] = [];
     for (const id of new Set(ids)) {
       const kept = this._kept.get(id);
       if (kept !== undefined && kept.until > now) {
-        found.set(id, kept.pair);
+        found.set(id, kept.lookup);
       } else {
         missing.push(id);
       }
     }
     if (missing.length > 0) {
-      for (const pair of await this._ask(hook, missing)) {
-        if (typeof pair.id === 'string' && missing.includes(pair.id)) {
-          found.set(pair.id, pair);
-          this._keep(pair, now);
+      for (const lookup of await this._ask(hook, missing)) {
+        if (typeof lookup.id === 'string' && missing.includes(lookup.id)) {
+          found.set(lookup.id, lookup);
+          this._keep(lookup, now);
         }
       }
     }
@@ -125,21 +125,24 @@ class SysUserHooksImpl implements SysUserHooks {
   }
 
   /** Asks the hook; a failure is logged and named nothing, so a view never fails because of it. */
-  private async _ask(hook: SysUserHook | HookTransport, ids: string[]): Promise<readonly Pair[]> {
+  private async _ask(
+    hook: SysUserHook | HookTransport,
+    ids: string[],
+  ): Promise<readonly DisplayLookup[]> {
     try {
-      const pairs = isHookTransport(hook)
-        ? await hook.request<readonly Pair[]>(`entity.${this._part}-pairs`, { ids })
-        : await hook.pairs(ids);
-      return Array.isArray(pairs) ? (pairs as readonly Pair[]) : [];
+      const lookups = isHookTransport(hook)
+        ? await hook.request<readonly DisplayLookup[]>(`entity.${this._part}-lookups`, { ids })
+        : await hook.lookups(ids);
+      return Array.isArray(lookups) ? (lookups as readonly DisplayLookup[]) : [];
     } catch (e) {
       log.warn('the hook could not name who wrote', e, { part: this._part, count: ids.length });
       return [];
     }
   }
 
-  private _keep(pair: Pair, now: number): void {
-    this._kept.delete(pair.id);
-    this._kept.set(pair.id, { pair, until: now + TTL_MS });
+  private _keep(lookup: DisplayLookup, now: number): void {
+    this._kept.delete(lookup.id);
+    this._kept.set(lookup.id, { lookup, until: now + TTL_MS });
     if (this._kept.size > MAX_KEPT) {
       const oldest = this._kept.keys().next().value;
       if (oldest !== undefined) {

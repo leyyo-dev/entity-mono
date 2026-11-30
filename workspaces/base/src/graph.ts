@@ -1,23 +1,23 @@
 import type { AnyClass } from '@leyyo/core';
-import type { EntityMeta, PortionShape, RelationField } from './meta.ts';
+import type { EntityMeta, RefShape, RelationField } from './meta.ts';
 import type { OnDelete } from './on-delete.ts';
-import type { PortionMode } from './portion-mode.ts';
+import type { RefMode } from './ref-mode.ts';
 
-/** A relation: the owner's field that stores a portion of the target. */
+/** A relation: the owner's field that stores a ref of the target. */
 export interface GraphEdge {
   readonly owner: AnyClass;
   readonly field: string;
   readonly target: AnyClass;
-  readonly mode: PortionMode;
+  readonly mode: RefMode;
   readonly onDelete: OnDelete;
   readonly isMany: boolean;
-  readonly isInPortion: boolean;
+  readonly isInRef: boolean;
   readonly cycleDepth: number;
 }
 
 /**
  * A place where a source is stored: in the records of `owner`, at `path` (dotted), reached through
- * `hops` (the first is the owner's own field, the next ones run through the portions it stores).
+ * `hops` (the first is the owner's own field, the next ones run through the refs it stores).
  */
 export interface GraphPath {
   readonly source: AnyClass;
@@ -26,15 +26,15 @@ export interface GraphPath {
   readonly hops: readonly GraphEdge[];
   /** Every hop follows its source, so a change of the source reaches this path. */
   readonly isCurrent: boolean;
-  /** Some hop holds many portions, so the path runs through an array. */
+  /** Some hop holds many refs, so the path runs through an array. */
   readonly isMany: boolean;
   /** What the deletion of the source does here: the last hop's setting. */
   readonly onDelete: OnDelete;
 }
 
 /**
- * The relations between entities and every place each one is stored, nested portions included.
- * Built from the definitions; cycles are cut as the portions are, so it is finite.
+ * The relations between entities and every place each one is stored, nested refs included.
+ * Built from the definitions; cycles are cut as the refs are, so it is finite.
  */
 export class EntityGraph {
   /** The entities of the graph. */
@@ -58,7 +58,7 @@ export class EntityGraph {
     this.edges = edges;
     const paths: GraphPath[] = [];
     for (const edge of edges) {
-      this._walk(edge.owner, edge.field, [edge], meta.portion(edge.target), meta, paths);
+      this._walk(edge.owner, edge.field, [edge], meta.ref(edge.target), meta, paths);
     }
     this.paths = paths;
   }
@@ -96,7 +96,7 @@ export class EntityGraph {
       mode: relation.mode,
       onDelete: relation.onDelete,
       isMany: relation.isMany,
-      isInPortion: relation.isInPortion,
+      isInRef: relation.isInRef,
       cycleDepth: relation.cycleDepth,
     };
   }
@@ -105,7 +105,7 @@ export class EntityGraph {
     owner: AnyClass,
     path: string,
     hops: readonly GraphEdge[],
-    shape: PortionShape,
+    shape: RefShape,
     meta: EntityMeta,
     out: GraphPath[],
   ): void {

@@ -20,9 +20,9 @@ import {
   entityStores,
   Filterable,
   I18n,
-  pairSources,
+  lookupSources,
   Relation,
-  type RemotePairSource,
+  type RemoteLookupSource,
   repositories,
   Sortable,
   StoreExistsError,
@@ -466,14 +466,14 @@ describe('the sources of the relations at start', () => {
     const error = await testTool.rejectionOf(
       testTool.lifecycle([EntityStoreHost, EntitySourceHost]).start(),
     );
-    testMatch.like(error, { code: 'leyyo.entity.no-pair-source' });
+    testMatch.like(error, { code: 'leyyo.entity.no-lookup-source' });
     repo(Maker, 'makers');
     const again = testTool.lifecycle([EntityStoreHost, EntitySourceHost]);
     await again.start();
     await again.stop();
   });
 
-  test('[entity-t642] a pair source registered in an @OnReady hook counts; a missing one still fails the start', async () => {
+  test('[entity-t642] a lookup source registered in an @OnReady hook counts; a missing one still fails the start', async () => {
     @Entity('test.schema.Vendor', { mode: 'current' })
     class Vendor {
       @Field('leyyo.core.PlainText') id!: string;
@@ -492,9 +492,9 @@ describe('the sources of the relations at start', () => {
       @Field('leyyo.core.PlainText') id!: string;
       @Relation(() => Ghost) ghost!: unknown;
     }
-    const remote: RemotePairSource = {
-      pairsOf: () => Promise.resolve({ items: [] }),
-      portionsOf: () => Promise.resolve({ items: [] }),
+    const remote: RemoteLookupSource = {
+      lookupsOf: () => Promise.resolve({ items: [] }),
+      refsOf: () => Promise.resolve({ items: [] }),
     };
     // The application registers the remote of Vendor in its own ready hook, listed after the
     // check: an @OnReady check would have run before it and failed.
@@ -502,8 +502,8 @@ describe('the sources of the relations at start', () => {
     class VendorRemotes {
       @OnReady()
       register(): void {
-        if (pairSources.find('test.schema.Vendor') === undefined) {
-          pairSources.remote(Vendor, remote);
+        if (lookupSources.find('test.schema.Vendor') === undefined) {
+          lookupSources.remote(Vendor, remote);
         }
       }
     }
@@ -511,16 +511,16 @@ describe('the sources of the relations at start', () => {
     const started = testTool.lifecycle([EntityStoreHost, EntitySourceHost, VendorRemotes]);
     await started.start();
     await started.stop();
-    assert.notEqual(pairSources.find('test.schema.Vendor'), undefined);
+    assert.notEqual(lookupSources.find('test.schema.Vendor'), undefined);
 
     repo(Part, 'parts');
     const error = await testTool.rejectionOf(
       testTool.lifecycle([EntityStoreHost, EntitySourceHost, VendorRemotes]).start(),
     );
     testMatch.like(error, {
-      code: 'leyyo.entity.no-pair-source',
+      code: 'leyyo.entity.no-lookup-source',
       params: { target: 'test.schema.Ghost' },
     });
-    pairSources.remote(Ghost, remote);
+    lookupSources.remote(Ghost, remote);
   });
 });

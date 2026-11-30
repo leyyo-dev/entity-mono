@@ -5,20 +5,35 @@
 export type EntityId = string | number | bigint;
 
 /**
- * A relation or an enum value embedded in another entity. It holds only the id of its target and
- * nested portions, never names or other plain values; those are read through pairs.
+ * A ref: a relation or an enum value stored inside another record. It holds only the id of its
+ * target and nested refs, never names or other plain values; those are read through lookups. An
+ * entity's own ref type extends it (`interface OrderRef extends BaseRef { customer: CustomerRef }`).
  * @example `brand: { id: 'b1', country: { id: 'TR' } }`
  */
-export interface Portion<I extends EntityId = string> {
+export interface BaseRef<I extends EntityId = string> {
   /** The id of the target entity, or the key of the enum value. */
   id: I;
 }
 
 /**
- * The short form of an entity for combos and auto-suggest, the same shape for every entity:
- * `name` in the caller's language, and what a list item shows next to it.
+ * A lookup: the short form of a record or an enum value for combos, menus and auto-suggest, with
+ * `name` in the caller's language. Models shown with an icon or colors use `DisplayLookup`.
+ * @example `{ id: 'b1', name: 'Acme' }`
  */
-export interface Pair<I extends EntityId = string> {
+export interface BaseLookup<I extends EntityId = string> {
+  /** The id of the entity, or the key of the enum value. */
+  id: I;
+  /** The display name. */
+  name: string;
+}
+
+/**
+ * A lookup with what a menu, a combo or a badge shows next to the name. An entity has one when a
+ * display key has a source (`@InLookup('icon')`, or a function in the `lookup` option of
+ * `@Entity`); the keys without a value are left out.
+ */
+export interface DisplayLookup<I extends EntityId = string> extends BaseLookup<I> {
+  // `id` and `name` repeated: `leyyo gen` does not record a parent with type arguments yet.
   /** The id of the entity, or the key of the enum value. */
   id: I;
   /** The display name. */
@@ -34,15 +49,15 @@ export interface Pair<I extends EntityId = string> {
 }
 
 /**
- * A pair wrapped with what belongs to its use in one record, not to its source: `pair` is the
- * related record's pair as reads give it, `custom` the record's own values about it (a caption, an
- * order, a role). A field of the related thing itself extends the pair type instead
- * (`interface ImagePair extends FilePair { alt: string }`).
- * @example `cover: { pair: { id: 'f1', name: 'cover.jpg' }, custom: { caption: 'Front' } }`
+ * A lookup wrapped with what belongs to its use in one record, not to its source: `lookup` is the
+ * related record's lookup as reads give it, `custom` the record's own values about it (a caption,
+ * an order, a role). A field of the related thing itself extends the lookup type instead
+ * (`interface ImageLookup extends FileLookup { alt: string }`).
+ * @example `cover: { lookup: { id: 'f1', name: 'cover.jpg' }, custom: { caption: 'Front' } }`
  */
-export interface PairWrap<T extends Pair<EntityId>, E = Record<string, unknown>> {
-  /** The pair of the related record. */
-  pair: T;
+export interface LookupWrap<T extends BaseLookup<EntityId>, E = Record<string, unknown>> {
+  /** The lookup of the related record. */
+  lookup: T;
   /** The values of this use of it in the record; missing when it has none. */
   custom?: E;
 }
@@ -72,14 +87,14 @@ export interface SysUser {
 }
 
 /**
- * Who wrote a record, as responses send it: `user` and `actor` are pairs read through the users
+ * Who wrote a record, as responses send it: `user` and `actor` are lookups read through the users
  * hook of `@leyyo/entity`, `client` through its clients hook; without the hook each is
- * `{ id, name: id }`, and a pair that the hook could not give is named `?{id}`.
+ * `{ id, name: id }`, and a lookup that the hook could not give is named `?{id}`.
  */
 export interface SysUserView {
-  user?: Pair;
-  client?: Pair;
-  actor?: Pair;
+  user?: DisplayLookup;
+  client?: DisplayLookup;
+  actor?: DisplayLookup;
   kind?: string;
   source?: string;
 }
@@ -135,7 +150,7 @@ export type Stored<T> = T & StoredFields;
  * key for event keys and logs, never stored.
  * @example `{ entity: 'velo.shop.Product', id: '42', isolation: { tenant: 't1' } }`
  */
-export interface RecordRef<I extends EntityId = string> {
+export interface RecordIdentity<I extends EntityId = string> {
   /** The FQN of the entity. */
   entity: string;
   /** The id of the record. */
@@ -147,10 +162,10 @@ export interface RecordRef<I extends EntityId = string> {
 /**
  * A polymorphic relation as stored: a record of any entity, e.g. what a notification is about.
  * It carries no isolation: a record relates only to records of its own isolation or to global ones.
- * Going out it is filled like a portion, with the pair of its record.
+ * Going out it is filled like a ref, with the lookup of its record.
  * @example `subject: { entity: 'velo.shop.Order', id: '42' }`
  */
-export interface RecordPortion<I extends EntityId = string> {
+export interface RecordRef<I extends EntityId = string> {
   /** The FQN of the entity of the record. */
   entity: string;
   /** The id of the record. */
@@ -161,7 +176,7 @@ export interface RecordPortion<I extends EntityId = string> {
  * The parts of a date, stored next to it (`saleDate` → `saleDateParts`) so lists and reports filter
  * and group by them without date functions; always UTC, like the date.
  */
-export interface DatePortion {
+export interface DateParts {
   /** `yyyymmdd` as a number: `20261106`. */
   readonly dateKey: number;
   readonly year: number;
@@ -186,12 +201,12 @@ export interface DatePortion {
 
 /**
  * An amount with its value in every exchange currency, at the rates of one day
- * (`ExchangePortion<ExchangeCurrency>` of `@leyyo/caller-geo`). Clients write `currency` and
+ * (`MultiCurrencyAmount<ExchangeCurrency>` of `@leyyo/caller-geo`). Clients write `currency` and
  * `amount`; the repository writes `values` and `rateAt` and keeps them when the rates change later.
  */
-export interface ExchangePortion<C extends string = string> {
+export interface MultiCurrencyAmount<C extends string = string> {
   /** The currency the amount really is in. */
-  readonly currency: Portion<C>;
+  readonly currency: BaseRef<C>;
   /** The real amount, in `currency`. */
   readonly amount: number;
   /** The day of the rates used, `yyyy-mm-dd` (UTC). */

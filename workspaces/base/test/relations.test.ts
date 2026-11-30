@@ -5,12 +5,12 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache, type CacheBase } from '@leyyo/cache';
-import type { Pair } from '@leyyo/entity-types';
+import type { DisplayLookup } from '@leyyo/entity-types';
 import {
   Entity,
   entityContext,
   entityNames,
-  EntityPairListener,
+  EntityLookupListener,
   entityMeta,
   entityStores,
   Enum,
@@ -18,9 +18,9 @@ import {
   FilterFieldError,
   InvalidCodeError,
   InvalidFilterError,
-  InvalidPortionError,
+  InvalidRefError,
   OutboxRelay,
-  pairSources,
+  lookupSources,
   Polymorphic,
   Relation,
   RelationNotFoundError,
@@ -32,7 +32,7 @@ import {
   type EntityDocument,
   type EntityEventData,
   type OutboxEvent,
-  type RemotePairSource,
+  type RemoteLookupSource,
   clients,
   users,
 } from '@leyyo/entity';
@@ -56,7 +56,7 @@ class Brand {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') name!: string;
   @Field('leyyo.core.PlainText | undefined') @Unique({ isCode: true }) code?: string;
-  @Field('object | undefined') @Relation(() => Country, { inPortion: true }) country?: unknown;
+  @Field('object | undefined') @Relation(() => Country, { inRef: true }) country?: unknown;
 }
 
 @Entity('test.relations.Tag', { isolation: ['tenant'] })
@@ -71,7 +71,7 @@ class Tag {
 class Supplier {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText | undefined') @Unique({ isCode: true }) code?: string;
-  @Field('object | undefined') @Relation(() => Country, { inPortion: true }) country?: unknown;
+  @Field('object | undefined') @Relation(() => Country, { inRef: true }) country?: unknown;
 }
 
 /** An entity with neither a repository nor a remote. */
@@ -116,27 +116,27 @@ const SUPPLIERS: Record<string, string> = { s1: 'Supplies Inc', s2: 'Parts Ltd' 
 const SUPPLIER_CODES: Record<string, string> = { SUP: 's1', 'PA::RTS': 's2' };
 const remoteCalls: { route: string; ids: string[] }[] = [];
 let isRemoteDown = false;
-const supplierRemote: RemotePairSource = {
-  pairsOf: ({ ids }) => {
-    remoteCalls.push({ route: 'pairsOf', ids });
+const supplierRemote: RemoteLookupSource = {
+  lookupsOf: ({ ids }) => {
+    remoteCalls.push({ route: 'lookupsOf', ids });
     if (isRemoteDown) {
       return Promise.reject(new Error('the supplier service is down'));
     }
-    const items: Pair[] = ids.flatMap((id) => {
+    const items: DisplayLookup[] = ids.flatMap((id) => {
       const name = SUPPLIERS[id];
       return name === undefined ? [] : [{ id, name }];
     });
     return Promise.resolve({ items });
   },
-  portionsOf: ({ ids }) => {
-    remoteCalls.push({ route: 'portionsOf', ids });
+  refsOf: ({ ids }) => {
+    remoteCalls.push({ route: 'refsOf', ids });
     const items: EntityDocument[] = ids.flatMap((id) =>
       SUPPLIERS[id] === undefined ? [] : [{ id, country: { id: 'TR' }, name: 'not stored' }],
     );
     return Promise.resolve({ items });
   },
-  portionsByCode: ({ codes }) => {
-    remoteCalls.push({ route: 'portionsByCode', ids: codes });
+  refsByCode: ({ codes }) => {
+    remoteCalls.push({ route: 'refsByCode', ids: codes });
     const items: EntityDocument[] = codes.flatMap((code) => {
       const id = SUPPLIER_CODES[code];
       return id === undefined ? [] : [{ id, code, country: { id: 'TR' } }];
@@ -178,7 +178,7 @@ beforeAll(async () => {
   products = repo(Product, 'products');
   notes = repo(Note, 'notes');
   repo(Zone, 'zones', 'given');
-  pairSources.remote(Supplier, supplierRemote);
+  lookupSources.remote(Supplier, supplierRemote);
   await countries.insert({ id: 'TR', name: 'Türkiye' });
   acme = await brands.insert({ name: 'Acme', code: 'ACME', country: { id: 'TR' } });
   globex = await brands.insert({ name: 'Globex', code: 'GLX' });
@@ -191,7 +191,7 @@ afterAll(async () => {
   entityStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
-  pairSources.$testReset();
+  lookupSources.$testReset();
   entityContext.$testReset();
   settings.$testReset();
 });
@@ -199,8 +199,8 @@ afterAll(async () => {
 describe('identity', () => {
   test('[entity-t259] a record is named by its entity and id, the isolation only when it has one', async () => {
     const country = await countries.get('TR');
-    testMatch.same(countries.ref(country), { entity: 'test.relations.Country', id: 'TR' });
-    testMatch.same(brands.ref(acme), {
+    testMatch.same(countries.identity(country), { entity: 'test.relations.Country', id: 'TR' });
+    testMatch.same(brands.identity(acme), {
       entity: 'test.relations.Brand',
       id: acme['id'],
       isolation: { tenant: 't1' },
@@ -241,23 +241,20 @@ describe('identity', () => {
   test('[entity-t261] a polymorphic relation names a known entity of its isolation or a global one', async () => {
     await assert.rejects(
       notes.insert({ text: 'x', about: { entity: 'test.relations.Nope', id: '1' } }),
-      InvalidPortionError,
+      InvalidRefError,
     );
     await assert.rejects(
       notes.insert({ text: 'x', about: { entity: 'test.relations.Zone', id: 'z1' } }),
-      InvalidPortionError,
+      InvalidRefError,
     );
     await assert.rejects(
       notes.insert({ text: 'x', about: { entity: 'test.relations.Brand', id: 'NOPE' } }),
       RelationNotFoundError,
     );
-    await assert.rejects(
-      notes.insert({ text: 'x', about: { id: acme['id'] } }),
-      InvalidPortionError,
-    );
+    await assert.rejects(notes.insert({ text: 'x', about: { id: acme['id'] } }), InvalidRefError);
   });
 
-  test('[entity-t262] views fill a polymorphic relation with the pair of its record', async () => {
+  test('[entity-t262] views fill a polymorphic relation with the lookup of its record', async () => {
     const note = await notes.insert({
       text: 'Two links',
       links: [
@@ -277,16 +274,10 @@ describe('related values going in', () => {
   test('[entity-t263] a single value is one object and a list an array; empty ones are removed or []', async () => {
     await assert.rejects(
       products.insert({ name: 'A', brand: [{ id: acme['id'] }] }),
-      InvalidPortionError,
+      InvalidRefError,
     );
-    await assert.rejects(
-      products.insert({ name: 'A', tags: { id: red['id'] } }),
-      InvalidPortionError,
-    );
-    await assert.rejects(
-      products.insert({ name: 'A', labels: { id: 'new' } }),
-      InvalidPortionError,
-    );
+    await assert.rejects(products.insert({ name: 'A', tags: { id: red['id'] } }), InvalidRefError);
+    await assert.rejects(products.insert({ name: 'A', labels: { id: 'new' } }), InvalidRefError);
     const product = await products.insert({ name: 'Empty', brand: null, tags: null, labels: null });
     assert.ok(!('brand' in product));
     testMatch.same(product['tags'], []);
@@ -439,10 +430,10 @@ describe('one read per target', () => {
     testMatch.same(reads.mock.calls.map((c) => c[0].length).sort(), [1, 1]);
     reads.mockRestore();
     testMatch.same(product['supplier'], { id: 's2', country: { id: 'TR' } });
-    testMatch.same(remoteCalls.at(-1), { route: 'portionsOf', ids: ['s2'] });
+    testMatch.same(remoteCalls.at(-1), { route: 'refsOf', ids: ['s2'] });
   });
 
-  test('[entity-t273] views read each target once for all the records, through the local pair cache', async () => {
+  test('[entity-t273] views read each target once for all the records, through the local lookup cache', async () => {
     const a = await products.insert({
       name: 'A',
       brand: { id: acme['id'] },
@@ -472,15 +463,15 @@ describe('one read per target', () => {
       country: { id: 'TR', name: 'Türkiye' },
     });
     const sizes = reads.mock.calls.map((c) => c[0].length);
-    // Brands, tags and the country, at most once each; the pair cache may hold some already.
+    // Brands, tags and the country, at most once each; the lookup cache may hold some already.
     assert.ok(sizes.length <= 3);
-    assert.ok(remoteCalls.filter((c) => c.route === 'pairsOf').length <= 1);
+    assert.ok(remoteCalls.filter((c) => c.route === 'lookupsOf').length <= 1);
     reads.mockClear();
     remoteCalls.length = 0;
     await products.views([a, b]);
     assert.equal(reads.mock.calls.length, 0);
     testMatch.same(remoteCalls, []);
-    // A write of this process clears its record from the pair cache.
+    // A write of this process clears its record from the lookup cache.
     await brands.update(acme['id'] as string, { name: 'Acme Corp' });
     const [renamed] = await products.views([a]);
     assert.equal((renamed?.['brand'] as EntityDocument)['name'], 'Acme Corp');
@@ -613,7 +604,7 @@ describe('who wrote, named in views', () => {
     clients.$testReset();
   });
 
-  test('[entity-t541] without hooks user, actor and client are pairs named by their ids', async () => {
+  test('[entity-t541] without hooks user, actor and client are lookups named by their ids', async () => {
     const [view] = await countries.views([await written()]);
     testMatch.same(view?.['createdBy'], {
       user: { id: 'u7', name: 'u7' },
@@ -625,12 +616,12 @@ describe('who wrote, named in views', () => {
   test('[entity-t542] the users hook names user and actor, the clients hook the client, once per hook for all views', async () => {
     const asked: string[][] = [];
     users.hook({
-      pairs: (ids) => {
+      lookups: (ids) => {
         asked.push([...ids]);
         return Promise.resolve(ids.filter((id) => id === 'u7').map((id) => ({ id, name: 'Ada' })));
       },
     });
-    clients.hook({ pairs: (ids) => Promise.resolve(ids.map((id) => ({ id, name: 'Web app' }))) });
+    clients.hook({ lookups: (ids) => Promise.resolve(ids.map((id) => ({ id, name: 'Web app' }))) });
     const doc = await written();
     const views = await countries.views([doc, doc]);
     testMatch.same(views[1]?.['updatedBy'], {
@@ -652,18 +643,18 @@ describe('who wrote, named in views', () => {
 
   test('[entity-t543] a failing hook names nobody, a second hook is refused', async () => {
     users.hook({
-      pairs: () => Promise.reject(new Error('down')),
+      lookups: () => Promise.reject(new Error('down')),
     });
     const [view] = await countries.views([await written()]);
     testMatch.like(view?.['createdBy'], { user: { id: 'u7', name: '?u7' } });
     assert.throws(() => {
-      users.hook({ pairs: () => Promise.resolve([]) });
+      users.hook({ lookups: () => Promise.resolve([]) });
     }, DeveloperError);
   });
 });
 
 describe('another tenant', () => {
-  test('[entity-t276] the pair cache keeps the pairs of each isolation apart', async () => {
+  test('[entity-t276] the lookup cache keeps the lookups of each isolation apart', async () => {
     tenant = 't2';
     try {
       const brand = await brands.insert({ name: 'Other Acme', code: 'ACME' });
@@ -679,51 +670,55 @@ describe('another tenant', () => {
   });
 });
 
-describe('the shared pair cache and pair events', () => {
-  const listener = new EntityPairListener();
-  /** What another pod has: an empty local pair cache for the record (the shared one is kept). */
+describe('the shared lookup cache and lookup events', () => {
+  const listener = new EntityLookupListener();
+  /** What another pod has: an empty local lookup cache for the record (the shared one is kept). */
   const forgetLocal = async (entity: string, id: string, isolation?: Record<string, string>) => {
-    const { sharedPairCache } = settings.get(RelationSettings);
-    settings.$testSet(RelationSettings, { sharedPairCache: '' });
-    await listener.handle(entityNames.pairTopic(entity), {
+    const { sharedLookupCache } = settings.get(RelationSettings);
+    settings.$testSet(RelationSettings, { sharedLookupCache: '' });
+    await listener.handle(entityNames.lookupTopic(entity), {
       entity,
       id,
       revision: 0,
       ...(isolation === undefined ? {} : { isolation }),
     });
-    settings.$testSet(RelationSettings, { sharedPairCache });
+    settings.$testSet(RelationSettings, { sharedLookupCache });
   };
-  let pairs: CacheBase;
+  let lookups: CacheBase;
   let brand: EntityDocument;
   let product: EntityDocument;
   let key: string;
 
   beforeAll(async () => {
-    pairs = await openCache('pairs', 'pairs', `run_${String(process.pid)}_${String(Date.now())}`);
-    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
+    lookups = await openCache(
+      'lookups',
+      'lookups',
+      `run_${String(process.pid)}_${String(Date.now())}`,
+    );
+    settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups' });
     brand = await brands.insert({ name: 'Shared' });
     product = await products.insert({
       name: 'S',
       brand: { id: brand['id'] },
       supplier: { id: 's1' },
     });
-    key = `test.relations.brand:t1:pair:${String(brand['id'])}`;
+    key = `test.relations.brand:t1:lookup:${String(brand['id'])}`;
   });
 
   afterAll(async () => {
-    settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: false });
-    await pairs.close();
+    settings.$testSet(RelationSettings, { sharedLookupCache: '', lookupEvents: false });
+    await lookups.close();
   });
 
-  test('[entity-t277] views read the local pair cache, then the shared one, then the source; remotes too', async () => {
-    // Earlier tests left the supplier and its country in the local pair cache.
+  test('[entity-t277] views read the local lookup cache, then the shared one, then the source; remotes too', async () => {
+    // Earlier tests left the supplier and its country in the local lookup cache.
     await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
     await forgetLocal('test.relations.Country', 'TR');
     await products.views([product]);
-    testMatch.same(JSON.parse((await pairs.get(key)) ?? '{}'), {
+    testMatch.same(JSON.parse((await lookups.get(key)) ?? '{}'), {
       en: { id: brand['id'], name: 'Shared' },
     });
-    assert.notEqual(await pairs.get('test.relations.supplier:t1:pair:s1'), undefined);
+    assert.notEqual(await lookups.get('test.relations.supplier:t1:lookup:s1'), undefined);
     await forgetLocal('test.relations.Brand', brand['id'] as string, { tenant: 't1' });
     await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
     await forgetLocal('test.relations.Country', 'TR');
@@ -739,13 +734,13 @@ describe('the shared pair cache and pair events', () => {
 
   test('[entity-t278] a write retires the shared key; a read right after it does not put it back', async () => {
     await brands.update(brand['id'] as string, { name: 'Shared 2' });
-    assert.equal(await pairs.get(key), undefined);
+    assert.equal(await lookups.get(key), undefined);
     const [view] = await products.views([product]);
     assert.equal((view?.['brand'] as EntityDocument)['name'], 'Shared 2');
-    assert.equal(await pairs.get(key), undefined);
+    assert.equal(await lookups.get(key), undefined);
   });
 
-  test('[entity-t279] with pairEvents, a change of a pair field, a trash and a remove leave {entity}.pair-changed', async () => {
+  test('[entity-t279] with lookupEvents, a change of a lookup field, a trash and a remove leave {entity}.lookup-changed', async () => {
     const handled: [string, OutboxEvent['data']][] = [];
     const relay = new OutboxRelay({
       handlers: [
@@ -760,7 +755,7 @@ describe('the shared pair cache and pair events', () => {
     });
     await drainOutbox(relay);
     handled.length = 0;
-    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs', pairEvents: true });
+    settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups', lookupEvents: true });
     const id = brand['id'] as string;
     await brands.update(id, { code: 'SHR' });
     await brands.update(id, { name: 'Shared 3' });
@@ -771,7 +766,7 @@ describe('the shared pair cache and pair events', () => {
     await brands.remove(other['id'] as string);
     await drainOutbox(relay);
     const events = handled
-      .filter(([topic]) => topic === 'test.relations.brand.pair-changed')
+      .filter(([topic]) => topic === 'test.relations.brand.lookup-changed')
       .map(([, data]) => data as EntityEventData);
     // Events of different records written in the same millisecond go by revision.
     testMatch.same(events.map((e) => e.id).sort(), [id, gone['id'], other['id']].sort());
@@ -784,14 +779,14 @@ describe('the shared pair cache and pair events', () => {
     );
   });
 
-  test('[entity-t280] the listener is a broadcast consumer; an event clears the local pair cache of the pod', async () => {
-    settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
-    const broker = BrokerMemory.create('pairs').configure({}).attach();
+  test('[entity-t280] the listener is a broadcast consumer; an event clears the local lookup cache of the pod', async () => {
+    settings.$testSet(RelationSettings, { sharedLookupCache: '', lookupEvents: true });
+    const broker = BrokerMemory.create('lookups').configure({}).attach();
     await broker.connect();
     const subscribe = vi.spyOn(broker, 'subscribe');
     hub.useTopics(brokerHubTopics(broker));
     await hub.start();
-    const onBroker = new EntityPairListener();
+    const onBroker = new EntityLookupListener();
     try {
       await onBroker.start();
       testMatch.like(subscribe.mock.calls[0]?.[0], {
@@ -800,13 +795,13 @@ describe('the shared pair cache and pair events', () => {
       });
       testMatch.like(
         subscribe.mock.calls[0]?.[0].topics,
-        testMatch.someOf(['test.relations.brand.pair-changed']),
+        testMatch.someOf(['test.relations.brand.lookup-changed']),
       );
       await products.views([product]);
       const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
       await products.views([product]);
       assert.equal(reads.mock.calls.length, 0);
-      await broker.publish('test.relations.brand.pair-changed', {
+      await broker.publish('test.relations.brand.lookup-changed', {
         key: 'brand',
         data: {
           entity: 'test.relations.Brand',
@@ -832,93 +827,99 @@ describe('the shared pair cache and pair events', () => {
     }
   });
 
-  test('[entity-t281] the pair topic is the FQN with each part in lowercase kebab-case, then pair-changed', () => {
-    assert.equal(entityNames.pairTopic('velo.catalog.Brand'), 'velo.catalog.brand.pair-changed');
-    assert.equal(entityNames.pairTopic('velo.shop.OrderLine'), 'velo.shop.order-line.pair-changed');
-    assert.equal(entityNames.pairTopic('velo.web.HTMLPage'), 'velo.web.html-page.pair-changed');
-    // The shared pair cache keys use the same form.
+  test('[entity-t281] the lookup topic is the FQN with each part in lowercase kebab-case, then lookup-changed', () => {
+    assert.equal(
+      entityNames.lookupTopic('velo.catalog.Brand'),
+      'velo.catalog.brand.lookup-changed',
+    );
+    assert.equal(
+      entityNames.lookupTopic('velo.shop.OrderLine'),
+      'velo.shop.order-line.lookup-changed',
+    );
+    assert.equal(entityNames.lookupTopic('velo.web.HTMLPage'), 'velo.web.html-page.lookup-changed');
+    // The shared lookup cache keys use the same form.
     assert.equal(entityNames.key('velo.shop.OrderLine'), 'velo.shop.order-line');
   });
 
-  test('[entity-t282] with pairEvents: no event on an insert or an update outside the pair; one on a pair update, a trash and a remove', async () => {
-    assert.equal(new RelationSettings().pairEvents, false);
-    settings.$testSet(RelationSettings, { sharedPairCache: '', pairEvents: true });
+  test('[entity-t282] with lookupEvents: no event on an insert or an update outside the lookup; one on a lookup update, a trash and a remove', async () => {
+    assert.equal(new RelationSettings().lookupEvents, false);
+    settings.$testSet(RelationSettings, { sharedLookupCache: '', lookupEvents: true });
     const handled: OutboxEvent[] = [];
     const relay = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
     await drainOutbox(relay);
     const outbox = entityStores.get('main').collection('outbox');
-    const pairEvents = async (): Promise<OutboxEvent[]> => {
+    const lookupEvents = async (): Promise<OutboxEvent[]> => {
       const records = await outbox.find({ isConsistent: true });
       const events = records
         .map((r) => r.value as unknown as OutboxEvent)
-        .filter((e) => e.topic === 'test.relations.brand.pair-changed');
+        .filter((e) => e.topic === 'test.relations.brand.lookup-changed');
       handled.push(...events);
       await drainOutbox(relay);
       return events;
     };
     const one = await brands.insert({ name: 'Evented', code: 'EVT' });
     const id = one['id'] as string;
-    testMatch.same(await pairEvents(), []);
+    testMatch.same(await lookupEvents(), []);
     await brands.update(id, { code: 'EVT2' });
-    testMatch.same(await pairEvents(), []);
+    testMatch.same(await lookupEvents(), []);
     await brands.update(id, { name: 'Evented 2' });
-    const [updated] = await pairEvents();
+    const [updated] = await lookupEvents();
     testMatch.like(updated, {
-      topic: 'test.relations.brand.pair-changed',
+      topic: 'test.relations.brand.lookup-changed',
       key: brands.urn(one),
       data: { entity: 'test.relations.Brand', id, isolation: { tenant: 't1' } },
     });
     await brands.trash(id);
     testMatch.like(
-      (await pairEvents()).map((e) => e.data),
+      (await lookupEvents()).map((e) => e.data),
       [{ id }],
     );
     await brands.remove(id);
-    // A record in the trash has no pair any more: its remove writes none.
-    testMatch.same(await pairEvents(), []);
+    // A record in the trash has no lookup any more: its remove writes none.
+    testMatch.same(await lookupEvents(), []);
     const live = await brands.insert({ name: 'Removed' });
-    await pairEvents();
+    await lookupEvents();
     await brands.remove(live['id'] as string);
     testMatch.like(
-      (await pairEvents()).map((e) => e.data),
+      (await lookupEvents()).map((e) => e.data),
       [{ id: live['id'] }],
     );
   });
 
-  test('[entity-t283] the listener subscribes to the pair topics of the local and remote sources, also of one added after start', async () => {
-    const broker = BrokerMemory.create('pair-topics').configure({}).attach();
+  test('[entity-t283] the listener subscribes to the lookup topics of the local and remote sources, also of one added after start', async () => {
+    const broker = BrokerMemory.create('lookup-topics').configure({}).attach();
     await broker.connect();
     const subscribe = vi.spyOn(broker, 'subscribe');
     hub.useTopics(brokerHubTopics(broker));
     await hub.start();
-    const onBroker = new EntityPairListener();
+    const onBroker = new EntityLookupListener();
     try {
       // Off (the default): it needs nothing.
-      settings.$testSet(RelationSettings, { pairEvents: false });
+      settings.$testSet(RelationSettings, { lookupEvents: false });
       await onBroker.start();
       testMatch.same(onBroker.topics, []);
       assert.equal(subscribe.mock.calls.length, 0);
       await onBroker.stop();
-      settings.$testSet(RelationSettings, { pairEvents: true });
+      settings.$testSet(RelationSettings, { lookupEvents: true });
       await onBroker.start();
       testMatch.same(
         onBroker.topics,
         testMatch.someOf([
-          'test.relations.brand.pair-changed',
-          'test.relations.country.pair-changed',
-          'test.relations.supplier.pair-changed',
+          'test.relations.brand.lookup-changed',
+          'test.relations.country.lookup-changed',
+          'test.relations.supplier.lookup-changed',
         ]),
       );
-      assert.ok(!onBroker.topics.includes('test.relations.late.pair-changed'));
-      pairSources.remote('test.relations.Late', {
-        pairsOf: () => Promise.resolve({ items: [] }),
-        portionsOf: () => Promise.resolve({ items: [] }),
+      assert.ok(!onBroker.topics.includes('test.relations.late.lookup-changed'));
+      lookupSources.remote('test.relations.Late', {
+        lookupsOf: () => Promise.resolve({ items: [] }),
+        refsOf: () => Promise.resolve({ items: [] }),
       });
       await vi.waitFor(() => {
-        assert.ok(onBroker.topics.includes('test.relations.late.pair-changed'));
+        assert.ok(onBroker.topics.includes('test.relations.late.lookup-changed'));
       });
       await hub.whenSynced();
-      assert.ok(hub.topics.includes('test.relations.late.pair-changed'));
+      assert.ok(hub.topics.includes('test.relations.late.lookup-changed'));
       assert.equal(subscribe.mock.calls.length, 2);
       testMatch.like(subscribe.mock.calls[1]?.[0], {
         purpose: 'hub-topics',
@@ -940,24 +941,24 @@ describe('the shared pair cache and pair events', () => {
     testMatch.same(onBroker.topics, []);
   });
 
-  test('[entity-t284] an event clears the local entry and the key of this service in its shared pair cache', async () => {
-    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs', pairEvents: true });
+  test('[entity-t284] an event clears the local entry and the key of this service in its shared lookup cache', async () => {
+    settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups', lookupEvents: true });
     const fresh = await brands.insert({ name: 'Fresh' });
     const owner = await products.insert({ name: 'F', brand: { id: fresh['id'] } });
-    const freshKey = `test.relations.brand:t1:pair:${String(fresh['id'])}`;
-    const broker = BrokerMemory.create('pair-clear').configure({}).attach();
+    const freshKey = `test.relations.brand:t1:lookup:${String(fresh['id'])}`;
+    const broker = BrokerMemory.create('lookup-clear').configure({}).attach();
     await broker.connect();
     hub.useTopics(brokerHubTopics(broker));
     await hub.start();
-    const onBroker = new EntityPairListener();
+    const onBroker = new EntityLookupListener();
     try {
       await onBroker.start();
       await products.views([owner]);
-      testMatch.same(JSON.parse((await pairs.get(freshKey)) ?? '{}'), {
+      testMatch.same(JSON.parse((await lookups.get(freshKey)) ?? '{}'), {
         en: { id: fresh['id'], name: 'Fresh' },
       });
       // Another service wrote it: this service's keys are cleared only by the event.
-      await broker.publish('test.relations.brand.pair-changed', {
+      await broker.publish('test.relations.brand.lookup-changed', {
         key: brands.urn(fresh),
         data: {
           entity: 'test.relations.Brand',
@@ -968,7 +969,7 @@ describe('the shared pair cache and pair events', () => {
         dataVersion: 1,
       });
       await broker.drain();
-      assert.equal(await pairs.get(freshKey), undefined);
+      assert.equal(await lookups.get(freshKey), undefined);
       const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
       await products.views([owner]);
       testMatch.same(
@@ -986,23 +987,23 @@ describe('the shared pair cache and pair events', () => {
   });
 
   test('[entity-t285] an event retires the shared key before it clears the local one, so a read between them brings nothing old back', async () => {
-    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
+    settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups' });
     const late = await brands.insert({ name: 'Late' });
     const owner = await products.insert({ name: 'L', brand: { id: late['id'] } });
-    const lateKey = `test.relations.brand:t1:pair:${String(late['id'])}`;
+    const lateKey = `test.relations.brand:t1:lookup:${String(late['id'])}`;
     await brands.update(late['id'] as string, { name: 'Late 2' });
-    // Another service has not heard of the rename yet: its shared key holds the old pair.
-    await pairs.set(lateKey, JSON.stringify({ en: { id: late['id'], name: 'Late' } }), 60);
+    // Another service has not heard of the rename yet: its shared key holds the old lookup.
+    await lookups.set(lateKey, JSON.stringify({ en: { id: late['id'], name: 'Late' } }), 60);
     const name = async (): Promise<unknown> =>
       ((await products.views([owner]))[0]?.['brand'] as EntityDocument)['name'];
     assert.equal(await name(), 'Late');
     // A read of this pod runs while the event is handled.
-    const retire = pairs.retire.bind(pairs);
-    vi.spyOn(pairs, 'retire').mockImplementationOnce(async (...args) => {
+    const retire = lookups.retire.bind(lookups);
+    vi.spyOn(lookups, 'retire').mockImplementationOnce(async (...args) => {
       await name();
       return retire(...args);
     });
-    await listener.handle(entityNames.pairTopic('test.relations.Brand'), {
+    await listener.handle(entityNames.lookupTopic('test.relations.Brand'), {
       entity: 'test.relations.Brand',
       id: late['id'] as string,
       revision: 2,
@@ -1011,18 +1012,18 @@ describe('the shared pair cache and pair events', () => {
     assert.equal(await name(), 'Late 2');
   });
 
-  test('[entity-t286] a corrupt or foreign value in the shared pair cache is a miss; the key is dropped and written again', async () => {
-    settings.$testSet(RelationSettings, { sharedPairCache: 'pairs' });
+  test('[entity-t286] a corrupt or foreign value in the shared lookup cache is a miss; the key is dropped and written again', async () => {
+    settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups' });
     for (const bad of ['{not json', '[1,2]', 'null']) {
       const broken = await brands.insert({ name: 'Broken' });
       const owner = await products.insert({ name: 'B', brand: { id: broken['id'] } });
-      const brokenKey = `test.relations.brand:t1:pair:${String(broken['id'])}`;
+      const brokenKey = `test.relations.brand:t1:lookup:${String(broken['id'])}`;
       await forgetLocal('test.relations.Brand', broken['id'] as string, { tenant: 't1' });
-      await pairs.set(brokenKey, bad, 60);
+      await lookups.set(brokenKey, bad, 60);
       const [view] = await products.views([owner]);
       assert.equal((view?.['brand'] as EntityDocument)['name'], 'Broken', bad);
       testMatch.same(
-        JSON.parse((await pairs.get(brokenKey)) ?? '{}'),
+        JSON.parse((await lookups.get(brokenKey)) ?? '{}'),
         { en: { id: broken['id'], name: 'Broken' } },
         bad,
       );
@@ -1036,19 +1037,19 @@ describe('codes of a remote target', () => {
     const product = await products.insert({ name: 'Coded', supplier: { id: 'SUP' } });
     testMatch.same(product['supplier'], { id: 's1', country: { id: 'TR' } });
     testMatch.same(remoteCalls, [
-      { route: 'portionsOf', ids: ['SUP'] },
-      { route: 'portionsByCode', ids: ['SUP'] },
+      { route: 'refsOf', ids: ['SUP'] },
+      { route: 'refsByCode', ids: ['SUP'] },
     ]);
   });
 
   test('[entity-t288] an id found as an id asks for no codes; a value with :: is only a code', async () => {
     remoteCalls.length = 0;
     await products.insert({ name: 'By id', supplier: { id: 's2' } });
-    testMatch.same(remoteCalls, [{ route: 'portionsOf', ids: ['s2'] }]);
+    testMatch.same(remoteCalls, [{ route: 'refsOf', ids: ['s2'] }]);
     remoteCalls.length = 0;
     const product = await products.insert({ name: 'Colons', supplier: { id: 'PA::RTS' } });
     testMatch.same(product['supplier'], { id: 's2', country: { id: 'TR' } });
-    testMatch.same(remoteCalls, [{ route: 'portionsByCode', ids: ['PA::RTS'] }]);
+    testMatch.same(remoteCalls, [{ route: 'refsByCode', ids: ['PA::RTS'] }]);
   });
 
   test('[entity-t289] a value found neither way fails the write; a remote without the route takes ids only', async () => {
@@ -1067,9 +1068,9 @@ describe('codes of a remote target', () => {
       @Field('object | undefined') @Relation(() => Vendor) vendor?: unknown;
     }
     const calls: string[] = [];
-    pairSources.remote(Vendor, {
-      pairsOf: () => Promise.resolve({ items: [] }),
-      portionsOf: ({ ids }) => {
+    lookupSources.remote(Vendor, {
+      lookupsOf: () => Promise.resolve({ items: [] }),
+      refsOf: ({ ids }) => {
         calls.push(...ids);
         return Promise.resolve({ items: ids.filter((i) => i === 'v1').map((id) => ({ id })) });
       },

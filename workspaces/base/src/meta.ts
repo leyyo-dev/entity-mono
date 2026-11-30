@@ -18,12 +18,12 @@ import {
   type DerivedDefinition,
   type EntityOptions,
 } from './decorators.ts';
-import type { PairKey } from '@leyyo/entity-types';
+import { LookupKeyItems, type LookupKey } from '@leyyo/entity-types';
 import type { DerivedWhen } from './derived-when.ts';
 import type { SearchLevel } from '@leyyo/entity-types';
 import { EntityGraph } from './graph.ts';
 import type { OnDelete } from './on-delete.ts';
-import type { PortionMode } from './portion-mode.ts';
+import type { RefMode } from './ref-mode.ts';
 import type { UnknownFieldPolicy } from './unknown-field-policy.ts';
 
 /** The flags of a field. */
@@ -46,8 +46,8 @@ export interface FieldFlags {
 /** A relation field, resolved. */
 export interface RelationField {
   readonly target: AnyClass;
-  readonly mode: PortionMode;
-  readonly isInPortion: boolean;
+  readonly mode: RefMode;
+  readonly isInRef: boolean;
   readonly isMany: boolean;
   readonly cycleDepth: number;
   readonly onDelete: OnDelete;
@@ -56,8 +56,8 @@ export interface RelationField {
 /** An enum field, resolved. */
 export interface EnumField {
   readonly keys: readonly string[];
-  readonly mode: PortionMode;
-  readonly isInPortion: boolean;
+  readonly mode: RefMode;
+  readonly isInRef: boolean;
   readonly isMany: boolean;
 }
 
@@ -66,7 +66,7 @@ export interface FileField {
   /** The name of its file hook in `fileHooks` of `@leyyo/file`. */
   readonly hook: string;
   readonly isMany: boolean;
-  /** Stored as `{ pair: { id }, custom }`. */
+  /** Stored as `{ lookup: { id }, custom }`. */
   readonly isWrapped: boolean;
 }
 
@@ -89,8 +89,8 @@ export interface EntityField {
   readonly file?: FileField;
   readonly enum?: EnumField;
   readonly derived?: DerivedField;
-  /** The pair key the field fills (`@InPair`). */
-  readonly pairKey?: PairKey;
+  /** The lookup key the field fills (`@InLookup`). */
+  readonly lookupKey?: LookupKey;
   /** Its level in the search document (`@Search`). */
   readonly search?: SearchLevel;
   /** Its parts are stored next to it (`@DateParts`). */
@@ -100,14 +100,18 @@ export interface EntityField {
 }
 
 /**
- * The pair of an entity, the same keys for every entity; each key comes from a field or a function.
+ * The lookup of an entity, the same keys for every entity; each key comes from a field or a function.
+ * The entity is on `DisplayLookup` when a display key (`icon`, `color`, `bgColor`, `url`) has a
+ * source, else on `BaseLookup` (`id` and `name` only).
  * A missing name falls back to the `name` field, else the id.
  */
-interface PairSpec {
-  /** The field of each pair key that comes from a field. */
-  readonly fields: Readonly<Partial<Record<PairKey, string>>>;
-  /** The function of each pair key that is computed. */
-  readonly computed: NonNullable<EntityOptions['pair']>;
+interface LookupSpec {
+  /** The field of each lookup key that comes from a field. */
+  readonly fields: Readonly<Partial<Record<LookupKey, string>>>;
+  /** The function of each lookup key that is computed. */
+  readonly computed: NonNullable<EntityOptions['lookup']>;
+  /** Whether a display key has a source: the entity's lookup is a `DisplayLookup`. */
+  readonly isDisplay: boolean;
 }
 
 /** An entity with its options (defaults applied) and its fields. */
@@ -118,13 +122,13 @@ export interface EntityDefinition {
   readonly hasSoftDelete: boolean;
   /** The verbs of a record without a route of their own (`@Entity({ actions })`). */
   readonly actions: readonly string[];
-  readonly mode: PortionMode | undefined;
+  readonly mode: RefMode | undefined;
   readonly onDelete: OnDelete;
   readonly unknownFields: UnknownFieldPolicy;
   readonly schema: number | undefined;
   readonly upgrades: EntityOptions['upgrades'];
-  /** What the entity's pair holds besides `id`. */
-  readonly pair: PairSpec;
+  /** What the entity's lookup holds besides `id`. */
+  readonly lookup: LookupSpec;
   /** The decorated fields, by name. */
   readonly fields: ReadonlyMap<string, EntityField>;
   /** The unique field callers may send instead of the id (`@Unique({ isCode: true })`). */
@@ -141,21 +145,21 @@ export interface EntityDefinition {
 }
 
 /**
- * One field of a portion: a relation or an enum, stored as `{ id }` (or `{ id }[]`) plus the
- * nested fields of `shape`; an empty shape is a basic portion.
+ * One field of a ref: a relation or an enum, stored as `{ id }` (or `{ id }[]`) plus the
+ * nested fields of `shape`; an empty shape is a basic ref.
  */
-export interface PortionNode {
+export interface RefNode {
   readonly kind: 'relation' | 'enum';
   readonly target?: AnyClass;
-  readonly mode: PortionMode;
+  readonly mode: RefMode;
   readonly isMany: boolean;
-  readonly shape: PortionShape;
+  readonly shape: RefShape;
   /** The allowed values of an enum; their texts are under the FQN of the list (`defineLiteral`). */
   readonly keys?: readonly string[];
 }
 
-/** The fields of a portion besides `id`, by name. */
-export type PortionShape = Readonly<Record<string, PortionNode>>;
+/** The fields of a ref besides `id`, by name. */
+export type RefShape = Readonly<Record<string, RefNode>>;
 
 const FLAG_DEFS = {
   isFilterable: defs.filterable,
@@ -185,7 +189,7 @@ export interface EntityTexts {
   readonly property: Readonly<Record<string, string>>;
   readonly actions: Readonly<Record<string, string>>;
 }
-/** Reads entity definitions and the shapes of their portions. */
+/** Reads entity definitions and the shapes of their refs. */
 export interface EntityMeta {
   /** Whether the class carries `@Entity`. */
   isEntity(cls: AnyClass): boolean;
@@ -195,13 +199,13 @@ export interface EntityMeta {
    */
   of(cls: AnyClass): EntityDefinition;
   /**
-   * The portion of an entity: the fields besides `id` that other entities embed. A target that is
+   * The ref of an entity: the fields besides `id` that other entities embed. A target that is
    * already on the path stays `{ id }` once its relation's `cycleDepth` is used up.
    */
-  portion(cls: AnyClass): PortionShape;
+  ref(cls: AnyClass): RefShape;
   /**
    * The dependency graph of the entities (all defined so far by default): relations and every
-   * place each entity is stored, nested portions included.
+   * place each entity is stored, nested refs included.
    */
   graph(classes?: readonly AnyClass[]): EntityGraph;
   /**
@@ -210,12 +214,12 @@ export interface EntityMeta {
    * labels). The language is the entity context's, else the call's; a missing text is left out.
    */
   texts(cls: AnyClass, options?: { readonly language?: string }): EntityTexts;
-  /** The depth of a shape: 0 for a basic portion. */
-  depth(shape: PortionShape): number;
+  /** The depth of a shape: 0 for a basic ref. */
+  depth(shape: RefShape): number;
   /**
    * Checks every entity defined so far: targets are entities, isolations fit, derived and unique
    * fields name existing fields, no field starts with `_`. Warns about plain `...Id` text fields and
-   * portions deeper than three levels. The repository calls it before the first use.
+   * refs deeper than three levels. The repository calls it before the first use.
    * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
    * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`,
    * `invalid-code`.
@@ -272,7 +276,7 @@ class EntityMetaImpl implements EntityMeta {
       unknownFields: options.unknownFields ?? 'preserve',
       schema: options.schema,
       upgrades: options.upgrades,
-      pair: this._pair(cls, fields, options),
+      lookup: this._lookup(cls, fields, options),
       fields,
       code: this._code(fields),
       dateParts: [
@@ -286,7 +290,7 @@ class EntityMetaImpl implements EntityMeta {
     return definition;
   }
 
-  portion(cls: AnyClass): PortionShape {
+  ref(cls: AnyClass): RefShape {
     return this._shape(cls, [cls]);
   }
 
@@ -311,7 +315,7 @@ class EntityMetaImpl implements EntityMeta {
     return out;
   }
 
-  depth(shape: PortionShape): number {
+  depth(shape: RefShape): number {
     return Math.max(0, ...Object.values(shape).map((n) => 1 + this.depth(n.shape)));
   }
 
@@ -338,7 +342,7 @@ class EntityMetaImpl implements EntityMeta {
           {
             entity: def.fqn,
             field: name,
-            hint: 'The repository keeps its own fields (_portion, _trash, ...) in every record; a field of the entity would clash with them.',
+            hint: 'The repository keeps its own fields (_revision, _trashId, _schema, ...) in every record; a field of the entity would clash with them.',
             fix: `Rename the field without the leading underscore, e.g. ${name.replace(/^_+/, '')}.`,
           },
         );
@@ -348,14 +352,14 @@ class EntityMetaImpl implements EntityMeta {
     for (const field of def.fields.values()) {
       const params = { entity: def.fqn, field: field.name };
       const isSystem = SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name);
-      const isPortion =
+      const isRef =
         field.relation !== undefined ||
         field.enum !== undefined ||
         field.polymorphic !== undefined ||
         field.file !== undefined;
-      if (isSystem && isPortion) {
+      if (isSystem && isRef) {
         throw new DeveloperError(
-          'leyyo.entity.system-portion',
+          'leyyo.entity.system-ref',
           `${def.fqn}.${field.name}: system and isolation fields are written by the repository and never follow a source`,
           {
             ...params,
@@ -373,7 +377,7 @@ class EntityMetaImpl implements EntityMeta {
             {
               ...params,
               target: target.name,
-              hint: 'A relation stores the portion of its target, which only an @Entity class defines.',
+              hint: 'A relation stores the ref of its target, which only an @Entity class defines.',
               fix: `Decorate ${target.name} with @Entity(fqn), or point the relation at an entity: @Relation(() => Brand).`,
             },
           );
@@ -479,21 +483,21 @@ class EntityMetaImpl implements EntityMeta {
         );
       }
     }
-    for (const [key, name] of Object.entries(def.pair.fields)) {
+    for (const [key, name] of Object.entries(def.lookup.fields)) {
       const field = def.fields.get(name);
       const node = fieldsOf(cls).find((f) => f.name === name)?.node;
       const isText = node !== undefined && this._isText(node);
       const ok = key === 'name' ? isText || field?.flags.isI18n === true : isText;
       if (!ok) {
         throw new DeveloperError(
-          'leyyo.entity.invalid-pair-field',
-          `${def.fqn}.${name}: a pair field is a text (or an I18n text for name)`,
+          'leyyo.entity.invalid-lookup-field',
+          `${def.fqn}.${name}: a lookup field is a text (or an I18n text for name)`,
           {
             entity: def.fqn,
             field: name,
             key,
-            hint: 'A pair is shown as a label, so its fields are texts; only name may be an I18n map, flattened to the language.',
-            fix: `Declare ${name} as a string (name may also be an @I18n() field), or compute the ${key} with @Entity(fqn, { pair: { ${key}: (d) => ... } }).`,
+            hint: 'A lookup is shown as a label, so its fields are texts; only name may be an I18n map, flattened to the language.',
+            fix: `Declare ${name} as a string (name may also be an @I18n() field), or compute the ${key} with @Entity(fqn, { lookup: { ${key}: (d) => ... } }).`,
           },
         );
       }
@@ -512,21 +516,21 @@ class EntityMetaImpl implements EntityMeta {
         });
       }
     }
-    const depth = this.depth(this.portion(cls));
+    const depth = this.depth(this.ref(cls));
     if (depth > DEEP) {
-      log.warn('a portion is nested deeper than three levels', { entity: def.fqn, depth });
+      log.warn('a ref is nested deeper than three levels', { entity: def.fqn, depth });
     }
   }
 
-  private _shape(cls: AnyClass, path: readonly AnyClass[]): PortionShape {
-    const shape: Record<string, PortionNode> = {};
+  private _shape(cls: AnyClass, path: readonly AnyClass[]): RefShape {
+    const shape: Record<string, RefNode> = {};
     for (const field of this.of(cls).fields.values()) {
-      if (field.enum?.isInPortion === true) {
+      if (field.enum?.isInRef === true) {
         const { mode, isMany, keys } = field.enum;
         shape[field.name] = { kind: 'enum', mode, isMany, keys, shape: {} };
       }
       const relation = field.relation;
-      if (relation?.isInPortion === true) {
+      if (relation?.isInRef === true) {
         const seen = path.filter((c) => c === relation.target).length;
         const nested =
           seen > relation.cycleDepth
@@ -546,7 +550,7 @@ class EntityMetaImpl implements EntityMeta {
 
   /**
    * An `@Encrypted` field is stored as a payload no store can compare, so it is never found,
-   * sorted, unique, searched, in the pair or in a portion, and never a system or isolation field.
+   * sorted, unique, searched, in the lookup or in a ref, and never a system or isolation field.
    * @throws {DeveloperError} `leyyo.entity.encrypted-field`.
    */
   private _verifyEncrypted(def: EntityDefinition): void {
@@ -562,9 +566,9 @@ class EntityMetaImpl implements EntityMeta {
         ...(field.flags.isSortable ? ['@Sortable'] : []),
         ...(field.unique !== undefined || uniqueWith.has(field.name) ? ['@Unique'] : []),
         ...(field.search === undefined ? [] : ['@Search']),
-        // The pair source also by default (a field named `name`), not only by @InPair.
-        ...(field.pairKey !== undefined || Object.values(def.pair.fields).includes(field.name)
-          ? ['@InPair']
+        // The lookup source also by default (a field named `name`), not only by @InLookup.
+        ...(field.lookupKey !== undefined || Object.values(def.lookup.fields).includes(field.name)
+          ? ['@InLookup']
           : []),
         ...(field.relation === undefined ? [] : ['@Relation']),
         ...(field.enum === undefined ? [] : ['@Enum']),
@@ -584,7 +588,7 @@ class EntityMetaImpl implements EntityMeta {
             entity: def.fqn,
             field: field.name,
             clashes,
-            hint: 'An encrypted value is a different payload on every write; a store cannot compare, sort, index or search it, and pairs and portions are copied to other records and caches in clear.',
+            hint: 'An encrypted value is a different payload on every write; a store cannot compare, sort, index or search it, and lookups and refs are copied to other records and caches in clear.',
             fix: `Remove ${clashes.join(', ')} from ${field.name}, or keep a separate field that is not secret (a masked copy such as the last four digits) for finding and showing it.`,
           },
         );
@@ -618,7 +622,7 @@ class EntityMetaImpl implements EntityMeta {
       ...Object.fromEntries(Object.entries(FLAG_DEFS).map(([flag, def]) => [flag, has(def)])),
       isRegexFilterable: options(defs.filterable)?.isRegex === true,
     } as unknown as FieldFlags;
-    const mode = (given: PortionMode | undefined): PortionMode => {
+    const mode = (given: RefMode | undefined): RefMode => {
       const resolved = given ?? entityMode;
       if (resolved === undefined) {
         throw new DeveloperError(
@@ -640,7 +644,7 @@ class EntityMetaImpl implements EntityMeta {
     const polymorphic = options(defs.polymorphic);
     const file = options(defs.fileRelation);
     const derived = options(defs.derived);
-    const inPair = options(defs.inPair);
+    const inLookup = options(defs.inLookup);
     const search = options(defs.search);
     const exchange = options(defs.exchange);
     if ([relation, enumDef, polymorphic, file].filter((o) => o !== undefined).length > 1) {
@@ -650,7 +654,7 @@ class EntityMetaImpl implements EntityMeta {
         {
           entity: getFqn(cls) ?? cls.name,
           field: name,
-          hint: 'Each of them stores the field in its own shape ({ id }, { id: key }, { entity, id }, a file portion), so a field takes only one.',
+          hint: 'Each of them stores the field in its own shape ({ id }, { id: key }, { entity, id }, a file ref), so a field takes only one.',
           fix: `Keep one of @Relation, @Enum, @Polymorphic and @FileRelation on ${name}; use another field for the other.`,
         },
       );
@@ -679,7 +683,7 @@ class EntityMetaImpl implements EntityMeta {
             relation: {
               target: relation.target(),
               mode: mode(relation.mode),
-              isInPortion: relation.inPortion ?? false,
+              isInRef: relation.inRef ?? false,
               isMany: relation.isMany ?? false,
               cycleDepth: relation.cycleDepth ?? 0,
               onDelete: this._onDelete(cls, name, relation, entityOptions),
@@ -691,7 +695,7 @@ class EntityMetaImpl implements EntityMeta {
             enum: {
               keys: enumDef.keys,
               mode: mode(enumDef.mode),
-              isInPortion: enumDef.inPortion ?? false,
+              isInRef: enumDef.inRef ?? false,
               isMany: enumDef.isMany ?? false,
             },
           }),
@@ -704,7 +708,7 @@ class EntityMetaImpl implements EntityMeta {
               compute: derived.compute,
             },
           }),
-      ...(inPair === undefined ? {} : { pairKey: inPair.key }),
+      ...(inLookup === undefined ? {} : { lookupKey: inLookup.key }),
       ...(search === undefined ? {} : { search: search.level }),
       hasDateParts: has(defs.dateParts),
       ...(exchange === undefined
@@ -714,32 +718,32 @@ class EntityMetaImpl implements EntityMeta {
   }
 
   /**
-   * The pair spec: each key from one field or one function; `name` from the `name` field when
+   * The lookup spec: each key from one field or one function; `name` from the `name` field when
    * nothing else gives it.
-   * @throws {DeveloperError} `leyyo.entity.invalid-pair` for a key given twice.
+   * @throws {DeveloperError} `leyyo.entity.invalid-lookup` for a key given twice.
    */
-  private _pair(
+  private _lookup(
     cls: AnyClass,
     fields: ReadonlyMap<string, EntityField>,
     options: EntityOptions,
-  ): PairSpec {
-    const computed = options.pair ?? {};
-    const byKey: Partial<Record<PairKey, string>> = {};
+  ): LookupSpec {
+    const computed = options.lookup ?? {};
+    const byKey: Partial<Record<LookupKey, string>> = {};
     for (const field of fields.values()) {
-      const key = field.pairKey;
+      const key = field.lookupKey;
       if (key === undefined) {
         continue;
       }
       if (byKey[key] !== undefined || computed[key] !== undefined) {
         throw new DeveloperError(
-          'leyyo.entity.invalid-pair',
-          `${getFqn(cls) ?? cls.name}: the pair key ${key} comes from one field or one function`,
+          'leyyo.entity.invalid-lookup',
+          `${getFqn(cls) ?? cls.name}: the lookup key ${key} comes from one field or one function`,
           {
             entity: getFqn(cls) ?? cls.name,
             key,
             field: field.name,
-            hint: 'Each pair field has one source; two would leave it unclear which value the pair shows.',
-            fix: `Keep @InPair('${key}') on one field, or the ${key} function of @Entity(fqn, { pair }), not both.`,
+            hint: 'Each lookup field has one source; two would leave it unclear which value the lookup shows.',
+            fix: `Keep @InLookup('${key}') on one field, or the ${key} function of @Entity(fqn, { lookup }), not both.`,
           },
         );
       }
@@ -749,7 +753,10 @@ class EntityMetaImpl implements EntityMeta {
     if (byKey.name === undefined && computed.name === undefined && hasName) {
       byKey.name = 'name';
     }
-    return { fields: byKey, computed };
+    const isDisplay = LookupKeyItems.some(
+      (key) => key !== 'name' && (byKey[key] !== undefined || computed[key] !== undefined),
+    );
+    return { fields: byKey, computed, isDisplay };
   }
 
   /** The code field of an entity: the first one; `verify` refuses a second. */
@@ -760,7 +767,7 @@ class EntityMetaImpl implements EntityMeta {
   /**
    * The resolved `onDelete` of a relation.
    * @throws {DeveloperError} `leyyo.entity.mark-needs-current`: a mark is written only into
-   * portions that follow their source; `leyyo.entity.cascade-needs-trash`: cascaded owners go to
+   * refs that follow their source; `leyyo.entity.cascade-needs-trash`: cascaded owners go to
    * the trash; `leyyo.entity.cascade-many`: `cascade` works on single relations only.
    */
   private _onDelete(
@@ -768,7 +775,7 @@ class EntityMetaImpl implements EntityMeta {
     name: string,
     relation: {
       readonly onDelete?: OnDelete;
-      readonly mode?: PortionMode;
+      readonly mode?: RefMode;
       readonly isMany?: boolean;
     },
     entityOptions: EntityOptions,
@@ -807,10 +814,10 @@ class EntityMetaImpl implements EntityMeta {
     if (onDelete === 'mark' && mode !== 'current') {
       throw new DeveloperError(
         'leyyo.entity.mark-needs-current',
-        `${params.entity}.${name}: onDelete mark is written only into portions that follow their source (mode current)`,
+        `${params.entity}.${name}: onDelete mark is written only into refs that follow their source (mode current)`,
         {
           ...params,
-          hint: 'A historical portion never changes after it is written, so a deletion mark could not reach it.',
+          hint: 'A historical ref never changes after it is written, so a deletion mark could not reach it.',
           fix: "Set mode: 'current' on the relation (or the entity), or use onDelete: 'keep'.",
         },
       );
@@ -829,5 +836,5 @@ class EntityMetaImpl implements EntityMeta {
   }
 }
 
-/** Reads entity definitions and the shapes of their portions. */
+/** Reads entity definitions and the shapes of their refs. */
 export const entityMeta: EntityMeta = new EntityMetaImpl();

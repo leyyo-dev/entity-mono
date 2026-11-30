@@ -15,7 +15,7 @@ export {
   I18n,
   InHistory,
   InList,
-  InPair,
+  InLookup,
   PlainId,
   Polymorphic,
   FileRelation,
@@ -62,7 +62,7 @@ export { InvalidCodeError } from './errors/invalid-code.error.ts';
 export { InvalidExchangeError } from './errors/invalid-exchange.error.ts';
 export { InvalidFilterError } from './errors/invalid-filter.error.ts';
 export { ReportSyntaxError } from './errors/report-syntax.error.ts';
-export { InvalidPortionError } from './errors/invalid-portion.error.ts';
+export { InvalidRefError } from './errors/invalid-ref.error.ts';
 export { AcrossDeniedError } from './errors/across-denied.error.ts';
 export { IsolationMissingError } from './errors/isolation-missing.error.ts';
 export { RecordNotFoundError } from './errors/record-not-found.error.ts';
@@ -88,12 +88,12 @@ export {
   type EntityTexts,
   type EnumField,
   type FieldFlags,
-  type PortionNode,
-  type PortionShape,
+  type RefNode,
+  type RefShape,
   type RelationField,
 } from './meta.ts';
 export { OnDeleteItems, type OnDelete } from './on-delete.ts';
-export { entityNames, PAIR_CHANGED_SUFFIX } from './entity-names.ts';
+export { entityNames, LOOKUP_CHANGED_SUFFIX } from './entity-names.ts';
 export { entityEventCheck, type EntityEventCheck } from './entity-event-check.ts';
 export { EntityEventItems, type EntityEvent } from './entity-event.ts';
 export {
@@ -113,7 +113,7 @@ export {
   type SchemaEventData,
 } from './outbox.ts';
 export { OutboxSettings } from './outbox.settings.ts';
-export { PortionModeItems, type PortionMode } from './portion-mode.ts';
+export { RefModeItems, type RefMode } from './ref-mode.ts';
 export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
 export type { FieldIssues } from './field-issues.ts';
 export {
@@ -153,10 +153,10 @@ export {
 } from './entity-cache-clear.ts';
 export { EntityCacheSettings } from './entity-cache.settings.ts';
 export {
-  pairSources,
-  type PairSource,
-  type PairSources,
-  type RemotePairSource,
+  lookupSources,
+  type LookupSource,
+  type LookupSources,
+  type RemoteLookupSource,
 } from './relations.ts';
 export { RelationSettings } from './relation.settings.ts';
 export {
@@ -166,7 +166,7 @@ export {
   type EntityFileHooks,
   type EntityFiles,
 } from './file-relations.ts';
-export { EntityPairListener } from './pair-listener.ts';
+export { EntityLookupListener } from './lookup-listener.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
 export { EntitySearchFeeder } from './feeder.ts';
 export { EntityHookHost } from './hook-host.ts';

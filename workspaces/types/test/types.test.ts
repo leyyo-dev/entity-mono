@@ -1,22 +1,26 @@
 import { describe, expectTypeOf, test } from 'vitest';
 import type {
-  Pair,
-  PairWrap,
-  Portion,
-  RecordPortion,
+  BaseLookup,
+  DisplayLookup,
+  LookupWrap,
+  BaseRef,
   RecordRef,
+  RecordIdentity,
   SysUser,
   SysUserView,
 } from '@leyyo/entity-types';
 
-describe('portion and pair', () => {
-  test('[entity-t515] a portion holds an id of the given type', () => {
-    expectTypeOf<Portion>().toEqualTypeOf<{ id: string }>();
-    expectTypeOf<Portion<number>['id']>().toEqualTypeOf<number>();
+describe('ref and lookup', () => {
+  test('[entity-t515] a ref holds an id of the given type', () => {
+    expectTypeOf<BaseRef>().toEqualTypeOf<{ id: string }>();
+    expectTypeOf<BaseRef<number>['id']>().toEqualTypeOf<number>();
   });
 
-  test('[entity-t516] a pair holds an id, a name and the fixed display fields', () => {
-    expectTypeOf<Pair>().toEqualTypeOf<{
+  test('[entity-t516] a base lookup holds an id and a name, a display lookup adds the fixed display fields', () => {
+    expectTypeOf<BaseLookup>().toEqualTypeOf<{ id: string; name: string }>();
+    expectTypeOf<BaseLookup<number>['id']>().toEqualTypeOf<number>();
+    expectTypeOf<DisplayLookup>().toExtend<BaseLookup>();
+    expectTypeOf<DisplayLookup>().toEqualTypeOf<{
       id: string;
       name: string;
       icon?: string;
@@ -27,17 +31,17 @@ describe('portion and pair', () => {
   });
 });
 
-describe('pair wrap', () => {
-  test('[entity-t620] a wrap holds the pair and the optional values of its use', () => {
-    interface ImagePair extends Pair {
+describe('lookup wrap', () => {
+  test('[entity-t620] a wrap holds the lookup and the optional values of its use', () => {
+    interface ImageLookup extends DisplayLookup {
       alt: string;
     }
-    expectTypeOf<PairWrap<ImagePair, { caption: string }>>().toEqualTypeOf<{
-      pair: ImagePair;
+    expectTypeOf<LookupWrap<ImageLookup, { caption: string }>>().toEqualTypeOf<{
+      lookup: ImageLookup;
       custom?: { caption: string };
     }>();
-    expectTypeOf<{ pair: { id: 'f1'; name: 'a.png' } }>().toExtend<PairWrap<Pair>>();
-    expectTypeOf<{ pair: { id: 'f1' } }>().not.toExtend<PairWrap<Pair>>();
+    expectTypeOf<{ lookup: { id: 'f1'; name: 'a.png' } }>().toExtend<LookupWrap<BaseLookup>>();
+    expectTypeOf<{ lookup: { id: 'f1' } }>().not.toExtend<LookupWrap<BaseLookup>>();
   });
 });
 
@@ -52,7 +56,7 @@ describe('system user', () => {
     expectTypeOf<{ user: 'u1'; client: 'web'; actor: 'a1'; kind: 'http' }>().toExtend<SysUser>();
   });
 
-  test('[entity-t518] the stored form holds ids, the view pairs', () => {
+  test('[entity-t518] the stored form holds ids, the view lookups', () => {
     expectTypeOf<{ user: { id: 'u1' } }>().not.toExtend<SysUser>();
     expectTypeOf<{ user: { id: 'u1'; name: 'Ali' } }>().toExtend<SysUserView>();
     expectTypeOf<{ user: 'u1' }>().not.toExtend<SysUserView>();
@@ -60,10 +64,14 @@ describe('system user', () => {
 });
 
 describe('record identity', () => {
-  test('[entity-t519] a record is { entity, id }, the isolation optional; a polymorphic portion has none', () => {
+  test('[entity-t519] a record is { entity, id }, the isolation optional; a polymorphic ref has none', () => {
+    expectTypeOf<{ entity: 'a.B'; id: '1' }>().toExtend<RecordIdentity>();
+    expectTypeOf<{
+      entity: 'a.B';
+      id: '1';
+      isolation: { tenant: 't1' };
+    }>().toExtend<RecordIdentity>();
     expectTypeOf<{ entity: 'a.B'; id: '1' }>().toExtend<RecordRef>();
-    expectTypeOf<{ entity: 'a.B'; id: '1'; isolation: { tenant: 't1' } }>().toExtend<RecordRef>();
-    expectTypeOf<{ entity: 'a.B'; id: '1' }>().toExtend<RecordPortion>();
-    expectTypeOf<{ id: '1' }>().not.toExtend<RecordPortion>();
+    expectTypeOf<{ id: '1' }>().not.toExtend<RecordRef>();
   });
 });

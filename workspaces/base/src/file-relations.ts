@@ -1,7 +1,7 @@
 import { DeveloperError, testResets } from '@leyyo/core';
-import type { Pair } from '@leyyo/entity-types';
+import type { DisplayLookup } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
-import { InvalidPortionError } from './errors/invalid-portion.error.ts';
+import { InvalidRefError } from './errors/invalid-ref.error.ts';
 import type { EntityDefinition, EntityField, FileField } from './meta.ts';
 import type { FileChange, FileOwnerRef, FilesEventData } from './outbox.ts';
 
@@ -12,12 +12,16 @@ import type { FileChange, FileOwnerRef, FilesEventData } from './outbox.ts';
 const FILE_HOOKS_KEY = '@leyyo/file/hooks';
 
 /**
- * What the repository calls of a file hook of `@leyyo/file` (`FileHook`), by its shape: the pairs
+ * What the repository calls of a file hook of `@leyyo/file` (`FileHook`), by its shape: the lookups
  * of files, and the claims and releases of the records that keep them.
  */
 export interface EntityFileHook {
   readonly name: string;
-  pairs(ids: readonly string[]): Promise<readonly Pair[]>;
+  /**
+   * The lookups of the files of the ids. Still named `pairs` in `@leyyo/file`: it becomes `lookups`
+   * when file-mono takes the lookup names (common-mono todo).
+   */
+  pairs(ids: readonly string[]): Promise<readonly DisplayLookup[]>;
   claim(input: { readonly owner: FileOwnerRef; readonly files: readonly string[] }): Promise<void>;
   release(input: {
     readonly owner: FileOwnerRef;
@@ -53,10 +57,10 @@ export interface EntityFiles {
    */
   assertHooks(def: EntityDefinition): void;
   /**
-   * A file field's value as it is stored: `{ id }` (or `{ pair: { id }, custom }` when wrapped), a
+   * A file field's value as it is stored: `{ id }` (or `{ lookup: { id }, custom }` when wrapped), a
    * list without repeated ids for a many field; `null` is removed (`[]` for a many field). A file
-   * sent as the pair a read or an upload gave keeps only its id.
-   * @throws {InvalidPortionError} for a value of another shape.
+   * sent as the lookup a read or an upload gave keeps only its id.
+   * @throws {InvalidRefError} for a value of another shape.
    */
   normalize(def: EntityDefinition, field: EntityField, value: unknown): unknown;
   /** The files of a record, each with its field and hook, in field order without repeats. */
@@ -115,7 +119,7 @@ class EntityFilesImpl implements EntityFiles {
             entity: def.fqn,
             field: field.name,
             hook,
-            hint: 'A file field reads its pairs and claims its files through a file hook of @leyyo/file; without it no file could be read or kept.',
+            hint: 'A file field reads its lookups and claims its files through a file hook of @leyyo/file; without it no file could be read or kept.',
             fix: `Install @leyyo/file and attach the hook of the file service under "${hook}" (AcmeFileHook.create(${hook === 'main' ? '' : `'${hook}'`}).attach()) before the application starts.`,
           },
         );
@@ -129,7 +133,7 @@ class EntityFilesImpl implements EntityFiles {
       return file.isMany ? [] : undefined;
     }
     const bad = (): never => {
-      throw new InvalidPortionError({ entity: def.fqn, field: field.name });
+      throw new InvalidRefError({ entity: def.fqn, field: field.name });
     };
     if (file.isMany ? !Array.isArray(value) : !isObject(value)) {
       return bad();
@@ -137,8 +141,8 @@ class EntityFilesImpl implements EntityFiles {
     const out: EntityDocument[] = [];
     const seen = new Set<string>();
     for (const item of (file.isMany ? value : [value]) as unknown[]) {
-      const portion = file.isWrapped ? (isObject(item) ? item['pair'] : undefined) : item;
-      const id = isObject(portion) ? portion['id'] : undefined;
+      const ref = file.isWrapped ? (isObject(item) ? item['lookup'] : undefined) : item;
+      const id = isObject(ref) ? ref['id'] : undefined;
       if (typeof id !== 'string' || id === '') {
         return bad();
       }
@@ -149,7 +153,7 @@ class EntityFilesImpl implements EntityFiles {
       const custom = isObject(item) ? item['custom'] : undefined;
       out.push(
         file.isWrapped
-          ? { pair: { id }, ...(custom === undefined ? {} : { custom: structuredClone(custom) }) }
+          ? { lookup: { id }, ...(custom === undefined ? {} : { custom: structuredClone(custom) }) }
           : { id },
       );
     }
@@ -162,8 +166,8 @@ class EntityFilesImpl implements EntityFiles {
       const file: FileField = field.file ?? NOT_FILE;
       const value = doc[field.name];
       for (const item of Array.isArray(value) ? (value as unknown[]) : [value]) {
-        const portion = file.isWrapped ? (isObject(item) ? item['pair'] : undefined) : item;
-        const id = isObject(portion) ? portion['id'] : undefined;
+        const ref = file.isWrapped ? (isObject(item) ? item['lookup'] : undefined) : item;
+        const id = isObject(ref) ? ref['id'] : undefined;
         if (typeof id === 'string' && !out.some((o) => o.hook === file.hook && o.id === id)) {
           out.push({ field: field.name, hook: file.hook, id });
         }

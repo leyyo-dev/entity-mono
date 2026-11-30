@@ -24,10 +24,10 @@ import { OutboxSettings } from './outbox.settings.ts';
 
 /**
  * The shared topics of entity events, by what happened. The events of an entity have a topic per
- * entity instead: `{entity}.portion-changed`, the lifecycle of every record
+ * entity instead: `{entity}.ref-changed`, the lifecycle of every record
  * (`{entity}.record-created`, `.record-updated`, `.record-trashed`, `.record-recovered`,
  * `.record-removed`; `entityNames.eventTopic(fqn, event)`, `EntityEventItems`), and a record's
- * pair change `{entity}.pair-changed` (`entityNames.pairTopic(fqn)`).
+ * lookup change `{entity}.lookup-changed` (`entityNames.lookupTopic(fqn)`).
  */
 export const ENTITY_TOPICS = Object.freeze({
   /** A record of a fed entity (search, `recordFeeds`) was written; its feeds copy it again. */
@@ -72,7 +72,7 @@ export interface EntityEventData {
   /** The trash id, for trash and recover events. */
   readonly trashId?: string;
   /**
-   * The fields that changed: the portion fields of a portion event, the stored fields of a
+   * The fields that changed: the ref fields of a ref event, the stored fields of a
    * `record-updated` (the dates, the users and the revision of the write left out).
    */
   readonly fields?: readonly string[];
@@ -85,7 +85,7 @@ export interface EntityEventData {
   readonly by?: SysUser;
   /**
    * Whether the repository wrote it on its own, in the lifecycle events: a job of the workers
-   * (portion refresh, marks, schema upgrades, exchange fills), a cascade, the trash purge; `false`
+   * (ref refresh, marks, schema upgrades, exchange fills), a cascade, the trash purge; `false`
    * for a write a caller or the application's code asked for.
    */
   readonly isSystem?: boolean;
@@ -168,7 +168,7 @@ export interface OutboxEvent {
   readonly id: string;
   /**
    * One of `ENTITY_TOPICS`, an event topic of the entity (`{entity}.record-updated`, ...), its
-   * `{entity}.pair-changed`, or the topic of an event the caller wrote with the record
+   * `{entity}.lookup-changed`, or the topic of an event the caller wrote with the record
    * (`RecordOutboxEvent`).
    */
   readonly topic: string;
@@ -195,7 +195,7 @@ export interface OutboxEvent {
   readonly revision: number;
   /**
    * The event's position within its write, from 0 in the order written: the lifecycle event, the
-   * repository's other events (`portion-changed`, `entity.record-written`, `pair-changed`), then
+   * repository's other events (`ref-changed`, `entity.record-written`, `lookup-changed`), then
    * the caller's events in the order given. With `revision` it is the order the relay sends the
    * events of a record in (`OutboxRelay`). Missing in events written before 2026-11-19.
    */
@@ -708,7 +708,7 @@ export class OutboxRelay implements EntityLoop {
   /**
    * Creates the topic before its first event, since events may go out before any consumer created
    * it: the shared topics at once, a topic of an entity (`{entity}.record-trashed`,
-   * `{entity}.pair-changed`, ...) when its first event goes.
+   * `{entity}.lookup-changed`, ...) when its first event goes.
    */
   private async _ensure(broker: BrokerBase, topic: string): Promise<void> {
     if (this._topics.has(topic)) {

@@ -6,7 +6,7 @@ import { FQN } from './namespace.ts';
  * Who wrote a record, as it is stored in `createdBy` and `updatedBy` (`SysUser` of
  * `@leyyo/entity-types`): the ids of the user, the client and the actor, the kind of the call and
  * its source. A named type, so GraphQL and OpenAPI show its fields instead of free JSON; the
- * routes of `@leyyo/entity-http` send it as pairs (`SysUserView`).
+ * routes of `@leyyo/entity-http` send it as lookups (`SysUserView`).
  */
 @Fqn(FQN)
 export class SysUserDto implements SysUser {
