@@ -1,4 +1,12 @@
-import { DeveloperError, Field, getFqn, setFqn, type AnyClass, type DtoClass } from '@leyyo/core';
+import {
+  DeveloperError,
+  Field,
+  getFqn,
+  setFqn,
+  valueDisplays,
+  type AnyClass,
+  type DtoClass,
+} from '@leyyo/core';
 import { entityMeta, type RefNode } from '@leyyo/entity';
 import { DisplayLookupDto } from './display-lookup.dto.ts';
 import { LookupDto } from './lookup.dto.ts';
@@ -20,9 +28,11 @@ export interface LookupTypes {
   /**
    * The lookup type of an enum list, made once and named after the list's FQN (`defineLiteral`):
    * `BikeCategoryItems` (`velo.catalog.BikeCategory`) gets `BikeCategoryLookup`
-   * (`velo.catalog.BikeCategoryLookup`), which implements `interface Lookup`; its `id` is the key
-   * of the value (`ID!`, not a GraphQL enum), its `name` the value's text. These are the values the
-   * views fill an enum field with. A subclass adds fields of its own.
+   * (`velo.catalog.BikeCategoryLookup`), which implements `interface Lookup`, or
+   * `interface DisplayLookup` with the display keys too when the list gives its values display
+   * fields (`defineLiteral(items, fqn, { display })`, `valueDisplays.of(list)` of `@leyyo/core`);
+   * its `id` is the key of the value (`ID!`, not a GraphQL enum), its `name` the value's text.
+   * These are the values the views fill an enum field with. A subclass adds fields of its own.
    * @throws {DeveloperError} `leyyo.entity.graphql.unnamed-enum` for a list without an FQN.
    */
   ofEnum(keys: readonly string[]): DtoClass;
@@ -64,7 +74,8 @@ class LookupTypesImpl implements LookupTypes {
     if (known !== undefined) {
       return known;
     }
-    const lookup = class extends LookupDto {};
+    const base: DtoClass = valueDisplays.of(keys) === undefined ? LookupDto : DisplayLookupDto;
+    const lookup = class extends (base as new () => object) {};
     Object.defineProperty(lookup, 'name', {
       value: `${list.slice(list.lastIndexOf('.') + 1)}Lookup`,
     });

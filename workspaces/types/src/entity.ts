@@ -30,7 +30,9 @@ export interface BaseLookup<I extends EntityId = string> {
 /**
  * A lookup with what a menu, a combo or a badge shows next to the name. An entity has one when a
  * display key has a source (`@InLookup('icon')`, or a function in the `lookup` option of
- * `@Entity`); the keys without a value are left out.
+ * `@Entity`), an enum or a literal when its definition gives its values display fields
+ * (`defineLiteral(CountryItems, fqn, { display: { TR: { icon: 'flag-tr' } } })`); the keys without
+ * a value are left out.
  */
 export interface DisplayLookup<I extends EntityId = string> extends BaseLookup<I> {
   // `id` and `name` repeated: `leyyo gen` does not record a parent with type arguments yet.

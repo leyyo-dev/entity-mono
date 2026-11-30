@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, test, vi, type MockInstance } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, Container, DeveloperError, Field, PipelineSettings, settings } from '@leyyo/core';
+import {
+  config,
+  Container,
+  defineLiteral,
+  DeveloperError,
+  Field,
+  PipelineSettings,
+  settings,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryEntityStore, MemoryStoreCollection } from '@leyyo/entity/testing';
 import {
@@ -18,7 +26,7 @@ import {
   type RemoteLookupSource,
 } from '@leyyo/entity';
 import type { DisplayLookup } from '@leyyo/entity-types';
-import { EntityResolver, lookupTypes } from '@leyyo/entity-graphql';
+import { DisplayLookupDto, EntityResolver, LookupDto, lookupTypes } from '@leyyo/entity-graphql';
 import { graphqlEngine, GraphqlResolver, type GraphqlRuntime } from '@leyyo/graphql';
 import { BikeCategoryItems, veloBrands, veloFqns, veloModels } from '@leyyo/test-velo';
 import { printSchema } from 'graphql';
@@ -379,5 +387,15 @@ describe('enums', () => {
 
   test('[entity-t454] an enum list without an FQN is a developer error', () => {
     assert.throws(() => lookupTypes.ofEnum(['a', 'b']), DeveloperError);
+  });
+
+  test('[entity-t656] the lookup type of a list with display fields implements DisplayLookup, of one without them Lookup', () => {
+    const tones = ['warm', 'cool'] as const;
+    defineLiteral(tones, 'test.lookups.Tone', { display: { warm: { icon: 'sun' } } });
+    const plain = ['a', 'b'] as const;
+    defineLiteral(plain, 'test.lookups.Plain', { display: {} });
+    assert.equal(Object.getPrototypeOf(lookupTypes.ofEnum(tones)), DisplayLookupDto);
+    assert.equal(Object.getPrototypeOf(lookupTypes.ofEnum(plain)), LookupDto);
+    assert.equal(Object.getPrototypeOf(lookupTypes.ofEnum(BikeCategoryItems)), LookupDto);
   });
 });

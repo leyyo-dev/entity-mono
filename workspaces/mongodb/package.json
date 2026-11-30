@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-mongodb",
-  "version": "2.0.21",
+  "version": "2.0.22",
   "description": "Entity stores of @leyyo/entity on MongoDB, over @leyyo/document-mongodb",
   "keywords": [
     "leyyo",
@@ -55,14 +55,14 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.105",
+    "@leyyo/core": "^2.0.136",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-mongodb": "^2.0.12",
     "@leyyo/entity": "^2.0.0",
     "@leyyo/entity-document": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.105",
+    "@leyyo/core": "^2.0.136",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-mongodb": "^2.0.12",
     "@leyyo/entity": "*",

@@ -24,6 +24,11 @@ const RegionItems = ['europe', 'asia'] as const;
 defineLiteral(RegionItems, 'test.labels.Region');
 // leyyo-define:literal
 const StatusItems = ['draft', 'active'] as const;
+// leyyo-define:literal
+const ToneItems = ['warm', 'cool'] as const;
+defineLiteral(ToneItems, 'test.labels.Tone', {
+  display: { warm: { icon: 'sun', color: '#d32f2f', url: 'https://example.com/warm' } },
+});
 
 @Entity('test.labels.Country', { mode: 'current' })
 class Country {
@@ -37,6 +42,7 @@ class Product {
   @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
   @Field('object[]') @Enum(RegionItems, { isMany: true }) markets!: { id: string }[];
   @Field('object') @Enum(StatusItems) status!: { id: string };
+  @Field('object[]') @Enum(ToneItems, { isMany: true }) tones!: { id: string }[];
 }
 
 @Injectable()
@@ -80,6 +86,7 @@ beforeAll(async () => {
     country: { id: 'TR' },
     markets: [{ id: 'europe' }, { id: 'asia' }],
     status: { id: 'active' },
+    tones: [{ id: 'warm' }, { id: 'cool' }],
   });
 });
 
@@ -120,6 +127,18 @@ describe('enum labels', () => {
     ]);
     testMatch.same(view['status'], { id: 'active', name: 'active' });
     language = 'tr';
+  });
+
+  test('[entity-t655] a list with display fields fills them next to the name, a DisplayLookup; its values without one and other lists stay a BaseLookup', async () => {
+    const view = await products.viewOf(product);
+    testMatch.same(view['tones'], [
+      { id: 'warm', name: 'warm', icon: 'sun', color: '#d32f2f', url: 'https://example.com/warm' },
+      { id: 'cool', name: 'cool' },
+    ]);
+    testMatch.same(view['status'], { id: 'active', name: 'active' });
+    // Stored as refs of the key only: the display fields are filled on the way out.
+    const stored = await products.get(String(product['id']));
+    testMatch.same(stored['tones'], [{ id: 'warm' }, { id: 'cool' }]);
   });
 });
 

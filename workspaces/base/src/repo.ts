@@ -22,6 +22,7 @@ import {
   token,
   ValidationError,
   contractNames,
+  valueDisplays,
   type AnyClass,
   type DtoClass,
   type ErrorParams,
@@ -2564,7 +2565,8 @@ export abstract class Repo<
   }
 
   /**
-   * Names the refs: an enum value by its text, a relation by the lookup of its source. Each
+   * Names the refs: an enum value by its text (with the display fields its list gives it, a
+   * `DisplayLookup`), a relation by the lookup of its source. Each
    * target entity is read once, all of them at the same time (`_lookupsOf`). A source that is missing,
    * marked deleted or cannot be read is named `?{id}`, with nothing that tells these apart; the gone
    * ones are logged at debug.
@@ -2580,6 +2582,11 @@ export abstract class Repo<
           ? undefined
           : texts.find(fqn, id, language === undefined ? {} : { language });
       ref['name'] = label ?? id;
+      // A list that gives its values display fields (`nam.6.5`) is on DisplayLookup.
+      const display = valueDisplays.find(keys, id);
+      if (display !== undefined) {
+        Object.assign(ref, display);
+      }
     }
     const byTarget = new Map<string, Slot[]>();
     for (const slot of slots) {
