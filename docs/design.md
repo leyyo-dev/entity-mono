@@ -82,10 +82,9 @@ No `entity-contracts`; an exception to `mon.2.2.5` like the other leyyo monorepo
 
 Decided by the user on 2026-11-30 (leyyo rules `nam.6`, `pag.5`): the short form of a record or an enum value is a **lookup** (formerly "pair") and a relation or an enum value stored in another record is a **ref** (formerly "portion"), in every name, with no deprecated aliases (nothing was public yet).
 
-- Types: `Pair` became `BaseLookup` (`{ id, name }`) and `DisplayLookup` (`BaseLookup` with the optional `icon`, `color`, `bgColor`, `url`); `Portion` became `BaseRef` (`{ id }`), `RecordPortion` `RecordRef`, `PairWrap` `LookupWrap` (field `lookup`), `PairKey` `LookupKey`, `PortionMode` / `PortionShape` / `PortionNode` `RefMode` / `RefShape` / `RefNode`, `InvalidPortionError` `InvalidRefError`. The record identity that was `RecordRef` (`{ entity, id, isolation? }`) became `RecordIdentity`, and `repo.ref(doc)` `repo.identity(doc)`, so the name `RecordRef` and `repo.ref(doc)` (formerly `repo.portion(doc)`) went to the ref. Two types that were called portions but are no relations got their own names: `DatePortion` became `DateParts`, `ExchangePortion` `MultiCurrencyAmount`.
+- Types: `Pair` became `BaseLookup` (`{ id, name }`) and `DisplayLookup` (`BaseLookup` with the optional `icon`, `color`, `bgColor`, `url`); `Portion` became `BaseRef` (`{ id }`), `RecordPortion` `RecordRef`, `PairWrap` `LookupWrap` (field `lookup`), `PairKey` `LookupKey`, `PortionMode` / `PortionShape` / `PortionNode` `RefMode` / `RefShape` / `RefNode`, `InvalidPortionError` `InvalidRefError`. The record identity that was `RecordRef` (`{ entity, id, isolation? }`) became `RecordIdentity`, and `repo.ref(doc)` `repo.identity(doc)`, so the name `RecordRef` and `repo.ref(doc)` (formerly `repo.portion(doc)`) went to the ref. Two types that were called portions but are no relations got their own names: `DatePortion` became `DateDimension`, `ExchangePortion` `MoneyDimension`.
 - Routes `/pairs` and `/portions` became `/lookups` and `/refs`; the methods (`lookupsOf`, `refsOf`, `refsByCode`, ...), the decorator `@InLookup`, the option `inRef`, the `lookup` option of `@Entity`, the settings (`lookupCacheTtlMs`, `sharedLookupCache`, `lookupEvents`), the events (`{entity}.lookup-changed`, `{entity}.ref-changed`), the error keys, the text keys, the FQNs and the GraphQL types (`LookupDto`, `BrandLookup`) followed.
 - **Which lookup an entity has** is not declared: it follows from its sources. An entity is on `DisplayLookup` when one of the display keys has a source (an `@InLookup('icon')` field or a `color` function in the `lookup` option of `@Entity`), else on `BaseLookup` (`entityMeta.of(cls).lookup.isDisplay`). A separate option could only repeat that, or disagree with it. The generic parts read it: `repo.lookup(doc)` fills only keys that have a source, `lookupSelect()` reads only their fields, the HTTP routes send `LookupDto` or `DisplayLookupDto`, the GraphQL lookup type of the entity implements `interface Lookup` or also `interface DisplayLookup`, and the lookup caches keep what the source gave. An enum list's lookup is a `BaseLookup` (its key and its text).
-- Not renamed yet, because another repository owns the name: the file hook of `@leyyo/file` still has `pairs(ids)` (and `FilePair`); `EntityFileHook.pairs` follows it until file-mono takes the lookup names.
 
 ### 4.1 Shape
 
@@ -476,12 +475,12 @@ Labels come from one file per language, `src/assets/i18n/{language}.json` (alway
 Built on 2026-11-06. An amount is stored with its value in every exchange currency, so lists and reports sum it in any of them without rates:
 
 ```ts
-@Field('object') @Exchange({ at: 'saleDate' }) total!: MultiCurrencyAmount<ExchangeCurrency>;
+@Field('object') @Exchange({ at: 'saleDate' }) total!: MoneyDimension<ExchangeCurrency>;
 // stored: { currency: { id: 'usd' }, amount: 100, rateAt: '2026-11-06',
 //           values: { try: 3450, usd: 100, eur: 86.25, inr: 8625 } }
 ```
 
-- `MultiCurrencyAmount` is in `@leyyo/entity-types`, generic over the currency so it needs no dependency; the currencies are `ExchangeCurrency` of `@leyyo/caller-geo` (`try`, `usd`, `eur`, `inr`, lower case like every literal). The list may grow, never shrink; a test of caller-geo fails when a published value is gone.
+- `MoneyDimension` is in `@leyyo/entity-types`, generic over the currency so it needs no dependency; the currencies are `ExchangeCurrency` of `@leyyo/caller-geo` (`try`, `usd`, `eur`, `inr`, lower case like every literal). The list may grow, never shrink; a test of caller-geo fails when a published value is gone.
 - The application gives the currencies and the rates once: `entityContext.use({ exchange: { currencies: ExchangeCurrencyItems, rates: (day, from) => ... } })`; `rates` says what one unit of `from` is worth in each currency on a day. Where the rates come from (a central bank, a service) is the application's business.
 - Clients write `currency` (`{ id }`, an enum value is an object) and `amount`; the repository writes `values` and `rateAt`, input for them is ignored. The day is the UTC day of the `at` field, else of the write.
 - Historical: the values stay while the amount, the currency and the day stay, also when rates change later. A changed one computes them again.

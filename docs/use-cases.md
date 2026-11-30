@@ -446,7 +446,7 @@ a date; `@Exchange` stores an amount in every currency of the application at the
 
 ```ts
 @Field('leyyo.core.PlainText') @DateParts() @Filterable() saleDate!: string;
-@Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: MultiCurrencyAmount;
+@Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: MoneyDimension;
 // stored: total.values = { try: 3450, usd: 100, eur: 86.25, inr: 8625 }
 ```
 

@@ -111,7 +111,7 @@ const SUITE_FILES: Readonly<Record<string, { name: string; mimeType: string; siz
 /** The file hook of the suite: it gives the lookups of `SUITE_FILES`; claims are the outbox's. */
 const suiteHook: EntityFileHook = {
   name: 'main',
-  pairs: (ids) =>
+  lookups: (ids) =>
     Promise.resolve(
       ids.flatMap((id) => {
         const file = SUITE_FILES[id];

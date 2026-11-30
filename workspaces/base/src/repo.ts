@@ -48,7 +48,7 @@ import {
 } from './store/index.ts';
 import {
   LookupKeyItems,
-  type MultiCurrencyAmount,
+  type MoneyDimension,
   type FilterOp,
   type FilterRequest,
   type ListResponse,
@@ -400,7 +400,7 @@ type OutboxDraft = Omit<OutboxEvent, 'createdAt' | 'revision' | 'seq'>;
 type EventEmitter = (draft: OutboxDraft | undefined) => Promise<void>;
 
 /** An exchange field as stored. */
-type StoredExchange = MultiCurrencyAmount & { readonly values: Record<string, number> };
+type StoredExchange = MoneyDimension & { readonly values: Record<string, number> };
 
 /**
  * What the caller of a call may see, for its filters, sorts and reports (`_viewer`): a path of the

@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
-import { fileHooks, type FilePair } from '@leyyo/file';
+import { fileHooks, type FileLookup } from '@leyyo/file';
 import { FileHookMemory } from '@leyyo/file/testing';
 import { drainOutbox } from '@leyyo/entity/testing';
 import {
@@ -42,7 +42,7 @@ let relay: OutboxRelay;
 let close: () => Promise<void> = () => Promise.resolve();
 
 /** The upload of a file, as a chunked upload with a file hook does it: a `newly` file. */
-const upload = (name: string, text: string): Promise<FilePair> =>
+const upload = (name: string, text: string): Promise<FileLookup> =>
   hook.save(Readable.from([Buffer.from(text)]), { name, mimeType: 'text/plain' });
 
 /** The owner the hook knows a bike by. */
@@ -97,15 +97,15 @@ describe('files through the memory hook', () => {
     const checked = (): readonly string[] =>
       hook.calls
         .slice(before)
-        .filter((c) => c.op === 'pairs')
+        .filter((c) => c.op === 'lookups')
         .flatMap((c) => c.files);
     await bikes.replace(id, { name: 'VX', cover: second, gallery: [page2] });
     await drainOutbox(relay);
     testMatch.same(
       hook.calls
         .slice(before)
-        // The write checks the file it gains first (`pairs` of the file hook); the outbox claims and releases.
-        .filter((c) => c.op !== 'pairs')
+        // The write checks the file it gains first (`lookups` of the file hook); the outbox claims and releases.
+        .filter((c) => c.op !== 'lookups')
         .map((c) => [c.op, [...c.files].sort()]),
       [
         ['release', [first.id, page1.id].sort()],

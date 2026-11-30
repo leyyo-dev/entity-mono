@@ -1,4 +1,4 @@
-import type { DateParts } from '@leyyo/entity-types';
+import type { DateDimension } from '@leyyo/entity-types';
 
 /** Breaks dates into the parts lists and reports group by. */
 export interface DatePartsTool {
@@ -8,7 +8,7 @@ export interface DatePartsTool {
    * dayOfWeek: 5, hour: 9 }`; `undefined` for anything that is not a valid date.
    * @see ISO 8601
    */
-  of(value: unknown): DateParts | undefined;
+  of(value: unknown): DateDimension | undefined;
   /**
    * The UTC day of an ISO 8601 text or a `Date` as `yyyy-mm-dd`; `undefined` when not a date.
    * @see ISO 8601
@@ -19,7 +19,7 @@ export interface DatePartsTool {
 const DAY_MS = 86_400_000;
 
 class DatePartsToolImpl implements DatePartsTool {
-  of(value: unknown): DateParts | undefined {
+  of(value: unknown): DateDimension | undefined {
     const date = this._date(value);
     if (date === undefined) {
       return undefined;

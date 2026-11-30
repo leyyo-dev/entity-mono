@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
-import type { MultiCurrencyAmount } from '@leyyo/entity-types';
+import type { MoneyDimension } from '@leyyo/entity-types';
 import type { Repo } from '@leyyo/entity';
 import {
   entities,
@@ -48,7 +48,7 @@ class Brand {
 class Product {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('object') @Relation(() => Brand, { onDelete: 'mark' }) brand!: { id: string };
-  @Field('object | undefined') @Exchange() price?: MultiCurrencyAmount;
+  @Field('object | undefined') @Exchange() price?: MoneyDimension;
 }
 
 // Version 1 had `title`; 2 renamed it to `label`.

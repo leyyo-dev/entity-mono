@@ -188,7 +188,7 @@ class LookupSourcesImpl implements LookupSources {
       isolation: undefined,
       code: undefined,
       lookupsOf: async (ids) => {
-        const parts = await Promise.all(partsOf(ids).map((part) => found.pairs(part)));
+        const parts = await Promise.all(partsOf(ids).map((part) => found.lookups(part)));
         return parts.flatMap((p) => [...p]);
       },
       refsOf: (ids) => Promise.resolve(ids.map((id) => ({ id }))),

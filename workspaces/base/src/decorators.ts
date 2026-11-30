@@ -665,7 +665,7 @@ export const Encrypted = encryptedDef.factory(() => encryptedDef.decorate());
 const datePartsDef = fieldDef<undefined>('DateParts');
 
 /**
- * The parts of the date (an ISO 8601 text) are stored next to it as a `DateParts`: `saleDate` →
+ * The parts of the date (an ISO 8601 text) are stored next to it as a `DateDimension`: `saleDate` →
  * `saleDateParts: { dateKey, year, quarter, month, week, weekYear, day, dayOfWeek, hour }`, always
  * UTC. The repository writes them on every write; input for them is ignored.
  * @see ISO 8601
@@ -675,7 +675,7 @@ export const DateParts = datePartsDef.factory(() => datePartsDef.decorate());
 const exchangeDef = fieldDef<ExchangeOptions>('Exchange');
 
 /**
- * An amount stored with its value in every exchange currency, as an `MultiCurrencyAmount`: clients
+ * An amount stored with its value in every exchange currency, as an `MoneyDimension`: clients
  * write `{ currency: { id }, amount }`, the repository adds `values` and `rateAt` at the rates of the
  * day of `at` (or of the write) and keeps them until the amount, the currency or that date changes:
  * `@Exchange({ at: 'saleDate' })`. The currencies and rates come from `entityContext.use({ exchange })`.

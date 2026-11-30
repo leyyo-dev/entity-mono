@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "@leyyo/entity-types",
-    "version": "2.0.22"
+    "version": "2.0.23"
   },
   "packages": {},
   "versions": {},
@@ -32,7 +32,7 @@
         }
       }
     },
-    "leyyo.entity.DateParts": {
+    "leyyo.entity.DateDimension": {
       "fields": {
         "dateKey": {
           "type": "number"
@@ -152,7 +152,7 @@
         }
       }
     },
-    "leyyo.entity.MultiCurrencyAmount": {
+    "leyyo.entity.MoneyDimension": {
       "params": [
         "C"
       ],
@@ -348,6 +348,22 @@
         },
         "source": {
           "type": "string | undefined"
+        }
+      }
+    },
+    "leyyo.entity.UnitDimension": {
+      "params": [
+        "U"
+      ],
+      "fields": {
+        "unit": {
+          "type": "leyyo.entity.BaseRef<U>"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "values": {
+          "type": "Partial<Record<U, number>>"
         }
       }
     }

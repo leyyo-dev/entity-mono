@@ -1,7 +1,7 @@
 export type {
-  DateParts,
+  DateDimension,
   EntityId,
-  MultiCurrencyAmount,
+  MoneyDimension,
   BaseLookup,
   DisplayLookup,
   LookupWrap,
@@ -13,6 +13,7 @@ export type {
   SysUser,
   SysUserView,
   SystemFields,
+  UnitDimension,
 } from './entity.ts';
 export { FilterOpItems, type FilterOp } from './filter-op.ts';
 export { LookupKeyItems, type LookupKey } from './lookup-key.ts';

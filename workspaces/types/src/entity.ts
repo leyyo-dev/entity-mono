@@ -176,7 +176,7 @@ export interface RecordRef<I extends EntityId = string> {
  * The parts of a date, stored next to it (`saleDate` → `saleDateParts`) so lists and reports filter
  * and group by them without date functions; always UTC, like the date.
  */
-export interface DateParts {
+export interface DateDimension {
   /** `yyyymmdd` as a number: `20261106`. */
   readonly dateKey: number;
   readonly year: number;
@@ -201,10 +201,10 @@ export interface DateParts {
 
 /**
  * An amount with its value in every exchange currency, at the rates of one day
- * (`MultiCurrencyAmount<ExchangeCurrency>` of `@leyyo/caller-geo`). Clients write `currency` and
+ * (`MoneyDimension<ExchangeCurrency>` of `@leyyo/caller-geo`). Clients write `currency` and
  * `amount`; the repository writes `values` and `rateAt` and keeps them when the rates change later.
  */
-export interface MultiCurrencyAmount<C extends string = string> {
+export interface MoneyDimension<C extends string = string> {
   /** The currency the amount really is in. */
   readonly currency: BaseRef<C>;
   /** The real amount, in `currency`. */
@@ -213,4 +213,18 @@ export interface MultiCurrencyAmount<C extends string = string> {
   readonly rateAt: string;
   /** The amount in every exchange currency, rounded to 2 decimals; `values[currency]` is `amount`. */
   readonly values: Readonly<Partial<Record<C, number>>>;
+}
+
+/**
+ * A quantity with its value in every unit of its kind, e.g. a weight in kg and lb; like
+ * `MoneyDimension` but without a day of rates, since units convert at fixed factors.
+ * A placeholder (the user, 2026-11-30): no decorator fills it yet.
+ */
+export interface UnitDimension<U extends string = string> {
+  /** The unit the quantity really is in. */
+  readonly unit: BaseRef<U>;
+  /** The real quantity, in `unit`. */
+  readonly quantity: number;
+  /** The quantity in every unit of its kind; `values[unit]` is `quantity`. */
+  readonly values: Readonly<Partial<Record<U, number>>>;
 }

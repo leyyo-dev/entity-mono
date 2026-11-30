@@ -17,11 +17,8 @@ const FILE_HOOKS_KEY = '@leyyo/file/hooks';
  */
 export interface EntityFileHook {
   readonly name: string;
-  /**
-   * The lookups of the files of the ids. Still named `pairs` in `@leyyo/file`: it becomes `lookups`
-   * when file-mono takes the lookup names (common-mono todo).
-   */
-  pairs(ids: readonly string[]): Promise<readonly DisplayLookup[]>;
+  /** The lookups of the files of the ids. */
+  lookups(ids: readonly string[]): Promise<readonly DisplayLookup[]>;
   claim(input: { readonly owner: FileOwnerRef; readonly files: readonly string[] }): Promise<void>;
   release(input: {
     readonly owner: FileOwnerRef;

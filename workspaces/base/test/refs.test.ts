@@ -5,7 +5,7 @@ import { DeveloperError, Field, hub } from '@leyyo/core';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
-import type { MultiCurrencyAmount } from '@leyyo/entity-types';
+import type { MoneyDimension } from '@leyyo/entity-types';
 import type { Repo } from '@leyyo/entity';
 import {
   DateParts,
@@ -32,8 +32,8 @@ import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 class Sale {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @DateParts() @Filterable() saleDate!: string;
-  @Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: MultiCurrencyAmount;
-  @Field('object | undefined') @Exchange() fee?: MultiCurrencyAmount;
+  @Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: MoneyDimension;
+  @Field('object | undefined') @Exchange() fee?: MoneyDimension;
 }
 
 @Entity('test.refs.Basket', { isolation: ['tenant'], mode: 'current' })
@@ -201,7 +201,7 @@ describe('exchange refs', () => {
     const changed = await sales.update('s2', {
       total: { currency: { id: 'usd' }, amount: 100 },
     });
-    assert.equal((changed['total'] as MultiCurrencyAmount).values['try'], 3450);
+    assert.equal((changed['total'] as MoneyDimension).values['try'], 3450);
     const moved = await sales.update('s2', { saleDate: '2026-11-07T08:00:00.000Z' });
     testMatch.like(moved['total'], { rateAt: '2026-11-07', values: { try: 3500 } });
     const more = await sales.update('s2', {
