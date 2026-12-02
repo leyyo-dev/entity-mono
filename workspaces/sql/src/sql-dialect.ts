@@ -101,6 +101,16 @@ export abstract class SqlDialect {
   /** The statements that create the table of a collection unless it exists. */
   abstract createTable(table: string, name: string): readonly string[];
 
+  /**
+   * A statement on the database's catalog whose rows say what exists of a collection's table: a
+   * row with `kind` `table` when the table exists, and a row with `kind` `index` and the `name` of
+   * each of its indexes. `table` is the qualified, quoted name; `name` (the collection) and
+   * `schema` are checked identifiers (letters, digits and underscores), so they go into the text
+   * as literals; `undefined` schema means the connection's default. A dialect that cannot ask
+   * leaves it out, and a start does not check the table (`StoreCollection.inspect`).
+   */
+  schemaQuery?(table: string, name: string, schema: string | undefined): string;
+
   /** The statements that create an index of a collection unless it exists. */
   abstract createIndex(table: string, index: StoreIndex): readonly string[];
 

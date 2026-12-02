@@ -1,3 +1,3 @@
 import './guard.ts';
 
-export { MongoEntityStore, MongoEntityStoreSetup } from './mongodb.ts';
+export { MongoEntityStore, MongoEntityStoreSetup, MongoStoreCollection } from './mongodb.ts';

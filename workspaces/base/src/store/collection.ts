@@ -65,6 +65,14 @@ export interface StoreIndex {
   readonly isList?: boolean;
 }
 
+/** What exists of a collection in its store (`StoreCollection.inspect`). */
+export interface StoreSchemaState {
+  /** Whether the collection (the table, the container) exists. */
+  readonly hasCollection: boolean;
+  /** The names of the indexes of the collection that exist; empty without the collection. */
+  readonly indexes: readonly string[];
+}
+
 /** The fields of a record that `claimDue` reads and writes; dotted paths. */
 export interface StoreClaimPaths {
   /** The time the record is due, in milliseconds since the epoch. */
@@ -362,6 +370,15 @@ export abstract class StoreCollection<N = unknown> {
     await this._guarded('ensureIndex', () => this.writeIndex(index));
   }
 
+  /**
+   * What exists of the collection and its indexes, read cheaply from the database's catalog, so a
+   * start can stop before the first write meets a missing table; `undefined` when the store cannot
+   * tell (it makes a collection on first use, or has no cheap way to ask). Never creates anything.
+   */
+  async inspect(): Promise<StoreSchemaState | undefined> {
+    return this._guarded('inspect', () => this.readSchema());
+  }
+
   /** Reads a record. */
   protected abstract readOne(key: string): Promise<StoreRecord | undefined>;
   /** Reads records in the order of the keys. */
@@ -405,6 +422,14 @@ export abstract class StoreCollection<N = unknown> {
   protected abstract readGroups(query: StoreGroupQuery): Promise<StoreGroupResult>;
   /** Creates the collection unless it exists. */
   protected abstract writeCollection(): Promise<void>;
+
+  /**
+   * Reads what exists of the collection and its indexes; `undefined` by default, for a store that
+   * cannot tell. Adapters with a catalog override it.
+   */
+  protected readSchema(): Promise<StoreSchemaState | undefined> {
+    return Promise.resolve(undefined);
+  }
 
   /** The conditions of a due record that nobody holds now, for a checked claim. */
   protected claimWhere(claim: StoreClaim): StoreWhere[] {

@@ -14,6 +14,7 @@ import {
   type StorePatch,
   type StoreQuery,
   type StoreRecord,
+  type StoreSchemaState,
   type StoreTransaction,
   type StoreValue,
   type StoreWhere,
@@ -57,6 +58,7 @@ interface MemoryStoreOptions {
   readonly hasUniqueIndexes: boolean;
   readonly hasIsolationKeys: boolean;
   readonly clock: () => number;
+  readonly hasStrictSchema: boolean;
 }
 
 /** The setup of `MemoryEntityStore`: `.uniqueIndexes(...)`, `.isolationKeys(...)`, `.attach()`. */
@@ -86,6 +88,16 @@ export class MemoryStoreSetup extends EntityStoreSetup<MemoryEntityStore, Memory
   clock(clock: () => number): this {
     return this.set('clock', clock);
   }
+
+  /**
+   * Whether the store tells what exists of a collection (`inspect`), like a database: only the
+   * collections and indexes made by `ensureCollection` and `ensureIndex`. Off by default: a memory
+   * collection is made on first use, and `inspect` cannot tell (`undefined`). Writes work either
+   * way; it is for tests of a start that checks the schema.
+   */
+  strictSchema(isOn: boolean): this {
+    return this.set('hasStrictSchema', isOn);
+  }
 }
 
 /**
@@ -100,6 +112,9 @@ export class MemoryEntityStore extends EntityStore<Data> {
   private readonly _uniques = new Map<string, Map<string, StoreIndex>>();
   private readonly _hasUniqueIndexes: boolean;
   private readonly _clock: () => number;
+  private readonly _hasStrictSchema: boolean;
+  /** The collections made by `ensureCollection`, with the indexes made by `ensureIndex`. */
+  private readonly _made = new Map<string, Set<string>>();
   private _isConnected = false;
   private _cas = 0;
 
@@ -113,6 +128,7 @@ export class MemoryEntityStore extends EntityStore<Data> {
           o.hasUniqueIndexes ?? true,
           o.hasIsolationKeys ?? false,
           o.clock ?? Date.now,
+          o.hasStrictSchema ?? false,
         ),
     );
   }
@@ -122,10 +138,12 @@ export class MemoryEntityStore extends EntityStore<Data> {
     hasUniqueIndexes: boolean,
     hasIsolationKeys: boolean,
     clock: () => number,
+    hasStrictSchema = false,
   ) {
     super('memory', name, hasIsolationKeys);
     this._hasUniqueIndexes = hasUniqueIndexes;
     this._clock = clock;
+    this._hasStrictSchema = hasStrictSchema;
   }
 
   /**
@@ -224,6 +242,30 @@ export class MemoryEntityStore extends EntityStore<Data> {
         }
       }
     }
+  }
+
+  /**
+   * Notes a collection, or an index of it, as made (`strictSchema`); an index makes its collection
+   * too, as on MongoDB.
+   */
+  made(collection: string, index?: string): void {
+    let indexes = this._made.get(collection);
+    if (indexes === undefined) {
+      indexes = new Set();
+      this._made.set(collection, indexes);
+    }
+    if (index !== undefined) {
+      indexes.add(index);
+    }
+  }
+
+  /** What exists of a collection with `strictSchema`; `undefined` without it. */
+  schemaOf(collection: string): StoreSchemaState | undefined {
+    if (!this._hasStrictSchema) {
+      return undefined;
+    }
+    const indexes = this._made.get(collection);
+    return { hasCollection: indexes !== undefined, indexes: [...(indexes ?? [])] };
   }
 
   /** A new CAS. */
@@ -392,7 +434,13 @@ export class MemoryStoreCollection extends StoreCollection<Map<string, Stored>> 
   /** Makes the map of the records; the store makes it on first use anyway. */
   protected writeCollection(): Promise<void> {
     this._store.docs(this.name);
+    this._store.made(this.name);
     return Promise.resolve();
+  }
+
+  /** What `ensureCollection` and `ensureIndex` made, with `strictSchema`; else `undefined`. */
+  protected override readSchema(): Promise<StoreSchemaState | undefined> {
+    return Promise.resolve(this._store.schemaOf(this.name));
   }
 
   /**
@@ -402,6 +450,7 @@ export class MemoryStoreCollection extends StoreCollection<Map<string, Stored>> 
    */
   protected writeIndex(index: StoreIndex): Promise<void> {
     if (index.unique !== true) {
+      this._store.made(this.name, index.name);
       return Promise.resolve();
     }
     const uniques = this._store.uniques(this.name);
@@ -417,6 +466,7 @@ export class MemoryStoreCollection extends StoreCollection<Map<string, Stored>> 
         throw e;
       }
     }
+    this._store.made(this.name, index.name);
     return Promise.resolve();
   }
 

@@ -87,6 +87,16 @@ export interface RecordClaimOptions {
   readonly where?: readonly StoreCondition[];
 }
 
+/** How a record collection starts (`RecordCollection.start`). */
+export interface RecordStartOptions {
+  /**
+   * Whether the start checks that the table or collection and its indexes exist; on by default.
+   * Off only when the caller makes them right after (`ensure`), as a store with
+   * `shouldCreateCollections` does.
+   */
+  readonly shouldCheck?: boolean;
+}
+
 /** The most records one query or claim reads. */
 export const RECORD_MAX_LIMIT = STORE_MAX_CLAIM;
 
@@ -195,14 +205,49 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
 
   /**
    * Finds the entity store and checks that it gives what the collection needs: the clock with a
-   * TTL or claims, `expire` with a TTL, `claimDue` with claims. Call it at bootstrap, after the
-   * store connects; the first call of any other method does it too.
-   * @throws {DeveloperError} `leyyo.entity.store.not-found`, `leyyo.entity.store.no-capability`
-   * and the errors of `table`.
+   * TTL or claims, `expire` with a TTL, `claimDue` with claims. Then, unless `shouldCheck` is
+   * `false`, checks that the table or collection and its indexes exist (`StoreCollection.inspect`),
+   * so a service started before `leyyo run core.schema` stops here instead of at its first write;
+   * a store that cannot tell (the memory store, see the README) is not checked. Call it at
+   * bootstrap, after the store connects; the first call of any other method finds the store too,
+   * without the check.
+   * @throws {DeveloperError} `leyyo.entity.records.missing-collection`,
+   * `leyyo.entity.store.not-found`, `leyyo.entity.store.no-capability` and the errors of `table`.
    */
-  async start(): Promise<void> {
-    await Promise.resolve();
-    this._ready();
+  async start(options: RecordStartOptions = {}): Promise<void> {
+    const collection = this._ready();
+    if (options.shouldCheck === false) {
+      return;
+    }
+    const state = await collection.inspect();
+    if (state === undefined) {
+      return;
+    }
+    const table = this.table;
+    const made = new Set(state.indexes.map((i) => i.toLowerCase()));
+    const indexes = this._indexes
+      .map((i) => `ix_${table}_${i.name}`)
+      .filter((n) => !made.has(n.toLowerCase()));
+    if (state.hasCollection && indexes.length === 0) {
+      return;
+    }
+    const store = collection.store;
+    throw new DeveloperError(
+      'leyyo.entity.records.missing-collection',
+      state.hasCollection
+        ? `The indexes ${indexes.join(', ')} of ${table} are missing in the entity store ${store.name} (${store.tech})`
+        : `The table or collection ${table} of ${this._label} is missing in the entity store ${store.name} (${store.tech})`,
+      {
+        collection: this._label,
+        table,
+        store: store.name,
+        tech: store.tech,
+        hasCollection: state.hasCollection,
+        indexes,
+        hint: 'System tables and their indexes are made by the schema command, never on connect; without them the first write fails on the database.',
+        fix: "Run leyyo run core.schema against this database before starting the service, or open the feature's store with shouldCreateCollections: true (development and tests).",
+      },
+    );
   }
 
   /**

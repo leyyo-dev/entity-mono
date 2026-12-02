@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-oracle",
-  "version": "2.0.26",
+  "version": "2.0.27",
   "description": "Entity stores of @leyyo/entity on Oracle Database 21c and later, over @leyyo/sql-oracle: a (key, value json, cas) table per collection on the native JSON type",
   "keywords": [
     "leyyo",

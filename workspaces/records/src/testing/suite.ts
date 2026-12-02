@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config } from '@leyyo/core';
+import { config, DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityStores, type EntityStore, type StoreValue } from '@leyyo/entity';
 import { RecordConflictError } from '../errors/record-conflict.error.ts';
@@ -49,8 +49,9 @@ export function recordStoreSuite(create: RecordStoreSuiteFactory): void {
       clockRefreshMs: 0,
       ...options,
     });
-    await records.start();
+    // Made first, so the start's check of the table finds it.
     await records.ensure();
+    await records.start();
     return records;
   };
   const claims = { due: 'dueAt', token: 'claim', until: 'claimUntil' } as const;
@@ -236,6 +237,39 @@ export function recordStoreSuite(create: RecordStoreSuiteFactory): void {
       },
       SETUP_MS,
     );
+
+    test('[entity-t732] a start stops on a missing table or index, naming them, and passes once they are made', async () => {
+      const records = RecordCollection.define<Job>({
+        namespace: 'suite',
+        name: 'unmade',
+        store: target?.store.name ?? '',
+        indexes: [{ name: 'state', fields: ['state'] }],
+      });
+      // Without the check it starts, as a store does that makes its collections right after.
+      await records.start({ shouldCheck: false });
+      if ((await records.collection.inspect()) === undefined) {
+        // The store cannot tell (a memory collection is made on first use): not checked.
+        await records.start();
+        assert.equal(await records.collection.inspect(), undefined);
+        return;
+      }
+      const missing = await testTool.rejectionOf(records.start());
+      assert.ok(missing instanceof DeveloperError);
+      assert.equal(missing.code, 'leyyo.entity.records.missing-collection');
+      assert.equal(missing.params['table'], 'leyyo_suite_unmade');
+      assert.equal(missing.params['hasCollection'], false);
+      assert.match(String(missing.params['fix']), /core\.schema/);
+      assert.match(String(missing.params['fix']), /shouldCreateCollections/);
+      await records.collection.ensureCollection();
+      const indexes = await testTool.rejectionOf(records.start());
+      assert.ok(indexes instanceof DeveloperError);
+      assert.equal(indexes.params['hasCollection'], true);
+      assert.deepEqual(indexes.params['indexes'], ['ix_leyyo_suite_unmade_state']);
+      await records.ensure();
+      await records.start();
+      const state = await records.collection.inspect();
+      assert.ok(state?.indexes.includes('ix_leyyo_suite_unmade_state'));
+    });
 
     test('[entity-t701] reads the store clock, close to the process clock and never going back', async () => {
       const records = await define('clock', { ttl: 'expiresAt' });

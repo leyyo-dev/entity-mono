@@ -258,6 +258,21 @@ class PostgresDialect extends SqlDialect {
     ];
   }
 
+  /** The table in `pg_class` and its indexes in `pg_index`, in the schema or `current_schema()`. */
+  override schemaQuery(_table: string, name: string, schema: string | undefined): string {
+    const ns = schema === undefined ? 'current_schema()' : `'${schema}'`;
+    return (
+      "SELECT 'table' AS kind, c.relname AS name FROM pg_catalog.pg_class c " +
+      'JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace ' +
+      `WHERE n.nspname = ${ns} AND c.relname = '${name}' AND c.relkind IN ('r', 'p') ` +
+      "UNION ALL SELECT 'index', i.relname FROM pg_catalog.pg_index x " +
+      'JOIN pg_catalog.pg_class t ON t.oid = x.indrelid ' +
+      'JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid ' +
+      'JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace ' +
+      `WHERE n.nspname = ${ns} AND t.relname = '${name}'`
+    );
+  }
+
   /**
    * An expression index on the paths, unique when asked; the conditions of a partial index are
    * written as literals. A record missing a field of a unique index has NULL there, which never

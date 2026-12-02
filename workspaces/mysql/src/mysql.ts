@@ -244,6 +244,17 @@ class MysqlDialect extends SqlDialect {
     ];
   }
 
+  /** The table and its indexes in `information_schema`, in the schema or `DATABASE()`. */
+  override schemaQuery(_table: string, name: string, schema: string | undefined): string {
+    const db = schema === undefined ? 'DATABASE()' : `'${schema}'`;
+    return (
+      "SELECT 'table' AS kind, TABLE_NAME AS name FROM information_schema.TABLES " +
+      `WHERE TABLE_SCHEMA = ${db} AND TABLE_NAME = '${name}' ` +
+      "UNION ALL SELECT DISTINCT 'index', INDEX_NAME FROM information_schema.STATISTICS " +
+      `WHERE TABLE_SCHEMA = ${db} AND TABLE_NAME = '${name}'`
+    );
+  }
+
   /**
    * A functional index on the paths, unique when asked. MySQL has no partial indexes: the fields of
    * a record outside the conditions are NULL, and so is a missing one, which never conflicts.

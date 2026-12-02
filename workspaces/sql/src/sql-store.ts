@@ -19,6 +19,7 @@ import {
   type StorePatch,
   type StoreQuery,
   type StoreRecord,
+  type StoreSchemaState,
   type StoreTransaction,
   type StoreValue,
   type StoreWhere,
@@ -698,6 +699,20 @@ export class SqlStoreCollection extends StoreCollection<string> {
 
   protected writeCollection(): Promise<void> {
     return this.ensureTable();
+  }
+
+  /** What exists of the table and its indexes, from the catalog (`SqlDialect.schemaQuery`). */
+  protected override async readSchema(): Promise<StoreSchemaState | undefined> {
+    const statement = this._dialect.schemaQuery?.(this.table, this.name, this._store.schema);
+    if (statement === undefined) {
+      return undefined;
+    }
+    const rows = await this._run(undefined, statement);
+    const named = (kind: string): string[] =>
+      rows
+        .filter((r) => String(this._field(r, 'kind')).trim() === kind)
+        .map((r) => String(this._field(r, 'name')));
+    return { hasCollection: named('table').length > 0, indexes: named('index') };
   }
 
   /**

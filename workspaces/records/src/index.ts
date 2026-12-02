@@ -11,5 +11,6 @@ export {
   type RecordIndex,
   type RecordInsert,
   type RecordQuery,
+  type RecordStartOptions,
   type SystemRecord,
 } from './record-collection.ts';

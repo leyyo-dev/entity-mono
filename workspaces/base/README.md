@@ -333,6 +333,11 @@ leyyo run entity.schema --store main  # only that entity store (repeatable)
 - Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` in snake_case
   (`ux_products_tenant_id_code`); a name over 63 characters is cut and ends with a hash of the
   whole, so it never changes. An existing index is left as it is.
+- `inspect()` of a store collection says what exists of it, `{ hasCollection, indexes }`, read
+  from the database's catalog without creating anything (PostgreSQL, MySQL, SQL Server, Oracle,
+  MongoDB), or `undefined` where the store cannot tell; the record layer
+  (`@leyyo/entity-records`) checks it at `start`. The memory store answers `undefined`, or, with
+  `.strictSchema(true)` of its setup, what `ensureCollection` and `ensureIndex` made.
 - Unique values (`@Unique`): where the store enforces unique indexes (MongoDB, PostgreSQL, MySQL,
   Oracle, the memory store) the unique index keeps them, and a write that breaks one fails with
   `UniqueConflictError` of its field (`{ entity, field }`, never the value; a front end shows it

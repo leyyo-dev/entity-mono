@@ -59,6 +59,15 @@ describe('on the memory store', () => {
   });
 });
 
+describe('on the memory store with a strict schema', () => {
+  // Tables and indexes exist only once made, as on a database, so the start's check runs.
+  recordStoreSuite(async (name) => {
+    const store = MemoryEntityStore.create(name.replaceAll('_', '-')).strictSchema(true).attach();
+    await store.connect();
+    return { store };
+  });
+});
+
 describe('on the memory document store', () => {
   recordStoreSuite(async (name) => {
     documents.$testReset();
@@ -273,5 +282,26 @@ describe('definitions', () => {
     assert.equal(oracle.dialect.hasSkipLocked, false);
     assert.equal('claimable' in oracle.dialect, false);
     assert.equal(Object.values(oracle.recordCapabilities).join(','), 'fallback,native,native');
+  });
+
+  test('[entity-t733] each SQL database checks the table and its indexes in its own catalog, in the schema or the default one', () => {
+    const of = (dialect: {
+      readonly schemaQuery?: (table: string, name: string, schema: string | undefined) => string;
+    }): ((schema?: string) => string) => {
+      return (schema) => dialect.schemaQuery?.('[t]', 'leyyo_a_b', schema) ?? '';
+    };
+    const pg = of(PostgresEntityStore.create('pg').attach().dialect);
+    assert.match(pg('sales'), /pg_class .* n\.nspname = 'sales' AND c\.relname = 'leyyo_a_b'/);
+    assert.match(pg('sales'), /pg_index/);
+    assert.match(pg(), /current_schema\(\)/);
+    const my = of(MysqlEntityStore.create('my').attach().dialect);
+    assert.match(my('db1'), /information_schema\.TABLES WHERE TABLE_SCHEMA = 'db1'/);
+    assert.match(my(), /information_schema\.STATISTICS WHERE TABLE_SCHEMA = DATABASE\(\)/);
+    const ms = of(MssqlEntityStore.create('ms').attach().dialect);
+    assert.match(ms(), /sys\.tables t WHERE t\.object_id = OBJECT_ID\(N'\[t\]'\)/);
+    assert.match(ms(), /sys\.indexes/);
+    const ora = of(OracleEntityStore.create('ora').attach().dialect);
+    assert.match(ora('SALES'), /all_tables WHERE owner = 'SALES' AND table_name = 'leyyo_a_b'/);
+    assert.match(ora(), /SYS_CONTEXT\('USERENV', 'CURRENT_SCHEMA'\)/);
   });
 });

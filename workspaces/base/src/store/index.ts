@@ -7,6 +7,7 @@ export {
   type StoreIndex,
   type StorePatch,
   type StoreRecord,
+  type StoreSchemaState,
   type StoreValue,
   type StoreWriteOptions,
 } from './collection.ts';

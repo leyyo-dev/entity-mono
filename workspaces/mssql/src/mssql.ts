@@ -335,6 +335,15 @@ class MssqlDialect extends SqlDialect {
     ];
   }
 
+  /** The table in `sys.tables` and its indexes in `sys.indexes`, by `OBJECT_ID` of the table. */
+  override schemaQuery(table: string): string {
+    return (
+      `SELECT N'table' AS kind, t.name AS name FROM sys.tables t WHERE t.object_id = OBJECT_ID(N'${table}') ` +
+      `UNION ALL SELECT N'index', i.name FROM sys.indexes i WHERE i.object_id = OBJECT_ID(N'${table}') ` +
+      'AND i.name IS NOT NULL'
+    );
+  }
+
   /**
    * A computed column per field (`JSON_VALUE` of its path) and an index on them; the conditions of
    * a partial index are left out, so it covers every record.

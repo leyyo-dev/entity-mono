@@ -75,9 +75,34 @@ export const jobs = RecordCollection.define<Job>({
 - **`start()`** finds the entity store and checks its capabilities (below): a collection with a
   TTL or claims needs the clock, a TTL needs `expire`, claims need `claimDue`. A store that has
   `none` of one stops the start with `leyyo.entity.store.no-capability`, naming it. Call it at
-  bootstrap after the store connects; any other call does it on first use too.
+  bootstrap after the store connects; any other call finds the store on first use too, without
+  the check below.
+- **The start checks the schema.** `start()` then checks that the table or collection and its
+  indexes exist, in the database's catalog (`StoreCollection.inspect` of `@leyyo/entity`). A
+  service started before `leyyo run core.schema` stops there with the developer error
+  `leyyo.entity.records.missing-collection` (params `table`, `hasCollection` and the missing
+  `indexes`; the fix names `leyyo run core.schema` and the feature store's
+  `shouldCreateCollections`), instead of starting and meeting the database's own error at its
+  first write. A feature store that makes its collections itself right after the start
+  (`shouldCreateCollections`, then `ensure()`) starts them with `start({ shouldCheck: false })`,
+  or calls `ensure()` first. How each store checks:
+
+  | Store                                     | Check                                                                                                     |
+  | ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+  | PostgreSQL                                | `pg_class` and `pg_index`, in the store's schema or `current_schema()`                                    |
+  | MySQL 8                                   | `information_schema.TABLES` and `.STATISTICS`, in the store's schema or `DATABASE()`                      |
+  | SQL Server                                | `sys.tables` and `sys.indexes` by `OBJECT_ID` of the table (not yet run on a server)                      |
+  | Oracle                                    | `all_tables` and `all_indexes` of the schema or the current one (not yet run on a server)                 |
+  | MongoDB                                   | `listCollections` and `listIndexes`; MongoDB makes a collection on the first write, but never its indexes |
+  | memory                                    | not checked (a collection is made on first use); `.strictSchema(true)` of its setup checks, for tests     |
+  | Couchbase, Cosmos DB, DynamoDB, Firestore | not checked: `@leyyo/document` has no way to ask yet, so the first write meets a missing object as before |
+  | ClickHouse                                | not checked (a replica; no record collection with a TTL or claims runs on it)                             |
+
 - **`ensure()`** creates the table and its indexes unless they exist; a schema step, never on
   every connect.
+- **Config first.** A script or a test that uses a record collection outside an application loads
+  the config first (`config.load(...)`, as `lifecycle.start` does), since the table prefix is read
+  from it; otherwise the first use fails with "Config is read before it is loaded".
 
 ## Reading and writing
 
@@ -138,7 +163,8 @@ A record comes as `{ key, value, revision }`; the revision is the store's CAS.
 ## Testing
 
 `@leyyo/entity-records/testing` has `recordStoreSuite(create)` on Vitest: writes by revision,
-indexed queries, TTL, claims (also claimers at once) and the clock, on any store. It loads the
+indexed queries, TTL, claims (also claimers at once), the clock and the start's schema check, on
+any store. It loads the
 config with default values when nothing loaded it.
 
 ## What a feature store implements on it
@@ -148,7 +174,8 @@ monorepo:
 
 - a `RecordCollection.define` with its namespace, name, the indexes of its queries, its TTL field
   and, for work that waits, its claim fields;
-- `start()` at its bootstrap and `ensure()` in its schema step;
+- `start()` at its bootstrap (`start({ shouldCheck: false })` when it makes its collections right
+  after, with `shouldCreateCollections`) and `ensure()` in its schema step;
 - its state changes as `update` / `remove` at the revision it read, treating
   `RecordConflictError` as "someone else got there first";
 - times from `now()` (due times, TTLs, leases), never from `Date.now()`;

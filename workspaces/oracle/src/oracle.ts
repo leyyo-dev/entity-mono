@@ -376,6 +376,16 @@ class OracleDialect extends SqlDialect {
     ];
   }
 
+  /** The table in `all_tables` and its indexes in `all_indexes`, of the schema or the current one. */
+  override schemaQuery(_table: string, name: string, schema: string | undefined): string {
+    const owner = schema === undefined ? "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')" : `'${schema}'`;
+    return (
+      `SELECT 'table' AS "kind", table_name AS "name" FROM all_tables WHERE owner = ${owner} ` +
+      `AND table_name = '${name}' UNION ALL SELECT 'index', index_name FROM all_indexes ` +
+      `WHERE table_owner = ${owner} AND table_name = '${name}'`
+    );
+  }
+
   /**
    * A function-based index on the paths, unique when asked. The key of a record is NULL outside
    * the conditions and when one of the fields is missing, so such records never conflict.
