@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-clickhouse",
-  "version": "2.0.28",
+  "version": "2.0.29",
   "description": "Entity stores of @leyyo/entity on ClickHouse, over @leyyo/columnar-clickhouse: a replica of the records fed from the outbox (CDC), with plain columns for date parts and exchange values",
   "keywords": [
     "leyyo",
@@ -56,7 +56,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.138",
+    "@leyyo/core": "^2.0.141",
     "@leyyo/entity": "^2.0.0",
     "@leyyo/columnar": "^2.0.0",
     "@leyyo/columnar-clickhouse": "^2.0.0"
@@ -64,7 +64,7 @@
   "devDependencies": {
     "@leyyo/columnar": "^2.0.0",
     "@leyyo/columnar-clickhouse": "^2.0.0",
-    "@leyyo/core": "^2.0.138",
+    "@leyyo/core": "^2.0.141",
     "@leyyo/entity": "*",
     "@leyyo/entity-testing": "*",
     "@leyyo/http": "^2.0.0",
