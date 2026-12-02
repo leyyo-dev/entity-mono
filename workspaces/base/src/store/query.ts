@@ -1,6 +1,6 @@
 import { DeveloperError } from '@leyyo/core';
 import { FilterOpItems, ReportFnItems, type FilterOp, type ReportFn } from '@leyyo/entity-types';
-import { linearPattern } from './linear-pattern.ts';
+import { linearPattern } from '@leyyo/document';
 
 /** A plain value a condition compares with. */
 export type StoreScalar = string | number | boolean;

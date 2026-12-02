@@ -4,6 +4,7 @@ import {
   DocumentChangedError,
   DocumentExistsError,
   DocumentMissingError,
+  DocumentRegexLimitError,
   DocumentUnavailableError,
   documents,
   type DocumentTransaction,
@@ -15,6 +16,7 @@ import {
   StoreCollection,
   StoreExistsError,
   StoreMissingError,
+  StoreRegexLimitError,
   StoreUnavailableError,
   type PooledConnectionClass,
   type PooledConnectionRef,
@@ -163,6 +165,10 @@ class DocumentErrors {
     }
     if (e instanceof DocumentUnavailableError) {
       return StoreUnavailableError.from(e, own);
+    }
+    if (e instanceof DocumentRegexLimitError) {
+      // MongoDB's match limit: a client error, which the repository answers as InvalidFilterError.
+      return StoreRegexLimitError.from(e, own);
     }
     return e;
   }

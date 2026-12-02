@@ -2,7 +2,7 @@ import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { container, DeveloperError, Field, token } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { documents, type DocumentBase } from '@leyyo/document';
+import { DocumentRegexLimitError, documents, type DocumentBase } from '@leyyo/document';
 import { DocumentMemory } from '@leyyo/document/testing';
 import {
   Entity,
@@ -10,6 +10,7 @@ import {
   Filterable,
   InvalidFilterError,
   repositories,
+  StoreRegexLimitError,
   StoreUnavailableError,
 } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
@@ -129,5 +130,40 @@ describe('regular expressions of callers', () => {
       tags.list({ where: [{ name: 'note', op: 'matches', values: ['/^a$/'] }] }),
       InvalidFilterError,
     );
+  });
+  test('[entity-t747] the match limit of the store is StoreRegexLimitError of the adapter', async () => {
+    const store = DocumentMemory.create('limit-doc').configure({}).attach();
+    const adapter = MemoryAdapter.create().store(store).attach();
+    await adapter.connect();
+    vi.spyOn(
+      Object.getPrototypeOf(store.collection('tags')) as { find: () => unknown },
+      'find',
+    ).mockRejectedValue(new DocumentRegexLimitError({ collection: 'tags' }));
+    await assert.rejects(
+      adapter.collection('tags').find({ where: [] }),
+      (e: unknown) => e instanceof StoreRegexLimitError && e.params['store'] === adapter.name,
+    );
+  });
+
+  test('[entity-t748] list and report answer the match limit of the store as InvalidFilterError', async () => {
+    const store = DocumentMemory.create('limit-doc').configure({}).attach();
+    await MemoryAdapter.create().store(store).attach().connect();
+    const tags = repoOf(Tag, { collection: 'tags', ids: 'given' });
+    await tags.insert({ id: 't1', name: 'alpha', note: 'a' });
+    const proto = Object.getPrototypeOf(store.collection('tags')) as {
+      find: () => unknown;
+      aggregate: () => unknown;
+    };
+    vi.spyOn(proto, 'find').mockRejectedValue(new DocumentRegexLimitError({ collection: 'tags' }));
+    vi.spyOn(proto, 'aggregate').mockRejectedValue(
+      new DocumentRegexLimitError({ collection: 'tags' }),
+    );
+    const where = [{ name: 'name', op: 'matches' as const, values: ['/^a*a?a?b$/'] }];
+    const isInvalid = (e: unknown): boolean =>
+      e instanceof InvalidFilterError &&
+      e.params['entity'] === 'test.entity.document.Tag' &&
+      e.$causes.some((c) => c instanceof StoreRegexLimitError);
+    await assert.rejects(tags.list({ where }), isInvalid);
+    await assert.rejects(tags.report({ where, values: [{ as: 'n', fn: 'count' }] }), isInvalid);
   });
 });

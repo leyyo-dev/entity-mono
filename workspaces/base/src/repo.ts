@@ -35,6 +35,7 @@ import {
   StoreChangedError,
   StoreExistsError,
   StoreMissingError,
+  StoreRegexLimitError,
   entityStores,
   type StoreCollection,
   type StoreCondition,
@@ -1087,7 +1088,9 @@ export abstract class Repo<
       where.push({ path: 'id', op: 'in', values: ids });
       if (orderBy.length === 0) {
         // The order of the search (relevance): every match is read, at most the search's 1000.
-        const found = await col.find({ where, limit: ids.length, isConsistent, ...select });
+        const found = await this._regexLimited(() =>
+          col.find({ where, limit: ids.length, isConsistent, ...select }),
+        );
         const byId = new Map(found.map((r) => [scalar(r.value['id']), r]));
         const ordered = ids.flatMap((id) => {
           const record = byId.get(id);
@@ -1099,14 +1102,37 @@ export abstract class Repo<
         };
       }
     }
-    const [records, total] = await Promise.all([
-      col.find({ where, orderBy, limit, offset, isConsistent, ...select }),
-      col.count(where, { isConsistent }),
-    ]);
+    const [records, total] = await this._regexLimited(() =>
+      Promise.all([
+        col.find({ where, orderBy, limit, offset, isConsistent, ...select }),
+        col.count(where, { isConsistent }),
+      ]),
+    );
     return {
       items: await this._readFound(records, window.select),
       pagination: { limit, offset, total },
     };
+  }
+
+  /**
+   * Runs a read of a caller's filter; a regular expression the store stopped at its limit
+   * (`StoreRegexLimitError`: MongoDB's match limit against a very long text) is the caller's
+   * filter, so it is answered as `InvalidFilterError` (a 422), not as a failure of the store.
+   * @throws {InvalidFilterError} When the store stopped a regular expression at its limit.
+   */
+  private async _regexLimited<R>(read: () => Promise<R>): Promise<R> {
+    try {
+      return await read();
+    } catch (e) {
+      if (e instanceof StoreRegexLimitError) {
+        throw InvalidFilterError.from(e, {
+          entity: this.definition.fqn,
+          problem:
+            'the store stopped a regular expression at its limit; use a narrower expression or filter by other fields first',
+        });
+      }
+      throw e;
+    }
   }
 
   /**
@@ -1383,16 +1409,18 @@ export abstract class Repo<
       return { items: [], pagination: { limit, offset, total: 0 } };
     }
     where.push(...(filter ?? []));
-    const result = await this._collection().aggregate({
-      where,
-      groupBy: groups.map((g) => g.path),
-      values,
-      having,
-      orderBy,
-      limit,
-      offset,
-      isConsistent: paging.isConsistent === true,
-    });
+    const result = await this._regexLimited(() =>
+      this._collection().aggregate({
+        where,
+        groupBy: groups.map((g) => g.path),
+        values,
+        having,
+        orderBy,
+        limit,
+        offset,
+        isConsistent: paging.isConsistent === true,
+      }),
+    );
     const slots: Slot[] = [];
     const enums: EnumSlot[] = [];
     const items = result.groups.map((group) => {

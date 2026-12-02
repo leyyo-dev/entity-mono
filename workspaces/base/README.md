@@ -32,8 +32,11 @@ Entities of the Leyyo platform for Node.js: definitions, repositories, refs, iso
 trash and cache-aside. Work in progress; see the design in leyyo/entity-mono's `docs/design.md`.
 
 ```bash
-npm install @leyyo/core @leyyo/entity
+npm install @leyyo/core @leyyo/document @leyyo/entity
 ```
+
+`@leyyo/document` is a peer for the checks of a caller's regular expressions (`linearPattern`),
+shared with leyyo/document-mono; it loads no driver.
 
 ## Relations
 
@@ -395,7 +398,10 @@ field's `@Field` type:
   `{n,m}` vary in at most 16 ways together; at most 100 characters per match besides the `*`.
   `/^AB-\d{1,4}$/`, `/^al.*$/` and `/err/` pass; `/(a+)+b/`, `/a*a*a*b/`, `/^(al|ga)/` and
   `/a+b/` are `InvalidFilterError` (`*a*b*` is the pattern for the last). In the process such an
-  expression runs as a state machine, never on the engine of JavaScript.
+  expression runs as a state machine, never on the engine of JavaScript. The subset is
+  `linearPattern` of `@leyyo/document`. An accepted expression the store still stops at its own
+  limit (MongoDB's `match limit exceeded` against a very long text, `StoreRegexLimitError` of the
+  adapter) is `InvalidFilterError` too, in `list` and `report` (entity-t747, entity-t748).
 - The name of a sort key and a path of `fields` (`selectOf`) are field names like a filter's:
   dotted letters, digits and `_`, at most 200 characters; anything else is `InvalidFilterError`
   or `FilterFieldError` (422), never a developer error (entity-t722).

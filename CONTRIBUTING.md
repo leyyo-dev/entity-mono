@@ -48,6 +48,10 @@ nothing a CI runs needs it.
   come from its texts.
 - `@leyyo/util-retry` (from the registry) is a peer dependency of `@leyyo/entity`: the outbox relay
   computes the wait of a failed event with it; no own retry ladder (`prd.5.4`).
+- `@leyyo/document` (leyyo/document-mono, from the registry) is a peer dependency of
+  `@leyyo/entity` since document-220 (2026-12-02): `filterCheck` and `storeCheck.test` take the
+  linear subset of regular expressions (`linearPattern`) from it, one copy for both repositories.
+  It is the base package only, no driver; an adapter of another database does not use it.
 - `@leyyo/util-uuid` (from the registry) is a peer dependency of `@leyyo/entity`: `ids: 'uuid'`
   makes UUID version 7 ids with it (2026-11-27).
 - `@leyyo/protect` (leyyo/protect-mono, from the registry) is an optional peer dependency of

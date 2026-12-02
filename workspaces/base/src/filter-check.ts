@@ -8,6 +8,7 @@ import {
   type FilterRequest,
   type ReportRequest,
 } from '@leyyo/entity-types';
+import { linearPattern } from '@leyyo/document';
 import { InvalidFilterError } from './errors/invalid-filter.error.ts';
 import {
   FIELD_TYPE_OPS,
@@ -21,7 +22,6 @@ import {
   storeCheck,
   type FilterFieldType,
 } from './store/query.ts';
-import { linearPattern } from './store/linear-pattern.ts';
 import { entityMeta, type RefNode } from './meta.ts';
 
 /**

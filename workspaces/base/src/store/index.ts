@@ -15,6 +15,7 @@ export { StoreChangedError } from './errors/store-changed.error.ts';
 export { StoreExistsError } from './errors/store-exists.error.ts';
 export { StoreFailedError } from './errors/store-failed.error.ts';
 export { StoreMissingError } from './errors/store-missing.error.ts';
+export { StoreRegexLimitError } from './errors/store-regex-limit.error.ts';
 export { StoreUnavailableError } from './errors/store-unavailable.error.ts';
 export {
   EntityConnectionScopeItems,
