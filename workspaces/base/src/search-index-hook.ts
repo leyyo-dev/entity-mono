@@ -1,3 +1,4 @@
+import { fieldGuard } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import type { SearchBase, SearchCondition, SearchDocument, SearchIndexSpec } from '@leyyo/search';
 import type {
@@ -12,7 +13,8 @@ import type {
 export interface SearchIndexHookOptions {
   /**
    * The index of the documents, snake_case; `entity_search` by default. The lookup search uses a
-   * second one, `{index}_suggest`, with the `high` and `middle` texts only.
+   * second one, `{index}_suggest`, with the `high` and `middle` texts only; the searches of a
+   * caller who may not see every field a third one, `{index}_fields`, with the texts by field.
    */
   readonly index?: string;
 }
@@ -39,6 +41,24 @@ const MAIN_SPEC: SearchIndexSpec = {
     high: { type: 'text', isArray: true },
     middle: { type: 'text', isArray: true },
     low: { type: 'text', isArray: true },
+    // How many documents of `{index}_fields` the record has.
+    parts: 'number',
+  },
+};
+
+/**
+ * The texts of a record by field, one document per field: what a caller who may not see every
+ * field searches, the documents of the hidden paths left out (`EntityIdSearch.hidden`).
+ */
+const FIELDS_SPEC: SearchIndexSpec = {
+  fields: {
+    entity: 'keyword',
+    iso: { type: 'keyword', isArray: true },
+    rid: 'keyword',
+    // The path of the texts and the paths above it: `brand`, `brand.name`.
+    paths: { type: 'keyword', isArray: true },
+    level: 'keyword',
+    text: { type: 'text', isArray: true },
   },
 };
 
@@ -116,6 +136,50 @@ function allTexts(value: unknown): string[] {
   return textsOf(value);
 }
 
+/** The texts of one field of a search document, with the paths that hide them. */
+interface FieldTexts {
+  readonly paths: readonly string[];
+  readonly level: 'high' | 'middle' | 'low';
+  readonly text: readonly string[];
+}
+
+/**
+ * The texts of a search document by field, in the order of its keys: a text field as itself
+ * (`name`), an object or a list of objects (a relation's search lookup, a DTO, an I18n text) key
+ * by key (`brand.name`), with every text below it. A field is `high` or `middle` when a path of
+ * that level is it, its field or lies below it.
+ */
+function fieldTexts(document: EntitySearchDocument): FieldTexts[] {
+  const levelOf = (isAt: (path: string) => boolean): FieldTexts['level'] =>
+    document.high.some(isAt) ? 'high' : document.middle.some(isAt) ? 'middle' : 'low';
+  const out: FieldTexts[] = [];
+  for (const [key, value] of Object.entries(document.data)) {
+    if (SKIPPED.has(key)) {
+      continue;
+    }
+    const objects = (Array.isArray(value) ? (value as unknown[]) : [value]).filter(
+      (v): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v),
+    );
+    const own = (Array.isArray(value) ? (value as unknown[]) : [value]).filter(
+      (v) => !objects.includes(v as Record<string, unknown>),
+    );
+    const text = allTexts(own);
+    if (text.length > 0) {
+      out.push({ paths: [key], level: levelOf((p) => p === key), text });
+    }
+    for (const sub of new Set(objects.flatMap((o) => Object.keys(o)))) {
+      const below = SKIPPED.has(sub) ? [] : allTexts(objects.map((o) => o[sub]));
+      if (below.length > 0) {
+        const path = `${key}.${sub}`;
+        // The field itself too: an I18n text is searched as `name`, its languages lie below it.
+        const level = levelOf((p) => p === key || p === path || p.startsWith(`${path}.`));
+        out.push({ paths: [key, path], level, text: below });
+      }
+    }
+  }
+  return out;
+}
+
 /** The time of a document's `updatedAt` in epoch ms, or `undefined` when it has none. */
 function updatedAtOf(document: EntitySearchDocument): number | undefined {
   const value = document.data['updatedAt'];
@@ -143,7 +207,9 @@ function isBuried(document: EntitySearchDocument, tombstone: SearchDocument | un
  * documents of the records in an engine of `@leyyo/search` (any driver: memory, Meilisearch,
  * OpenSearch, ...) and answers searches of ids from it. The indexes are made when missing; a
  * document of an older revision never replaces a newer one; every search is limited to the
- * caller's isolation.
+ * caller's isolation, and the search of a caller who may not see every field (`hidden` of the
+ * request) to the texts of the fields it sees (`{index}_fields`, written while a security
+ * package is installed; `repo.reindex()` fills it for the records written before).
  *
  * The writes of one record run one after another in the process, so two documents of a record in
  * flight never overtake each other. A record that left search leaves a tombstone with its revision
@@ -162,6 +228,11 @@ export function searchIndexHook(
   const main = options.index ?? 'entity_search';
   const suggest = `${main}_suggest`;
   const tombstones = `${main}_tombstone`;
+  const byField = `${main}_fields`;
+  const partIds = (id: string, from: number, to: number): string[] =>
+    Array.from({ length: Math.max(0, to - from) }, (_, i) => `${id}_${String(from + i)}`);
+  const partsOf = (stored: SearchDocument | undefined): number =>
+    typeof stored?.['parts'] === 'number' ? stored['parts'] : 0;
   // The tail of the writes of each document id, so they run one after another.
   const writes = new Map<string, Promise<void>>();
   const inTurn = async (id: string, write: () => Promise<void>): Promise<void> => {
@@ -185,6 +256,7 @@ export function searchIndexHook(
       engine.ensureIndex(main, MAIN_SPEC),
       engine.ensureIndex(suggest, SUGGEST_SPEC),
       engine.ensureIndex(tombstones, TOMBSTONE_SPEC),
+      engine.ensureIndex(byField, FIELDS_SPEC),
     ]).then(
       () => undefined,
       (e: unknown) => {
@@ -215,9 +287,23 @@ export function searchIndexHook(
       high: document.high.flatMap((p) => textsAt(document.data, p.split('.'))),
       middle: document.middle.flatMap((p) => textsAt(document.data, p.split('.'))),
     };
+    // The texts by field only where field rules can hide one (a security package is installed):
+    // a record written without them is not found by a caller who may not see every field.
+    const fields = fieldGuard.hasHook ? fieldTexts(document) : [];
+    const keys = { entity: base.entity, iso: base.iso, rid: base.rid };
+    const stale = partIds(id, fields.length, partsOf(stored));
     await Promise.all([
-      engine.upsert(main, [{ ...base, low: allTexts(document.data) }]),
+      engine.upsert(main, [{ ...base, low: allTexts(document.data), parts: fields.length }]),
       engine.upsert(suggest, [base]),
+      ...(fields.length === 0
+        ? []
+        : [
+            engine.upsert(
+              byField,
+              fields.map((f, i) => ({ ...keys, ...f, id: `${id}_${String(i)}` })),
+            ),
+          ]),
+      ...(stale.length === 0 ? [] : [engine.delete(byField, stale)]),
     ]);
   };
   const remove = async (id: string, key: EntityDocumentKey): Promise<void> => {
@@ -227,7 +313,52 @@ export function searchIndexHook(
         { id, entity: key.entity, revision: key.revision, at: Date.now() },
       ]);
     }
-    await Promise.all([engine.delete(main, [id]), engine.delete(suggest, [id])]);
+    const [stored] = await engine.get(main, [id]);
+    const parts = partIds(id, 0, partsOf(stored));
+    await Promise.all([
+      engine.delete(main, [id]),
+      engine.delete(suggest, [id]),
+      ...(parts.length === 0 ? [] : [engine.delete(byField, parts)]),
+    ]);
+  };
+  /**
+   * The ids a caller who may not see every field finds: by the texts of the fields outside the
+   * hidden paths, each field searched on its own, so every word of the text stands in one field.
+   */
+  const searchVisible = async (request: EntityIdSearch): Promise<EntityIdSearchResult> => {
+    const iso = isoOf(request.isolation);
+    const where: SearchCondition[] = [
+      { name: 'entity', op: 'eq', values: [request.entity] },
+      ...(iso.length === 0 ? [] : [{ name: 'iso', op: 'includes' as const, values: iso }]),
+      { name: 'paths', op: 'not-intersects', values: [...(request.hidden ?? [])] },
+      ...(request.scope === 'suggest'
+        ? [{ name: 'level', op: 'in' as const, values: ['high', 'middle'] }]
+        : []),
+    ];
+    const limit = Math.min(Math.max(1, request.limit), WINDOW);
+    const ids = new Set<string>();
+    let read = 0;
+    let total = 0;
+    while (ids.size < limit && read < WINDOW) {
+      const page = await engine.search(byField, {
+        query: request.query,
+        where,
+        limit: Math.min(PAGE, WINDOW - read),
+        offset: read,
+      });
+      total = page.total;
+      read += page.items.length;
+      for (const d of page.items) {
+        const rid = d['rid'];
+        if (ids.size < limit && (typeof rid === 'string' || typeof rid === 'number')) {
+          ids.add(String(rid));
+        }
+      }
+      if (page.items.length === 0 || read >= total) {
+        break;
+      }
+    }
+    return { ids: [...ids], more: total > read };
   };
   return {
     async documentUpserted(document: EntitySearchDocument): Promise<void> {
@@ -244,6 +375,9 @@ export function searchIndexHook(
 
     async searchIds(request: EntityIdSearch): Promise<EntityIdSearchResult> {
       await ensure();
+      if (request.hidden !== undefined && request.hidden.length > 0) {
+        return searchVisible(request);
+      }
       const iso = isoOf(request.isolation);
       const where: SearchCondition[] = [
         { name: 'entity', op: 'eq', values: [request.entity] },

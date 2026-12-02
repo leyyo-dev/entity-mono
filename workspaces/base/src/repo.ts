@@ -1080,7 +1080,7 @@ export abstract class Repo<
     where.push(...(filter ?? []));
     const col = this._collection();
     if (query !== '' && iso !== undefined) {
-      const ids = await this._searchIds(iso, query, window.scope ?? 'all');
+      const ids = await this._searchIds(iso, query, window.scope ?? 'all', viewer);
       if (ids.length === 0) {
         return { items: [], pagination: { limit, offset, total: 0 } };
       }
@@ -1194,8 +1194,9 @@ export abstract class Repo<
     // The fields of the entity: its `@Field`s and those of its own decorators.
     const declared = new Set([...fieldsOf(this.cls).map((f) => f.name), ...def.fields.keys()]);
     for (const path of paths) {
-      if (path === '' || !LIST_PATH.test(path) || path.endsWith('[]')) {
-        refuse(path);
+      // A name as a filter takes it: `$`, `-` and the like never reach a store path.
+      if (!filterCheck.isName(path) || !LIST_PATH.test(path) || path.endsWith('[]')) {
+        refuse(path.slice(0, 200));
       }
       const plain = path.replaceAll('[]', '');
       const root = plain.split('.')[0] ?? plain;
@@ -2841,7 +2842,7 @@ export abstract class Repo<
       const field = fields[key];
       const value =
         compute !== undefined
-          ? compute(doc)
+          ? compute(this._lookupSource(doc))
           : field === undefined
             ? undefined
             : this._text(doc[field]);
@@ -3003,7 +3004,13 @@ export abstract class Repo<
     // The fields of the lookup and the code field of the definition only: a field that merely has
     // such a name may be private (`@Encrypted`), which the definition refuses only for these.
     const field = fields.name;
-    const name = compute !== undefined ? compute(values) : field === undefined ? id : values[field];
+    // A computed name reads no private field of the record: the document leaves the service.
+    const name =
+      compute !== undefined
+        ? compute(this._lookupSource(values, encryptedFields.privateOf(this.cls, this.definition)))
+        : field === undefined
+          ? id
+          : values[field];
     const codeField = this.definition.code;
     const code = codeField === undefined ? undefined : values[codeField];
     return { id, name: name ?? id, ...(typeof code === 'string' ? { code } : {}) };
@@ -3775,19 +3782,62 @@ export abstract class Repo<
     iso: readonly string[],
     query: string,
     scope: 'all' | 'suggest',
+    viewer?: CallerViewer,
   ): Promise<string[]> {
     const def = this.definition;
     if (def.search.high.length === 0 && def.search.middle.length === 0) {
       throw new FilterFieldError({ entity: def.fqn, field: 'query', use: 'search' });
     }
+    const hidden = viewer === undefined ? [] : this._hiddenSearchPaths(viewer);
     const result = await entities.$leyyo.searchIds({
       entity: def.fqn,
       isolation: this._isolationOf(iso),
       query: query.slice(0, SEARCH_QUERY_MAX),
       scope,
       limit: SEARCH_IDS_MAX,
+      ...(hidden.length === 0 ? {} : { hidden }),
     });
     return [...result.ids];
+  }
+
+  /**
+   * The paths of the entity's search document the caller may not see: its own fields, and the
+   * keys of the search lookup of a relation (`brand.name`, `brand.code`) whose source field the
+   * caller may not see on the target. A search finds no record by a text below them
+   * (`EntityIdSearch.hidden`), as a filter takes no hidden field.
+   */
+  private _hiddenSearchPaths(viewer: CallerViewer): string[] {
+    const def = this.definition;
+    const hidden: string[] = [];
+    const names = new Set([...fieldsOf(this.cls).map((f) => f.name), ...def.fields.keys()]);
+    for (const name of names) {
+      if (!viewer.sees(this.cls, name)) {
+        hidden.push(name);
+        continue;
+      }
+      const target = def.fields.get(name)?.relation?.target;
+      if (target === undefined || !entityMeta.isEntity(target)) {
+        continue;
+      }
+      const of = entityMeta.of(target);
+      const sources: [string, string | undefined][] = [
+        ['name', of.lookup.fields.name],
+        ['code', of.code],
+      ];
+      for (const [key, source] of sources) {
+        // A computed name may read any field: it is hidden with any hidden field of the target.
+        const isHidden =
+          source === undefined
+            ? key === 'name' &&
+              of.lookup.computed.name !== undefined &&
+              fieldsOf(target).some((f) => !viewer.sees(target, f.name))
+            : !viewer.sees(target, source);
+        if (isHidden) {
+          hidden.push(`${name}.${key}`);
+        }
+      }
+    }
+    return hidden;
   }
 
   /** The isolation values by name. */
@@ -3810,6 +3860,20 @@ export abstract class Repo<
   }
 
   /**
+   * The record as a computed lookup key reads it: without the fields whose clear values stay in
+   * the record (`@Encrypted`, `@Secret`; `encryptedFields.sealedOf`), as no lookup field may be
+   * one. A lookup is copied into the refs of other records and the shared lookup cache.
+   */
+  private _lookupSource(
+    doc: EntityDocument,
+    kept: ReadonlySet<string> = encryptedFields.sealedOf(this.cls, this.definition),
+  ): EntityDocument {
+    return kept.size === 0 || !Object.keys(doc).some((k) => kept.has(k))
+      ? doc
+      : Object.fromEntries(Object.entries(doc).filter(([k]) => !kept.has(k)));
+  }
+
+  /**
    * Whether an update changes the record's lookup: a lookup field's stored value, or what a computed
    * lookup key gives (in the caller's language).
    */
@@ -3819,7 +3883,7 @@ export abstract class Repo<
       const compute = computed[key];
       const field = fields[key];
       if (compute !== undefined) {
-        return compute(current) !== compute(next);
+        return compute(this._lookupSource(current)) !== compute(this._lookupSource(next));
       }
       return field !== undefined && JSON.stringify(current[field]) !== JSON.stringify(next[field]);
     });

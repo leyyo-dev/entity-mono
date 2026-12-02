@@ -54,6 +54,14 @@ export interface EntityIdSearch {
   readonly scope: 'all' | 'suggest';
   /** How many ids at most, 1 to 1000. */
   readonly limit: number;
+  /**
+   * The paths of the search document the caller may not see (the field rules of a security
+   * package): a field of the entity (`salaryBand`) or a key of a relation's search lookup
+   * (`brand.name`). Whoever answers finds a record only by a text outside these paths and what
+   * is below them, so the ids never tell what a hidden field holds; an answerer that cannot
+   * narrow a search by path answers no ids. Missing when the caller sees every field.
+   */
+  readonly hidden?: readonly string[];
 }
 
 /** What a search of ids found. */

@@ -618,7 +618,7 @@ an environment variable, one key forever, the same ciphertext movable between ro
 the cache (often Redis) holding the clear value.
 
 **What Leyyo offers.** `@Encrypted()` on the field. The repository protects the value on every
-write with `@leyyo/protect` (purpose `entity.<FQN>.<field>`, plus the tenant), unprotects it on
+write with `@leyyo/protect` (the purposes `entity`, `record`, the FQN and the field, plus the tenant), unprotects it on
 every read, and caches the stored form. The keys come from the key ring of leyyo/protect-mono: they
 rotate every 90 days, old values keep reading, and the ring itself is wrapped by a master key from
 the secrets of the deployment.
@@ -777,7 +777,8 @@ stores and reports are hand-written.
 **What Leyyo offers.** `repo.list(request, window)` checks the `FilterRequest` first: only
 `@Filterable` and `@Sortable` fields, operators and values by the `@Field` type of the field (the
 same operators as `httpListFilter` of `@leyyo/common-http`), bounded counts, regular expressions
-only on `@Filterable({ isRegex: true })` and never with nested repeats; the window is corrected,
+only on `@Filterable({ isRegex: true })` and only of a subset every engine matches in linear time
+(no groups, one `*` after `^`); the window is corrected,
 never refused. `repo.report` groups and sums, from a request or YAML.
 
 ```yaml

@@ -1,4 +1,5 @@
 import { DeveloperError, fieldsOf, testResets, type AnyClass } from '@leyyo/core';
+import { createHash } from 'node:crypto';
 import type { DataProtection, Protector } from '@leyyo/protect';
 import type { EntityDocument } from './decorators.ts';
 import type { EntityDefinition } from './meta.ts';
@@ -12,6 +13,10 @@ const DATA_PROTECTION_KEY = '@leyyo/protect/protection';
 const PII_FQN = 'leyyo.core.Pii';
 /** The FQN of the pipe of `@Secret` of `@leyyo/core`. */
 const SECRET_FQN = 'leyyo.core.Secret';
+/** The most characters of a purpose of `@leyyo/protect` (`PURPOSE_MAX`). */
+const PURPOSE_MAX = 256;
+/** The name of the error of `@leyyo/protect` for a payload that is not of the protector's purposes. */
+const PAYLOAD_INVALID = 'ProtectedPayloadInvalidError';
 
 /** The `@InHistory` fields of an entity, and those whose values are carried protected. */
 interface HistoryFields {
@@ -21,8 +26,12 @@ interface HistoryFields {
 }
 /**
  * Protects and unprotects the `@Encrypted` fields of a record with `@leyyo/protect`: a field's
- * value (any JSON) is written as the payload of its JSON text, with the purpose
- * `entity.<FQN>.<field>` and one nested purpose per isolation value (`tenant=t1`).
+ * value (any JSON) is written as the payload of its JSON text, with the nested purposes `entity`,
+ * `record`, the FQN and the field (a chain, whose parts `@leyyo/protect` keeps apart, so no FQN
+ * with dots makes the purpose of another entity, field or kind of payload) and one more per
+ * isolation value (`tenant=t1`; a value too long for a purpose as `tenant#sha256=<digest>`).
+ * A payload written before 2026-12-02 has the one purpose `entity.<FQN>.<field>` instead and is
+ * still read; it is written with the chain at the record's next write.
  * @internal
  */
 export interface EncryptedFields {
@@ -46,6 +55,12 @@ export interface EncryptedFields {
    */
   privateOf(cls: AnyClass, def: EntityDefinition): ReadonlySet<string>;
   /**
+   * The fields of an entity whose clear values stay in the record: the `@Encrypted` and `@Secret`
+   * ones. A computed lookup key never reads them, as no lookup field may be one: lookups go into
+   * the refs of other records and into the shared lookup cache in clear.
+   */
+  sealedOf(cls: AnyClass, def: EntityDefinition): ReadonlySet<string>;
+  /**
    * Data protection is set up for an entity whose lifecycle events carry protected values: an
    * `@InHistory` field that is `@Pii` or `@Encrypted` needs `@leyyo/protect` with a key store, as
    * an `@Encrypted` field does, so its value never leaves the service in clear.
@@ -55,7 +70,8 @@ export interface EncryptedFields {
   /**
    * The value of an `@InHistory` field as a lifecycle event carries it: the JSON text of the value
    * protected with the purpose `entity.history.<FQN>.<field>` and one nested purpose per isolation
-   * value (`tenant=t1`), as `@Encrypted` does for the record.
+   * value (`tenant=t1`; a value too long for a purpose as `tenant#sha256=<digest>`). The readers
+   * of the events build this purpose, so it stays one text.
    */
   protectHistory(
     def: EntityDefinition,
@@ -82,6 +98,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
   private readonly _names = new WeakMap<EntityDefinition, readonly string[]>();
   private readonly _history = new WeakMap<EntityDefinition, HistoryFields>();
   private readonly _private = new WeakMap<EntityDefinition, ReadonlySet<string>>();
+  private readonly _sealed = new WeakMap<EntityDefinition, ReadonlySet<string>>();
 
   namesOf(def: EntityDefinition): readonly string[] {
     let names = this._names.get(def);
@@ -132,6 +149,18 @@ class EncryptedFieldsImpl implements EncryptedFields {
     return found;
   }
 
+  sealedOf(cls: AnyClass, def: EntityDefinition): ReadonlySet<string> {
+    let found = this._sealed.get(def);
+    if (found === undefined) {
+      const secret = fieldsOf(cls)
+        .filter((f) => [...f.pipes.values()].flat().some((p) => p.spec.fqn === SECRET_FQN))
+        .map((f) => f.name);
+      found = new Set([...this.namesOf(def), ...secret]);
+      this._sealed.set(def, found);
+    }
+    return found;
+  }
+
   historyOf(cls: AnyClass, def: EntityDefinition): HistoryFields {
     let found = this._history.get(def);
     if (found === undefined) {
@@ -168,35 +197,68 @@ class EncryptedFieldsImpl implements EncryptedFields {
     field: string,
     value: unknown,
   ): string {
-    let protector = this._base(def, field, 'entity.history.');
-    def.isolation.forEach((name, i) => {
-      protector = protector.forPurpose(`${name}=${iso[i] ?? ''}`);
-    });
+    const protector = this._isolated(
+      this._base(def, field, 'history'),
+      def,
+      def.isolation.map((_, i) => iso[i] ?? ''),
+    );
     return protector.protect(JSON.stringify(value));
   }
 
   seal(def: EntityDefinition, doc: EntityDocument): EntityDocument {
-    return this._map(def, doc, undefined, (p, value) => p.protect(JSON.stringify(value)));
+    return this._map(def, doc, undefined, (p) => (value) => p.protect(JSON.stringify(value)));
   }
 
   open(def: EntityDefinition, doc: EntityDocument, iso?: () => readonly string[]): EntityDocument {
-    return this._map(
-      def,
-      doc,
-      iso,
-      (p, value) => JSON.parse(p.unprotect(typeof value === 'string' ? value : '')) as unknown,
-    );
+    return this._map(def, doc, iso, (p, legacy) => (value) => {
+      const payload = typeof value === 'string' ? value : '';
+      let text: string;
+      try {
+        text = p.unprotect(payload);
+      } catch (e) {
+        if (!(e instanceof Error) || e.name !== PAYLOAD_INVALID) {
+          throw e;
+        }
+        try {
+          // A payload written before the purposes became a chain.
+          text = legacy().unprotect(payload);
+        } catch {
+          throw e;
+        }
+      }
+      return JSON.parse(text) as unknown;
+    });
   }
 
   $testReset(): void {
     this._protectors.clear();
   }
 
+  /**
+   * The protector narrowed by the isolation values: one purpose each, `tenant=t1`. A value that
+   * would pass the purpose limit of `@leyyo/protect` goes in as its SHA-256, `tenant#sha256=...`,
+   * which no purpose of a value itself (`tenant=...`) equals.
+   */
+  private _isolated(base: Protector, def: EntityDefinition, values: readonly string[]): Protector {
+    let protector = base;
+    def.isolation.forEach((name, i) => {
+      const purpose = `${name}=${values[i] ?? ''}`;
+      protector = protector.forPurpose(
+        purpose.length <= PURPOSE_MAX
+          ? purpose
+          : `${name}#sha256=${createHash('sha256')
+              .update(values[i] ?? '')
+              .digest('hex')}`,
+      );
+    });
+    return protector;
+  }
+
   private _map(
     def: EntityDefinition,
     doc: EntityDocument,
     iso: (() => readonly string[]) | undefined,
-    convert: (protector: Protector, value: unknown) => unknown,
+    convert: (protector: Protector, legacy: () => Protector) => (value: unknown) => unknown,
   ): EntityDocument {
     const names = this.namesOf(def).filter((n) => doc[n] !== undefined && doc[n] !== null);
     if (names.length === 0) {
@@ -213,21 +275,27 @@ class EncryptedFieldsImpl implements EncryptedFields {
       return fallback[i] ?? '';
     });
     for (const name of names) {
-      let protector = this._base(def, name);
-      def.isolation.forEach((isoName, i) => {
-        protector = protector.forPurpose(`${isoName}=${values[i] ?? ''}`);
-      });
-      out[name] = convert(protector, doc[name]);
+      const protector = this._isolated(this._base(def, name, 'record'), def, values);
+      const legacy = (): Protector => this._isolated(this._base(def, name, 'legacy'), def, values);
+      out[name] = convert(protector, legacy)(doc[name]);
     }
     return out;
   }
 
-  /** The protector of a field under a purpose prefix: `entity.` for records, `entity.history.`. */
-  private _base(def: EntityDefinition, field: string, prefix = 'entity.'): Protector {
-    const key = `${prefix}${def.fqn}.${field}`;
+  /**
+   * The protector of a field: of its record (the chain `entity`, `record`, FQN, field), of its
+   * history values (`entity.history.<FQN>.<field>`) or of a record payload written before
+   * 2026-12-02 (`entity.<FQN>.<field>`, read only).
+   */
+  private _base(
+    def: EntityDefinition,
+    field: string,
+    kind: 'record' | 'history' | 'legacy',
+  ): Protector {
+    const key = `${kind}:${def.fqn}.${field}`;
     let found = this._protectors.get(key);
     if (found === undefined) {
-      if (prefix === 'entity.') {
+      if (kind !== 'history') {
         this.assertProtection(def);
       }
       const protection = this._protection();
@@ -243,7 +311,16 @@ class EncryptedFieldsImpl implements EncryptedFields {
           },
         );
       }
-      found = protection.forPurpose(key);
+      found =
+        kind === 'record'
+          ? protection
+              .forPurpose('entity')
+              .forPurpose('record')
+              .forPurpose(def.fqn)
+              .forPurpose(field)
+          : protection.forPurpose(
+              `${kind === 'history' ? 'entity.history.' : 'entity.'}${def.fqn}.${field}`,
+            );
       this._protectors.set(key, found);
     }
     return found;

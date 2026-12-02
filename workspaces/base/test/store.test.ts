@@ -12,6 +12,7 @@ import {
   Repo,
   repositories,
   StoreUnavailableError,
+  storeCheck,
   storePatcher,
   type EntityConnectionScope,
   type StoreCapabilities,
@@ -55,6 +56,75 @@ describe('a store without transactions', () => {
     });
     assert.equal(store.docs('notes').size, 0);
     await assert.rejects(notes.list({}), DeveloperError);
+  });
+});
+
+describe('regular expressions in the process', () => {
+  test('[entity-t721] an accepted expression at its worst runs in a time linear in the text on the memory store', async () => {
+    // The most the bounds allow: an unbounded repeat and 16 ways to share the rest, never matching.
+    const worst = ['/^a*a?a?a?a?b$/', `/a{0,15}${'a'.repeat(60)}b/`, '/^[^b]*a{0,7}a?b$/'];
+    const long = 'a'.repeat(200_000);
+    const started = performance.now();
+    for (const pattern of worst) {
+      assert.equal(storeCheck.test(pattern, long), false, pattern);
+      assert.equal(storeCheck.test(pattern, `${long}b`), true, pattern);
+    }
+    const store = MemoryEntityStore.create().attach();
+    await store.connect();
+    const texts_ = store.collection('texts');
+    await texts_.insert('long', { body: long });
+    for (const pattern of worst) {
+      const where = [
+        { path: 'body', op: 'matches' as const, values: [pattern], isRegexAllowed: true },
+      ];
+      testMatch.same(await texts_.find({ where }), [], pattern);
+    }
+    assert.ok(performance.now() - started < 5000, 'six runs over 200 000 characters');
+    // The state machine answers as the engine of JavaScript does.
+    const texts = ['', 'a', 'ab', 'alpha', 'a.b', 'a-b_c 12', 'x\ny', 'AB-12', 'aaaa', 'b', ' 7 '];
+    for (const source of [
+      '',
+      'a',
+      '^a',
+      'a$',
+      '^a$',
+      '^$',
+      '^a*$',
+      '^a+b?$',
+      '^.+$',
+      '.',
+      '\\.',
+      '\\d',
+      '^\\D+$',
+      '\\s\\d\\s',
+      '^\\w+$',
+      '\\W',
+      '^\\S*$',
+      '[a-c]{2}',
+      '^[^a]',
+      '[-a]',
+      '[a\\-z]b',
+      '[\\d_]',
+      '^[A-Z]{2}-\\d{1,3}$',
+      'a{0}b',
+      'a{2,}',
+      'a?a?a',
+      'l.?h',
+      '\\$',
+      'a\\+',
+    ]) {
+      const expression = new RegExp(source);
+      for (const text of texts) {
+        // `a{2,}` and the like without ^ are outside the subset: they run on the engine itself.
+        assert.equal(
+          storeCheck.test(`/${source}/`, text),
+          expression.test(text),
+          `${source} on ${text}`,
+        );
+      }
+    }
+    // An expression of the service's own code is not narrowed.
+    assert.equal(storeCheck.test('/^(al|ga)/', 'gamma'), true);
   });
 });
 

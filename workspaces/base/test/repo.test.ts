@@ -1186,7 +1186,7 @@ describe('filters from callers', () => {
       's2',
       's3',
     ]);
-    testMatch.same(await ids([{ name: 'body', op: 'matches', values: ['/^(al|ga)/'] }]), [
+    testMatch.same(await ids([{ name: 'body', op: 'matches', values: ['/^[ag][la]/'] }]), [
       's1',
       's3',
     ]);
@@ -1227,21 +1227,115 @@ describe('filters from callers', () => {
   });
 
   test('[entity-t340] a regular expression that repeats a repeated or alternated group is refused', async () => {
-    for (const pattern of ['/(a+)+$/', '/(a*)*b/', '/(a|aa)+/', '/((ab)+)*/', '/(?:x+){2,}/']) {
+    for (const pattern of [
+      '/(a+)+$/',
+      '/(a+)+b/',
+      '/(a*)*b/',
+      '/(a|aa)+/',
+      '/((ab)+)*/',
+      '/(?:x+){2,}/',
+    ]) {
       await assert.rejects(
         ids([{ name: 'body', op: 'matches', values: [pattern] }]),
         InvalidFilterError,
         pattern,
       );
     }
-    // Repeats side by side, in a class or escaped, and a group repeated once at most, pass.
-    for (const pattern of ['/^a+b*$/', '/([a+]+)/', '/\\(a+\\)+/', '/(al|ga)?ph/', '/(a+)?/']) {
-      assert.notEqual(
-        await ids([{ name: 'body', op: 'matches', values: [pattern] }]),
-        undefined,
+  });
+
+  test('[entity-t720] a regular expression outside the linear subset is refused, whatever it would cost', async () => {
+    for (const pattern of [
+      // Repeats side by side and optional repeats: polynomial and exponential on a backtracking engine.
+      '/a*a*a*a*a*a*a*b/',
+      '/(a?){28}a{28}/',
+      `/${'a?'.repeat(28)}a{28}/`,
+      '/^a+b*$/',
+      '/^a{0,50}a{0,50}b/',
+      // An unbounded repeat without ^ starts again at every place of the text.
+      '/a+b/',
+      '/err.*/',
+      // Groups, alternatives, backreferences, lookarounds, lazy and possessive repeats.
+      '/^(al|ga)/',
+      '/al|ga/',
+      '/(a)\\1/',
+      '/^a(?=b)/',
+      '/^a(?!b)/',
+      '/^a*?b/',
+      '/^a*+b/',
+      '/^a??b/',
+      // What does not mean the same on every engine, or nothing at all.
+      '/a\\b/',
+      '/\\x41/',
+      '/\\p{L}/',
+      '/[[:alpha:]]/',
+      '/a{2/',
+      '/a{200}/',
+      '/a{3,2}/',
+      '/a^b/',
+      '/a$b/',
+      '/[z-a]/',
+      '/[]/',
+      '/[a/',
+      '/*a/',
+      '/a\\/',
+      `/${'.{100}'.repeat(3)}/`,
+    ]) {
+      await assert.rejects(
+        ids([{ name: 'body', op: 'matches', values: [pattern] }]),
+        InvalidFilterError,
         pattern,
       );
     }
+    // The subset: literals, classes, \\d \\w \\s, one repeat per atom, ^ first and $ last.
+    const found = async (pattern: string): Promise<unknown[]> =>
+      ids([{ name: 'body', op: 'matches', values: [pattern] }]);
+    testMatch.same(await found('/^al.*$/'), ['s1']);
+    testMatch.same(await found('/^al/'), ['s1']);
+    testMatch.same(await found('/mm/'), ['s3']);
+    testMatch.same(await found('/a$/'), ['s1', 's2', 's3']);
+    testMatch.same(await found('/^[a-g]+$/'), []);
+    testMatch.same(await found('/^[a-z]{4,5}$/'), ['s1', 's2', 's3']);
+    testMatch.same(await found('/^\\w{4}$/'), ['s2']);
+    testMatch.same(await found('/^[^b]/'), ['s1', 's3']);
+    testMatch.same(await found('/^b?e?ta?$/'), ['s2']);
+    testMatch.same(await found('/^b?e?t$/'), []);
+    testMatch.same(await found('/^b?e?ta$/'), ['s2']);
+    testMatch.same(await found('/l\\.?p/'), ['s1']);
+    testMatch.same(await found('/^.{5}$/'), ['s1', 's3']);
+    testMatch.same(await found('//'), ['s1', 's2', 's3']);
+    testMatch.same(await ids([{ name: 'body', op: 'not-matches', values: ['/^[ag]/'] }]), ['s2']);
+  });
+
+  test('[entity-t722] a sort key or a selected field that is no field name is refused as a filter mistake, never a developer error', async () => {
+    for (const name of [
+      'title.x-y',
+      'title.$x',
+      'title..x',
+      'title.__proto__',
+      'a b',
+      'x'.repeat(201),
+    ]) {
+      await assert.rejects(
+        snippets().list({ orderBy: [{ name, direction: 'asc' }] }),
+        InvalidFilterError,
+        name,
+      );
+    }
+    for (const fields of [
+      'title.$x',
+      'title.x-y',
+      '$title',
+      'title.__proto__',
+      `title.${'x'.repeat(200)}`,
+    ]) {
+      assert.throws(() => snippets().selectOf(fields, 'list'), FilterFieldError, fields);
+    }
+    testMatch.same(snippets().selectOf('title, body', 'list'), ['id', 'title', 'body']);
+    const page = await snippets().list(
+      { orderBy: [{ name: 'title', direction: 'desc' }] },
+      { isConsistent: true },
+    );
+    assert.equal(page.items.length >= 3, true);
   });
 });
 

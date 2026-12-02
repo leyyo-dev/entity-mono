@@ -418,13 +418,18 @@ export interface FilterableOptions {
   /**
    * `matches` takes a regular expression (`/.../`) on the field too, not only a `*` `?` pattern.
    * Off by default: an expression from a caller runs in the database (PostgreSQL `~`,
-   * `REGEXP_LIKE`), where a bad one costs time; turn it on only for fields whose callers are
-   * trusted or whose values are short. A caller's expression has at most 100 characters and never
-   * repeats a group that repeats or has alternatives (`(a+)+`, `(a|aa)*`: `InvalidFilterError`);
-   * that check is cheap, not a proof, so the real bound is the statement timeout of the store
-   * (`statement_timeout` of PostgreSQL, `max_execution_time` of MySQL, the resource limits of
-   * Oracle and SQL Server). The document stores take it because the repository allows it on the
-   * condition (`isRegexAllowed`).
+   * `REGEXP_LIKE`, `$regex` of MongoDB), most of them on a backtracking engine. So a caller's
+   * expression has at most 100 characters and stays in a subset whose matching is linear in the
+   * text on every engine, anything else being `InvalidFilterError`: literal characters, `.`,
+   * `\d` `\w` `\s` (and `\D` `\W` `\S`), punctuation after a backslash, classes (`[a-z0-9_]`,
+   * `[^,;]`), one repeat after a character (`?`, `*`, `+`, `{n}`, `{n,}`, `{n,m}`, numbers up to
+   * 100), `^` as the first and `$` as the last character. No groups, alternatives,
+   * backreferences, lookarounds, lazy or possessive repeats; at most one of `*`, `+` and `{n,}`,
+   * and only after a leading `^`; the `?` and `{n,m}` repeats vary in at most 16 ways together; a
+   * match takes at most 100 characters besides the `*` (`/^AB-\d{1,4}$/`, `/^al.*$/`, `/err/`).
+   * In the process such an expression runs as a state machine, never on the engine of
+   * JavaScript. The document stores take it because the repository allows it on the condition
+   * (`isRegexAllowed`).
    */
   readonly isRegex?: boolean;
 }
@@ -730,10 +735,13 @@ const encryptedDef = fieldDef<undefined>('Encrypted');
 
 /**
  * The value is stored encrypted and authenticated by `@leyyo/protect` (an optional peer, set up
- * with `dataProtection.configure`): protected on every write with the purpose
- * `entity.<entity FQN>.<field>` and, for an isolated entity, one nested purpose per isolation value
- * (`tenant=t1`), so a value copied to another field, entity or tenant cannot be read; unprotected on
- * every read. Records in memory, views and hooks hold the clear value; the store and the cache hold
+ * with `dataProtection.configure`): protected on every write with the nested purposes `entity`,
+ * `record`, the entity FQN and the field and, for an isolated entity, one more per isolation value
+ * (`tenant=t1`; a value too long for a purpose as its SHA-256, `tenant#sha256=...`), so a value
+ * copied to another field, entity or tenant cannot be read; unprotected on every read. A payload
+ * written before 2026-12-02 (one purpose, `entity.<entity FQN>.<field>`) is still read and gets
+ * the nested purposes at the record's next write. A computed lookup key (`@Entity(fqn, { lookup })`)
+ * reads the record without its `@Encrypted` and `@Secret` fields. Records in memory, views and hooks hold the clear value; the store and the cache hold
  * the payload. The field cannot be found, sorted, unique, searched, in the lookup or in a ref
  * (`@Filterable`, `@Sortable`, `@Unique`, `@Search`, `@InLookup`, `@Relation`, `@Enum`,
  * `@Polymorphic`, `@Exchange`, `@DateParts`): `leyyo.entity.encrypted-field` when the entity is

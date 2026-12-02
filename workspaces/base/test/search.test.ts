@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, Fqn, hub, Pii, Secret, type DeveloperError } from '@leyyo/core';
+import { asl, Field, fieldGuard, Fqn, hub, Pii, Secret, type DeveloperError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -118,6 +118,16 @@ class Visit {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') @Search('high') title!: string;
   @Field('object | undefined') @Relation(() => Patient) patient?: { id: string };
+}
+
+/** A record with a field some callers may not see. */
+@Entity('test.search.Employee', { isolation: ['tenant'], mode: 'historical' })
+class Employee {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') name!: string;
+  @Field('leyyo.core.PlainText') @Search('middle') salaryBand!: string;
+  @Field('leyyo.core.PlainText | undefined') note?: string;
+  @Field('object | undefined') @Relation(() => Brand) @Search('middle') employer?: { id: string };
 }
 
 const PII_PHONE = '+90 532 765 43 21';
@@ -535,6 +545,105 @@ describe('without a broker', () => {
     await products.remove(product['id'] as string);
     await drainOutbox(local);
     testMatch.same(await found('lamp'), []);
+  });
+});
+
+describe('field rules of the caller', () => {
+  /** Whether the caller is one who sees neither the band and the note nor the name of a brand. */
+  let isRestricted = false;
+
+  beforeAll(() => {
+    fieldGuard.use({
+      viewerOf: (cls) => (field) =>
+        !isRestricted ||
+        !(
+          (cls === Employee && (field === 'salaryBand' || field === 'note')) ||
+          (cls === Brand && field === 'name')
+        ),
+      mayHide: () => true,
+    });
+  });
+
+  afterAll(() => {
+    fieldGuard.$testReset();
+  });
+
+  test('[entity-t723] a search text finds a record only by the fields the caller may see', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    entities.hook(searchIndexHook(engine, { index: 'entity_search_rules' }));
+    const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+    const employees = repositories.find(Employee) ?? repo(Employee, 'products');
+    const zenith = await brands.insert({ name: 'Zenith' });
+    const ada = await employees.insert({
+      name: 'Ada',
+      salaryBand: 'platinum',
+      note: 'falcon',
+      employer: { id: zenith['id'] },
+    });
+    const bob = await employees.insert({ name: 'Bob Platinum', salaryBand: 'bronze' });
+    await drainOutbox(local);
+    const asCaller = (
+      restricted: boolean,
+      query: string,
+      scope?: 'suggest',
+    ): Promise<unknown[]> => {
+      isRestricted = restricted;
+      return asl.run('http', async () => {
+        const page = await employees.list({ query }, scope === undefined ? {} : { scope });
+        return page.items.map((e) => e['id']).sort();
+      });
+    };
+    const both = [ada['id'], bob['id']].sort();
+    // A caller who sees the band finds the record by it; so does the system.
+    testMatch.same(await asCaller(false, 'platinum'), both);
+    testMatch.same(await asCaller(false, 'falcon'), [ada['id']]);
+    testMatch.same(await asCaller(false, 'zenith'), [ada['id']]);
+    isRestricted = true;
+    testMatch.same((await employees.list({ query: 'platinum' })).items.length, 2);
+    // A caller who does not: no match from the band, the note or the name of the brand.
+    testMatch.same(await asCaller(true, 'platinum'), [bob['id']]);
+    testMatch.same(await asCaller(true, 'platinum', 'suggest'), [bob['id']]);
+    testMatch.same(await asCaller(true, 'bronze'), []);
+    testMatch.same(await asCaller(true, 'falcon'), []);
+    testMatch.same(await asCaller(true, 'zenith'), []);
+    testMatch.same(await asCaller(true, 'ada'), [ada['id']]);
+    // A change of the hidden field does not show either; a removed record leaves the fields too.
+    await employees.update(ada['id'] as string, { salaryBand: 'ada-band', name: 'Lovelace' });
+    await drainOutbox(local);
+    testMatch.same(await asCaller(true, 'ada'), []);
+    testMatch.same(await asCaller(false, 'ada'), [ada['id']]);
+    testMatch.same(await asCaller(true, 'lovelace'), [ada['id']]);
+    await employees.remove(ada['id'] as string);
+    await drainOutbox(local);
+    testMatch.same(await asCaller(true, 'lovelace'), []);
+    await employees.remove(bob['id'] as string);
+    await brands.remove(zenith['id'] as string);
+    await drainOutbox(local);
+  });
+
+  test('[entity-t724] a record indexed before the field rules is found by such a caller after a reindex', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    entities.hook(searchIndexHook(engine, { index: 'entity_search_before' }));
+    const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+    const employees = repositories.find(Employee) ?? repo(Employee, 'products');
+    const viewer = { viewerOf: () => () => true, mayHide: () => true };
+    fieldGuard.$testReset();
+    const cem = await employees.insert({ name: 'Cem', salaryBand: 'silver' });
+    await drainOutbox(local);
+    fieldGuard.use({
+      ...viewer,
+      viewerOf: (cls) => (field) => !(cls === Employee && field === 'salaryBand'),
+    });
+    const search = (query: string): Promise<unknown[]> =>
+      asl.run('http', async () => (await employees.list({ query })).items.map((e) => e['id']));
+    // Narrower, never wider: without the texts by field such a caller finds nothing.
+    testMatch.same(await search('cem'), []);
+    assert.equal(await employees.reindex(), 1);
+    await drainOutbox(local);
+    testMatch.same(await search('cem'), [cem['id']]);
+    testMatch.same(await search('silver'), []);
+    await employees.remove(cem['id'] as string);
+    await drainOutbox(local);
   });
 });
 

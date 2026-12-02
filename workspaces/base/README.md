@@ -270,8 +270,15 @@ with such a value fails with `IsolationMissingError`, an event or a job naming i
 
 `@Encrypted()` stores a field encrypted and authenticated by `@leyyo/protect` (an optional peer;
 leyyo/protect-mono): every write protects its value (any JSON) with the purpose
-`entity.<entity FQN>.<field>` and, for an isolated entity, a nested purpose per isolation value
-(`tenant=t1`); every read unprotects it. The store and the cache hold only the payload; records in
+the nested purposes `entity`, `record`, the entity FQN and the field (a chain: no FQN with dots
+makes the purpose of another entity, field or kind of payload) and, for an isolated entity, one
+more per isolation value (`tenant=t1`; a value too long for a purpose goes in as its SHA-256,
+`tenant#sha256=<hex>`, entity-t726); every read unprotects it. A payload written before
+2026-12-02 has the one purpose `entity.<entity FQN>.<field>`: it is still read, and written with
+the chain at the record's next write (entity-t725). A computed lookup key
+(`@Entity(fqn, { lookup: { name: (d) => ... } })`) gets the record without its `@Encrypted` and
+`@Secret` fields, and in a search lookup without any private field, since lookups go into other
+records, caches and search documents in clear (entity-t727). The store and the cache hold only the payload; records in
 memory, views, hooks and upgrades see the clear value.
 
 ```ts
@@ -374,8 +381,19 @@ field's `@Field` type:
   field, a path below a ref that the ref does not hold) has its values checked only:
   texts, finite numbers or booleans, of one type for the ordered operators.
 - `matches` takes a `*` `?` pattern of at most 100 characters; a regular expression (`/.../`) only
-  on a field of `@Filterable({ isRegex: true })`, and never one that repeats a group holding a
-  repeat or alternatives (`(a+)+`).
+  on a field of `@Filterable({ isRegex: true })`, and only of a subset that every engine matches
+  in a time linear in the text (entity-t720, entity-t721): literal characters, `.`, `\d` `\w`
+  `\s` (and `\D` `\W` `\S`), punctuation after a backslash, classes (`[a-z0-9_]`, `[^,;]`), one
+  repeat after a character (`?`, `*`, `+`, `{n}`, `{n,}`, `{n,m}`, numbers up to 100), `^` first
+  and `$` last. No groups, alternatives (`in` lists values), backreferences, lookarounds, lazy
+  or possessive repeats; one of `*`, `+`, `{n,}` at most, and only after a leading `^`; `?` and
+  `{n,m}` vary in at most 16 ways together; at most 100 characters per match besides the `*`.
+  `/^AB-\d{1,4}$/`, `/^al.*$/` and `/err/` pass; `/(a+)+b/`, `/a*a*a*b/`, `/^(al|ga)/` and
+  `/a+b/` are `InvalidFilterError` (`*a*b*` is the pattern for the last). In the process such an
+  expression runs as a state machine, never on the engine of JavaScript.
+- The name of a sort key and a path of `fields` (`selectOf`) are field names like a filter's:
+  dotted letters, digits and `_`, at most 200 characters; anything else is `InvalidFilterError`
+  or `FilterFieldError` (422), never a developer error (entity-t722).
 - At most 50 conditions, 1000 values of one condition and 10 sort keys. Any mistake is
   `InvalidFilterError` (422) with the problem (`level is a field of type number: it takes no
 starts`); a field that is not filterable or sortable is `FilterFieldError`. The window is
@@ -385,8 +403,12 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
   filter, a sort, a report group, value, condition or column on a field the caller may not see is
   `FilterFieldError`, as for a field that is not listed, so a hidden value cannot be found by
   narrowing a filter; the ref of a grouped relation in a report leaves the hidden fields of its
-  entity out. Jobs and events without a token read as the system; without a security package
-  nothing changes.
+  entity out. A search text (`query`) finds a record only by the fields the caller may see
+  (entity-t723): the search gets the hidden paths (`EntityIdSearch.hidden`), and
+  `searchIndexHook` answers from the texts by field (`{index}_fields`), where every word of the
+  text stands in one field; a record indexed before the security package was installed is found
+  by such a caller after `repo.reindex()` (entity-t724). Jobs and events without a token read as
+  the system; without a security package nothing changes.
 - The operator table is the one of `httpListFilter` of `@leyyo/common-http` for texts, numbers and
   booleans, so a list served by a repository and one filtered by `httpListFilter` take the same
   operators on a field.

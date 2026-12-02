@@ -1,5 +1,6 @@
 import { DeveloperError } from '@leyyo/core';
 import { FilterOpItems, ReportFnItems, type FilterOp, type ReportFn } from '@leyyo/entity-types';
+import { linearPattern } from './linear-pattern.ts';
 
 /** A plain value a condition compares with. */
 export type StoreScalar = string | number | boolean;
@@ -334,7 +335,9 @@ export interface StoreCheck {
    * Whether the text matches a `matches` value: a regular expression between slashes, or a
    * pattern of the whole text where `*` is any run of characters and `?` one character. A pattern
    * is matched without a regular expression, in at most text × pattern steps (no backtracking
-   * blow-up, whatever the pattern).
+   * blow-up, whatever the pattern). An expression of the linear subset (`linearPattern`, the only
+   * ones a caller may send) runs as a state machine in text × 100 steps; any other, which only the
+   * service's own code can write, on the engine of JavaScript.
    * @throws {DeveloperError} `leyyo.entity.store.invalid-condition` for an expression that does not compile.
    */
   test(value: string, text: string): boolean;
@@ -611,7 +614,9 @@ class StoreCheckImpl implements StoreCheck {
 
   test(value: string, text: string): boolean {
     if (this.isRegex(value)) {
-      return this.pattern(value).test(text);
+      // An expression a caller may send (`filterCheck` lets only the linear subset through) never
+      // reaches the backtracking engine of JavaScript; only the service's own expressions do.
+      return linearPattern.test(value.slice(1, -1), text) ?? this.pattern(value).test(text);
     }
     const p = Array.from(value);
     const t = Array.from(text);

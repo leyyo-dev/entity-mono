@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { config, Field, settings } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
@@ -39,7 +39,11 @@ class Customer {
   @Field('object | undefined') @Encrypted() card?: Iban;
 }
 
+/** An isolation whose name and value together pass the 256 characters of a purpose. */
+const LONG_ISOLATION = 'organizationUnitOfTheAccountHolderOfTheCustomerGroup';
+
 let tenant = 't1';
+let unit = 'u1';
 let store: MemoryEntityStore;
 let customers: Repo;
 let memory: CacheMemory;
@@ -60,7 +64,10 @@ beforeAll(async () => {
   await store.connect();
   memory = CacheMemory.create('main').configure({ prefix: 'encrypted' }).attach();
   await memory.connect();
-  entityContext.use({ user: () => 'u1', isolation: { tenant: () => tenant } });
+  entityContext.use({
+    user: () => 'u1',
+    isolation: { tenant: () => tenant, [LONG_ISOLATION]: () => unit },
+  });
   customers = repoOf(Customer, { collection: 'customers', cache: 'main' });
 });
 
@@ -232,5 +239,96 @@ describe('encrypted fields', () => {
     );
     // The keys rotate every 90 days.
     assert.equal(settings.get(ProtectSettings).keyLifetimeMs, 90 * 24 * 60 * 60 * 1000);
+  });
+
+  test('[entity-t725] the purposes of a record payload are a chain; a payload of the one-text purpose is still read and written anew', async () => {
+    const id = String((await customers.insert({ name: 'Deniz', iban: 'TR5' }))['id']);
+    const chain = dataProtection
+      .forPurpose('entity')
+      .forPurpose('record')
+      .forPurpose('test.encrypted.Customer')
+      .forPurpose('iban')
+      .forPurpose('tenant=t1');
+    const legacy = dataProtection
+      .forPurpose('entity.test.encrypted.Customer.iban')
+      .forPurpose('tenant=t1');
+    const payload = String(raw(id)?.['iban']);
+    assert.equal(chain.unprotect(payload), '"TR5"');
+    assert.throws(() => legacy.unprotect(payload), ProtectedPayloadInvalidError);
+    // A record written before the chain: read as it is, sealed with the chain at its next write.
+    const stored = raw(id);
+    assert.ok(stored !== undefined);
+    stored['iban'] = legacy.protect(JSON.stringify('TR-OLD'));
+    await customers.clearCache();
+    assert.equal((await customers.get(id))['iban'], 'TR-OLD');
+    await customers.update(id, { name: 'Deniz K' });
+    assert.equal(chain.unprotect(String(raw(id)?.['iban'])), '"TR-OLD"');
+    // The one-text purpose of another tenant or field is refused as before.
+    const again = raw(id);
+    assert.ok(again !== undefined);
+    again['iban'] = dataProtection
+      .forPurpose('entity.test.encrypted.Customer.iban')
+      .forPurpose('tenant=t2')
+      .protect('"TR-X"');
+    await customers.clearCache();
+    assert.ok(
+      (await testTool.rejectionOf(customers.get(id))) instanceof ProtectedPayloadInvalidError,
+    );
+  });
+
+  test('[entity-t726] an isolation value too long for a purpose goes into it as its digest', async () => {
+    // A record key holds at most 250 bytes, so only a long name with a long value passes the
+    // 256 characters of a purpose.
+    @Entity('test.encrypted.Ledger', { isolation: [LONG_ISOLATION] })
+    class Ledger {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
+    }
+    const ledgers = repoOf(Ledger, { collection: 'ledgers' });
+    const rawOf = (id: string): Record<string, unknown> | undefined =>
+      [...store.docs('ledgers').values()].find((d) => d.value['id'] === id)?.value;
+    unit = `u-${'x'.repeat(205)}`;
+    assert.ok(`${LONG_ISOLATION}=${unit}`.length > 256);
+    const id = String((await ledgers.insert({ iban: 'TR6' }))['id']);
+    await ledgers.clearCache();
+    assert.equal((await ledgers.get(id))['iban'], 'TR6');
+    const chain = dataProtection
+      .forPurpose('entity')
+      .forPurpose('record')
+      .forPurpose('test.encrypted.Ledger')
+      .forPurpose('iban')
+      .forPurpose(`${LONG_ISOLATION}#sha256=${createHash('sha256').update(unit).digest('hex')}`);
+    const payload = rawOf(id)?.['iban'];
+    assert.equal(chain.unprotect(String(payload)), '"TR6"');
+    // Another long value cannot read it.
+    unit = `u-${'y'.repeat(205)}`;
+    const other = String((await ledgers.insert({ iban: 'TR7' }))['id']);
+    const record = rawOf(other);
+    assert.ok(record !== undefined);
+    record['iban'] = payload;
+    await ledgers.clearCache();
+    assert.ok(
+      (await testTool.rejectionOf(ledgers.get(other))) instanceof ProtectedPayloadInvalidError,
+    );
+  });
+
+  test('[entity-t727] a computed lookup key reads no encrypted field', async () => {
+    @Entity('test.encrypted.Vault', {
+      lookup: {
+        name: (d) => `${d['label'] as string}/${(d['pin'] as string | undefined) ?? 'none'}`,
+      },
+    })
+    class Vault {
+      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText') label!: string;
+      @Field('leyyo.core.PlainText') @Encrypted() pin!: string;
+    }
+    const vaults = repoOf(Vault, { collection: 'vaults' });
+    const vault = await vaults.insert({ label: 'Main', pin: '4821' });
+    assert.equal(vault['pin'], '4821');
+    assert.equal(vaults.lookup(vault).name, 'Main/none');
+    const found = await vaults.searchLookup({}, String(vault['id']));
+    assert.equal(found?.name, 'Main/none');
+    assert.equal(JSON.stringify(await vaults.searchDocument(vault)).includes('4821'), false);
   });
 });

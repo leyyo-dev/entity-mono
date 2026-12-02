@@ -72,6 +72,7 @@ interface EntityIdSearch {
   readonly query: string; // trimmed, 1..200 characters
   readonly scope: 'all' | 'suggest'; // list search, or lookup search (high and middle, prefix)
   readonly limit: number; // 1..1000
+  readonly hidden?: readonly string[]; // paths the caller may not see: 'salaryBand', 'brand.name'
 }
 
 interface EntityIdSearchResult {
@@ -173,6 +174,16 @@ hook fails), next to today's fire-and-forget `emit`.
   `entity_search` (high, middle and every other text) and `entity_search_suggest` (high and
   middle); the document id is a digest of the entity, the isolation and the id; isolation values
   are keywords (`tenant=t1`) every search is limited to.
+- **Hidden fields** (2026-12-02, entity-719). A search of a caller who may not see every field
+  (the field rules of a security package) carries `hidden`: fields of the entity and keys of a
+  relation's search lookup. Whoever answers `entity.search-ids` (a server behind a transport, a
+  hook of the application) finds a record only by a text outside these paths and what is below
+  them, or answers no ids. `searchIndexHook` keeps a third index for it, `entity_search_fields`:
+  one document per field of a record (`paths`: the field and, below an object, `field.key`;
+  `level`; `text`), written while a security package is installed and removed with the record;
+  such a search asks it with `paths not-intersects hidden` (and `level in [high, middle]` for a
+  lookup search), so every word of the text stands in one field. `repo.reindex()` writes the
+  fields of the records indexed before (entity-t723, entity-t724).
 - `repo.list({ query })` asks for up to 1000 ids, then reads the records by id with the filters;
   without `orderBy` the order of the ids is kept. The lookup route passes `scope: 'suggest'`.
   `repo.reindex()`, `repo.searchDocument(doc)` and `repo.searchLookup(isolation, id)` are public.

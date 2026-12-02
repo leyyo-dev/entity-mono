@@ -21,6 +21,7 @@ import {
   storeCheck,
   type FilterFieldType,
 } from './store/query.ts';
+import { linearPattern } from './store/linear-pattern.ts';
 import { entityMeta, type RefNode } from './meta.ts';
 
 /**
@@ -214,7 +215,8 @@ class FilterCheck {
   }
 
   /**
-   * Checks the sort keys: an array of `{ name, direction }`, `direction` `asc` or `desc`.
+   * Checks the sort keys: an array of `{ name, direction }`, `name` a field name (`name`) and
+   * `direction` `asc` or `desc`.
    * @throws {InvalidFilterError}
    */
   orders(entity: string, list: unknown): asserts list is FilterOrder[] | undefined {
@@ -226,6 +228,7 @@ class FilterCheck {
       if (typeof item['name'] !== 'string' || item['name'] === '') {
         fail('a sort key has a name');
       }
+      this.name(entity, item['name']);
       if (item['direction'] !== 'asc' && item['direction'] !== 'desc') {
         fail(`the direction of ${item['name']} is asc or desc`);
       }
@@ -294,17 +297,26 @@ class FilterCheck {
     if (typeof name !== 'string' || name === '') {
       fail('a field name is a text');
     }
-    const plain = name.replaceAll('[]', '');
-    if (
-      name.length > FILTER_LIMITS.name ||
-      !FIELD_NAME.test(plain) ||
-      plain.split('.').some((s) => FORBIDDEN_SEGMENTS.includes(s))
-    ) {
+    if (!this.isName(name)) {
       fail(`${name.slice(0, FILTER_LIMITS.name)} is not a field name`);
     }
   }
 
-  /** The value of `matches`: a short `*` `?` pattern, or an expression where the field allows it. */
+  /** Whether a text is a field name as `name` takes it; a store never sees any other path. */
+  isName(name: string): boolean {
+    const plain = name.replaceAll('[]', '');
+    return (
+      name.length <= FILTER_LIMITS.name &&
+      FIELD_NAME.test(plain) &&
+      !plain.split('.').some((s) => FORBIDDEN_SEGMENTS.includes(s))
+    );
+  }
+
+  /**
+   * The value of `matches`: a short `*` `?` pattern, or an expression where the field allows it
+   * and only of the linear subset (`linearPattern`): a caller's expression runs on the engines of
+   * the stores, most of them backtracking, so nothing whose cost is not known is let through.
+   */
   private _pattern(entity: string, name: string, value: string, fields: FilterFieldPolicy): void {
     const fail: (problem: string) => never = this._fail(entity);
     if (value.length > FILTER_LIMITS.pattern) {
@@ -316,69 +328,10 @@ class FilterCheck {
     if (!fields.isRegex(name)) {
       fail(`${name} takes no regular expression; use * and ? instead`);
     }
-    try {
-      new RegExp(value.slice(1, -1));
-    } catch {
-      fail('the regular expression does not compile');
+    const problem = linearPattern.problemOf(value.slice(1, -1));
+    if (problem !== undefined) {
+      fail(problem);
     }
-    if (this._isNested(value.slice(1, -1))) {
-      fail('the regular expression repeats a group that repeats or has alternatives');
-    }
-  }
-
-  /**
-   * Whether an expression repeats (`*`, `+`, `{n,}`) a group that holds a repeat or alternatives:
-   * `(a+)+`, `(a*)*`, `(a|aa)+`, the shapes whose backtracking grows exponentially. A cheap
-   * structural check, not a proof: the real bound of a regular expression on a server is the
-   * statement timeout of the store (`statement_timeout`, `max_execution_time`, ...).
-   */
-  private _isNested(source: string): boolean {
-    // Per open group: whether it holds a repeat or alternatives so far.
-    const open: boolean[] = [];
-    // The group that just closed: whether it holds one.
-    let hasClosedRepeat: boolean | undefined;
-    for (let i = 0; i < source.length; i++) {
-      const c = source[i];
-      if (c === '\\') {
-        i++;
-        hasClosedRepeat = undefined;
-        continue;
-      }
-      if (c === '[') {
-        // A class matches one character: skip to its end.
-        for (i++; i < source.length && source[i] !== ']'; i++) {
-          if (source[i] === '\\') {
-            i++;
-          }
-        }
-        hasClosedRepeat = undefined;
-        continue;
-      }
-      if (c === '(') {
-        open.push(false);
-        hasClosedRepeat = undefined;
-        continue;
-      }
-      if (c === ')') {
-        hasClosedRepeat = open.pop() ?? false;
-        if (hasClosedRepeat && open.length > 0) {
-          open[open.length - 1] = true;
-        }
-        continue;
-      }
-      const isRepeat =
-        c === '*' || c === '+' || (c === '{' && /^\{\d*,?\d*\}/.test(source.slice(i)));
-      if (isRepeat || c === '|') {
-        if (isRepeat && hasClosedRepeat === true) {
-          return true;
-        }
-        if (open.length > 0) {
-          open[open.length - 1] = true;
-        }
-      }
-      hasClosedRepeat = undefined;
-    }
-    return false;
   }
 
   private _typeOf(cls: AnyClass, name: string): FilterFieldType | undefined {
