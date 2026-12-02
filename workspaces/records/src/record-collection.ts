@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { config, DeveloperError } from '@leyyo/core';
+import { config, DeveloperError, schemaSteps } from '@leyyo/core';
 import {
+  ENTITY_DEFAULT_NAME,
   entityStores,
   STORE_MAX_CLAIM,
   StoreChangedError,
@@ -17,6 +18,7 @@ import {
 } from '@leyyo/entity';
 import { RecordsConfig } from './config/records.config.ts';
 import { RecordConflictError } from './errors/record-conflict.error.ts';
+import { recordSchema } from './record-schema.ts';
 
 /** An index of a record collection: its short name, its fields in order and its conditions. */
 export interface RecordIndex {
@@ -35,7 +37,7 @@ export interface RecordCollectionOptions {
   readonly namespace: string;
   /** The collection of the feature, snake_case: `jobs`. The table is `leyyo_delayed_jobs`. */
   readonly name: string;
-  /** The entity store, by name; `main` when left out. */
+  /** The entity store, by name (kebab-case); `main` when left out. */
   readonly store?: string;
   /** The indexes; queries and claims may only use their fields. */
   readonly indexes?: readonly RecordIndex[];
@@ -90,9 +92,10 @@ export interface RecordClaimOptions {
 /** How a record collection starts (`RecordCollection.start`). */
 export interface RecordStartOptions {
   /**
-   * Whether the start checks that the table or collection and its indexes exist; on by default.
-   * Off only when the caller makes them right after (`ensure`), as a store with
-   * `shouldCreateCollections` does.
+   * Whether the start checks that the table or collection and its indexes exist, after making them
+   * where `schemaSteps.isOnStart()` of `@leyyo/core` says so; on by default. Off only when the
+   * caller makes them right after (`ensure`), as a store with `shouldCreateCollections` does: then
+   * the start neither makes nor checks them.
    */
   readonly shouldCheck?: boolean;
 }
@@ -108,6 +111,8 @@ export const RECORD_MAX_LIMIT = STORE_MAX_CLAIM;
 export const RECORD_MAX_NAME = 63;
 
 const SNAKE = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/;
+/** The name of an entity store, as `@leyyo/entity` takes it. */
+const KEBAB = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const PREFIX = /^([a-z][a-z0-9_]*_)?$/;
 const DEFAULT_PREFIX = 'leyyo_';
 const DEFAULT_CLOCK_REFRESH_MS = 10_000;
@@ -126,6 +131,10 @@ const INSERT_TRIES = 3;
  * });
  * await jobs.start(); // at bootstrap, after the store connects
  * ```
+ *
+ * Every collection joins the schema step `records.{namespace}.{store}` of `@leyyo/core` when it is
+ * defined (`records.delayed.main`), so `leyyo run core.schema` makes its table and indexes, and
+ * `start` makes them first where `schemaSteps.isOnStart()` says so (development and tests).
  */
 export class RecordCollection<T extends StoreValue = StoreValue> {
   /** The options it was defined with. */
@@ -137,9 +146,12 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
   private _clockReadAt: number | undefined;
 
   /**
-   * Defines a record collection; it reads nothing and opens nothing until it is used.
+   * Defines a record collection and adds it to the schema step of its namespace and entity store,
+   * `records.{namespace}.{store}` (`schemaSteps` of `@leyyo/core`); a collection of the same
+   * namespace, name and store defined again replaces the one in the step, so it is added once. It
+   * reads nothing and opens nothing until it is used.
    * @throws {DeveloperError} `leyyo.entity.records.invalid-name`,
-   * `leyyo.entity.records.invalid-index`.
+   * `leyyo.entity.records.invalid-index`, `leyyo.entity.records.invalid-store`.
    */
   static define<T extends StoreValue = StoreValue>(
     options: RecordCollectionOptions,
@@ -169,6 +181,20 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
         },
       );
     }
+    const store = options.store ?? ENTITY_DEFAULT_NAME;
+    if (!KEBAB.test(store)) {
+      throw new DeveloperError(
+        'leyyo.entity.records.invalid-store',
+        `The entity store of ${this._label} is named in kebab-case: ${store}`,
+        {
+          collection: this._label,
+          store,
+          hint: 'Entity stores are attached under kebab-case names; the store also names the schema step of the collection (records.{namespace}.{store}).',
+          fix: "Give the name the store was attached under, e.g. store: 'main', or leave it out for main.",
+        },
+      );
+    }
+    recordSchema.add(this, store);
   }
 
   /**
@@ -193,6 +219,24 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
     return this._names(prefix).table;
   }
 
+  /**
+   * What `ensure` makes, as one line of the schema step's plan: the table with the prefix of the
+   * loaded config and its indexes with their fields,
+   * `collection leyyo_delayed_jobs, index ix_leyyo_delayed_jobs_due (dueAt)`; a unique index reads
+   * `unique index`, a partial one ends with `partial`.
+   * @throws {DeveloperError} The errors of `table`.
+   */
+  plan(): string {
+    const table = this.table;
+    return [
+      `collection ${table}`,
+      ...this._indexes.map(
+        (i) =>
+          `${i.unique === true ? 'unique ' : ''}index ix_${table}_${i.name} (${i.fields.join(', ')})${i.where === undefined ? '' : ' partial'}`,
+      ),
+    ].join(', ');
+  }
+
   /** The entity store, once started. */
   get store(): EntityStore {
     return this._ready().store;
@@ -206,7 +250,9 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
   /**
    * Finds the entity store and checks that it gives what the collection needs: the clock with a
    * TTL or claims, `expire` with a TTL, `claimDue` with claims. Then, unless `shouldCheck` is
-   * `false`, checks that the table or collection and its indexes exist (`StoreCollection.inspect`),
+   * `false`, makes the table and its indexes where `schemaSteps.isOnStart()` of `@leyyo/core` says
+   * so (`SCHEMA_ON_START`; by default in `development` and `test`, never in `staging`,
+   * `production` or a run of `leyyo run`), with the retry of the schema step, and checks that the table or collection and its indexes exist (`StoreCollection.inspect`),
    * so a service started before `leyyo run core.schema` stops here instead of at its first write;
    * a store that cannot tell (the memory store, see the README) is not checked. Call it at
    * bootstrap, after the store connects; the first call of any other method finds the store too,
@@ -218,6 +264,9 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
     const collection = this._ready();
     if (options.shouldCheck === false) {
       return;
+    }
+    if (schemaSteps.isOnStart()) {
+      await recordSchema.ensure(this);
     }
     const state = await collection.inspect();
     if (state === undefined) {
@@ -245,14 +294,15 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
         hasCollection: state.hasCollection,
         indexes,
         hint: 'System tables and their indexes are made by the schema command, never on connect; without them the first write fails on the database.',
-        fix: "Run leyyo run core.schema against this database before starting the service, or open the feature's store with shouldCreateCollections: true (development and tests).",
+        fix: `Run leyyo run core.schema (its step ${recordSchema.stepName(this.options.namespace, store.name)}) against this database before starting the service, or set SCHEMA_ON_START=true, or open the feature's store with shouldCreateCollections: true (development and tests).`,
       },
     );
   }
 
   /**
-   * Creates the table or collection and its indexes unless they exist; run by a schema command or
-   * at the start of a development run, never on every connect.
+   * Creates the table or collection and its indexes unless they exist, once; run by the schema step
+   * of the collection (`leyyo run core.schema`, with retries) or at the start of a development run,
+   * never on every connect.
    */
   async ensure(): Promise<void> {
     const collection = this._ready();

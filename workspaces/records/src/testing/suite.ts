@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, test } from 'vitest';
+import { afterAll, beforeAll, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, DeveloperError } from '@leyyo/core';
+import { config, DeveloperError, SchemaConfig } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityStores, type EntityStore, type StoreValue } from '@leyyo/entity';
 import { RecordConflictError } from '../errors/record-conflict.error.ts';
@@ -244,6 +244,11 @@ export function recordStoreSuite(create: RecordStoreSuiteFactory): void {
         name: 'unmade',
         store: target?.store.name ?? '',
         indexes: [{ name: 'state', fields: ['state'] }],
+      });
+      // The strict start of staging and production: no table is made at start.
+      config.$testSet(SchemaConfig, { onStart: false });
+      onTestFinished(() => {
+        config.$testSet(SchemaConfig, {});
       });
       // Without the check it starts, as a store does that makes its collections right after.
       await records.start({ shouldCheck: false });
