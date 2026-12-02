@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-records",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "System records of the Leyyo platform on any entity store: typed collections with indexes and a TTL, writes by revision, atomic claims of due records, expiry and the store's clock",
   "keywords": [
     "leyyo",
