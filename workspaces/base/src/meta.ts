@@ -24,6 +24,9 @@ import type { SearchLevel } from '@leyyo/entity-types';
 import { EntityGraph } from './graph.ts';
 import type { OnDelete } from './on-delete.ts';
 import type { RefMode } from './ref-mode.ts';
+import { relationInfo } from './relation-info.ts';
+import type { RelationKind } from './relation-kind.ts';
+import type { RelationRole } from './relation-role.ts';
 import type { UnknownFieldPolicy } from './unknown-field-policy.ts';
 
 /** The flags of a field. */
@@ -51,6 +54,28 @@ export interface RelationField {
   readonly isMany: boolean;
   readonly cycleDepth: number;
   readonly onDelete: OnDelete;
+  /** Derived from the options: `many-to-one`, `one-to-one` (`@Unique` alone) or `many-to-many` (`isMany`). */
+  readonly kind: RelationKind;
+  /** What the target is to this record: `parent` or `peer`. */
+  readonly role: RelationRole;
+}
+
+/** The side of a relation that is not stored (`@Inverse`), resolved. */
+export interface InverseField {
+  /** The entity whose field holds the relation. */
+  readonly target: AnyClass;
+  /** That field. */
+  readonly field: string;
+  /**
+   * The kind seen from this side: `one-to-many` for a `many-to-one`, the same for the others.
+   * @throws {DeveloperError} `leyyo.entity.invalid-inverse` when the target field is no relation back.
+   */
+  readonly kind: RelationKind;
+  /**
+   * The role of the relation it mirrors: `parent` when this entity owns the records of the target.
+   * @throws {DeveloperError} `leyyo.entity.invalid-inverse` when the target field is no relation back.
+   */
+  readonly role: RelationRole;
 }
 
 /** An enum field, resolved. */
@@ -83,6 +108,8 @@ export interface EntityField {
   readonly flags: FieldFlags;
   readonly unique?: { readonly with: readonly string[]; readonly isCode: boolean };
   readonly relation?: RelationField;
+  /** The side of a relation of another entity that is not stored (`@Inverse`). */
+  readonly inverse?: InverseField;
   /** A relation to a record of any entity, `{ entity, id }` (`@Polymorphic`). */
   readonly polymorphic?: { readonly isMany: boolean };
   /** A file of the file service (`@FileRelation`). */
@@ -222,7 +249,7 @@ export interface EntityMeta {
    * refs deeper than three levels. The repository calls it before the first use.
    * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
    * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`,
-   * `invalid-code`.
+   * `invalid-code`, `invalid-inverse`.
    */
   verify(classes?: readonly AnyClass[]): void;
 }
@@ -397,6 +424,20 @@ class EntityMetaImpl implements EntityMeta {
               targetIsolation,
               hint: 'A record reads its relations within its own isolation; a target isolated by other fields could not be found from it.',
               fix: `Give both entities the same isolation (e.g. isolation: ['tenant'] on both), make the target global, or store a @Polymorphic() reference instead.`,
+            },
+          );
+        }
+      }
+      if (field.inverse !== undefined) {
+        this._mirrored(def, field.name, field.inverse);
+        if (fieldsOf(cls).some((f) => f.name === field.name)) {
+          throw new DeveloperError(
+            'leyyo.entity.invalid-inverse',
+            `${def.fqn}.${field.name}: an inverse side is not stored, so it carries no @Field`,
+            {
+              ...params,
+              hint: 'The records of the other entity hold the refs; a @Field would make the repository read and store a value of its own.',
+              fix: `Remove @Field from ${field.name}; read the other side through its repository (filter ${field.inverse.field}.id).`,
             },
           );
         }
@@ -639,6 +680,7 @@ class EntityMetaImpl implements EntityMeta {
       return resolved;
     };
     const relation = options(defs.relation);
+    const inverse = options(defs.inverse);
     const enumDef = options(defs.enum);
     const unique = options(defs.unique);
     const polymorphic = options(defs.polymorphic);
@@ -659,9 +701,26 @@ class EntityMetaImpl implements EntityMeta {
         },
       );
     }
+    if (inverse !== undefined && entries.length > 1) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-inverse',
+        `${getFqn(cls) ?? cls.name}.${name}: an inverse side carries no other entity decorator`,
+        {
+          entity: getFqn(cls) ?? cls.name,
+          field: name,
+          decorators: entries.map((e) => e.def.fqn),
+          hint: 'An inverse side is not stored: nothing filters, sorts, searches or embeds it, and it is no relation of its own.',
+          fix: `Keep only @Inverse on ${name}; put the other decorators on the relation of the other entity.`,
+        },
+      );
+    }
+    const role = relation?.role ?? 'peer';
     return {
       name,
       flags,
+      ...(inverse === undefined
+        ? {}
+        : { inverse: this._inverse(cls, name, inverse.target, inverse.field) }),
       ...(unique === undefined
         ? {}
         : { unique: { with: unique.with ?? [], isCode: unique.isCode === true } }),
@@ -682,11 +741,19 @@ class EntityMetaImpl implements EntityMeta {
         : {
             relation: {
               target: relation.target(),
-              mode: mode(relation.mode),
+              // A parent is followed: its child changes with it.
+              mode: mode(relation.mode ?? (role === 'parent' ? 'current' : undefined)),
               isInRef: relation.inRef ?? false,
               isMany: relation.isMany ?? false,
               cycleDepth: relation.cycleDepth ?? 0,
               onDelete: this._onDelete(cls, name, relation, entityOptions),
+              kind:
+                relation.isMany === true
+                  ? 'many-to-many'
+                  : unique !== undefined && (unique.with ?? []).length === 0
+                    ? 'one-to-one'
+                    : 'many-to-one',
+              role,
             },
           }),
       ...(enumDef === undefined
@@ -777,16 +844,19 @@ class EntityMetaImpl implements EntityMeta {
       readonly onDelete?: OnDelete;
       readonly mode?: RefMode;
       readonly isMany?: boolean;
+      readonly role?: RelationRole;
     },
     entityOptions: EntityOptions,
   ): OnDelete {
+    const isParent = relation.role === 'parent';
     // An entity's default of cascade reaches single relations only; a many relation keeps then.
     const byEntity =
       relation.isMany === true && entityOptions.onDelete === 'cascade'
         ? 'keep'
         : entityOptions.onDelete;
-    const onDelete = relation.onDelete ?? byEntity ?? 'keep';
-    const mode = relation.mode ?? entityOptions.mode;
+    // A parent's defaults win over the entity's: the field says more than the entity.
+    const onDelete = relation.onDelete ?? (isParent ? 'cascade' : byEntity) ?? 'keep';
+    const mode = relation.mode ?? (isParent ? 'current' : entityOptions.mode);
     const params = { entity: getFqn(cls) ?? cls.name, field: name };
     if (onDelete === 'cascade' && relation.isMany === true) {
       // An owner of many sources would go to the trash with any one of them.
@@ -825,6 +895,63 @@ class EntityMetaImpl implements EntityMeta {
     return onDelete;
   }
 
+  /**
+   * The resolved inverse side; its kind and role are read from the target when asked, since the
+   * target's definition may need this one first (two entities with inverses of each other).
+   */
+  private _inverse(
+    cls: AnyClass,
+    name: string,
+    target: () => AnyClass,
+    field: string,
+  ): InverseField {
+    const resolved = target();
+    const mirrored = (): RelationField =>
+      this._mirrored(this.of(cls), name, { target: resolved, field });
+    return {
+      target: resolved,
+      field,
+      get kind(): RelationKind {
+        const kind = mirrored().kind;
+        return kind === 'many-to-one' ? 'one-to-many' : kind;
+      },
+      get role(): RelationRole {
+        return mirrored().role;
+      },
+    };
+  }
+
+  /**
+   * The relation an inverse side mirrors.
+   * @throws {DeveloperError} `leyyo.entity.invalid-inverse` when the target is no entity, or its
+   * field is no relation back to this entity.
+   */
+  private _mirrored(
+    def: EntityDefinition,
+    name: string,
+    inverse: { readonly target: AnyClass; readonly field: string },
+  ): RelationField {
+    const { target, field } = inverse;
+    const relation = this.isEntity(target)
+      ? this.of(target).fields.get(field)?.relation
+      : undefined;
+    if (relation?.target !== def.cls) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-inverse',
+        `${def.fqn}.${name}: the inverse names ${target.name}.${field}, which is no relation to ${def.fqn}`,
+        {
+          entity: def.fqn,
+          field: name,
+          target: target.name,
+          targetField: field,
+          hint: 'An inverse side mirrors a relation of the other entity that targets this one; that relation holds the refs.',
+          fix: `Point the inverse at the relation back: @Inverse(() => ${target.name}, '<field>') where ${target.name}.<field> is @Relation(() => ${def.cls.name}).`,
+        },
+      );
+    }
+    return relation;
+  }
+
   private _isText(node: TypeNode): boolean {
     if (node.kind === 'ref') {
       return node.name === 'leyyo.core.PlainText' || node.name === 'string';
@@ -838,3 +965,20 @@ class EntityMetaImpl implements EntityMeta {
 
 /** Reads entity definitions and the shapes of their refs. */
 export const entityMeta: EntityMeta = new EntityMetaImpl();
+
+// The JSON Schema of a relation field reads its definition here (`x-leyyo-relation`): of the
+// entity itself, or of the entity whose class declared the field (a DTO mapped from it).
+relationInfo.use((owner, metadata, field) => {
+  const cls = entityMeta.isEntity(owner)
+    ? owner
+    : registry.classesBy(defs.entity).find((c) => {
+        const own = (c as { [Symbol.metadata]?: DecoratorMetadataObject | null })[Symbol.metadata];
+        return (
+          own === metadata || (own != null && Object.prototype.isPrototypeOf.call(metadata, own))
+        );
+      });
+  const relation = cls === undefined ? undefined : entityMeta.of(cls).fields.get(field)?.relation;
+  return relation === undefined
+    ? undefined
+    : { target: entityMeta.of(relation.target).fqn, kind: relation.kind, role: relation.role };
+});

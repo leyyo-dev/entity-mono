@@ -47,6 +47,22 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
 @Field('leyyo.core.PlainText') @PlainId() stripeCustomerId!: string;
 ```
 
+- A relation's kind follows from its options and is never given: `@Relation` alone is
+  `many-to-one`, with `@Unique()` (without `with`) `one-to-one`, with `isMany: true`
+  `many-to-many` (`entityMeta.of(cls).fields.get(name).relation.kind`, the graph's edges, the
+  models `announced` to the entity hooks). The one-to-many side is not stored, the many side
+  holds the ref; `@Inverse(() => Order, 'company') orders` on `Company` names it, so documents and
+  diagrams know it. It carries no `@Field` and no other entity decorator, and the start refuses one
+  whose target field is no relation back (`leyyo.entity.invalid-inverse`).
+- `role: 'parent' | 'peer'` (default `peer`) says, seen from the record that holds the relation,
+  whether its target owns it: `@Relation(() => Order, { role: 'parent' }) order` on an order
+  line. A parent defaults `onDelete` to `cascade` and `mode` to `current` (the options given win,
+  the entity's defaults come after it) and is single. A parent relation to the same entity is a
+  tree: `@Relation(() => Folder, { role: 'parent' }) parent` with
+  `@Inverse(() => Folder, 'parent') children`.
+- The JSON Schema of a relation field (OpenAPI, AsyncAPI, `schemaOf` of `@leyyo/doc`) carries
+  `x-leyyo-relation: { target, kind, role }` (`RELATION_KEYWORD`), also in a DTO mapped from the
+  entity.
 - A record is named by `repo.identity(doc)`: `{ entity, id }`, plus `isolation` for an isolated entity;
   `repo.urn(doc)` is only a derived key for event keys and logs.
 - Going in, a related value is `{ id }` (a list `{ id }[]`, never mixed up); an id has the form of
@@ -412,6 +428,12 @@ decides it); jobs and events without a token write them as the system.
 - A `@Parent` a caller sets or changes must be a record the caller may see: one of the relation's
   target, else of an entity that `@Contains` this one, read with the query filter of the call
   (a hidden parent is `RelationNotFoundError`, like a missing one).
+- Every relation a caller sets or changes is read the same way: a target the query filter of the
+  call hides is `RelationNotFoundError`, like a missing one, so a write never tells whether a
+  record the caller cannot see exists (its id, its code, its name). A target the record already
+  held is not read again, so a `replace` that sends the record back as it is still passes. Jobs
+  and events without a token relate as the system. A `@Remote` target is read by its owner, which
+  applies its own filter.
 
 ## Search
 
@@ -421,7 +443,10 @@ transport; `{ models: [Bike] }` gives entities hooks of their own, `{ override: 
 that wins over them) and answers `list({ query })` and the lookup search with ids. Documents go through the
 outbox (`entity.record-written`, `{entity}.record-trashed`, ...) and `new EntitySearchFeeder()`,
 which the application starts like `EntityWorker`; `repo.reindex()` sends them all again. A search
-document never holds an `@Encrypted` field, nor a `@Pii` field that is not a `@Search` field. The design is in
+document never holds an `@Encrypted` or `@Secret` field (also with `@Search`), nor a `@Pii` field
+that is not a `@Search` field; the `@Pii` and `@Secret` fields of the DTOs inside a field are left
+out at any depth (found by the declared types), the embedded ref of a remote relation keeps none of
+its class's, and a related record whose lookup name is such a field is named by its id. The design is in
 [`docs/search.md`](../../docs/search.md).
 
 ## Editor support

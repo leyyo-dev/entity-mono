@@ -9,6 +9,8 @@ import {
   type HookTransport,
 } from '@leyyo/core';
 import { entityMeta } from './meta.ts';
+import type { RelationKind } from './relation-kind.ts';
+import type { RelationRole } from './relation-role.ts';
 
 /** Names a record in search: its entity, its id and its isolation values. */
 export interface EntityDocumentKey {
@@ -62,6 +64,18 @@ export interface EntityIdSearchResult {
   readonly more: boolean;
 }
 
+/** A relation of a model as `announced` tells a server about it. */
+export interface EntityRelationInfo {
+  /** The field of the entity. */
+  readonly field: string;
+  /** The FQN of the target entity. */
+  readonly target: string;
+  readonly kind: RelationKind;
+  readonly role: RelationRole;
+  /** The target's field of the relation this side mirrors (`@Inverse`); stored when missing. */
+  readonly inverseOf?: string;
+}
+
 /** A model as `announced` tells a server about it. */
 export interface EntityModelInfo {
   /** The FQN of the entity. */
@@ -71,6 +85,8 @@ export interface EntityModelInfo {
   readonly lookup: Readonly<Record<string, string | null>>;
   /** The fields of the ref other entities embed. */
   readonly ref: readonly string[];
+  /** The relations, stored and inverse, with their kind and role. */
+  readonly relations: readonly EntityRelationInfo[];
   /** The search paths by level. */
   readonly search: { readonly high: readonly string[]; readonly middle: readonly string[] };
   readonly filterable: readonly string[];

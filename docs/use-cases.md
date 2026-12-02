@@ -1283,6 +1283,64 @@ which names the store, the adapter, the scope and the scopes it runs on.
 
 **entity-u650** entity-t644
 
+## The kind of a relation, written out and never stored (2026-12-02)
+
+**Situation.** Velo's sales service draws its model for a review: an order has a company, a
+company profile belongs to exactly one company, an order has tags. The reviewer asks which side is
+"many", and where a company's orders are; the answer is only in the developers' heads, and a
+`kind: 'one-to-one'` option written next to the relation would one day disagree with the `@Unique`
+that really makes it one.
+
+**In NestJS.** TypeORM asks for the kind as the decorator itself (`@ManyToOne`, `@OneToOne`,
+`@OneToMany`, `@ManyToMany`), and the uniqueness of a one-to-one is a separate `@JoinColumn` and
+index that may not match it; Mongoose has no kind at all, only `ref`.
+
+**What Leyyo offers.** The kind follows from what is stored: `@Relation(() => Company)` is
+`many-to-one`, with `@Unique()` `one-to-one`, with `isMany: true` `many-to-many`. The side that
+is not stored is named with `@Inverse(() => Order, 'company') orders` on `Company`, read as
+`one-to-many`. The kind is in the definition (`relation.kind`), the graph's edges, the models
+announced to the entity hooks and the JSON Schema of the field
+(`x-leyyo-relation: { target, kind, role }`), so OpenAPI shows it with no extra work. An inverse
+that names a field that is no relation back to its entity stops the start
+(`leyyo.entity.invalid-inverse`).
+
+**What it brings.**
+
+- One source for the kind: the option that makes a relation unique is the one that makes it
+  one-to-one.
+- Documents, diagrams and generated clients see both sides of a relation, the stored and the
+  inverse one, without a join table or a second copy of the ref.
+- A typo in an inverse shows at the start, not as an empty list in a diagram.
+
+**entity-u667** entity-t659, entity-t660, entity-t661, entity-t662, entity-t666
+
+## A parent owns its children: `role: 'parent'` (2026-12-02)
+
+**Situation.** An order line belongs to its order: when the order goes to the trash its lines go
+with it, and a line follows its order's ref. A line's tag is only an association. Both are
+`@Relation`s, and the developer spelled `onDelete: 'cascade', mode: 'current'` on every line-like
+relation, while a reader of the model could not tell ownership from a peer that happens to
+cascade. A folder tree had the same problem with its `parent`.
+
+**In NestJS.** TypeORM's `onDelete: 'CASCADE'` and `cascade: true` are database and save options;
+nothing says which side owns the other, and a tree needs `@Tree` with its own tables or columns.
+
+**What Leyyo offers.** `@Relation(() => Order, { role: 'parent' })`, seen from the child, `peer` by
+default. A parent defaults `onDelete` to `cascade` and `mode` to `current`; the options given win
+(`{ role: 'parent', onDelete: 'keep' }` keeps a line whose order is gone). A parent is single. A
+parent relation to the same entity is a tree, with `@Inverse(() => Folder, 'parent') children`
+for the other side. The role is in the definition, the graph, the announced models and the JSON
+Schema next to the kind.
+
+**What it brings.**
+
+- Ownership is said once, by name; the delete and follow behaviour come with it.
+- Documents and diagrams draw a part of a whole apart from an association.
+- A tree is a plain relation: trashing a node trashes its subtree and recovers it, with no tree
+  tables.
+
+**entity-u668** entity-t663, entity-t664, entity-t665, entity-t666
+
 ## At parity with NestJS
 
 - Named connections opened and closed by the lifecycle, with typed lazy injection: what

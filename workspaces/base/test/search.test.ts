@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, hub, Pii, type DeveloperError } from '@leyyo/core';
+import { Field, Fqn, hub, Pii, Secret, type DeveloperError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -14,6 +14,7 @@ import {
   EntitySearchFeeder,
   entityStores,
   FilterFieldError,
+  InLookup,
   OutboxRelay,
   RecordBehindError,
   Relation,
@@ -67,6 +68,60 @@ class Member {
   @Field('leyyo.core.PlainText') @Pii() email!: string;
   @Field('leyyo.core.PlainText') @Pii() @Search('middle') nickname!: string;
 }
+
+@Fqn('test.search.Contact')
+class Contact {
+  @Field('leyyo.core.PlainText') label!: string;
+  @Field('leyyo.core.PlainText') @Pii() phone!: string;
+  @Field('leyyo.core.PlainText') @Secret() code!: string;
+}
+
+/** A record with a secret and DTOs inside its fields, private fields at any depth. */
+@Entity('test.search.Courier', { isolation: ['tenant'], mode: 'historical' })
+class Courier {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') name!: string;
+  @Field('leyyo.core.PlainText') @Secret() apiKey!: string;
+  @Field('leyyo.core.PlainText') @Secret() @Search('middle') token!: string;
+  @Field('test.search.Contact') main!: Contact;
+  @Field('List<test.search.Contact>') others!: Contact[];
+  @Field('Record<string, test.search.Contact>') byCity!: Record<string, Contact>;
+}
+
+/** The entity of a record another service owns; no repository here. */
+@Entity('test.search.RemoteClient')
+class RemoteClient {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText') @Pii() email!: string;
+  @Field('leyyo.core.PlainText') @Secret() pin!: string;
+}
+
+@Entity('test.search.Delivery', { isolation: ['tenant'], mode: 'historical' })
+class Delivery {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') name!: string;
+  @Field('object | undefined') @Relation(() => RemoteClient) client?: unknown;
+  @Field('object[] | undefined') @Relation(() => RemoteClient, { isMany: true }) cc?: unknown;
+}
+
+/** A target whose lookup name is personal data it does not search itself. */
+@Entity('test.search.Patient', { isolation: ['tenant'], mode: 'historical' })
+class Patient {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Pii() @InLookup('name') name!: string;
+  @Field('leyyo.core.PlainText') @Search('high') ward!: string;
+}
+
+@Entity('test.search.Visit', { isolation: ['tenant'], mode: 'historical' })
+class Visit {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Search('high') title!: string;
+  @Field('object | undefined') @Relation(() => Patient) patient?: { id: string };
+}
+
+const PII_PHONE = '+90 532 765 43 21';
+const SECRET_CODE = 'sec-code-77731';
 
 const repo = (cls: new () => object, collection: string): Repo =>
   repoOf(cls, { collection, cache: 'main' });
@@ -626,5 +681,64 @@ describe('late events', () => {
     vi.restoreAllMocks();
     await products.remove(id);
     await settle();
+  });
+});
+
+describe('private values never reach the search document', () => {
+  /** A contact as a store gives it back: a plain object, not an instance of its class. */
+  const contact = (label: string): Record<keyof Contact, string> => ({
+    label,
+    phone: PII_PHONE,
+    code: SECRET_CODE,
+  });
+
+  test('[entity-t672] @Secret fields, and the @Pii and @Secret fields of the DTOs inside a field', async () => {
+    const couriers = repo(Courier, 'products');
+    const doc = await couriers.searchDocument({
+      id: 'c1',
+      tenant: 't1',
+      _revision: 1,
+      name: 'Rapid',
+      apiKey: 'sk-courier-9931',
+      token: 'tk-courier-1182',
+      main: contact('main'),
+      others: [contact('a'), contact('b')],
+      byCity: { izmir: contact('izmir') },
+    });
+    const written = JSON.stringify(doc);
+    for (const value of ['sk-courier-9931', 'tk-courier-1182', PII_PHONE, SECRET_CODE]) {
+      assert.equal(written.includes(value), false, `${value} in ${written}`);
+    }
+    testMatch.same(doc.data['main'], { label: 'main' });
+    testMatch.same(doc.data['others'], [{ label: 'a' }, { label: 'b' }]);
+    testMatch.same(doc.data['byCity'], { izmir: { label: 'izmir' } });
+  });
+
+  test('[entity-t673] the embedded ref of a remote relation keeps no private field of its class', async () => {
+    const deliveries = repo(Delivery, 'products');
+    const client = { id: 'r1', name: 'Ada', email: 'ada.remote@mail.example', pin: SECRET_CODE };
+    const doc = await deliveries.searchDocument({
+      id: 'd1',
+      tenant: 't1',
+      _revision: 1,
+      name: 'Box',
+      client,
+      cc: [client],
+    });
+    const written = JSON.stringify(doc);
+    assert.equal(written.includes('ada.remote@mail.example'), false, written);
+    assert.equal(written.includes(SECRET_CODE), false, written);
+    testMatch.same(doc.data['client'], { id: 'r1', name: 'Ada' });
+    testMatch.same(doc.data['cc'], [{ id: 'r1', name: 'Ada' }]);
+  });
+
+  test('[entity-t674] a lookup name read from a private field of the target is left out', async () => {
+    const patients = repo(Patient, 'products');
+    const visits = repo(Visit, 'products');
+    const patient = await patients.insert({ name: 'Ada Corvelli', ward: 'B' });
+    const visit = await visits.insert({ title: 'Check', patient: { id: patient['id'] } });
+    const doc = await visits.searchDocument(visit);
+    assert.equal(JSON.stringify(doc).includes('Ada Corvelli'), false, JSON.stringify(doc));
+    testMatch.same(doc.data['patient'], { id: patient['id'], name: patient['id'] });
   });
 });

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { Field, logger } from '@leyyo/core';
+import { asl, Field, logger } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
@@ -13,6 +13,8 @@ import {
   queryFilters,
   RecordNotFoundError,
   RecordOutOfReachError,
+  Relation,
+  RelationNotFoundError,
   Sortable,
   Repo,
   repositories,
@@ -34,7 +36,23 @@ class NoteRepo extends Repo {
   }
 }
 
+@Entity('test.query-filter.Link', { isolation: ['tenant'], mode: 'current' })
+class Link {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') @Filterable() owner!: string;
+  @Field('boolean') shared!: boolean;
+  @Field('leyyo.core.PlainText | undefined') title?: string;
+  @Field('object | undefined') @Relation(() => Note) note?: unknown;
+}
+
+class LinkRepo extends Repo {
+  constructor() {
+    super(Link, { collection: 'links', ids: 'given' });
+  }
+}
+
 let notes: NoteRepo;
+let links: LinkRepo;
 const asked: QueryFilterQuestion[] = [];
 // What the filter answers in the test that runs; `undefined` restricts nothing.
 let answer: QueryFilterAnswer;
@@ -44,6 +62,7 @@ beforeAll(async () => {
   await CacheMemory.create().configure({ prefix: 'query-filter' }).attach().connect();
   entityContext.use({ isolation: { tenant: () => 't1' } });
   notes = new NoteRepo();
+  links = new LinkRepo();
   await notes.insert({ id: 'n1', owner: 'u1', shared: false, size: 1 });
   await notes.insert({ id: 'n2', owner: 'u2', shared: true, size: 2 });
   await notes.insert({ id: 'n3', owner: 'u2', shared: false, size: 3 });
@@ -251,5 +270,35 @@ describe('query filters on writes', () => {
     );
     answer = undefined;
     testMatch.like(await notes.update('n3', { size: 3 }), { size: 3 });
+  });
+
+  test('[entity-t678] a caller relates only a record it may read; a hidden target is not found, a kept one passes', async () => {
+    answer = mine;
+    // The abuse case: n3 belongs to u2 and is not shared; u1 must not learn it exists by relating it.
+    await asl.run('http', async () => {
+      await assert.rejects(
+        links.insert({ id: 'l1', owner: 'u1', shared: false, note: { id: 'n3' } }),
+        RelationNotFoundError,
+      );
+      testMatch.like(
+        await links.insert({ id: 'l2', owner: 'u1', shared: false, note: { id: 'n1' } }),
+        { note: { id: 'n1' } },
+      );
+      await assert.rejects(links.update('l2', { note: { id: 'n3' } }), RelationNotFoundError);
+    });
+    // The system (a job, no caller) relates any record of its tenant.
+    await links.insert({ id: 'l3', owner: 'u1', shared: false, note: { id: 'n3' } });
+    await asl.run('http', async () => {
+      // A target the record already holds is not read again: a replace sending it back passes.
+      testMatch.like(
+        await links.replace('l3', {
+          owner: 'u1',
+          shared: false,
+          title: 'kept',
+          note: { id: 'n3' },
+        }),
+        { title: 'kept', note: { id: 'n3' } },
+      );
+    });
   });
 });

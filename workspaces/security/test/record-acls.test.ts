@@ -131,6 +131,7 @@ describe('recordAcls', () => {
       lineage: ['do.p1'],
     });
     testMatch.like(await recordAcls.set(tasks, 't1', { parent: { repo: projects, id: 'p2' } }), {
+      owner: 'us.ada',
       parent: 'do.p2',
       lineage: ['do.p2'],
       inheritLineage: ['do.p2'],
@@ -299,5 +300,62 @@ describe('recordAcls', () => {
     } finally {
       recordRefs.use((_repo, id) => `do.${id}`);
     }
+  });
+
+  test('[entity-t675] a move keeps the owner, the grants and the fields; the record is never opened by it', async () => {
+    await projects.insert({ id: 'p90', name: 'From' });
+    await projects.insert({ id: 'p91', name: 'To' });
+    await tasks.insert({ id: 't90', name: 'Private' });
+    await recordAcls.set(tasks, 't90', {
+      owner: 'us.ada',
+      allowTokens: ['ro.editor~us.ada'],
+      denyTokens: ['ro.viewer~us.eve'],
+      parent: { repo: projects, id: 'p90' },
+      fields: { team: 'red' },
+    });
+    // The abuse case: a move alone (parent only) used to store an open ACL, readable by everyone.
+    const moved = await recordAcls.set(tasks, 't90', { parent: { repo: projects, id: 'p91' } });
+    testMatch.like(moved, {
+      owner: 'us.ada',
+      allowTokens: ['ro.editor~us.ada'],
+      denyTokens: ['ro.viewer~us.eve'],
+      parent: 'do.p91',
+      lineage: ['do.p91'],
+      team: 'red',
+    });
+    testMatch.like(await recordAcls.of(tasks, 't90'), {
+      owner: 'us.ada',
+      allowTokens: ['ro.editor~us.ada'],
+      team: 'red',
+      isMoving: false,
+    });
+    // Only the tokens given change; the others stay.
+    testMatch.like(await recordAcls.set(tasks, 't90', { allowTokens: ['ro.editor~us.bob'] }), {
+      owner: 'us.ada',
+      allowTokens: ['ro.editor~us.bob'],
+      denyTokens: ['ro.viewer~us.eve'],
+      team: 'red',
+    });
+  });
+
+  test('[entity-t676] owner null, empty tokens and empty fields remove them; given fields replace the old ones', async () => {
+    await tasks.insert({ id: 't91', name: 'Shared' });
+    await recordAcls.set(tasks, 't91', {
+      owner: 'us.ada',
+      allowTokens: ['ro.editor~us.ada'],
+      denyTokens: ['ro.viewer~us.eve'],
+      fields: { team: 'red', level: 2 },
+    });
+    const replaced = await recordAcls.set(tasks, 't91', { fields: { team: 'blue' } });
+    assert.equal(replaced['team'], 'blue');
+    assert.equal('level' in replaced, false);
+    const cleared = await recordAcls.set(tasks, 't91', {
+      owner: null,
+      allowTokens: [],
+      denyTokens: [],
+      fields: {},
+    });
+    testMatch.like(cleared, { owner: null, allowTokens: [], denyTokens: [] });
+    assert.equal('team' in cleared, false);
   });
 });

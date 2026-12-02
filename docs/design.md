@@ -142,7 +142,7 @@ They sit on the edge, not on the source, because one source answers differently 
 
 `entityMeta.graph()` builds it from every entity definition (implemented; `edgesFrom`, `edgesTo`, `pathsTo`, `currentPathsTo`, `indexPathsOf`):
 
-- **Nodes** are entities; **edges** are relations with their owner field, `mode`, `onDelete`, `isMany`, `inRef` and `cycleDepth`.
+- **Nodes** are entities; **edges** are relations with their owner field, `mode`, `onDelete`, `isMany`, `inRef`, `cycleDepth`, and since 2026-12-02 their `kind` and `role` (4.9).
 - **Paths**: for each source, every place it is stored in another entity, nested ones included, with the settings along the way. `Country` is stored at `Brand.country` and, through Brand's ref, at `Bike.brand.country`; that second path is `current` only when both hops are.
 - Cycles are cut as the refs are (4.2), so the graph is finite.
 
@@ -352,6 +352,50 @@ Built on 2026-11-08. Every entity FQN has a **lookup source** (`lookupSources` o
 - going in, the remote's `refsOf` gives the refs (cut to the shape the target class declares), then its `refsByCode` those of the values it did not find as ids (4.4);
 - going out, its `lookupsOf` gives the lookups, through the local and the shared lookup cache (4.5; only for a remote given by class, whose isolation is known), which this service clears when it hears the owner's `{entity}.lookup-changed`;
 - ids are sent in parts of `RelationSettings.partSize`. The address comes from the `@Remote`'s config.
+
+### 4.9 Kinds, inverses and roles (2026-12-02)
+
+Built on 2026-12-02 (todo entity-657 and entity-658, set `mid` by the user on 2026-12-01).
+
+- **Kind, derived.** A relation's kind (`RelationKind`) follows from its options and is never an
+  option itself, so two sources can never disagree: `@Relation` alone is `many-to-one`, with
+  `@Unique()` on the field `one-to-one`, with `isMany: true` `many-to-many`. `@Unique({ with })`
+  keeps it `many-to-one` (many records may still name one target); `isMany` wins over `@Unique`.
+  It is written out where the relation is read: `RelationField.kind`, the edges of the graph
+  (4.3.4), the models `announced` to the entity hooks (`EntityModelInfo.relations`) and the JSON
+  Schema of the field.
+- **Inverse.** The one-to-many side is not stored; the many side holds the ref. `@Inverse(() =>
+Order, 'company') orders` on `Company` names it, so documents, diagrams and computed fields know
+  it: its kind mirrors the relation (`one-to-many` for a `many-to-one`, the same for the others),
+  its role is that relation's. It is read lazily from the target, since two entities may name each
+  other. It is no field of the record: no `@Field` (nothing writes, reads, filters or answers it)
+  and no other entity decorator. `entityMeta.verify` (the start of the repository) refuses an
+  inverse whose target is no entity or whose target field is no `@Relation` back to this entity
+  (`leyyo.entity.invalid-inverse`). It is no edge of the graph: the graph holds what is stored.
+- **Role.** `role: 'parent' | 'peer'` on `@Relation`, seen from the record that holds it (the
+  child), `peer` by default. It could not be derived: `onDelete: 'cascade'` is close, but a peer may
+  choose it too. A `parent` defaults `onDelete` to `cascade` and `mode` to `current`; the options
+  of the field win, and the parent's defaults win over the entity's (the field says more than the
+  entity). A parent is single (`isMany` is `leyyo.entity.invalid-role`): a record of many owners
+  would go to the trash with any one of them, the reason `cascade` takes single relations only
+  (4.3.3). Documents draw ownership (`parent`) apart from association (`peer`) by it.
+- **Trees.** A `parent` relation to the same entity describes a tree more plainly than
+  `cycleDepth` (4.2): `@Relation(() => Folder, { role: 'parent' }) parent` with `@Inverse(() =>
+Folder, 'parent') children`. Trashing a folder cascades to its children level by level (4.3.6),
+  and `recover` brings the subtree back by the trash id. The ref of a node keeps `{ id }` of its
+  parent unless `inRef` and `cycleDepth` say more; a list of ancestors (4.2) stays the way to query
+  a whole subtree.
+- **JSON Schema.** `@Relation` puts a rule on its field that never fails and gives only its part
+  of the schema: `x-leyyo-relation: { target, kind, role }` (`RELATION_KEYWORD`, an annotation in
+  JSON Schema 2020-12, an `x-` extension in OpenAPI 3.1), so OpenAPI, AsyncAPI and `schemaOf` of
+  `@leyyo/doc` carry it with no change in leyyo/doc-mono. The part is read when a schema is built,
+  from the resolved definition, so `@Unique` counts whatever the order of the decorators; a DTO
+  mapped from the entity (`PartialType(Line)`) finds the entity through the metadata of the class
+  that declared the field. Only a field with `@Field` is in a schema, as before.
+- **Manifest.** The manifest of `leyyo gen` (`ManifestRelation` of leyyo/cli-mono) reads the
+  decorators from the source and derives `kind` and `role` by the same rules, with the `@Inverse`
+  sides and their `inverseOf` (2026-12-02); cli-mono cannot load this package, so its tests mirror
+  the rules on a fixture of their own.
 
 ## 5. Fields
 
@@ -906,6 +950,8 @@ No schema version in the key (section 10).
 - `getMany` and the reads of one tick are joined: one `MGET` and one store read per part (4.5).
 - **Clearing by hand** (todo [30] of leyyo/common-mono, 2026-11-11): `repo.clearCache({ isolation, ids })` removes the records of the ids with their references, links and entries of "not found" (`purge`); without `ids` every key under `<entity>:` (or `<entity>:<isolation>:`) goes with `deleteByPrefix` of `@leyyo/cache`, which only Redis alone or a cluster can (`canScan`): behind Twemproxy and on Memcached it logs that the records leave with their TTL. The hub's `entity.clear-cache` (`{ service?, entity, isolation?, ids?, reason?, by? }`, `docs/hooks.md` 6.10 of leyyo/common-mono) is heard twice on one topic: by one pod of the service (`shared`) for the shared cache of the records and of the lookups, and by every pod (`broadcast`) for its local lookup cache. Off unless `EntityCacheSettings.canClearFromHub`. A service without the entity's repository clears only its lookups of it, of every isolation (it does not know the entity's isolation names).
 
+- **The parents of a caller's record rules** (`recordParents` of `@leyyo/security-entity`, 2026-12-02, finding 05c-18 of the review of 2026-11-30). The kept answer is keyed by the caller's key, the ancestor classes of the record class (each by a number of the process, in the order the read walks them) and the tokens (sorted, without repeats), as one JSON array. The key of before held the caller and the tokens only: a class with other ancestors got the parents read for another, so a deny of its own parents was never added, or another class's deny closed it, by the order of the calls. The caller's `key` names only the caller and the action; `recordParents` adds the rest, so no application can leave it out. The JSON array keeps the parts apart (the token `a,b` is not the tokens `a` and `b`). The other maps of the workspace (`recordTree`) are keyed by the class itself.
+
 ## 14. Queries
 
 - The body of a list is the `FilterRequest` of `pag` (`query`, `where`, `orderBy`); paging in the query string.
@@ -920,6 +966,8 @@ No schema version in the key (section 10).
 - A condition or a sort the store cannot run natively (Firestore: `ends`, `contains`, `matches`, `any`, object keys, most sorts; DynamoDB: every sort and every `aggregate`) is answered by the scan path of `@leyyo/document`, which fails past `store.scanLimit` (10 000 by default) with `DocumentScanLimitError` (422). Lists, lookups and reports let it through as it is (decided on 2026-11-07): it is its own class, which front ends recognize by its name; an entity error around it would only rename it.
 - **Field rules on filters, sorts and reports** (2026-11-26, common-1364): the field rules of `@leyyo/security` (`fieldGuard.viewerOf` of `@leyyo/core`) used to apply only to response DTOs, so a caller could filter or sort by a field it may not see (and find a hidden value by narrowing the filter), and report rows grouped, summed and filtered by it. The repository now asks `fieldGuard.viewerOf` once per call (once per class reached: the entity and the targets of relations on a path) in `list`, the views across isolations and `report`, and refuses a hidden field in a condition, a sort, a group, a value, a report condition or a column with `FilterFieldError` and the `use` it already carries, the same error as a field that is not listed, so a hidden field is not told from one that is not filterable. The ref of a grouped relation in a report row leaves out the fields of its entity the caller may not see (`id` stays). Only a caller's call is checked, as for writes (`fieldGuard.authorizeWrite`): HTTP, GraphQL, WebSocket, gRPC, MQTT or a call with a token; jobs, tasks and events without a token read as the system, and so does service code that filters by a hidden field inside such a call through another context (`callRunner.run('cron', ...)`). The HTTP layer needs no change: its handlers run in the call's context, where the caller is. Without a security package (`fieldGuard.hasHook` false) nothing changes. A search text (`query`) is not covered: which `@Search` fields it matches is the search engine's.
 - **Report columns** (2026-11-14): a column below a grouped relation names only fields the target shows to others: filterable fields, fields of its lookup, relations and enums in its ref, `id`, `createdAt`, `updatedAt`. Its records are read with the query filter of the target (`getMany`); a record the call may not read gives `null`.
+- **A record ACL write keeps what it leaves out** (`recordAcls.set` of `@leyyo/security-entity`, 2026-12-02, finding 05c-19 of the review of 2026-11-30). A write took `owner`, `allowTokens`, `denyTokens` and `fields` from the input alone, so a move (`{ parent }` only) stored an ACL without an owner and without tokens: open to everyone the snapshot allows. Now a field left out keeps its stored value; `owner: null`, `[]` and `fields: {}` remove them, and given `fields` replace the old ones as a whole (the only way to drop one of them). A breaking change of meaning: a caller that relied on "left out = cleared" gives `[]` now (entity-t675, entity-t676).
+- **The targets of a caller's relation writes are read with the query filter** (2026-12-02, finding 05a-02 of the review of 2026-11-30). `_refs` read the targets of the relations a write sets past the query filter (`_getMany`, `_findBy`), so a caller learned whether a record it may not see exists, and its id, code and name. Now a caller's write (`_isCaller`) reads every target it newly relates with the target's filter (`read`); a hidden one is `RelationNotFoundError`, like a missing one. A target the record already held (in the stored value of the field) is not checked, as `_checkParent` does for the parent: a `replace`, or a `PATCH` sending the record back, never fails on a relation someone else made to a record this caller cannot see. Jobs and events without a token relate as the system. A `@Remote` target is not filtered here; its owner answers `refsOf` with its own rules (entity-t678).
 - **Query filter on writes** (2026-11-15): the query filter is asked with `write` by `update`, `replace`, `upsert`, `setInternal`, `trash`, `recover` and `remove`, which treat a record it hides as missing (`RecordNotFoundError`, before the revision is compared, so a hidden record is not told from a missing one), and by `insert` and `update` for the record as it is stored (`RecordOutOfReachError`, 403): a caller can neither change a record it may not see nor plant or move one outside its boundaries and classifications. `@leyyo/security-entity` answers `write` with the action of `@AuthorizeRecord`. The bulk jobs of the workers (refs, cascades, upgrades, exchange amounts, trash purges) are the system's and never ask; an `upsert` of a hidden record answers `RecordNotFoundError`, since its id is taken.
 - **Internal fields of another package** (2026-11-25, for the record ACL of impala/iam-mono): `setInternal(id, name, value, { revision })` writes only on the revision the package read (`RevisionConflictError` otherwise), so a check and its write are one step; `listInternal(where, window)` lists the live records by conditions on paths inside such a field (`_auth.lineage includes [parent]`, `_auth.allowTokens intersects [...]`; `eq`, `in`, `includes`, `intersects`, `not-intersects`, `empty-array`, `null`, `undefined`), with the isolation and the query filter of `list`. It is for the package that keeps the field only: `list` refuses every `_` path, so a caller's filter never reaches it (`pag.2.8`). `queryFilters.without(reason, work)` runs the reads and writes of `work` past the query filter, as the workers' bulk jobs run, the isolation still applied and the use logged: a record ACL must see the parents a caller is denied to pass the deny on, and it runs inside the filter itself (impala/iam-mono, 2026-11-25). `entitySchema.useInternalPaths(owner, [{ path: '_auth.moving', when: true }])` gives every record collection an index on such a value, isolation first, partial on `when` (the rare state looked for), next to the list indexes of `useListPaths`.
 - **Reports** (built on 2026-11-06): `repo.report(yamlOrRequest, window)` and `POST .../report`. A `ReportRequest` (`@leyyo/entity-types`) has `groupBy` (filterable fields), `values` (`count`, `sum`, `avg`, `min`, `max` of a filterable field, over numbers), `where`, `having` and `orderBy` (a group field or a value). A condition of `where` that names a value goes to HAVING: told apart by what the name is, never by the text. The rows are `{ items, pagination }`; a relation or an enum is grouped by its id and named like in views (one `getMany` per target).
@@ -981,7 +1029,7 @@ No schema version in the key (section 10).
 
 - Static paths come before `/:id`, so the router matches them first.
 - The input DTOs are made from the entity class (`OmitType`, `PartialType`): its `@Field`s are the body, so plain values are checked against their types before the repository sees them. Relations and enums of a served entity therefore carry `@Field` too (`'object'`, `'object[]'`); `EntityApi` refuses one without it (`leyyo.entity.http.missing-field-type`).
-- Request and response shapes are in `@leyyo/entity-types`, so front ends (`ng.14`) and the `PairPool` of leyyo/common-ng rely on one contract for every entity.
+- Request and response shapes are in `@leyyo/entity-types`, so front ends (`ng.14`) and their lookup pools rely on one contract for every entity.
 - Own routes are added to the subclass; a standard route is changed by overriding its method. A subset of the standard routes is chosen with `routes` or `except` of `EntityApi`, named by their
   methods (`EntityRoute`).
 - Recovery by the record's id (2026-11-27): `POST /:id/recover` reads the record's trash id (`repo.findTrashId(id)`, under the query filter of the call with `write`, so a hidden record shows no trash id) and runs `repo.recover(trashId)`, which brings back every record of that trash. A caller knows the record, not the trash record, so the route takes the record's id. A live, missing or hidden record is `RecordNotFoundError` (404). An entity without a trash serves no `recover` (it is in the `EntityRoute` literal, left out of the default set) and refuses it in `routes` (`leyyo.entity.http.invalid-routes`).

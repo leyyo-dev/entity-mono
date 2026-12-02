@@ -23,6 +23,8 @@ import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
+import { relationInfo } from './relation-info.ts';
+import { RelationRoleItems, type RelationRole } from './relation-role.ts';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
 
 registry.defineCategory('entity');
@@ -82,14 +84,32 @@ export interface RelationOptions {
   readonly isMany?: boolean;
   /** How many levels of the same entity are expanded on a cycle before it stays `{ id }`; 0 by default. */
   readonly cycleDepth?: number;
-  /** What the deletion of the target does to this record; the entity's `onDelete` when missing. */
+  /**
+   * What the deletion of the target does to this record; `cascade` for a `parent`, else the
+   * entity's `onDelete`, when missing.
+   */
   readonly onDelete?: OnDelete;
+  /**
+   * What the target is to this record, seen from it (the child): `parent` owns it (an order of its
+   * lines), `peer` is an association; `peer` by default. A `parent` relation defaults `onDelete`
+   * to `cascade` and `mode` to `current` (the options given win) and is single; a `parent`
+   * relation to the same entity makes a tree.
+   */
+  readonly role?: RelationRole;
 }
 
 /** The stored options of `@Relation`. */
 export interface RelationDefinition extends RelationOptions {
   /** The target entity; a function, so entities may refer to each other. */
   readonly target: () => AnyClass;
+}
+
+/** The stored options of `@Inverse`. */
+export interface InverseDefinition {
+  /** The entity whose relation this side mirrors; a function, so entities may refer to each other. */
+  readonly target: () => AnyClass;
+  /** The field of the target that holds the relation back to this entity. */
+  readonly field: string;
 }
 
 /** Options of `@Enum`. */
@@ -510,6 +530,27 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
       },
     );
   }
+  if (o.role !== undefined && !(RelationRoleItems as readonly string[]).includes(o.role)) {
+    throw new DeveloperError(
+      'leyyo.entity.invalid-role',
+      `The role of a relation is parent or peer, not ${o.role}`,
+      {
+        role: o.role,
+        hint: 'The role says, seen from the record that holds the relation, whether its target owns it (parent) or is only associated (peer).',
+        fix: "Set role: 'parent' or role: 'peer', or leave it out (peer).",
+      },
+    );
+  }
+  if (o.role === 'parent' && o.isMany === true) {
+    throw new DeveloperError(
+      'leyyo.entity.invalid-role',
+      'A parent relation holds one parent, not many',
+      {
+        hint: 'A record has at most one owner; a record of many owners would go with any one of them.',
+        fix: "Drop isMany from the parent relation, or make it role: 'peer'.",
+      },
+    );
+  }
   const depth = o.cycleDepth;
   if (depth !== undefined && (!Number.isSafeInteger(depth) || depth < 0)) {
     throw new DeveloperError(
@@ -526,11 +567,50 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
 
 /**
  * A relation to another entity, stored as its ref: `@Relation(() => Brand, { mode: 'current' })`.
- * @throws {DeveloperError} `leyyo.entity.invalid-mode`, `invalid-relation`, `invalid-cycle-depth`.
+ * Its kind follows from the options, never given: alone `many-to-one`, with `@Unique()` (without
+ * `with`) `one-to-one`, with `isMany` `many-to-many`. The JSON Schema of the field says so:
+ * `x-leyyo-relation: { target, kind, role }`.
+ * @throws {DeveloperError} `leyyo.entity.invalid-mode`, `invalid-relation`, `invalid-cycle-depth`,
+ * `invalid-role`.
  */
 export const Relation = relationDef.factory(
-  (target: () => AnyClass, options: RelationOptions = {}) =>
-    relationDef.decorate({ ...options, target }),
+  (target: () => AnyClass, options: RelationOptions = {}): UniversalDecorator => {
+    // Made at once, so wrong options fail when the factory is called.
+    const decorate = relationDef.decorate({ ...options, target });
+    return (value, context) => {
+      decorate(value, context);
+      if (context.kind === 'field' || context.kind === 'accessor') {
+        relationInfo.decorate(context);
+      }
+    };
+  },
+);
+
+const inverseDef = fieldDef<InverseDefinition>('Inverse', (o) => {
+  if (typeof o.target !== 'function' || typeof o.field !== 'string' || !NAME.test(o.field)) {
+    throw new DeveloperError(
+      'leyyo.entity.invalid-inverse',
+      'An inverse takes its target as a function and the name of the target field',
+      {
+        field: o.field,
+        hint: 'The target is read later through a function, so entities may refer to each other; the field is the relation of the target back to this entity.',
+        fix: "@Inverse(() => Order, 'company'), not @Inverse(Order, 'company').",
+      },
+    );
+  }
+});
+
+/**
+ * The side of a relation that is not stored: `@Inverse(() => Order, 'company') orders` on
+ * `Company`, where `Order.company` holds the ref. It mirrors that relation's kind
+ * (`one-to-many` for a `many-to-one`) and role, so documents, diagrams and computed fields know
+ * it; nothing is written or read for it. It carries no `@Field` and no other entity decorator.
+ * The start (`entityMeta.verify`) refuses an inverse whose target field is no relation back to
+ * this entity.
+ * @throws {DeveloperError} `leyyo.entity.invalid-inverse`.
+ */
+export const Inverse = inverseDef.factory((target: () => AnyClass, field: string) =>
+  inverseDef.decorate({ target, field }),
 );
 
 const enumDef = fieldDef<EnumDefinition>('Enum', (o) => {
@@ -697,6 +777,7 @@ export const defs = {
   i18n: i18nDef,
   inLookup: inLookupDef,
   relation: relationDef,
+  inverse: inverseDef,
   enum: enumDef,
   unique: uniqueDef,
   polymorphic: polymorphicDef,

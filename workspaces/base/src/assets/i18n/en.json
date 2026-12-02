@@ -18,6 +18,16 @@
     "mark": "Mark as deleted",
     "cascade": "Delete too"
   },
+  "leyyo.entity.RelationKind": {
+    "many-to-one": "Many to one",
+    "one-to-one": "One to one",
+    "many-to-many": "Many to many",
+    "one-to-many": "One to many"
+  },
+  "leyyo.entity.RelationRole": {
+    "peer": "Peer",
+    "parent": "Parent"
+  },
   "leyyo.entity.CascadeAction": {
     "trash": "Move to the trash",
     "recover": "Bring back",

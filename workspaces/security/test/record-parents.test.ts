@@ -30,6 +30,28 @@ class Note {
   @Field('leyyo.core.PlainText') id!: string;
 }
 
+@Entity('test.parents.Page', { mode: 'current' })
+class Page {
+  @Field('leyyo.core.PlainText') id!: string;
+}
+
+@Entity('test.parents.Shelf', { mode: 'current' })
+@Contains(() => Page)
+class Shelf {
+  @Field('leyyo.core.PlainText') id!: string;
+}
+
+@Entity('test.parents.Leaf', { mode: 'current' })
+class Leaf {
+  @Field('leyyo.core.PlainText') id!: string;
+}
+
+@Entity('test.parents.Bin', { mode: 'current' })
+@Contains(() => Leaf)
+class Bin {
+  @Field('leyyo.core.PlainText') id!: string;
+}
+
 let folders: Repo<Folder>;
 const ada = ['ro.editor~us.ada', 'ro.editor~*'];
 const ask = (key = 'acme ada see') => recordParents.of({ key, cls: Doc, tokens: ada });
@@ -60,12 +82,35 @@ beforeAll(async () => {
       super(Note, { collection: 'notes', ids: 'given' });
     }
   })();
+  const shelves = new (class extends Repo<Shelf> {
+    constructor() {
+      super(Shelf, { collection: 'shelves', ids: 'given' });
+    }
+  })();
+  const bins = new (class extends Repo<Bin> {
+    constructor() {
+      super(Bin, { collection: 'bins', ids: 'given' });
+    }
+  })();
+  for (const cls of [Page, Leaf]) {
+    new (class extends Repo<object> {
+      constructor() {
+        super(cls, { collection: cls.name.toLowerCase(), ids: 'given' });
+      }
+    })();
+  }
+  await shelves.insert({ id: 's1' });
+  await shelves.insert({ id: 's2' });
+  await bins.insert({ id: 'b1' });
+  await recordAcls.set(shelves, 's1', { allowTokens: ['ro.editor~*'] });
+  await recordAcls.set(shelves, 's2', { denyTokens: ['ro.editor~*'] });
+  await recordAcls.set(bins, 'b1', { allowTokens: ['ro.viewer~us.ada'] });
   for (const id of ['f1', 'f2', 'f3']) {
     await folders.insert({ id });
   }
   await recordAcls.set(folders, 'f1', { allowTokens: ['ro.editor~us.ada'] });
   await recordAcls.set(folders, 'f2', { denyTokens: ['ro.editor~us.ada'] });
-  await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'] });
+  await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'], denyTokens: [] });
 });
 
 afterEach(() => {
@@ -154,10 +199,12 @@ describe('recordTree and recordParents', () => {
     });
     try {
       assert.equal(await ask('acme ada x'), 'none');
-      await recordAcls.set(folders, 'f3', { allowTokens: ['ro.editor~*'] });
+      // Tokens left out stay (entity-t675); `[]` removes them.
+      await recordAcls.set(folders, 'f3', { allowTokens: ['ro.editor~*'], denyTokens: [] });
       testMatch.same(await ask('acme ada y'), { allowParents: ['do.f1'], denyParents: ['do.f2'] });
     } finally {
       load();
+      await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'], denyTokens: [] });
     }
   });
 
@@ -168,11 +215,59 @@ describe('recordTree and recordParents', () => {
     });
   });
 
+  test('[entity-t669] two classes with other ancestors never share their parents, in either order', async () => {
+    const askOf = (cls: typeof Doc | typeof Page) =>
+      recordParents.of({ key: 'acme ada see', cls, tokens: ada });
+    const doc = { allowParents: ['do.f1'], denyParents: ['do.f2'] };
+    const page = { allowParents: ['do.s1'], denyParents: ['do.s2'] };
+    testMatch.same(await askOf(Doc), doc);
+    testMatch.same(await askOf(Page), page);
+    recordParents.forget();
+    testMatch.same(await askOf(Page), page);
+    testMatch.same(await askOf(Doc), doc);
+    // Both kept: asked again, each class still gets its own answer.
+    testMatch.same(await askOf(Doc), doc);
+    testMatch.same(await askOf(Page), page);
+  });
+
+  test('[entity-t670] a class whose parents deny nothing never opens one whose parents deny', async () => {
+    const askOf = (cls: typeof Doc | typeof Leaf) =>
+      recordParents.of({ key: 'acme ada see', cls, tokens: ada });
+    // Asked at once too: the reads under way are kept apart as well.
+    const [leaf, doc] = await Promise.all([askOf(Leaf), askOf(Doc)]);
+    testMatch.same(leaf, { allowParents: [], denyParents: [] });
+    testMatch.same(doc, { allowParents: ['do.f1'], denyParents: ['do.f2'] });
+    recordParents.forget();
+    testMatch.same(await askOf(Leaf), { allowParents: [], denyParents: [] });
+    testMatch.like(await askOf(Doc), { denyParents: ['do.f2'] });
+    recordParents.forget();
+    testMatch.like(await askOf(Doc), { denyParents: ['do.f2'] });
+    testMatch.same(await askOf(Leaf), { allowParents: [], denyParents: [] });
+  });
+
+  test('[entity-t671] the parts of the key never run into each other; token order does not matter', async () => {
+    const of = (key: string, tokens: string[]) => recordParents.of({ key, cls: Doc, tokens });
+    // One token holding a comma is not the two tokens it would join.
+    testMatch.same(await of('k', ['ro.x,ro.y']), { allowParents: [], denyParents: [] });
+    testMatch.same(await of('k', ['ro.x', 'ro.editor~us.ada']), {
+      allowParents: ['do.f1'],
+      denyParents: ['do.f2'],
+    });
+    // A key ending in a space and a token are not another key with another token.
+    testMatch.same(await of('k ro.editor~us.ada', ['none']), { allowParents: [], denyParents: [] });
+    const read = vi.spyOn(Repo.prototype, 'listInternal');
+    testMatch.same(await of('k', ['ro.editor~us.ada', 'ro.x', 'ro.x']), {
+      allowParents: ['do.f1'],
+      denyParents: ['do.f2'],
+    });
+    assert.equal(read.mock.calls.length, 0);
+  });
+
   test('[entity-t583] broadcast: an ACL write is published, and a pod that hears it drops its parents', async () => {
     const published: unknown[] = [];
     const heard = await broadcast(published);
     testMatch.like(await ask(), { denyParents: ['do.f2'] });
-    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'] });
+    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'], denyTokens: [] });
     testMatch.same(published, [
       { topic: 'security.record-acl-written', data: { reason: 'acl-written' } },
     ]);
@@ -184,7 +279,7 @@ describe('recordTree and recordParents', () => {
     assert.ok(deliver);
     await deliver('security.record-acl-written', undefined, { reason: 'acl-written' });
     testMatch.like(await ask(), { denyParents: ['do.f2', 'do.f3'] });
-    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'] });
+    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'], denyTokens: [] });
   });
 
   test('[entity-t584] with the broadcast an answer is kept 10 min, one without parents 5 min; without it 30 s', async () => {
@@ -197,7 +292,7 @@ describe('recordTree and recordParents', () => {
     await quietly('f3', { denyTokens: ['ro.editor~*'] });
     now.mockReturnValue(start + 31_000);
     testMatch.like(await ask(), { denyParents: ['do.f2', 'do.f3'] });
-    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'] });
+    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'], denyTokens: [] });
     // With it: 10 min, and 5 min for an answer without parents.
     await broadcast();
     now.mockReturnValue(start);
@@ -209,7 +304,7 @@ describe('recordTree and recordParents', () => {
     testMatch.same(await askBo(), { allowParents: [], denyParents: ['do.f3'] });
     now.mockReturnValue(start + 601_000);
     testMatch.like(await ask(), { denyParents: ['do.f2', 'do.f3'] });
-    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'] });
+    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'], denyTokens: [] });
   });
 
   test('[entity-t585] a second broadcast is a developer error; a failed publish leaves the write done', async () => {
@@ -227,7 +322,7 @@ describe('recordTree and recordParents', () => {
       }),
       'leyyo.security.entity.parents.broadcast-set',
     );
-    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'] });
+    await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'], denyTokens: [] });
     await testTool.flush();
     testMatch.like(await recordAcls.of(folders, 'f3'), { allowTokens: ['ro.viewer~us.ada'] });
   });

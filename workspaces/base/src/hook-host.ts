@@ -1,7 +1,7 @@
 import { Injectable, OnReady, systemInfo } from '@leyyo/core';
 import { entityMeta } from './meta.ts';
 import { repositories } from './repositories.ts';
-import { entities, type EntityModelInfo } from './search.ts';
+import { entities, type EntityModelInfo, type EntityRelationInfo } from './search.ts';
 
 /**
  * Tells the entity hooks the models of the process once it is ready (`announced`, best-effort):
@@ -39,6 +39,18 @@ export class EntityHookHost {
       isolation: def.isolation,
       lookup,
       ref: Object.keys(entityMeta.ref(cls)),
+      relations: fields.flatMap((f): EntityRelationInfo[] => {
+        if (f.relation !== undefined) {
+          const { kind, role } = f.relation;
+          return [{ field: f.name, target: entityMeta.of(f.relation.target).fqn, kind, role }];
+        }
+        if (f.inverse !== undefined) {
+          const { kind, role } = f.inverse;
+          const target = entityMeta.of(f.inverse.target).fqn;
+          return [{ field: f.name, target, kind, role, inverseOf: f.inverse.field }];
+        }
+        return [];
+      }),
       search: def.search,
       filterable: fields.filter((f) => f.flags.isFilterable).map((f) => f.name),
       sortable: fields.filter((f) => f.flags.isSortable).map((f) => f.name),

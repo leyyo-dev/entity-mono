@@ -14,6 +14,8 @@ import {
   IsolationMissingError,
   OnDeleteItems,
   RefModeItems,
+  RelationKindItems,
+  RelationRoleItems,
   RecordNotFoundError,
   RelationNotFoundError,
   RevisionConflictError,
@@ -37,6 +39,8 @@ describe('en texts', () => {
     check('leyyo.entity.UnknownFieldPolicy', UnknownFieldPolicyItems);
     check('leyyo.entity.DerivedWhen', DerivedWhenItems);
     check('leyyo.entity.OnDelete', OnDeleteItems);
+    check('leyyo.entity.RelationKind', RelationKindItems);
+    check('leyyo.entity.RelationRole', RelationRoleItems);
     check('leyyo.entity.CascadeAction', CascadeActionItems);
     check('leyyo.entity.EntityEvent', EntityEventItems);
   });

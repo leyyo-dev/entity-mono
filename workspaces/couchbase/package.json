@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-couchbase",
-  "version": "2.0.22",
+  "version": "2.0.23",
   "description": "Entity stores of @leyyo/entity on Couchbase, over @leyyo/document-couchbase",
   "keywords": [
     "leyyo",
@@ -55,14 +55,14 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.136",
+    "@leyyo/core": "^2.0.137",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-couchbase": "^2.0.10",
     "@leyyo/entity": "^2.0.0",
     "@leyyo/entity-document": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.136",
+    "@leyyo/core": "^2.0.137",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-couchbase": "^2.0.10",
     "@leyyo/entity": "*",

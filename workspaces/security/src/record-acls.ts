@@ -49,11 +49,14 @@ export interface RecordAclParent {
 
 /** What the application gives for the ACL of a record; the lineage is made from it. */
 export interface RecordAclInput {
-  /** The user who is never denied. */
-  readonly owner?: string;
-  /** The tokens that may act on the record (the application's form, `<role>~<actor>`). */
+  /** The user who is never denied; left out, the current owner stays; `null` removes it. */
+  readonly owner?: string | null;
+  /**
+   * The tokens that may act on the record (the application's form, `<role>~<actor>`); left out,
+   * the current ones stay; `[]` removes them all (open).
+   */
   readonly allowTokens?: readonly string[];
-  /** The tokens that may never act on it. */
+  /** The tokens that may never act on it; left out, the current ones stay; `[]` removes them. */
   readonly denyTokens?: readonly string[];
   /**
    * The parent record, of an entity that may contain this one (`@Contains`): its lineage goes on;
@@ -63,7 +66,8 @@ export interface RecordAclInput {
   readonly parent?: RecordAclParent;
   /**
    * The application's own fields kept with the ACL (what its tokens are made of); never a field of
-   * `RecordAcl` itself.
+   * `RecordAcl` itself. Given, they replace the current fields as a whole (`{}` removes them all);
+   * left out, the current fields stay.
    */
   readonly fields?: Readonly<Record<string, unknown>>;
 }
@@ -119,7 +123,8 @@ interface ReadAcl {
 export interface RecordAcls {
   /**
    * Sets the ACL of a record: its tokens, the parent and the lineage, and the application's
-   * fields. Returns what is stored. A parent without an ACL gets an empty one (open, as before),
+   * fields. What the input leaves out stays as it was (a move keeps the owner, the tokens and the
+   * fields); `owner: null`, `[]` and `fields: {}` remove them. Returns what is stored. A parent without an ACL gets an empty one (open, as before),
    * so its own parent can never change under its children later. Each write names the revision it
    * read, so a concurrent writer is never overwritten: the ACL is made again from the record as it
    * is then, up to three times.
@@ -149,8 +154,8 @@ export interface RecordAcls {
 
 class RecordAclsImpl implements RecordAcls {
   async set(repo: Repo, id: string, input: RecordAclInput): Promise<RecordAcl> {
-    const fields = input.fields ?? {};
-    const taken = Object.keys(fields).filter((k) => OWN_FIELDS.has(k));
+    const fields = input.fields;
+    const taken = Object.keys(fields ?? {}).filter((k) => OWN_FIELDS.has(k));
     if (taken.length > 0) {
       throw new DeveloperError(
         'leyyo.security.entity.acl.own-field',
@@ -203,7 +208,7 @@ class RecordAclsImpl implements RecordAcls {
     repo: Repo,
     id: string,
     input: RecordAclInput,
-    fields: Readonly<Record<string, unknown>>,
+    fields: Readonly<Record<string, unknown>> | undefined,
   ): Promise<RecordAcl> {
     const { acl: current, revision } = await this._read(repo, id);
     const record = recordRefs.of(repo, id);
@@ -231,11 +236,13 @@ class RecordAclsImpl implements RecordAcls {
         throw new RecordAclMoveError({ record, from: current?.parent ?? 'none', to: parent });
       }
     }
+    // What the input leaves out stays as it is: a move (`parent` alone) never drops the owner,
+    // the grants or the application's fields.
     const acl: RecordAcl = {
-      ...fields,
-      owner: input.owner ?? null,
-      allowTokens: this._tokens(input.allowTokens),
-      denyTokens: this._tokens(input.denyTokens),
+      ...(fields ?? this._ownFields(current)),
+      owner: input.owner === undefined ? (current?.owner ?? null) : input.owner,
+      allowTokens: this._tokens(input.allowTokens ?? current?.allowTokens),
+      denyTokens: this._tokens(input.denyTokens ?? current?.denyTokens),
       parent,
       lineage,
       inheritLineage,
@@ -408,6 +415,11 @@ class RecordAclsImpl implements RecordAcls {
   /** Whether the parent's allows come down; read from the lineage for an ACL written before `isInheriting`. */
   private _inherits(acl: RecordAcl): boolean {
     return acl.isInheriting ?? (acl.parent === null || acl.inheritLineage.length > 0);
+  }
+
+  /** The application's own fields of an ACL: every field but those of `RecordAcl`. */
+  private _ownFields(acl: RecordAcl | undefined): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(acl ?? {}).filter(([k]) => !OWN_FIELDS.has(k)));
   }
 
   private _same(a: readonly string[], b: readonly string[]): boolean {

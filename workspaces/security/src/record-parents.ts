@@ -17,7 +17,10 @@ export interface ParentRecords {
 
 /** What a caller's parent records are asked for. */
 export interface ParentQuestion {
-  /** The key of the caller and the action in the cache (organization, user, action). */
+  /**
+   * The key of the caller and the action in the cache (organization, user, action); the ancestor
+   * classes of `cls` and the tokens are added to it by `recordParents`, never by the caller.
+   */
   readonly key: string;
   /** The record class whose records are read. */
   readonly cls: AnyClass;
@@ -91,6 +94,9 @@ const NO_PARENTS: ParentRecords = Object.freeze({ allowParents: [], denyParents:
 class RecordParentsImpl implements RecordParents {
   private readonly _kept = new Map<string, Kept>();
   private readonly _pending = new Map<string, Promise<ParentRecords | 'none'>>();
+  /** A number per ancestor class, for the cache key; classes are never named by a string. */
+  private readonly _classIds = new WeakMap<AnyClass, number>();
+  private _nextClassId = 0;
   private _broadcast: ParentsBroadcast | undefined;
   /** Stops hearing the broadcast topic; set while it is heard. */
   private _unneed: (() => void) | undefined;
@@ -106,7 +112,7 @@ class RecordParentsImpl implements RecordParents {
     if (ancestors.length === 0 || question.tokens.length === 0) {
       return Promise.resolve(NO_PARENTS);
     }
-    const key = `${question.key} ${question.tokens.join(',')}`;
+    const key = this._keyOf(question, ancestors);
     const kept = this._kept.get(key);
     if (kept !== undefined && kept.expiresAt > Date.now()) {
       return Promise.resolve(kept.answer);
@@ -170,6 +176,29 @@ class RecordParentsImpl implements RecordParents {
     this._unneed = undefined;
     this._broadcast = undefined;
     this._drop();
+  }
+
+  /**
+   * The cache key of a question: the caller's key, the ancestor classes the read walks, in their
+   * order, and the caller's tokens, sorted and without repeats (the read only asks whether they
+   * overlap). A JSON array, so no part runs into another: two classes with other ancestors never
+   * share their parents, and the tokens `a,b` never meet the tokens `a` and `b` (finding 05c-18,
+   * 2026-12-02).
+   */
+  private _keyOf(question: ParentQuestion, ancestors: readonly AnyClass[]): string {
+    const classes = ancestors.map((cls) => this._classIdOf(cls));
+    const tokens = [...new Set(question.tokens)].sort();
+    return JSON.stringify([question.key, classes, tokens]);
+  }
+
+  /** The number of a class in the cache keys; given on its first use. */
+  private _classIdOf(cls: AnyClass): number {
+    let id = this._classIds.get(cls);
+    if (id === undefined) {
+      id = this._nextClassId++;
+      this._classIds.set(cls, id);
+    }
+    return id;
   }
 
   /** Drops the kept answers; a read under way keeps nothing (it may name the old parents). */

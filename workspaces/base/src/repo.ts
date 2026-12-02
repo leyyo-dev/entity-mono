@@ -67,6 +67,7 @@ import { clients, users } from './sys-user-hooks.ts';
 import { queryFilters, type QueryFilterAnswer, type QueryUse } from './query-filter.ts';
 import { storeMatcher } from './store/matcher.ts';
 import { datePartsTool } from './date-parts.ts';
+import { searchCopy } from './search-copy.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
@@ -1574,7 +1575,7 @@ export abstract class Repo<
     await this.beforeUpdate?.(next as T, current as T, issues);
     issues.throwIfAny(() => this._issueParams());
     this._checkCode(next, changed);
-    await this._refs(next, changed);
+    await this._refs(next, changed, current);
     await this._files(next, changed, current);
     await this._checkParent(next, current);
     Object.assign(next, {
@@ -2794,20 +2795,32 @@ export abstract class Repo<
     const def = this.definition;
     const isolation = this._isolationOf(this._isoOf(doc));
     const data: EntityDocument = {};
-    // An @Encrypted field, and a @Pii one that is not a @Search field, never reach the engine.
+    // An @Encrypted or @Secret field, and a @Pii one that is not a @Search field, never reach the
+    // engine; nor do the @Pii and @Secret fields of the DTOs inside a field, at any depth.
     const kept = encryptedFields.privateOf(this.cls, def);
+    const specs = new Map(fieldsOf(this.cls).map((f) => [f.name, f]));
     for (const [key, value] of Object.entries(doc)) {
       if (!key.startsWith('_') && !def.isolation.includes(key) && !kept.has(key)) {
-        data[key] = value;
+        const spec = specs.get(key);
+        data[key] = spec === undefined ? value : searchCopy.ofNode(value, spec.node);
       }
     }
     const fields: [EntityField, Repo][] = [];
     const byTarget = new Map<Repo, Set<string>>();
     for (const field of def.fields.values()) {
-      const target =
-        field.relation === undefined ? undefined : registry.find(field.relation.target);
+      const relation = field.relation;
+      const target = relation === undefined ? undefined : registry.find(relation.target);
       const value = data[field.name];
-      if (target === undefined || value === undefined || value === null) {
+      if (value === undefined || value === null) {
+        continue;
+      }
+      if (target === undefined) {
+        if (relation !== undefined) {
+          // A remote target (another service owns it): its embedded ref keeps what the record
+          // stored, so the @Pii and @Secret fields of the target's class are left out here.
+          const strip = (ref: unknown): unknown => searchCopy.ofClass(ref, relation.target);
+          data[field.name] = Array.isArray(value) ? value.map(strip) : strip(value);
+        }
         continue;
       }
       fields.push([field, target]);
@@ -2834,7 +2847,18 @@ export abstract class Repo<
         }
         const id = scalar(ref['id']);
         const record = found.get(target)?.get(id);
-        return record === undefined ? { id: ref['id'] } : target._searchLookupOf(record, id);
+        if (record === undefined) {
+          return { id: ref['id'] };
+        }
+        const lookup = target._searchLookupOf(record, id);
+        // A name read from a private field of the target (`@Pii` that it does not search itself,
+        // `@Secret`, `@Encrypted`) stays with the target: the document carries the id instead.
+        const nameField = target.definition.lookup.fields.name;
+        return nameField !== undefined &&
+          target.definition.lookup.computed.name === undefined &&
+          encryptedFields.privateOf(target.cls, target.definition).has(nameField)
+          ? { ...lookup, name: id }
+          : lookup;
       };
       const value = data[field.name];
       data[field.name] = Array.isArray(value) ? value.map(toLookup) : toLookup(value);
@@ -4663,11 +4687,19 @@ export abstract class Repo<
    * ids. Only the first level's `id` is read (a name sent with it is dropped); it is an id in the
    * form of the target's ids, else a code of the target (read through its code field). The
    * targets are read once each, all at the same time (`_resolve`); a missing record fails the
-   * write.
+   * write. A caller's write reads a target it newly relates (not in `previous`) with the target's
+   * query filter: a hidden one is not found, like a missing one (finding 05a-02), so a write never
+   * tells whether a record the caller cannot see exists. A target the record already held is not
+   * checked again, so a write that sends the record back as it is still passes.
    * @throws {InvalidRefError}, {RelationNotFoundError}.
    */
-  private async _refs(doc: EntityDocument, names: readonly string[]): Promise<void> {
+  private async _refs(
+    doc: EntityDocument,
+    names: readonly string[],
+    previous?: EntityDocument,
+  ): Promise<void> {
     const def = this.definition;
+    const kept = new Set<string>();
     const items = new Map<string, RelatedItem[]>();
     const fields: EntityField[] = [];
     for (const field of def.fields.values()) {
@@ -4700,6 +4732,16 @@ export abstract class Repo<
         const related = this._related(field, item);
         items.set(related.entity, [...(items.get(related.entity) ?? []), related]);
       }
+      const before = previous?.[field.name];
+      for (const item of (Array.isArray(before) ? before : [before]) as unknown[]) {
+        if (isObject(item) && item['id'] !== undefined && item['id'] !== null) {
+          const entity =
+            field.relation === undefined
+              ? String(item['entity'])
+              : entityMeta.of(field.relation.target).fqn;
+          kept.add(`${entity}\u0000${scalar(item['id'])}`);
+        }
+      }
     }
     if (fields.length === 0) {
       return;
@@ -4707,7 +4749,7 @@ export abstract class Repo<
     const resolved = new Map(
       await Promise.all(
         [...items].map(
-          async ([entity, list]) => [entity, await this._resolve(entity, list)] as const,
+          async ([entity, list]) => [entity, await this._resolve(entity, list, kept)] as const,
         ),
       ),
     );
@@ -4869,13 +4911,16 @@ export abstract class Repo<
    * ids with one `getMany` (in parts, joined with the other reads of the tick) and the codes
    * through the code field; from a `@Remote` every value as an id with one `refsOf`, then
    * what it did not find as a code with one `refsByCode` (when the entity has a code field and
-   * the remote the route). Returns the ref of each value found, by the value as sent.
+   * the remote the route). Returns the ref of each value found, by the value as sent. In a
+   * caller's call a local record that the target's query filter (`read`) hides is left out, unless
+   * its `{entity}\u0000{id}` is in `kept` (a target the record already held).
    * @throws {InvalidRefError} for a polymorphic value of an unknown entity or of another
    * isolation; {DeveloperError} `leyyo.entity.no-lookup-source` for a relation without a source.
    */
   private async _resolve(
     entity: string,
     items: readonly RelatedItem[],
+    kept: ReadonlySet<string> = new Set(),
   ): Promise<Map<string, EntityDocument>> {
     const first = items[0];
     const values = [...new Set(items.map((i) => String(i.value)))];
@@ -4888,19 +4933,24 @@ export abstract class Repo<
       const code = local.definition.code;
       const ids = values.filter((v) => code === undefined || local._isIdForm(v));
       const codes = values.filter((v) => !ids.includes(v));
-      const [byId, byCode] = await Promise.all([
+      const [byId, byCode, filter] = await Promise.all([
         local._getMany(ids),
         Promise.all(codes.map((c) => local._findBy(code ?? '', c))),
+        this._isCaller() ? local._filter('read') : Promise.resolve(undefined),
       ]);
+      const isVisible = (doc: EntityDocument | undefined): doc is EntityDocument =>
+        doc !== undefined &&
+        (kept.has(`${entity}\u0000${scalar(doc['id'])}`) ||
+          local._readable(filter, doc) !== undefined);
       ids.forEach((v, i) => {
         const doc = byId[i];
-        if (doc !== undefined) {
+        if (isVisible(doc)) {
           out.set(v, local.ref(doc));
         }
       });
       codes.forEach((v, i) => {
         const doc = byCode[i];
-        if (doc !== undefined) {
+        if (isVisible(doc)) {
           out.set(v, local.ref(doc));
         }
       });

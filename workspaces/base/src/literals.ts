@@ -13,10 +13,14 @@ import { EntityConnectionScopeItems } from './store/entity-connection-scope.ts';
 import { EntityEventItems } from './entity-event.ts';
 import { OnDeleteItems } from './on-delete.ts';
 import { RefModeItems } from './ref-mode.ts';
+import { RelationKindItems } from './relation-kind.ts';
+import { RelationRoleItems } from './relation-role.ts';
 import { UnknownFieldPolicyItems } from './unknown-field-policy.ts';
 
 defineLiteral(RefModeItems, 'leyyo.entity.RefMode');
 defineLiteral(OnDeleteItems, 'leyyo.entity.OnDelete');
+defineLiteral(RelationKindItems, 'leyyo.entity.RelationKind');
+defineLiteral(RelationRoleItems, 'leyyo.entity.RelationRole');
 defineLiteral(DerivedWhenItems, 'leyyo.entity.DerivedWhen');
 defineLiteral(UnknownFieldPolicyItems, 'leyyo.entity.UnknownFieldPolicy');
 defineLiteral(CascadeActionItems, 'leyyo.entity.CascadeAction');

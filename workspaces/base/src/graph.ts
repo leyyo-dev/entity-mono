@@ -2,6 +2,8 @@ import type { AnyClass } from '@leyyo/core';
 import type { EntityMeta, RefShape, RelationField } from './meta.ts';
 import type { OnDelete } from './on-delete.ts';
 import type { RefMode } from './ref-mode.ts';
+import type { RelationKind } from './relation-kind.ts';
+import type { RelationRole } from './relation-role.ts';
 
 /** A relation: the owner's field that stores a ref of the target. */
 export interface GraphEdge {
@@ -13,6 +15,10 @@ export interface GraphEdge {
   readonly isMany: boolean;
   readonly isInRef: boolean;
   readonly cycleDepth: number;
+  /** Derived from the options (`RelationField.kind`). */
+  readonly kind: RelationKind;
+  /** Ownership (`parent`) or association (`peer`), so documents draw them apart. */
+  readonly role: RelationRole;
 }
 
 /**
@@ -98,6 +104,8 @@ export class EntityGraph {
       isMany: relation.isMany,
       isInRef: relation.isInRef,
       cycleDepth: relation.cycleDepth,
+      kind: relation.kind,
+      role: relation.role,
     };
   }
 
