@@ -238,6 +238,42 @@ describe('schema steps', () => {
   });
 });
 
+describe('ensure', () => {
+  beforeEach(() => {
+    config.load({ sources: [testTool.source({})] });
+  });
+
+  afterEach(async () => {
+    for (const store of entityStores.list()) {
+      await store.close();
+    }
+    entityStores.$testReset();
+    config.$testReset();
+  });
+
+  test('[entity-t743] ensure runs again by itself after a race of pods on the catalog, up to 3 tries', async () => {
+    await strictStore('main');
+    const records = RecordCollection.define({ namespace: 'raced_alone', name: 'jobs' });
+    const collection = records.collection;
+    const ensure = collection.ensureCollection.bind(collection);
+    let calls = 0;
+    const raced = vi.spyOn(collection, 'ensureCollection').mockImplementation(async () => {
+      calls++;
+      if (calls < 3) {
+        throw new Error('type "leyyo_raced_alone_jobs" already exists');
+      }
+      await ensure();
+    });
+    await records.ensure();
+    assert.equal(calls, 3);
+    assert.ok(await isMade(collection, []));
+    raced.mockImplementation(() => Promise.reject(new Error('permission denied')));
+    calls = 0;
+    await assert.rejects(records.ensure(), /permission denied/);
+    assert.equal(raced.mock.calls.length, 6);
+  });
+});
+
 describe.skipIf(testTool.envOf('SQL_POSTGRES')['host'] === undefined)(
   'schema steps on postgres',
   () => {

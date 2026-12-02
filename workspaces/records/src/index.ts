@@ -8,6 +8,7 @@ export {
   RecordCollection,
   type RecordClaimOptions,
   type RecordCollectionOptions,
+  type RecordExpireOptions,
   type RecordIndex,
   type RecordInsert,
   type RecordQuery,

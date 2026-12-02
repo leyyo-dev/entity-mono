@@ -870,7 +870,7 @@ describe('relations to another service', () => {
     @HttpApi('/bike-models')
     class BikeModelApi extends EntityApi(BikeModel) {}
 
-    @Remote({ baseUrl: () => 'http://gw/catalog-service', timeoutMs: 1000 })
+    @Remote({ baseUrl: () => 'https://gw/catalog-service', timeoutMs: 1000 })
     class BikeModelRemote extends BikeModelApi {}
 
     @Entity('velo.branches.Branch', { mode: 'current' })
@@ -948,7 +948,7 @@ describe('relations to another service', () => {
       // One call of the lookup route for every model of the list.
       testMatch.same(
         fake.sent.map((r) => [r.method, r.url]),
-        [['POST', 'http://gw/catalog-service/bike-models/lookups']],
+        [['POST', 'https://gw/catalog-service/bike-models/lookups']],
       );
     } finally {
       lookupSources.$testReset();

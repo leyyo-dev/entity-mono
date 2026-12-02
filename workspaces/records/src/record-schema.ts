@@ -1,4 +1,4 @@
-import { DeveloperError, schemaSteps, type SchemaStep } from '@leyyo/core';
+import { schemaSteps, type SchemaStep } from '@leyyo/core';
 import type { RecordCollection } from './record-collection.ts';
 
 /**
@@ -18,13 +18,6 @@ interface RecordSchema {
    * two copies of one) that define a table on one entity store add it once.
    */
   add(collection: RecordCollection, store: string): void;
-  /**
-   * Runs `ensure` of a collection, up to 3 times: pods that start together race for the same
-   * objects, and PostgreSQL's `CREATE ... IF NOT EXISTS` fails on its catalog against a creation
-   * still running; the next try finds what the other pod made. A failure that stays (a missing
-   * permission) is thrown by the last try, a developer error at once.
-   */
-  ensure(collection: RecordCollection): Promise<void>;
 }
 
 /** The step of one namespace on one entity store, and its collections by name. */
@@ -32,9 +25,6 @@ interface Group {
   readonly step: SchemaStep;
   readonly collections: Map<string, RecordCollection>;
 }
-
-/** How often `ensure` runs in all, when another pod made an object meanwhile. */
-const ENSURE_TRIES = 3;
 
 class RecordSchemaImpl implements RecordSchema {
   private readonly _groups = new Map<string, Group>();
@@ -55,8 +45,9 @@ class RecordSchemaImpl implements RecordSchema {
           // Read when the plan runs: the table carries the prefix of the loaded config.
           plan: () => [...collections.values()].map((c) => c.plan()),
           apply: async () => {
+            // `ensure` runs again itself after a race of pods on the catalog.
             for (const each of collections.values()) {
-              await this.ensure(each);
+              await each.ensure();
             }
           },
         },
@@ -67,19 +58,6 @@ class RecordSchemaImpl implements RecordSchema {
     // Added again after `schemaSteps.$testReset()` of a test, which forgets every step.
     if (!schemaSteps.list().includes(group.step)) {
       schemaSteps.add(group.step);
-    }
-  }
-
-  async ensure(collection: RecordCollection): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await collection.ensure();
-        return;
-      } catch (e) {
-        if (e instanceof DeveloperError || attempt >= ENSURE_TRIES) {
-          throw e;
-        }
-      }
     }
   }
 }

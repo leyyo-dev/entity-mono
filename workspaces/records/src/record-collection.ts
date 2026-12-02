@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { config, DeveloperError, schemaSteps } from '@leyyo/core';
+import { config, ConflictError, DeveloperError, schemaSteps } from '@leyyo/core';
 import {
   ENTITY_DEFAULT_NAME,
   entityStores,
@@ -76,12 +76,22 @@ export interface RecordInsert<T extends StoreValue = StoreValue> {
   readonly record: SystemRecord<T>;
 }
 
-/** A query of a record collection: conditions and order on indexed fields, and a limit. */
+/**
+ * A query of a record collection: conditions and order on indexed fields, a limit, and for paged
+ * lists an offset; `select` reads only some fields of each record.
+ */
 export interface RecordQuery {
   readonly where?: readonly StoreCondition[];
   readonly orderBy?: readonly StoreOrder[];
   /** 1 to `RECORD_MAX_LIMIT`. */
   readonly limit: number;
+  /** How many matching records to skip first, 0 by default; give an `orderBy` with it. */
+  readonly offset?: number;
+  /**
+   * Only these dotted paths of each record (`['startBytes', 'nonce']`), any field, indexed or not;
+   * the key and the revision always come. Without it the records are whole.
+   */
+  readonly select?: readonly string[];
 }
 
 /** A claim of the due records. */
@@ -92,8 +102,29 @@ export interface RecordClaimOptions {
   readonly leaseMs: number;
   /** The claimer's token; a new UUID when left out. */
   readonly token?: string;
+  /**
+   * The time of the claim, in milliseconds since the epoch, for a caller whose contract passes it
+   * in (a sender's round, read from `now()` once); the store's clock (`now()`) when left out. The
+   * claim holds until `now + leaseMs`.
+   */
+  readonly now?: number;
   /** Further conditions on indexed fields (`state` is `pending`). */
   readonly where?: readonly StoreCondition[];
+}
+
+/** What `expire` removes. */
+export interface RecordExpireOptions {
+  /**
+   * The field of the time, in milliseconds since the epoch, an indexed one; the TTL field when left
+   * out. A field other than the TTL lets a store remove old records that never read as missing (the
+   * attempts of a webhook by their time).
+   */
+  readonly field?: string;
+  /**
+   * What is at or before this time goes, in milliseconds since the epoch, for a caller whose
+   * contract passes the time in; the store's clock (`now()`) when left out.
+   */
+  readonly now?: number;
 }
 
 /** How a record collection starts (`RecordCollection.start`). */
@@ -124,6 +155,8 @@ const PREFIX = /^([a-z][a-z0-9_]*_)?$/;
 const DEFAULT_PREFIX = 'leyyo_';
 const DEFAULT_CLOCK_REFRESH_MS = 10_000;
 const INSERT_TRIES = 3;
+/** How often a write the database stopped as a deadlock runs, and `ensure` in all. */
+const RACE_TRIES = 3;
 
 /**
  * A collection of system records (jobs, deliveries, leases, idempotency keys) on an entity store,
@@ -274,7 +307,7 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
       return;
     }
     if (schemaSteps.isOnStart(this.options.schemaOnStart?.())) {
-      await recordSchema.ensure(this);
+      await this.ensure();
     }
     const state = await collection.inspect();
     if (state === undefined) {
@@ -309,10 +342,28 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
 
   /**
    * Creates the table or collection and its indexes unless they exist, once; run by the schema step
-   * of the collection (`leyyo run core.schema`, with retries) or at the start of a development run,
-   * never on every connect.
+   * of the collection (`leyyo run core.schema`) or at the start of a development run, never on
+   * every connect. Pods that start together race for the same objects, and PostgreSQL's
+   * `CREATE ... IF NOT EXISTS` fails on its catalog against a creation still running
+   * (`pg_type_typname_nsp_index`, `type ... already exists`), so a failed run goes again, up to 3
+   * times in all: the next finds what the other pod made. A failure that stays (a missing
+   * permission) is thrown by the last try, a `DeveloperError` at once.
    */
   async ensure(): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this._ensureOnce();
+        return;
+      } catch (e) {
+        if (e instanceof DeveloperError || attempt >= RACE_TRIES) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  /** Creates the table or collection and its indexes unless they exist. */
+  private async _ensureOnce(): Promise<void> {
     const collection = this._ready();
     await collection.ensureCollection();
     const table = this.table;
@@ -337,7 +388,8 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
 
   /**
    * Inserts the record unless one of the key is there: `isInserted` and the new record, or the one
-   * that was there. An expired record there is removed first, under its revision.
+   * that was there. An expired record there is removed first, under its revision. Two inserts of
+   * one key at once that the database stops as a deadlock (MySQL) read again, as a taken key does.
    * @throws {StoreExistsError} When a unique index of the value is taken by another record.
    */
   async insertIfAbsent(key: string, value: T): Promise<RecordInsert<T>> {
@@ -347,10 +399,8 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
         const cas = await collection.insert(key, value);
         return { isInserted: true, record: { key, value, revision: cas ?? '' } };
       } catch (e) {
-        if (!(e instanceof StoreExistsError) || e.params['index'] !== undefined) {
-          throw e;
-        }
-        if (attempt >= INSERT_TRIES) {
+        const isTaken = e instanceof StoreExistsError && e.params['index'] === undefined;
+        if (!(isTaken || this._isRace(e)) || attempt >= INSERT_TRIES) {
           throw e;
         }
       }
@@ -366,7 +416,8 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
   }
 
   /**
-   * Replaces the record at the revision it was read at; returns it with its new revision.
+   * Replaces the record at the revision it was read at; returns it with its new revision. A write
+   * the database stopped as a deadlock runs again (it changed nothing), up to 3 times in all.
    * @throws {RecordConflictError} When the record is at another revision, or gone.
    */
   async update(key: string, value: T, revision: string): Promise<SystemRecord<T>> {
@@ -376,20 +427,25 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
   }
 
   /**
-   * Removes the record at the revision it was read at.
+   * Removes the record at the revision it was read at; without a revision, as it is (a record
+   * read with `select`, or one whose every revision may go). A deadlock runs again, as in `update`.
    * @throws {RecordConflictError} When the record is at another revision, or gone.
    */
-  async remove(key: string, revision: string): Promise<void> {
+  async remove(key: string, revision?: string): Promise<void> {
     const collection = this._ready();
-    await this._conflicts(key, () => collection.remove(key, { cas: revision }));
+    await this._conflicts(key, () =>
+      collection.remove(key, revision === undefined ? {} : { cas: revision }),
+    );
   }
 
   /**
-   * The records that match, on indexed fields only, without the expired ones.
+   * The records that match, on indexed fields only, without the expired ones; a page of them with
+   * `offset`, only some fields with `select`.
    * @throws {DeveloperError} `leyyo.entity.records.not-indexed`, `leyyo.entity.records.invalid-limit`.
    */
   async find(query: RecordQuery): Promise<SystemRecord<T>[]> {
     this._limit(query.limit);
+    this._offset(query.offset);
     const where = query.where ?? [];
     this._onIndexes([...where.map((c) => c.path), ...(query.orderBy ?? []).map((o) => o.path)]);
     const live = await this._live();
@@ -397,9 +453,22 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
       where: [...where, ...live],
       ...(query.orderBy === undefined ? {} : { orderBy: query.orderBy }),
       limit: query.limit,
+      ...(query.offset === undefined ? {} : { offset: query.offset }),
+      ...(query.select === undefined ? {} : { select: query.select }),
       isConsistent: true,
     });
     return found.map((r) => this._record(r));
+  }
+
+  /**
+   * How many records match, on indexed fields only, without the expired ones: the total of a paged
+   * list.
+   * @throws {DeveloperError} `leyyo.entity.records.not-indexed`.
+   */
+  async count(where: readonly StoreCondition[] = []): Promise<number> {
+    this._onIndexes(where.map((c) => c.path));
+    const live = await this._live();
+    return this._ready().count([...where, ...live], { isConsistent: true });
   }
 
   /**
@@ -425,7 +494,7 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
     this._limit(options.limit);
     const where = options.where ?? [];
     this._onIndexes(where.map((c) => c.path));
-    const now = await this.now();
+    const now = options.now ?? (await this.now());
     const live = this.options.ttl === undefined ? [] : this._liveAt(this.options.ttl, now);
     const found = await this._ready().claimDue({
       paths,
@@ -439,24 +508,27 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
   }
 
   /**
-   * Removes the expired records; how many went (`-1` when the store does not say).
-   * @throws {DeveloperError} `leyyo.entity.records.no-ttl`.
+   * Removes the expired records, or with `field` those whose time there is at or before `now`; how
+   * many went (`-1` when the store does not say).
+   * @throws {DeveloperError} `leyyo.entity.records.no-ttl`, `leyyo.entity.records.not-indexed`,
+   * `leyyo.entity.store.no-capability`.
    */
-  async expire(): Promise<number> {
-    const ttl = this.options.ttl;
+  async expire(options: RecordExpireOptions = {}): Promise<number> {
+    const ttl = options.field ?? this.options.ttl;
     if (ttl === undefined) {
       throw new DeveloperError(
         'leyyo.entity.records.no-ttl',
         `The record collection ${this._label} has no TTL`,
         {
           collection: this._label,
-          hint: 'expire removes the records whose TTL field passed; the collection names none.',
-          fix: "Define the collection with ttl: 'expiresAt'.",
+          hint: 'expire removes the records whose TTL field passed; the collection names none, nor did the call.',
+          fix: "Define the collection with ttl: 'expiresAt', or name an indexed field: expire({ field: 'atMs' }).",
         },
       );
     }
+    this._onIndexes([ttl]);
     const collection = this._ready();
-    return collection.expire(ttl, await this.now());
+    return collection.expire(ttl, options.now ?? (await this.now()));
   }
 
   /**
@@ -580,14 +652,53 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
     }
   }
 
+  /**
+   * Runs a write by revision: a deadlock runs it again (up to 3 times in all), a stale or missing
+   * revision is a `RecordConflictError`.
+   */
   private async _conflicts<R>(key: string, call: () => Promise<R>): Promise<R> {
-    try {
-      return await call();
-    } catch (e) {
-      if (e instanceof StoreChangedError || e instanceof StoreMissingError) {
-        throw RecordConflictError.from(e, { key, collection: this.table });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await call();
+      } catch (e) {
+        if (e instanceof StoreChangedError || e instanceof StoreMissingError) {
+          throw RecordConflictError.from(e, { key, collection: this.table });
+        }
+        if (!this._isRace(e) || attempt >= RACE_TRIES) {
+          throw e;
+        }
       }
-      throw e;
+    }
+  }
+
+  /**
+   * Whether the database stopped a write against another one at once and rolled it back, so it
+   * may run again: a conflict that is not one of the store's own (a taken key, a moved or missing
+   * revision), such as `SqlDeadlockError` of `@leyyo/sql` (MySQL stops one of two inserts of one
+   * key so).
+   */
+  private _isRace(e: unknown): boolean {
+    return (
+      e instanceof ConflictError &&
+      !(e instanceof StoreExistsError) &&
+      !(e instanceof StoreChangedError) &&
+      !(e instanceof StoreMissingError) &&
+      !(e instanceof RecordConflictError)
+    );
+  }
+
+  private _offset(offset: number | undefined): void {
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) {
+      throw new DeveloperError(
+        'leyyo.entity.records.invalid-offset',
+        `The offset of a query of ${this._label} is a whole number from 0`,
+        {
+          collection: this._label,
+          offset,
+          hint: 'offset is how many matching records a page skips.',
+          fix: 'Pass a whole number, e.g. { limit: 20, offset: 40, orderBy: [...] }, or leave it out.',
+        },
+      );
     }
   }
 

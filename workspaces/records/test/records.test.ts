@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, test } from 'vitest';
+import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
@@ -14,8 +14,9 @@ import { MssqlEntityStore } from '@leyyo/entity-mssql';
 import { MysqlEntityStore } from '@leyyo/entity-mysql';
 import { OracleEntityStore } from '@leyyo/entity-oracle';
 import { PostgresEntityStore } from '@leyyo/entity-postgres';
-import { RecordCollection, RecordsConfig } from '@leyyo/entity-records';
+import { RecordCollection, RecordConflictError, RecordsConfig } from '@leyyo/entity-records';
 import { recordStoreSuite } from '@leyyo/entity-records/testing';
+import { SqlDeadlockError } from '@leyyo/sql';
 
 /** The adapter on the memory document store, as the database adapters are on theirs. */
 class MemoryDocumentAdapter extends DocumentEntityStore<DocumentMemory> {
@@ -99,6 +100,44 @@ describe('definitions', () => {
     const store = setup.attach();
     await store.connect();
   };
+
+  test('[entity-t744] a write the database stops as a deadlock runs again: the insert reads again, update and remove write again', async () => {
+    await open();
+    const records = RecordCollection.define<{ n: number }>({ namespace: 'locked', name: 'jobs' });
+    const collection = records.collection;
+    const deadlock = (): SqlDeadlockError =>
+      new SqlDeadlockError({ database: 'main', op: 'insert' });
+    const insert = collection.insert.bind(collection);
+    const inserts = vi
+      .spyOn(collection, 'insert')
+      .mockImplementationOnce(() => Promise.reject(deadlock()))
+      .mockImplementation(insert);
+    const first = await records.insertIfAbsent('a', { n: 1 });
+    assert.equal(first.isInserted, true);
+    assert.equal(inserts.mock.calls.length, 2);
+    const replace = collection.replace.bind(collection);
+    const replaces = vi
+      .spyOn(collection, 'replace')
+      .mockImplementationOnce(() => Promise.reject(deadlock()))
+      .mockImplementation(replace);
+    const updated = await records.update('a', { n: 2 }, first.record.revision);
+    assert.equal(replaces.mock.calls.length, 2);
+    // A stale revision stays a conflict, never a retry.
+    await assert.rejects(records.update('a', { n: 3 }, first.record.revision), RecordConflictError);
+    assert.equal(replaces.mock.calls.length, 3);
+    const remove = collection.remove.bind(collection);
+    const removes = vi
+      .spyOn(collection, 'remove')
+      .mockImplementationOnce(() => Promise.reject(deadlock()))
+      .mockImplementation(remove);
+    await records.remove('a', updated.revision);
+    assert.equal(removes.mock.calls.length, 2);
+    assert.equal(await records.get('a'), undefined);
+    // Three deadlocks in a row: the last one is thrown.
+    inserts.mockImplementation(() => Promise.reject(deadlock()));
+    await assert.rejects(records.insertIfAbsent('b', { n: 1 }), SqlDeadlockError);
+    assert.equal(inserts.mock.calls.length, 5);
+  });
 
   test('[entity-t702] names are snake_case and fit 63 characters with the prefix, else a developer error at definition', () => {
     const codeOf = (call: () => unknown): unknown => {
@@ -278,6 +317,11 @@ describe('definitions', () => {
     });
     assert.match(statement ?? '', /^SELECT TOP \(5\) .* WITH \(UPDLOCK, READPAST, ROWLOCK\)/);
     assert.match(mssql.dialect.deleteWhere('[t]', '1 = 1'), /^DELETE d FROM \[t\] d/);
+    // The joins of the paths a condition reads come with the DELETE, as with a SELECT.
+    assert.equal(
+      mssql.dialect.deleteWhere('[t]', 'j0.v <= 1', ' OUTER APPLY (SELECT 1 AS v) j0'),
+      'DELETE d FROM [t] d OUTER APPLY (SELECT 1 AS v) j0 WHERE j0.v <= 1',
+    );
     const oracle = OracleEntityStore.create('ora').attach();
     assert.equal(oracle.dialect.hasSkipLocked, false);
     assert.equal('claimable' in oracle.dialect, false);

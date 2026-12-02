@@ -296,8 +296,9 @@ class MssqlDialect extends SqlDialect {
     return `SELECT TOP (${String(p.limit)}) ${p.columns} FROM ${p.table} d WITH (UPDLOCK, READPAST, ROWLOCK)${p.from} WHERE ${p.where} ORDER BY ${p.order}`;
   }
 
-  override deleteWhere(table: string, where: string): string {
-    return `DELETE d FROM ${table} d WHERE ${where}`;
+  /** The joins of the paths (`from`) go after the table, as in a `SELECT`. */
+  override deleteWhere(table: string, where: string, from = ''): string {
+    return `DELETE d FROM ${table} d${from} WHERE ${where}`;
   }
 
   override clock(): string {

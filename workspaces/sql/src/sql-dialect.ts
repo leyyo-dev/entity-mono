@@ -75,9 +75,12 @@ export abstract class SqlDialect {
    */
   claimable?(parts: SqlClaimParts): string;
 
-  /** `DELETE` of the rows of `table AS d` that match `where`. */
-  deleteWhere(table: string, where: string): string {
-    return `DELETE FROM ${table} d WHERE ${where}`;
+  /**
+   * `DELETE` of the rows of `table AS d` that match `where`; `from` is the builder's `from()`, the
+   * joins its conditions read (SQL Server's `OUTER APPLY` of a path), empty elsewhere.
+   */
+  deleteWhere(table: string, where: string, from = ''): string {
+    return `DELETE FROM ${table} d${from} WHERE ${where}`;
   }
 
   /**

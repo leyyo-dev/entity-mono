@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-testing",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "description": "The shared tests of the entity packages of the Leyyo platform, on Vitest (entityStoreSuite, entityStoreUniqueSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
@@ -55,12 +55,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.141",
+    "@leyyo/core": "^2.0.144",
     "@leyyo/entity": "^2.0.57",
     "vitest": "^5.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.141",
+    "@leyyo/core": "^2.0.144",
     "@leyyo/entity": "*",
     "@leyyo/test": "^2.0.0"
   }

@@ -213,8 +213,8 @@ class MysqlDialect extends SqlDialect {
   }
 
   /** MySQL's single-table DELETE takes no alias before 8.0.16; the multi-table form always does. */
-  override deleteWhere(table: string, where: string): string {
-    return `DELETE d FROM ${table} d WHERE ${where}`;
+  override deleteWhere(table: string, where: string, from = ''): string {
+    return `DELETE d FROM ${table} d${from} WHERE ${where}`;
   }
 
   /** `NOW(3)` read as UTC milliseconds whatever the session's time zone. */

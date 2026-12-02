@@ -130,6 +130,98 @@ export function recordStoreSuite(create: RecordStoreSuiteFactory): void {
       assert.deepEqual(even.map((r) => r.key).sort(), ['k2', 'k4']);
     });
 
+    test('[entity-t741] pages with an offset and a count, without the expired records, and reads only the selected fields', async () => {
+      const records = await define('pages', {
+        ttl: 'expiresAt',
+        indexes: [{ name: 'state', fields: ['state', 'n'] }],
+      });
+      const now = await records.now();
+      for (let n = 1; n <= 7; n++) {
+        await records.insertIfAbsent(`k${String(n)}`, { state: 'x', n, expiresAt: now + 600_000 });
+      }
+      await records.insertIfAbsent('old', { state: 'x', n: 0, expiresAt: now - 1_000 });
+      await records.insertIfAbsent('other', { state: 'y', n: 9 });
+      const where = [{ path: 'state', op: 'eq' as const, values: ['x'] }];
+      const page = await records.find({
+        where,
+        orderBy: [{ path: 'n', direction: 'desc' }],
+        limit: 3,
+        offset: 2,
+      });
+      assert.deepEqual(
+        page.map((r) => r.key),
+        ['k5', 'k4', 'k3'],
+      );
+      const last = await records.find({
+        where,
+        orderBy: [{ path: 'n', direction: 'desc' }],
+        limit: 3,
+        offset: 6,
+      });
+      assert.deepEqual(
+        last.map((r) => r.key),
+        ['k1'],
+      );
+      assert.equal(await records.count(where), 7);
+      assert.equal(await records.count(), 8);
+      const selected = await records.find({ where, limit: 10, select: ['n'] });
+      assert.equal(selected.length, 7);
+      assert.ok(
+        // A selected record holds only the selected fields, whatever its type says.
+        selected.every((r) => typeof r.value.n === 'number' && !('state' in r.value)),
+      );
+      assert.deepEqual(selected.map((r) => r.value.n).sort(), [1, 2, 3, 4, 5, 6, 7]);
+      // The revision comes with the selected fields, so the record can be written by it.
+      const one = selected.find((r) => r.key === 'k1');
+      assert.ok(one !== undefined && one.revision !== '');
+      await records.remove('k1', one.revision);
+      assert.equal(await records.count(where), 6);
+      await assert.rejects(records.find({ where, limit: 1, offset: -1 }), DeveloperError);
+      await assert.rejects(
+        records.count([{ path: 'claim', op: 'eq', values: ['a'] }]),
+        DeveloperError,
+      );
+    });
+
+    test('[entity-t742] claims and expires at a time the caller gives, and removes a record without its revision', async () => {
+      const records = await define('given', {
+        claims,
+        indexes: [
+          { name: 'state', fields: ['state'] },
+          { name: 'n', fields: ['n'] },
+        ],
+      });
+      const now = await records.now();
+      await records.insertIfAbsent('due', { state: 'ready', n: 20, dueAt: now + 60_000 });
+      assert.deepEqual(await records.claimDue({ limit: 5, leaseMs: 1_000, token: 'a' }), []);
+      // A caller whose round runs at a later time claims what is due then.
+      const at = now + 120_000;
+      const claimed = await records.claimDue({ limit: 5, leaseMs: 30_000, token: 'b', now: at });
+      assert.deepEqual(
+        claimed.map((r) => r.key),
+        ['due'],
+      );
+      assert.equal(claimed[0]?.value.claimUntil, at + 30_000);
+      // Expiry on an indexed field that is no TTL, at the caller's time.
+      await records.insertIfAbsent('n5', { state: 'old', n: 5 });
+      await records.insertIfAbsent('n9', { state: 'old', n: 9 });
+      const removed = await records.expire({ field: 'n', now: 5 });
+      assert.ok(removed === -1 || removed === 1, `removed ${String(removed)}`);
+      assert.equal(await records.get('n5'), undefined);
+      assert.equal((await records.get('n9'))?.value.n, 9);
+      await assert.rejects(records.expire({ field: 'claim' }), DeveloperError);
+      await assert.rejects(records.expire(), DeveloperError);
+      // Removed as it is: any revision goes; a missing record is a conflict.
+      await records.update(
+        'n9',
+        { state: 'old', n: 10 },
+        (await records.get('n9'))?.revision ?? '',
+      );
+      await records.remove('n9');
+      assert.equal(await records.get('n9'), undefined);
+      await assert.rejects(records.remove('n9'), RecordConflictError);
+    });
+
     test('[entity-t698] an expired record reads as missing, gives way to an insert and is removed by expire', async () => {
       const records = await define('ttl', { ttl: 'expiresAt' });
       const now = await records.now();

@@ -4,11 +4,15 @@ import { DocumentCouchbase } from '@leyyo/document-couchbase';
 import { DocumentMongodb } from '@leyyo/document-mongodb';
 import { CouchbaseEntityStore } from '@leyyo/entity-couchbase';
 import { MongoEntityStore } from '@leyyo/entity-mongodb';
+import { MssqlEntityStore } from '@leyyo/entity-mssql';
 import { MysqlEntityStore } from '@leyyo/entity-mysql';
+import { OracleEntityStore } from '@leyyo/entity-oracle';
 import { PostgresEntityStore } from '@leyyo/entity-postgres';
 import { recordStoreSuite } from '@leyyo/entity-records/testing';
 import type { SqlServerOptions } from '@leyyo/sql';
+import { SqlMssql } from '@leyyo/sql-mssql';
 import { SqlMysql } from '@leyyo/sql-mysql';
+import { SqlOracle } from '@leyyo/sql-oracle';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 
 // The record layer on real servers, each when its keys are set (the keys of the drivers' configs);
@@ -63,6 +67,61 @@ describe.skipIf(testTool.envOf('SQL_MYSQL')['host'] === undefined)(
         store,
         dispose: async () => {
           await database.execute(`DROP DATABASE IF EXISTS ${name}`);
+          await database.close();
+        },
+      };
+    });
+  },
+  SERVER_MS,
+);
+
+describe.skipIf(testTool.envOf('SQL_MSSQL')['host'] === undefined)(
+  'mssql',
+  () => {
+    recordStoreSuite(async (name) => {
+      const prefix = name.replaceAll('_', '-');
+      const database = SqlMssql.create(`${prefix}-db`)
+        .configure(sql('SQL_MSSQL'))
+        .native({ options: { trustServerCertificate: true } })
+        .attach();
+      await database.connect();
+      await database.execute(`CREATE SCHEMA ${name}`);
+      const store = MssqlEntityStore.create(prefix).database(database).schema(name).attach();
+      await store.connect();
+      return {
+        store,
+        dispose: async () => {
+          const { rows } = await database.execute<{ name: string }>(
+            `SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID('${name}')`,
+          );
+          for (const row of rows) {
+            await database.execute(`DROP TABLE [${name}].[${row.name}]`);
+          }
+          await database.execute(`DROP SCHEMA [${name}]`);
+          await database.close();
+        },
+      };
+    });
+  },
+  SERVER_MS,
+);
+
+// SQL_ORACLE_USER may create and drop users (system): each run is a user of its own.
+describe.skipIf(testTool.envOf('SQL_ORACLE')['host'] === undefined)(
+  'oracle',
+  () => {
+    recordStoreSuite(async (name) => {
+      const prefix = name.replaceAll('_', '-');
+      const database = SqlOracle.create(`${prefix}-db`).configure(sql('SQL_ORACLE')).attach();
+      await database.connect();
+      await database.execute(`CREATE USER "${name}" NO AUTHENTICATION`);
+      await database.execute(`ALTER USER "${name}" QUOTA UNLIMITED ON USERS`);
+      const store = OracleEntityStore.create(prefix).database(database).schema(name).attach();
+      await store.connect();
+      return {
+        store,
+        dispose: async () => {
+          await database.execute(`DROP USER "${name}" CASCADE`);
           await database.close();
         },
       };

@@ -91,9 +91,7 @@ export const jobs = RecordCollection.define<Job>({
   ```
 
   A unique index reads `unique index`, a partial one ends with `partial`. The step runs `ensure()`
-  of each collection up to 3 times: pods (or Jobs) that run it together race on PostgreSQL's
-  catalog, where `CREATE ... IF NOT EXISTS` fails against a creation still running; the next try
-  finds the objects. A developer error is thrown at once. A collection defined again with the same
+  of each collection, which runs up to 3 times by itself (below). A collection defined again with the same
   namespace, name and store (two features, or two copies of one feature store) replaces the one in
   the step, so it is made once and the step is added once. A store name that is not kebab-case is
   `leyyo.entity.records.invalid-store` at `define`.
@@ -101,7 +99,7 @@ export const jobs = RecordCollection.define<Job>({
 - **The start makes and checks the schema.** `start()` then makes the table and its indexes where
   `schemaSteps.isOnStart()` of `@leyyo/core` says so (the feature's own key first, then
   `SCHEMA_ON_START`; by default in `development` and `test`, never in `staging`, `production` or a
-  run of `leyyo run`), with the same retries, so a developer needs neither the command nor
+  run of `leyyo run`), with the retries of `ensure()`, so a developer needs neither the command nor
   `shouldCreateCollections`. A feature with a key of its own (`DELAYED_SCHEMA_ON_START`) hands it
   over at `define`, read when `start()` runs: `schemaOnStart: () =>
 config.get(DelayedSchemaConfig).onStart`; its `false` keeps the start from making the table,
@@ -120,15 +118,19 @@ config.get(DelayedSchemaConfig).onStart`; its `false` keeps the start from makin
   | ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
   | PostgreSQL                                | `pg_class` and `pg_index`, in the store's schema or `current_schema()`                                    |
   | MySQL 8                                   | `information_schema.TABLES` and `.STATISTICS`, in the store's schema or `DATABASE()`                      |
-  | SQL Server                                | `sys.tables` and `sys.indexes` by `OBJECT_ID` of the table (not yet run on a server)                      |
-  | Oracle                                    | `all_tables` and `all_indexes` of the schema or the current one (not yet run on a server)                 |
+  | SQL Server                                | `sys.tables` and `sys.indexes` by `OBJECT_ID` of the table                                                |
+  | Oracle                                    | `all_tables` and `all_indexes` of the schema or the current one                                           |
   | MongoDB                                   | `listCollections` and `listIndexes`; MongoDB makes a collection on the first write, but never its indexes |
   | memory                                    | not checked (a collection is made on first use); `.strictSchema(true)` of its setup checks, for tests     |
   | Couchbase, Cosmos DB, DynamoDB, Firestore | not checked: `@leyyo/document` has no way to ask yet, so the first write meets a missing object as before |
   | ClickHouse                                | not checked (a replica; no record collection with a TTL or claims runs on it)                             |
 
-- **`ensure()`** creates the table and its indexes unless they exist, once (the schema step and
-  the start add the retries); never on every connect. **`plan()`** is the collection's line of the
+- **`ensure()`** creates the table and its indexes unless they exist, once; never on every
+  connect. Pods (or Jobs) that run it together race on PostgreSQL's catalog, where
+  `CREATE ... IF NOT EXISTS` fails against a creation still running (`pg_type_typname_nsp_index`,
+  `type ... already exists`), so a failed run goes again, up to 3 times in all: the next finds the
+  objects. A failure that stays (a missing permission) is thrown by the last try, a developer
+  error at once; a feature store needs no retry of its own (entity-t743). **`plan()`** is the collection's line of the
   step's plan.
 - **Config first.** A script or a test that uses a record collection outside an application loads
   the config first (`config.load(...)`, as `lifecycle.start` does), since the table prefix is read
@@ -136,18 +138,34 @@ config.get(DelayedSchemaConfig).onStart`; its `false` keeps the start from makin
 
 ## Reading and writing
 
-| Call                                           | What it does                                                                                                           |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `get(key)`                                     | the record, or `undefined` (also when it expired)                                                                      |
-| `insertIfAbsent(key, value)`                   | `{ isInserted, record }`: inserts, or returns the record there; an expired one is removed first, under its revision    |
-| `update(key, value, revision)`                 | replaces at the revision read; `RecordConflictError` (409) when it moved on or is gone                                 |
-| `remove(key, revision)`                        | removes at the revision read; `RecordConflictError` the same way                                                       |
-| `find({ where, orderBy, limit })`              | the live records; conditions and orders only on indexed fields (`leyyo.entity.records.not-indexed`), `limit` 1 to 1000 |
-| `claimDue({ limit, leaseMs, token?, where? })` | claims the due records atomically (below)                                                                              |
-| `expire()`                                     | removes the expired records; how many went                                                                             |
-| `now()`                                        | the store's clock                                                                                                      |
+| Call                                                 | What it does                                                                                                                                 |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get(key)`                                           | the record, or `undefined` (also when it expired)                                                                                            |
+| `insertIfAbsent(key, value)`                         | `{ isInserted, record }`: inserts, or returns the record there; an expired one is removed first, under its revision                          |
+| `update(key, value, revision)`                       | replaces at the revision read; `RecordConflictError` (409) when it moved on or is gone                                                       |
+| `remove(key, revision?)`                             | removes at the revision read, or as it is without one; `RecordConflictError` the same way                                                    |
+| `find({ where, orderBy, limit, offset?, select? })`  | the live records; conditions and orders only on indexed fields (`leyyo.entity.records.not-indexed`), `limit` 1 to 1000, a page with `offset` |
+| `count(where?)`                                      | how many live records match, on indexed fields: the total of a paged list                                                                    |
+| `claimDue({ limit, leaseMs, token?, where?, now? })` | claims the due records atomically (below), at the store's clock or at `now`                                                                  |
+| `expire({ field?, now? })`                           | removes the expired records, or those whose indexed `field` is at or before `now` (the store's clock without it); how many went              |
+| `now()`                                              | the store's clock                                                                                                                            |
 
 A record comes as `{ key, value, revision }`; the revision is the store's CAS.
+
+- **Pages.** `find` with `offset` (a whole number from 0; give an `orderBy` with it) and `count`
+  with the same conditions make a paged list with its total. `select` reads only the given dotted
+  paths of each record, indexed or not, with the key and the revision (the document stores push it
+  down; the SQL and memory stores leave the rest out after reading), so a record read so can still
+  be removed by its revision or without one (entity-t741).
+- **A time the caller gives.** A store whose contract passes the time in (a sender's round read
+  from `now()` once, a purge before a given time) gives it as `now` to `claimDue` and `expire`;
+  `expire({ field })` removes by an indexed time field that is no TTL, so those records never read
+  as missing before the purge (entity-t742).
+- **Races of the database.** A write the database stops against another one at once and rolls back
+  (`SqlDeadlockError` of `@leyyo/sql`; MySQL stops one of two inserts of one key so) runs again:
+  `insertIfAbsent` reads again, `update` and `remove` write again, up to 3 times in all; a stale
+  revision stays a `RecordConflictError` (entity-t744). A feature store needs no retry of its own
+  for them.
 
 - **TTL.** The TTL field holds the time the record expires (milliseconds since the epoch). An
   expired record reads as missing at once (`get`, `find`, `insertIfAbsent`, `claimDue`), whether
@@ -193,8 +211,10 @@ A record comes as `{ key, value, revision }`; the revision is the store's CAS.
 ## Testing
 
 `@leyyo/entity-records/testing` has `recordStoreSuite(create)` on Vitest: writes by revision,
-indexed queries, TTL, claims (also claimers at once), the clock and the start's strict schema
-check (with `SCHEMA_ON_START` off), on any store. It loads the
+indexed queries, pages, counts and `select`, TTL, claims (also claimers at once) and the time a
+caller gives, the clock and the start's strict schema check (with `SCHEMA_ON_START` off), on any
+store. It runs on the memory stores always, and on PostgreSQL, MySQL, SQL Server, Oracle, MongoDB
+and Couchbase when their keys are set (`test/servers.test.ts`). It loads the
 config with default values when nothing loaded it.
 
 ## What a feature store implements on it

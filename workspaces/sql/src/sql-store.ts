@@ -729,7 +729,8 @@ export class SqlStoreCollection extends StoreCollection<string> {
     return this._inTransaction(claim.token, async (session) => {
       const sql = d.builder('d.' + d.quote('value'));
       const where = sql.where(this.claimWhere(claim));
-      const order = d.order(sql.orderKey(claim.paths.due), 'asc');
+      // The key breaks ties of the due time, so records due at once go in one order everywhere.
+      const order = `${d.order(sql.orderKey(claim.paths.due), 'asc')}, d.${d.quote('key')} ASC`;
       const statement = claimable({
         columns: this._columns(),
         table: this.table,
@@ -756,7 +757,11 @@ export class SqlStoreCollection extends StoreCollection<string> {
     const d = this._dialect;
     const sql = d.builder('d.' + d.quote('value'));
     const where = sql.where([{ path, op: 'lte', values: [now] }]);
-    const result = await this._runAll(undefined, d.deleteWhere(this.table, where), sql.parameters);
+    const result = await this._runAll(
+      undefined,
+      d.deleteWhere(this.table, where, sql.from()),
+      sql.parameters,
+    );
     return result.affected;
   }
 
