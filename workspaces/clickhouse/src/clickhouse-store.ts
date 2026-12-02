@@ -12,6 +12,7 @@ import {
   storeCheck,
   type PooledConnectionRef,
   type StoreCapabilities,
+  type StoreRecordCapabilities,
   type StoreGroupQuery,
   type StoreGroupResult,
   type StoreIndex,
@@ -108,6 +109,14 @@ export class ClickhouseEntityStore extends PooledEntityStore<ColumnarClickhouse>
   /** No unique indexes and no transactions. */
   get capabilities(): StoreCapabilities {
     return { hasUniqueIndexes: false, hasTransactions: false };
+  }
+
+  /**
+   * None of the record layer: ClickHouse has no compare-and-set to claim or sweep under, and it is
+   * a replica fed from the outbox, never the owner of system records.
+   */
+  override get recordCapabilities(): StoreRecordCapabilities {
+    return { claimDue: 'none', expire: 'none', clock: 'none' };
   }
 
   /**

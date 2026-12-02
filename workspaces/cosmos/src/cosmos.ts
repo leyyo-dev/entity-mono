@@ -1,3 +1,4 @@
+import type { StoreRecordCapabilities } from '@leyyo/entity';
 import {
   COSMOS_DEFAULT_PARTITION,
   DocumentCosmos,
@@ -39,6 +40,18 @@ export class CosmosEntityStore extends DocumentEntityStore<DocumentCosmos> {
     options: Readonly<Partial<DocumentEntityStoreOptions<DocumentCosmos>>>,
   ) {
     super('cosmos', name, options.store, DocumentCosmos, options.hasIsolationKeys);
+  }
+
+  /** Claims by CAS and sweeps; the clock is the account's (`GetCurrentTimestamp()`). */
+  override get recordCapabilities(): StoreRecordCapabilities {
+    return { claimDue: 'fallback', expire: 'fallback', clock: 'native' };
+  }
+
+  protected override async readClock(): Promise<number> {
+    const { resources } = await this.native.connected.container.items
+      .query<number>('SELECT VALUE GetCurrentTimestamp()')
+      .fetchAll();
+    return Number(resources[0]);
   }
 }
 

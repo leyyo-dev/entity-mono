@@ -1,0 +1,155 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                      ░██   ░██   ░██
+                      ░██         ░██
+ ░███████ ░████████░████████░██░████████░██    ░██
+░██    ░██░██    ░██  ░██   ░██   ░██   ░██    ░██
+░█████████░██    ░██  ░██   ░██   ░██   ░██    ░██
+░██       ░██    ░██  ░██   ░██   ░██   ░██   ░███
+ ░███████ ░██    ░██   ░████░██    ░████ ░█████░██
+                                               ░██
+                                         ░███████
+
+                                                   ░██
+                                                   ░██
+░██░████░███████  ░███████  ░███████ ░██░████░████████ ░███████
+░███   ░██    ░██░██    ░██░██    ░██░███   ░██    ░██░██
+░██    ░█████████░██       ░██    ░██░██    ░██    ░██ ░███████
+░██    ░██       ░██    ░██░██    ░██░██    ░██   ░███       ░██
+░██     ░███████  ░███████  ░███████ ░██     ░█████░██ ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 entity
+🟩 records
+🟩 experimental
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+Stability: experimental — 0.x, no stability promise yet.
+
+# @leyyo/entity-records
+
+System records on any entity store of `@leyyo/entity`: the jobs, deliveries, leases, upload parts
+and idempotency keys that features keep for themselves. A thin layer over `EntityStore` without
+the meanings of an entity (no cache, events, outbox, history, trash, isolation or schema
+versions), so a feature writes no SQL or document driver of its own: it defines its collection
+once and runs on every database the entity stores run on.
+
+## Defining a collection
+
+```ts
+import { RecordCollection } from '@leyyo/entity-records';
+
+interface Job {
+  state: 'pending' | 'done';
+  dueAt: number; // milliseconds since the epoch
+  claim?: string;
+  claimUntil?: number | null;
+  expiresAt?: number;
+}
+
+export const jobs = RecordCollection.define<Job>({
+  namespace: 'delayed', // the feature
+  name: 'jobs', // the table is leyyo_delayed_jobs
+  store: 'main', // the entity store, `main` when left out
+  indexes: [{ name: 'state', fields: ['state'] }],
+  ttl: 'expiresAt', // indexed as `ttl`
+  claims: { due: 'dueAt', token: 'claim', until: 'claimUntil' }, // `due` indexed as `due`
+});
+```
+
+- **Names.** The table or collection is `{prefix}{namespace}_{name}`; the prefix is
+  `LEYYO_TABLE_PREFIX` (`RecordsConfig`), `leyyo_` by default, snake_case ending with `_`, or empty.
+  Indexes are `ix_{table}_{index}`. Every part is snake_case and every name at most 63 characters
+  (PostgreSQL's limit, the shortest): a name that breaks it is the developer error
+  `leyyo.entity.records.invalid-name` at `define` (checked with the default prefix) and again at
+  `start` with the configured one (`leyyo.entity.records.invalid-prefix` for a prefix of another
+  form). `define` reads no config; the name is resolved on first use.
+- **`start()`** finds the entity store and checks its capabilities (below): a collection with a
+  TTL or claims needs the clock, a TTL needs `expire`, claims need `claimDue`. A store that has
+  `none` of one stops the start with `leyyo.entity.store.no-capability`, naming it. Call it at
+  bootstrap after the store connects; any other call does it on first use too.
+- **`ensure()`** creates the table and its indexes unless they exist; a schema step, never on
+  every connect.
+
+## Reading and writing
+
+| Call                                           | What it does                                                                                                           |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `get(key)`                                     | the record, or `undefined` (also when it expired)                                                                      |
+| `insertIfAbsent(key, value)`                   | `{ isInserted, record }`: inserts, or returns the record there; an expired one is removed first, under its revision    |
+| `update(key, value, revision)`                 | replaces at the revision read; `RecordConflictError` (409) when it moved on or is gone                                 |
+| `remove(key, revision)`                        | removes at the revision read; `RecordConflictError` the same way                                                       |
+| `find({ where, orderBy, limit })`              | the live records; conditions and orders only on indexed fields (`leyyo.entity.records.not-indexed`), `limit` 1 to 1000 |
+| `claimDue({ limit, leaseMs, token?, where? })` | claims the due records atomically (below)                                                                              |
+| `expire()`                                     | removes the expired records; how many went                                                                             |
+| `now()`                                        | the store's clock                                                                                                      |
+
+A record comes as `{ key, value, revision }`; the revision is the store's CAS.
+
+- **TTL.** The TTL field holds the time the record expires (milliseconds since the epoch). An
+  expired record reads as missing at once (`get`, `find`, `insertIfAbsent`, `claimDue`), whether
+  or not `expire` ran; `expire` only frees the space. Run it from a scheduled job.
+- **Claims.** `claimDue` claims up to `limit` records whose due field is at or before the store's
+  `now`, whose claim is missing, `null` or ran out, and that match `where`, the earliest due first,
+  and writes `token` and `now + leaseMs` into them. Claimers at once never get the same record. A
+  claimer finishes a record with `update` or `remove` at the revision the claim returned; one that
+  dies leaves it to be claimed again when the lease runs out.
+- **Clock.** `now()` reads the store's clock and keeps its offset to the process clock for
+  `clockRefreshMs` (10 s by default; `0` reads it every time), so due times, leases and TTLs are
+  compared with one clock on every pod.
+
+## Store capabilities
+
+`claimDue`, `expire` and `now` are capabilities of the entity store
+(`EntityStore.recordCapabilities`), each `native`, `fallback` or `none`:
+
+| Store      | `claimDue`                                                         | `expire`             | clock                                                      |
+| ---------- | ------------------------------------------------------------------ | -------------------- | ---------------------------------------------------------- |
+| PostgreSQL | native: `FOR UPDATE OF d SKIP LOCKED` with `LIMIT`                 | native: one `DELETE` | native: `clock_timestamp()`                                |
+| MySQL 8    | native: `FOR UPDATE SKIP LOCKED` with `LIMIT`                      | native: one `DELETE` | native: `NOW(3)`                                           |
+| SQL Server | native: `TOP (n)` with `UPDLOCK, READPAST, ROWLOCK`                | native: one `DELETE` | native: `SYSUTCDATETIME()`                                 |
+| Oracle     | fallback: CAS loop (Oracle refuses `SKIP LOCKED` with a row limit) | native: one `DELETE` | native: `SYSTIMESTAMP`                                     |
+| MongoDB    | fallback: CAS loop                                                 | fallback: sweep      | native: `localTime` of `hello`                             |
+| Couchbase  | fallback: CAS loop                                                 | fallback: sweep      | native: `NOW_MILLIS()`                                     |
+| Cosmos DB  | fallback: CAS loop                                                 | fallback: sweep      | native: `GetCurrentTimestamp()`                            |
+| Firestore  | fallback: CAS loop                                                 | fallback: sweep      | fallback: the server time of a write (`leyyo_clock/clock`) |
+| DynamoDB   | fallback: CAS loop                                                 | fallback: sweep      | fallback: the process clock (no server time)               |
+| memory     | fallback: CAS loop                                                 | fallback: sweep      | native: the process clock, or the setup's `.clock(...)`    |
+| ClickHouse | none                                                               | none                 | none (a replica, never the owner of records)               |
+
+- The **CAS loop** reads the due records, writes each under the CAS it read (a record another
+  claimer took fails its CAS and is left) and reads again while records were lost.
+- The **sweep** removes each expired record under its CAS, so one written again meanwhile stays.
+- **DynamoDB** has no clock to read: the pods need synchronized clocks (NTP, as on AWS), and a
+  lease should be longer than their skew.
+- Native TTL indexes (MongoDB, Cosmos DB, DynamoDB, Couchbase) need the document stores to write
+  their own expiry form (a BSON date, a `ttl` in seconds, an expiry of the mutation), which
+  `@leyyo/document` does not offer yet; until then the sweep removes them, and reads never depend
+  on it.
+
+## Testing
+
+`@leyyo/entity-records/testing` has `recordStoreSuite(create)` on Vitest: writes by revision,
+indexed queries, TTL, claims (also claimers at once) and the clock, on any store. It loads the
+config with default values when nothing loaded it.
+
+## What a feature store implements on it
+
+A feature (idempotency, locks, delayed jobs, webhooks) keeps its own small store in its own
+monorepo:
+
+- a `RecordCollection.define` with its namespace, name, the indexes of its queries, its TTL field
+  and, for work that waits, its claim fields;
+- `start()` at its bootstrap and `ensure()` in its schema step;
+- its state changes as `update` / `remove` at the revision it read, treating
+  `RecordConflictError` as "someone else got there first";
+- times from `now()` (due times, TTLs, leases), never from `Date.now()`;
+- a scheduled `expire()` when it has a TTL.

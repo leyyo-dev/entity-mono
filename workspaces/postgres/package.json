@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-postgres",
-  "version": "2.0.22",
+  "version": "2.0.23",
   "description": "Entity stores of @leyyo/entity on PostgreSQL, over @leyyo/sql-postgres: a (key, value jsonb, cas) table per collection",
   "keywords": [
     "leyyo",
@@ -56,14 +56,14 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.137",
+    "@leyyo/core": "^2.0.138",
     "@leyyo/entity": "^2.0.0",
     "@leyyo/entity-sql": "^2.0.0",
     "@leyyo/sql": "^2.0.0",
     "@leyyo/sql-postgres": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.137",
+    "@leyyo/core": "^2.0.138",
     "@leyyo/entity": "*",
     "@leyyo/entity-sql": "*",
     "@leyyo/entity-testing": "*",

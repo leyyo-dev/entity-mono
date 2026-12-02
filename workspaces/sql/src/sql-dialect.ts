@@ -1,6 +1,17 @@
 import type { StoreIndex } from '@leyyo/entity';
 import type { SqlBuilder } from './sql-builder.ts';
 
+/** The parts of a claim statement (`SqlDialect.claimable`), each as SQL text but the limit. */
+export interface SqlClaimParts {
+  readonly columns: string;
+  readonly table: string;
+  /** The joins of the paths, after the table. */
+  readonly from: string;
+  readonly where: string;
+  readonly order: string;
+  readonly limit: number;
+}
+
 /**
  * What differs between SQL databases for an entity store: names, placeholders, the JSON type, row
  * locks, windows, tables and indexes, and how a broken key is told. Each adapter gives one.
@@ -48,6 +59,34 @@ export abstract class SqlDialect {
 
   /** `SELECT columns FROM table AS d WHERE where`, locking the rows until the transaction ends. */
   abstract locked(columns: string, table: string, where: string): string;
+
+  /**
+   * Whether the dialect has `claimable`: the database locks rows and skips those locked by others
+   * (`FOR UPDATE SKIP LOCKED`, `READPAST`) together with a row limit.
+   */
+  get hasSkipLocked(): boolean {
+    return this.claimable !== undefined;
+  }
+
+  /**
+   * `SELECT columns FROM table AS d` of at most `limit` rows that match `where`, in `order`,
+   * locking them until the transaction ends and skipping rows other transactions hold. A dialect
+   * whose database cannot leaves it out, so claims fall back to a CAS loop.
+   */
+  claimable?(parts: SqlClaimParts): string;
+
+  /** `DELETE` of the rows of `table AS d` that match `where`. */
+  deleteWhere(table: string, where: string): string {
+    return `DELETE FROM ${table} d WHERE ${where}`;
+  }
+
+  /**
+   * A statement whose one row holds the database's clock in milliseconds since the epoch as `t`;
+   * `undefined` when the dialect has none (the store then has no clock).
+   */
+  clock(): string | undefined {
+    return undefined;
+  }
 
   /** The window of a query; `isOrdered` tells whether it has an ORDER BY already. */
   abstract window(

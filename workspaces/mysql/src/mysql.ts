@@ -2,6 +2,7 @@ import type { StoreAny, StoreGroupValue, StoreIndex, StoreScalar } from '@leyyo/
 import {
   SqlBuilder,
   SqlDialect,
+  type SqlClaimParts,
   SqlEntityStore,
   SqlEntityStoreSetup,
   type SqlEntityStoreOptions,
@@ -205,6 +206,20 @@ class MysqlDialect extends SqlDialect {
 
   locked(columns: string, table: string, where: string): string {
     return `SELECT ${columns} FROM ${table} d WHERE ${where} FOR UPDATE`;
+  }
+
+  override claimable(p: SqlClaimParts): string {
+    return `SELECT ${p.columns} FROM ${p.table} d${p.from} WHERE ${p.where} ORDER BY ${p.order} LIMIT ${String(p.limit)} FOR UPDATE SKIP LOCKED`;
+  }
+
+  /** MySQL's single-table DELETE takes no alias before 8.0.16; the multi-table form always does. */
+  override deleteWhere(table: string, where: string): string {
+    return `DELETE d FROM ${table} d WHERE ${where}`;
+  }
+
+  /** `NOW(3)` read as UTC milliseconds whatever the session's time zone. */
+  override clock(): string {
+    return 'SELECT CAST(UNIX_TIMESTAMP(NOW(3)) * 1000 AS SIGNED) AS t';
   }
 
   window(limit: number | undefined, offset: number | undefined): string {

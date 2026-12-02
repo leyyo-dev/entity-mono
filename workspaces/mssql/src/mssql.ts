@@ -2,6 +2,7 @@ import type { StoreAny, StoreGroupValue, StoreIndex, StoreScalar } from '@leyyo/
 import {
   SqlBuilder,
   SqlDialect,
+  type SqlClaimParts,
   SqlEntityStore,
   SqlEntityStoreSetup,
   type SqlEntityStoreOptions,
@@ -288,6 +289,19 @@ class MssqlDialect extends SqlDialect {
 
   locked(columns: string, table: string, where: string): string {
     return `SELECT ${columns} FROM ${table} d WITH (UPDLOCK, ROWLOCK, HOLDLOCK) WHERE ${where}`;
+  }
+
+  /** `READPAST` skips the rows other transactions lock; `UPDLOCK` holds the taken ones. */
+  override claimable(p: SqlClaimParts): string {
+    return `SELECT TOP (${String(p.limit)}) ${p.columns} FROM ${p.table} d WITH (UPDLOCK, READPAST, ROWLOCK)${p.from} WHERE ${p.where} ORDER BY ${p.order}`;
+  }
+
+  override deleteWhere(table: string, where: string): string {
+    return `DELETE d FROM ${table} d WHERE ${where}`;
+  }
+
+  override clock(): string {
+    return "SELECT DATEDIFF_BIG(millisecond, '1970-01-01', SYSUTCDATETIME()) AS t";
   }
 
   window(limit: number | undefined, offset: number | undefined, isOrdered: boolean): string {

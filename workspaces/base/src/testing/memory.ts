@@ -7,6 +7,7 @@ import {
   EntityStoreSetup,
   EntityStore,
   type StoreCapabilities,
+  type StoreRecordCapabilities,
   type StoreGroupQuery,
   type StoreIndex,
   type StoreGroupResult,
@@ -55,6 +56,7 @@ const copy = (value: StoreValue): StoreValue => structuredClone(value);
 interface MemoryStoreOptions {
   readonly hasUniqueIndexes: boolean;
   readonly hasIsolationKeys: boolean;
+  readonly clock: () => number;
 }
 
 /** The setup of `MemoryEntityStore`: `.uniqueIndexes(...)`, `.isolationKeys(...)`, `.attach()`. */
@@ -76,6 +78,14 @@ export class MemoryStoreSetup extends EntityStoreSetup<MemoryEntityStore, Memory
   isolationKeys(isOn: boolean): this {
     return this.set('hasIsolationKeys', isOn);
   }
+
+  /**
+   * The clock of the store (`EntityStore.now`), in milliseconds since the epoch; `Date.now` by
+   * default. A test gives its own to move time: `.clock(() => at)`.
+   */
+  clock(clock: () => number): this {
+    return this.set('clock', clock);
+  }
 }
 
 /**
@@ -89,6 +99,7 @@ export class MemoryEntityStore extends EntityStore<Data> {
   private readonly _counters = new Map<string, number>();
   private readonly _uniques = new Map<string, Map<string, StoreIndex>>();
   private readonly _hasUniqueIndexes: boolean;
+  private readonly _clock: () => number;
   private _isConnected = false;
   private _cas = 0;
 
@@ -96,7 +107,13 @@ export class MemoryEntityStore extends EntityStore<Data> {
   static create(name?: string): MemoryStoreSetup {
     return new MemoryStoreSetup(
       name,
-      (o, n) => new MemoryEntityStore(n, o.hasUniqueIndexes ?? true, o.hasIsolationKeys ?? false),
+      (o, n) =>
+        new MemoryEntityStore(
+          n,
+          o.hasUniqueIndexes ?? true,
+          o.hasIsolationKeys ?? false,
+          o.clock ?? Date.now,
+        ),
     );
   }
 
@@ -104,9 +121,11 @@ export class MemoryEntityStore extends EntityStore<Data> {
     name: string | undefined,
     hasUniqueIndexes: boolean,
     hasIsolationKeys: boolean,
+    clock: () => number,
   ) {
     super('memory', name, hasIsolationKeys);
     this._hasUniqueIndexes = hasUniqueIndexes;
+    this._clock = clock;
   }
 
   /**
@@ -128,6 +147,11 @@ export class MemoryEntityStore extends EntityStore<Data> {
    */
   get capabilities(): StoreCapabilities {
     return { hasUniqueIndexes: this._hasUniqueIndexes, hasTransactions: true };
+  }
+
+  /** Claims and sweeps by CAS like a document store; the clock is the process's (or the setup's). */
+  override get recordCapabilities(): StoreRecordCapabilities {
+    return { claimDue: 'fallback', expire: 'fallback', clock: 'native' };
   }
 
   /**
@@ -218,6 +242,10 @@ export class MemoryEntityStore extends EntityStore<Data> {
 
   protected sendPing(): Promise<void> {
     return Promise.resolve();
+  }
+
+  protected override readClock(): Promise<number> {
+    return Promise.resolve(this._clock());
   }
 
   protected async runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {

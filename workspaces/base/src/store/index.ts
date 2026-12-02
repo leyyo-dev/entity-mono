@@ -1,5 +1,8 @@
 export {
+  STORE_MAX_CLAIM,
   StoreCollection,
+  type StoreClaim,
+  type StoreClaimPaths,
   type StoreIncrement,
   type StoreIndex,
   type StorePatch,
@@ -43,9 +46,11 @@ export {
   type StoreWhere,
 } from './query.ts';
 export { EntityStoreSetup, type EntityStoreFactory } from './setup.ts';
+export { StoreCapabilityModeItems, type StoreCapabilityMode } from './store-capability-mode.ts';
 export {
   ENTITY_DEFAULT_NAME,
   EntityStore,
   type StoreCapabilities,
+  type StoreRecordCapabilities,
   type StoreTransaction,
 } from './store.ts';

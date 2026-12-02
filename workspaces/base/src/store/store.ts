@@ -1,6 +1,7 @@
 import { BaseError, DeveloperError } from '@leyyo/core';
 import type { StoreCollection, StoreRecord, StoreValue } from './collection.ts';
 import type { EntityConnectionScope } from './entity-connection-scope.ts';
+import type { StoreCapabilityMode } from './store-capability-mode.ts';
 import { StoreFailedError } from './errors/store-failed.error.ts';
 import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
 
@@ -17,6 +18,35 @@ export interface StoreCapabilities {
   /** `transaction` is atomic across records and collections. */
   readonly hasTransactions: boolean;
 }
+
+/**
+ * How the store gives the capabilities of the record layer (`@leyyo/entity-records`); a record
+ * collection that needs one the store has `none` of stops the start with a `DeveloperError`.
+ */
+export interface StoreRecordCapabilities {
+  /**
+   * `StoreCollection.claimDue`: `native` with a row lock that skips locked rows (`FOR UPDATE SKIP
+   * LOCKED`, `READPAST`), `fallback` with a compare-and-set loop.
+   */
+  readonly claimDue: StoreCapabilityMode;
+  /**
+   * `StoreCollection.expire`: `native` in one statement of the database (or by its TTL index),
+   * `fallback` by a sweep that removes each expired record under its CAS.
+   */
+  readonly expire: StoreCapabilityMode;
+  /**
+   * `EntityStore.now`: `native` from the database's clock, `fallback` from the server time of a
+   * write or the process clock (the adapter's README says which).
+   */
+  readonly clock: StoreCapabilityMode;
+}
+
+/** The record capabilities of a store that does not say: CAS loops and sweeps, no clock. */
+const DEFAULT_RECORD_CAPABILITIES: StoreRecordCapabilities = {
+  claimDue: 'fallback',
+  expire: 'fallback',
+  clock: 'none',
+};
 
 /**
  * The work of a transaction: every read and write goes through it, and either all writes happen
@@ -98,6 +128,45 @@ export abstract class EntityStore<N = unknown> {
   /** What the adapter supports natively. */
   abstract get capabilities(): StoreCapabilities;
 
+  /**
+   * How the adapter gives the capabilities of the record layer; by default a CAS loop for
+   * `claimDue`, a sweep for `expire` and no clock. Adapters override it.
+   */
+  get recordCapabilities(): StoreRecordCapabilities {
+    return DEFAULT_RECORD_CAPABILITIES;
+  }
+
+  /**
+   * The store's own clock in milliseconds since the epoch (UTC), so every pod compares due times,
+   * leases and TTLs with one clock.
+   * @throws {DeveloperError} `leyyo.entity.store.no-capability` when the store has no clock.
+   * @throws {StoreUnavailableError} When the store does not answer.
+   */
+  async now(): Promise<number> {
+    this.need('clock');
+    return this._guarded('now', () => this.readClock());
+  }
+
+  /**
+   * Checks that the store gives a capability of the record layer, natively or by a fallback.
+   * @throws {DeveloperError} `leyyo.entity.store.no-capability` when it has `none` of it.
+   */
+  need(capability: keyof StoreRecordCapabilities): void {
+    if (this.recordCapabilities[capability] === 'none') {
+      throw new DeveloperError(
+        'leyyo.entity.store.no-capability',
+        `The entity store ${this.name} (${this.tech}) cannot do ${capability}`,
+        {
+          store: this.name,
+          tech: this.tech,
+          capability,
+          hint: 'The record layer needs this capability of the store, and its adapter has neither a native way nor a fallback for it.',
+          fix: 'Keep these records in a store whose adapter gives it (PostgreSQL, MySQL, SQL Server, Oracle, MongoDB, Couchbase, Cosmos DB, Firestore, DynamoDB or the memory store); the README of @leyyo/entity-records lists them.',
+        },
+      );
+    }
+  }
+
   /** Connects; the lifecycle calls it at bootstrap. */
   abstract connect(): Promise<void>;
 
@@ -173,6 +242,25 @@ export abstract class EntityStore<N = unknown> {
 
   /** Sends a ping. */
   protected abstract sendPing(): Promise<void>;
+
+  /**
+   * Reads the store's clock; only called when `recordCapabilities.clock` is not `none`.
+   * @throws {DeveloperError} `leyyo.entity.store.no-capability` unless an adapter overrides it.
+   */
+  protected readClock(): Promise<number> {
+    this.need('clock');
+    throw new DeveloperError(
+      'leyyo.entity.store.no-capability',
+      `The entity store ${this.name} (${this.tech}) says it has a clock but reads none`,
+      {
+        store: this.name,
+        tech: this.tech,
+        capability: 'clock',
+        hint: 'An adapter that gives recordCapabilities.clock overrides readClock.',
+        fix: 'Override readClock in the adapter, or give clock: none.',
+      },
+    );
+  }
   /** Runs the work atomically; rethrows the work's own error. */
   protected abstract runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T>;
 

@@ -1,7 +1,7 @@
 import './guard.ts';
 
 export { SqlBuilder, type SqlSelectNode } from './sql-builder.ts';
-export { SqlDialect } from './sql-dialect.ts';
+export { SqlDialect, type SqlClaimParts } from './sql-dialect.ts';
 export { sqlText, type SqlText } from './sql-text.ts';
 export {
   SqlEntityStore,

@@ -68,10 +68,10 @@ export class BikeRemote extends BikeApi {}
 | `POST /filter?limit&offset&fields&actions` | `filter`     | a page of views that match the filter in the body                                   |
 | `GET ?limit&offset&fields&actions`         | `list`       | a page of views                                                                     |
 | `POST`                                     | `create`     | inserts; 201                                                                        |
-| `GET /:id?fields&actions`                  | `one`        | one view                                                                            |
-| `PUT /:id?revision`                        | `replace`    | replaces the declared fields                                                        |
-| `PATCH /:id?revision`                      | `patch`      | changes the given fields                                                            |
-| `DELETE /:id`                              | `remove`     | to the trash, or for good without one; 204                                          |
+| `GET /:id?fields&actions`                  | `one`        | one view with its `ETag`; 304 for an `If-None-Match` that names it                  |
+| `PUT /:id?revision`                        | `replace`    | replaces the declared fields; `If-Match`                                            |
+| `PATCH /:id?revision`                      | `patch`      | changes the given fields; `If-Match`                                                |
+| `DELETE /:id`                              | `remove`     | to the trash, or for good without one; 204; `If-Match`                              |
 | `POST /:id/recover`                        | `recover`    | back from the trash with what its delete moved; 204; only with a trash              |
 | `POST /:id/clone`                          | `clone`      | the clonable fields plus the body; 201                                              |
 | `GET /:id/raw`                             | `raw`        | the record as stored, personal and secret values included; needs `<entity FQN>:raw` |
@@ -88,6 +88,20 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   record rules and `actionsOf` of the repository keeps them. `create` and `clone` are never in it:
   they come from the type permissions.
 
+- Conditional requests (RFC 9110): every single record a route answers (`GET /:id`, create,
+  `PUT`, `PATCH`, clone) carries a strong `ETag` of the record's revision, `"rev-3"`. `GET /:id`
+  with an `If-None-Match` that names it (weak comparison, or `*`) is 304 without a body.
+  `PUT`, `PATCH` and `DELETE` with `If-Match: "rev-3"` write only while the record is at that
+  revision; the repository checks it in the write's own transaction (`revision` of
+  `update`, `replace`, `trash` and `remove`), so nothing can slip in between. A record at another
+  revision, a missing one (also with `If-Match: *`), a weak tag (`W/"rev-3"`, as `If-Match`
+  compares strongly) or a `?revision` that `If-Match` does not name is 412,
+  `RevisionPreconditionError`, and nothing is written. Several tags (`"rev-2", "rev-3"`) pass at
+  any of them. Without `If-Match` a write behaves as before: unconditional, or `?revision` with
+  409 (`RevisionConflictError`) when it is stale. The tag names the record's state, not the bytes
+  of the answer: `fields`, `actions` and the caller's language cut the same record differently
+  under one tag. A remote sends the headers through its inputs (`ifMatch`, `ifNoneMatch`). The
+  `etag` option of `@leyyo/server` keeps this tag (it hashes only answers without an `ETag`).
 - The input DTOs come from the entity class, so its `@Field`s are checked before the repository
   sees them; relations and enums need `@Field('object')` (or `'object[]'`) too.
 - Own routes go on the subclass; override a method to change a standard route.

@@ -203,6 +203,10 @@ another product's id) says so with `@PlainId()`, and the warning leaves it out:
 - Views name who wrote: `users.hook(...)` gives the lookups of `user` and `actor` (the users
   service), `clients.hook(...)` those of `client` (the OIDC service); one object may serve both.
   Without a hook a part is `{ id, name: id }`, an id the hook does not know `{ id, name: '?{id}' }`.
+- Every write moves the record's `_revision` on by one. `update`, `replace`, `trash` and `remove`
+  take the revision the caller read (`{ revision: 3 }`); at another one they write nothing and
+  throw `RevisionConflictError` (409), checked in the write's own transaction. `@leyyo/entity-http`
+  builds `ETag` and `If-Match` (412) on it.
 - Answers carry the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy`,
   `_revision`); `_trashId`, `_schema` and `_auth` stay inside. `@Entity` declares them on the class
   (`@ServerSet`, so an input never sets them; `createdBy` and `updatedBy` as `SysUserDto`, a named
@@ -434,6 +438,13 @@ decides it); jobs and events without a token write them as the system.
   held is not read again, so a `replace` that sends the record back as it is still passes. Jobs
   and events without a token relate as the system. A `@Remote` target is read by its owner, which
   applies its own filter.
+- The lookups a view fills follow the query filter of their target too: a related record the
+  filter of the call hides is named by its id only, `{ id, name: '?{id}' }`, as a gone one, with
+  none of its display fields and nothing its ref keeps (`country`). The lookup cache stays per
+  isolation; what the caller may see is asked per call, with one query of the ids only per target
+  entity for the whole view or list (`id in [...]` under the filter). Targets without a filter,
+  jobs and events without a token (the system) and `@Remote` targets skip it; enum values have no
+  query filter.
 
 ## Search
 
@@ -446,7 +457,8 @@ which the application starts like `EntityWorker`; `repo.reindex()` sends them al
 document never holds an `@Encrypted` or `@Secret` field (also with `@Search`), nor a `@Pii` field
 that is not a `@Search` field; the `@Pii` and `@Secret` fields of the DTOs inside a field are left
 out at any depth (found by the declared types), the embedded ref of a remote relation keeps none of
-its class's, and a related record whose lookup name is such a field is named by its id. The design is in
+its class's, and a related record whose lookup name is such a field is named by its id
+(entity-t672, entity-t673, entity-t674). The design is in
 [`docs/search.md`](../../docs/search.md).
 
 ## Editor support

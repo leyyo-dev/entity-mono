@@ -111,6 +111,26 @@ export class BikeResolver extends EntityResolver(Bike) {}
   for every bike of the operation; a relation of many gives a list. It needs a local
   repository of the target.
 - Refs never reach GraphQL; only the lookups the views fill them with.
+- A security decorator on the class (`@Authenticate()` on `BikeResolver`) covers the resolver's
+  own queries and mutations and the record fields (`brandRecord`), which read the related records
+  with the caller's query filter: a record it hides is `null`. The lookup fields of relations and
+  enums (`brand`, `category`) follow the access of their parent instead: they only hand on what
+  its view holds, so an item read by everyone (`@Public()` on `one`, the guard on the class)
+  answers with its lookups, not one 401 per item. The field rules of the parent (`@CanView`,
+  `@DenyView` on `brand`) still hide them. A related record the caller's query filter hides is named by
+  its id only in its lookup (`brand { id: "b-9", name: "?b-9" }`), as a gone one.
+
+  ```ts
+  @GraphqlResolver(Bike)
+  @Authenticate()
+  class BikeResolver extends EntityResolver(Bike) {
+    @Public()
+    override one(input: IdInput): Promise<EntityDocument> {
+      return super.one(input);
+    }
+  }
+  ```
+
 - The arguments of the mutations come from the entity class, so its `@Field`s are checked before
   the repository sees them; relations and enums need `@Field('object')` (or `'object[]'`) too,
   so a relation goes in as `{ id }`.

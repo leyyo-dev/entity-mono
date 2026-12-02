@@ -159,7 +159,8 @@ query filter. Answers are kept in the process for `SECURITY_RECORD_ACL_PARENTS_T
 most `SECURITY_RECORD_ACL_PARENTS_CACHE_MAX` callers), one read per key at a time, and dropped by
 every ACL write of the process. The kept answer belongs to the key, the classes that may hold
 `cls` and the tokens together: `recordParents` adds the two itself, so `key` names only the caller
-and the action, and a class with other parents never gets another class's answer. More allowing parents than `SECURITY_RECORD_ACL_PARENTS_MAX`
+and the action, and a class with other parents never gets another class's answer (entity-t669,
+entity-t670, entity-t671). More allowing parents than `SECURITY_RECORD_ACL_PARENTS_MAX`
 (1000) are cut; more denying ones answer `'none'`, the caller reads no record.
 
 ```ts

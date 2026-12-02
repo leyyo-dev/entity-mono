@@ -336,6 +336,125 @@ describe('records', () => {
     assert.equal((await call('GET', `/${lamp}`)).status, 404);
   });
 
+  /** A call with request headers; the answer with its headers. */
+  async function send(
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    body?: unknown,
+  ): Promise<Reply & { readonly headers: Readonly<Record<string, string | readonly string[]>> }> {
+    const reply = await http.inject({
+      method: method as 'GET',
+      path: `/shop/products${path}`,
+      headers,
+      ...(body === undefined ? {} : { body }),
+    });
+    return {
+      status: reply.status,
+      headers: reply.headers,
+      body: (reply.body ?? {}) as Record<string, unknown>,
+    };
+  }
+
+  test('[entity-t682] a read sends the strong ETag of the revision; so do the writes', async () => {
+    const created = await send('POST', '', {}, { name: 'Tag', code: 'T1' });
+    assert.equal(created.headers['ETag'], '"rev-1"');
+    const tag = created.body['id'] as string;
+    const read = await send('GET', `/${tag}`, {});
+    testMatch.like(read, { status: 200, headers: { ETag: '"rev-1"' }, body: { id: tag } });
+    // A view cut by `fields` keeps the tag of the record.
+    assert.equal((await send('GET', `/${tag}?fields=name`, {})).headers['ETag'], '"rev-1"');
+    const patched = await send('PATCH', `/${tag}`, {}, { name: 'Tag 2' });
+    assert.equal(patched.headers['ETag'], '"rev-2"');
+    // The lists of the next tests count their own records only.
+    assert.equal((await call('DELETE', `/${tag}`)).status, 204);
+  });
+
+  test('[entity-t683] a read whose If-None-Match names the tag is 304 without a body', async () => {
+    const tag = (await call('POST', '', { name: 'Fresh', code: 'F1' })).body['id'] as string;
+    for (const held of ['"rev-1"', 'W/"rev-1"', '"x", "rev-1"', '*']) {
+      const fresh = await send('GET', `/${tag}`, { 'If-None-Match': held });
+      testMatch.like(fresh, { status: 304, headers: { ETag: '"rev-1"' } });
+      assert.deepEqual(fresh.body, {});
+    }
+    await call('PATCH', `/${tag}`, { name: 'Fresh 2' });
+    // An older tag gets the record and its new tag.
+    testMatch.like(await send('GET', `/${tag}`, { 'If-None-Match': '"rev-1"' }), {
+      status: 200,
+      headers: { ETag: '"rev-2"' },
+      body: { name: 'Fresh 2' },
+    });
+    assert.equal((await call('DELETE', `/${tag}`)).status, 204);
+  });
+
+  test('[entity-t684] a write whose If-Match names the revision passes', async () => {
+    const tag = (await call('POST', '', { name: 'Match', code: 'M1' })).body['id'] as string;
+    const patched = await send('PATCH', `/${tag}`, { 'If-Match': '"rev-1"' }, { name: 'Match 2' });
+    testMatch.like(patched, {
+      status: 200,
+      headers: { ETag: '"rev-2"' },
+      body: { name: 'Match 2' },
+    });
+    const replaced = await send(
+      'PUT',
+      `/${tag}`,
+      { 'If-Match': '"rev-9", "rev-2"' },
+      { name: 'Match 3', code: 'M1' },
+    );
+    testMatch.like(replaced, { status: 200, headers: { ETag: '"rev-3"' } });
+    assert.equal((await send('PATCH', `/${tag}`, { 'If-Match': '*' }, { name: 'M4' })).status, 200);
+    assert.equal((await send('DELETE', `/${tag}`, { 'If-Match': '"rev-4"' })).status, 204);
+  });
+
+  test('[entity-t685] a write whose If-Match is stale is 412 and changes nothing', async () => {
+    const tag = (await call('POST', '', { name: 'Stale', code: 'S1' })).body['id'] as string;
+    await call('PATCH', `/${tag}`, { name: 'Stale 2' });
+    const precondition = {
+      status: 412,
+      body: { name: 'leyyo.entity.http.RevisionPreconditionError' },
+    };
+    testMatch.like(
+      await send('PATCH', `/${tag}`, { 'If-Match': '"rev-1"' }, { name: 'X' }),
+      precondition,
+    );
+    testMatch.like(
+      await send('PUT', `/${tag}`, { 'If-Match': '"rev-1"' }, { name: 'X', code: 'S1' }),
+      precondition,
+    );
+    testMatch.like(await send('DELETE', `/${tag}`, { 'If-Match': '"rev-1"' }), precondition);
+    // If-Match compares strongly: a weak tag never matches; nor does `?revision` against it.
+    testMatch.like(
+      await send('PATCH', `/${tag}`, { 'If-Match': 'W/"rev-2"' }, { name: 'X' }),
+      precondition,
+    );
+    testMatch.like(
+      await send('PATCH', `/${tag}?revision=1`, { 'If-Match': '"rev-2"' }, { name: 'X' }),
+      precondition,
+    );
+    testMatch.like(await call('GET', `/${tag}`), {
+      status: 200,
+      body: { name: 'Stale 2', _revision: 2 },
+    });
+    assert.equal((await call('DELETE', `/${tag}`)).status, 204);
+  });
+
+  test('[entity-t686] If-Match on a missing record is 412, even with *', async () => {
+    testMatch.like(await send('PATCH', '/nope', { 'If-Match': '*' }, { name: 'X' }), {
+      status: 412,
+      body: { name: 'leyyo.entity.http.RevisionPreconditionError' },
+    });
+    assert.equal((await send('DELETE', '/nope', { 'If-Match': '"rev-1"' })).status, 412);
+  });
+
+  test('[entity-t687] without If-Match a write behaves as before', async () => {
+    const tag = (await call('POST', '', { name: 'Plain', code: 'P1' })).body['id'] as string;
+    assert.equal((await call('PATCH', `/${tag}`, { name: 'Plain 2' })).status, 200);
+    // `?revision` alone keeps its 409.
+    assert.equal((await call('PATCH', `/${tag}?revision=1`, { name: 'X' })).status, 409);
+    assert.equal((await call('DELETE', `/${tag}`)).status, 204);
+    assert.equal((await call('DELETE', `/${tag}`)).status, 404);
+  });
+
   test('[entity-t637] recovers a deleted record by its id with 204; a live or missing one is 404', async () => {
     const created = await call('POST', '', { name: 'Desk', code: 'D1' });
     const desk = created.body['id'] as string;

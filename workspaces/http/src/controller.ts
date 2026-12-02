@@ -1,9 +1,10 @@
-import { Injectable, OnVerify, registry, type AnyClass } from '@leyyo/core';
-import { HttpList } from '@leyyo/common-http';
+import { Injectable, OnVerify, registry, type AnyClass, type HandlerContext } from '@leyyo/core';
+import { HTTP_RESPONSE, HttpList } from '@leyyo/common-http';
 import {
   entityMeta,
   RecordNotFoundError,
   repositories,
+  RevisionConflictError,
   type ActionRules,
   type EntityDocument,
   type Repo,
@@ -17,12 +18,16 @@ import type {
   ReportInput,
   IdInput,
   IdsInput,
+  IfMatchInput,
+  IfNoneMatchInput,
   PageInput,
   LookupSearchInput,
   RevisionInput,
   ViewInput,
 } from './api.ts';
 import { servedRoutes } from './api.ts';
+import { entityTag } from './entity-tag.ts';
+import { RevisionPreconditionError } from './revision-precondition.error.ts';
 
 /** Actions that never go into `_actions` (the leyyo rule `pag.4.2`). */
 const NOT_OFFERED = new Set(['see', 'create', 'clone']);
@@ -57,10 +62,25 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
   );
 }
 
+/** Sets the `ETag` of a record's revision on the answer of an HTTP call; other calls have none. */
+function tagAnswer(ctx: HandlerContext | undefined, record: EntityDocument): string | undefined {
+  const tag = entityTag.of(record['_revision']);
+  if (tag !== undefined) {
+    ctx?.find(HTTP_RESPONSE)?.setHeader('ETag', tag);
+  }
+  return tag;
+}
+
 /**
  * Serves an entity's contract from its repository: views and lookups out, lists with their paging,
  * 201 on create and clone, 204 on delete (to the trash, or for good without one) and on recover
  * (back from the trash by the record's id).
+ *
+ * A single record's answer (`GET /:id`, create, replace, patch, clone) carries the strong `ETag`
+ * of its revision, `"rev-<n>"`; `GET /:id` with an `If-None-Match` that names it is 304 without a
+ * body. `PUT`, `PATCH` and `DELETE` with `If-Match` write only while the record is at a revision it
+ * names, in the repository's revision check, else 412 (`RevisionPreconditionError`); without it
+ * they behave as before.
  *
  * The ref routes (`refsOf`, `refsByCode`, `ref`) are for services only: they
  * authenticate the call (`@Authenticate()` of `@leyyo/security`, the `defaultSchemes` of the
@@ -78,6 +98,7 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
  * none fails the start (`leyyo.entity.no-repository`, after the ready hooks;
  * `EntityControllerHost`), not its first call; the usual cause is a repository module
  * nothing imports.
+ * @see RFC 9110
  */
 export function EntityController<A extends EntityApiClass>(api: A, entity: AnyClass): A {
   servedEntities.add(entity);
@@ -242,19 +263,36 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async create(input: EntityDocument): Promise<EntityDocument> {
+    override async create(input: EntityDocument, ctx?: HandlerContext): Promise<EntityDocument> {
       const r = repo();
-      return r.viewOf(await r.insert(recordOf(input, [])));
+      const created = await r.insert(recordOf(input, []));
+      tagAnswer(ctx, created);
+      return r.viewOf(created);
     }
 
     /**
      *
      */
-    override async one(input: IdInput & ViewInput): Promise<EntityDocument> {
+    override async one(
+      input: IdInput & ViewInput & IfNoneMatchInput,
+      ctx?: HandlerContext,
+    ): Promise<EntityDocument> {
       const r = repo();
       const select = r.selectOf(input.fields, 'one');
       const rules = await this._rules(r, input);
-      const [view] = await viewsOf(r, [await r.get(input.id)], select, rules);
+      const record = await r.get(input.id);
+      const tag = tagAnswer(ctx, record);
+      const response = ctx?.find(HTTP_RESPONSE);
+      if (
+        tag !== undefined &&
+        response !== undefined &&
+        entityTag.isFresh(input.ifNoneMatch, tag)
+      ) {
+        // The caller's copy is current: 304 without a body.
+        response.setStatus(304);
+        return undefined as unknown as EntityDocument;
+      }
+      const [view] = await viewsOf(r, [record], select, rules);
       return view ?? {};
     }
 
@@ -268,30 +306,95 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async replace(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
+    override async replace(
+      input: RevisionInput & EntityDocument,
+      ctx?: HandlerContext,
+    ): Promise<EntityDocument> {
       const r = repo();
-      const options = input.revision === undefined ? {} : { revision: input.revision };
-      return r.viewOf(await r.replace(input.id, recordOf(input, ['id', 'revision']), options));
+      const changes = recordOf(input, ['id', 'revision', 'ifMatch']);
+      const replaced = await this._conditional(r, input, (options) =>
+        r.replace(input.id, changes, options),
+      );
+      tagAnswer(ctx, replaced);
+      return r.viewOf(replaced);
     }
 
     /**
      *
      */
-    override async patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
+    override async patch(
+      input: RevisionInput & EntityDocument,
+      ctx?: HandlerContext,
+    ): Promise<EntityDocument> {
       const r = repo();
-      const options = input.revision === undefined ? {} : { revision: input.revision };
-      return r.viewOf(await r.update(input.id, recordOf(input, ['id', 'revision']), options));
+      const changes = recordOf(input, ['id', 'revision', 'ifMatch']);
+      const patched = await this._conditional(r, input, (options) =>
+        r.update(input.id, changes, options),
+      );
+      tagAnswer(ctx, patched);
+      return r.viewOf(patched);
     }
 
     /**
      *
      */
-    override async remove(input: IdInput): Promise<void> {
+    override async remove(input: IdInput & IfMatchInput): Promise<void> {
       const r = repo();
-      if (r.definition.hasSoftDelete) {
-        await r.trash(input.id);
-      } else {
-        await r.remove(input.id);
+      await this._conditional(r, input, async (options) => {
+        if (r.definition.hasSoftDelete) {
+          await r.trash(input.id, options);
+        } else {
+          await r.remove(input.id, options);
+        }
+      });
+    }
+
+    /**
+     * Runs a write under its `If-Match` (RFC 9110 13.1.1): the revision it names goes to the
+     * repository's revision check, so the check and the write are one step; a record at another
+     * revision, or none, is `RevisionPreconditionError` (412). Without `If-Match` the write takes
+     * `?revision` as before (a stale one is 409). A weak or foreign tag names no revision.
+     * @throws {RevisionPreconditionError} When the record is not at a revision `If-Match` names.
+     */
+    private async _conditional<T>(
+      r: Repo,
+      input: RevisionInput,
+      write: (options: { readonly revision?: number }) => Promise<T>,
+    ): Promise<T> {
+      if (input.ifMatch === undefined) {
+        return write(input.revision === undefined ? {} : { revision: input.revision });
+      }
+      const failed = (): RevisionPreconditionError =>
+        new RevisionPreconditionError({ entity: r.definition.fqn, id: input.id });
+      const named = entityTag.revisionsOf(input.ifMatch);
+      // `?revision` and `If-Match` together hold only at a revision both name.
+      const wanted =
+        named === 'any' || input.revision === undefined
+          ? named
+          : named.filter((n) => n === input.revision);
+      try {
+        let revision = named === 'any' ? input.revision : undefined;
+        if (wanted !== 'any') {
+          if (wanted.length === 0) {
+            throw failed();
+          }
+          revision = wanted[0];
+          if (wanted.length > 1) {
+            // Several tags: the record's revision, when it is one of them, is the one checked.
+            const current = (await r.get(input.id))._revision;
+            revision = wanted.find((n) => n === current);
+            if (revision === undefined) {
+              throw failed();
+            }
+          }
+        }
+        return await write(revision === undefined ? {} : { revision });
+      } catch (e) {
+        // RFC 9110: with no current record an If-Match is false too.
+        if (e instanceof RevisionConflictError || e instanceof RecordNotFoundError) {
+          throw failed();
+        }
+        throw e;
       }
     }
 
@@ -313,7 +416,10 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async clone(input: IdInput & EntityDocument): Promise<EntityDocument> {
+    override async clone(
+      input: IdInput & EntityDocument,
+      ctx?: HandlerContext,
+    ): Promise<EntityDocument> {
       const r = repo();
       const source = await r.get(input.id);
       const clonable = [...entityMeta.of(entity).fields.values()]
@@ -322,7 +428,9 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       const copied = Object.fromEntries(
         clonable.filter((n) => source[n] !== undefined).map((n) => [n, source[n]]),
       );
-      return r.viewOf(await r.insert({ ...copied, ...recordOf(input, ['id']) }));
+      const created = await r.insert({ ...copied, ...recordOf(input, ['id']) });
+      tagAnswer(ctx, created);
+      return r.viewOf(created);
     }
   }
 

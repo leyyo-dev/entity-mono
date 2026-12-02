@@ -333,6 +333,18 @@ class OracleDialect extends SqlDialect {
     return `SELECT ${columns} FROM ${table} d WHERE ${where} FOR UPDATE`;
   }
 
+  /**
+   * The UTC time as whole days since the epoch in milliseconds plus the milliseconds of the
+   * fraction. Claims run the CAS loop: Oracle refuses `FOR UPDATE SKIP LOCKED` with a row limit
+   * (ORA-02014), and a cursor fetching only some rows does not fit the session of a statement.
+   */
+  override clock(): string {
+    return (
+      "SELECT ROUND((CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) - DATE '1970-01-01') * 86400000) " +
+      "+ TO_NUMBER(TO_CHAR(SYSTIMESTAMP, 'FF3')) AS t FROM dual"
+    );
+  }
+
   window(limit: number | undefined, offset: number | undefined): string {
     if (limit === undefined && offset === undefined) {
       return '';

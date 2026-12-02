@@ -1,7 +1,10 @@
 import { BaseError, DeveloperError } from '@leyyo/core';
+import { StoreChangedError } from './errors/store-changed.error.ts';
 import { StoreFailedError } from './errors/store-failed.error.ts';
+import { StoreMissingError } from './errors/store-missing.error.ts';
 import { StoreUnavailableError } from './errors/store-unavailable.error.ts';
 import { storeMatcher } from './matcher.ts';
+import { storePatcher } from './patcher.ts';
 import {
   storeCheck,
   type StoreCondition,
@@ -61,6 +64,41 @@ export interface StoreIndex {
    */
   readonly isList?: boolean;
 }
+
+/** The fields of a record that `claimDue` reads and writes; dotted paths. */
+export interface StoreClaimPaths {
+  /** The time the record is due, in milliseconds since the epoch. */
+  readonly due: string;
+  /** The token of the claimer that holds the record; written by the claim. */
+  readonly token: string;
+  /** Until when the claim holds, in milliseconds since the epoch; written by the claim. */
+  readonly until: string;
+}
+
+/**
+ * What `claimDue` claims: up to `limit` records whose `due` is at or before `now`, whose claim is
+ * missing, `null` or ran out (`until` at or before `now`) and that match `where`, the earliest due
+ * first; each gets `token` and `until`.
+ */
+export interface StoreClaim {
+  readonly paths: StoreClaimPaths;
+  readonly where?: readonly StoreWhere[];
+  /** The time of the claim (the store's clock, `EntityStore.now`). */
+  readonly now: number;
+  readonly token: string;
+  /** Until when the claim holds; after `now`. */
+  readonly until: number;
+  /** At most this many records, 1 to `STORE_MAX_CLAIM`. */
+  readonly limit: number;
+}
+
+/** The most records one `claimDue` takes. */
+export const STORE_MAX_CLAIM = 1000;
+
+/** How many expired records the sweep of `expire` reads at once. */
+const SWEEP_BATCH = 200;
+/** How many times the CAS loop of `claimDue` reads again after it lost records to others. */
+const CLAIM_ROUNDS = 3;
 
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const MAX_KEY_BYTES = 250;
@@ -238,6 +276,32 @@ export abstract class StoreCollection<N = unknown> {
   }
 
   /**
+   * Claims the due records atomically: no record goes to two claimers whose claims overlap. The
+   * records come back as written, with their new CAS. Native where the store has it
+   * (`recordCapabilities.claimDue`), else a compare-and-set loop.
+   * @throws {DeveloperError} `leyyo.entity.store.no-capability`, `leyyo.entity.store.invalid-claim`
+   * and the errors of `find`'s checks.
+   */
+  async claimDue(claim: StoreClaim): Promise<StoreRecord[]> {
+    this.store.need('claimDue');
+    this._claim(claim);
+    return this._guarded('claimDue', () => this.writeClaim(claim));
+  }
+
+  /**
+   * Removes the records whose field at `path` (milliseconds since the epoch) is at or before
+   * `now`; returns how many went, or `-1` when the database does not say (a TTL index). Native
+   * where the store has it (`recordCapabilities.expire`), else a sweep that removes each under its
+   * CAS, so a record written again meanwhile stays.
+   * @throws {DeveloperError} `leyyo.entity.store.no-capability`, `leyyo.entity.store.invalid-path`.
+   */
+  async expire(path: string, now: number): Promise<number> {
+    this.store.need('expire');
+    storeCheck.path(path);
+    return this._guarded('expire', () => this.writeExpire(path, now));
+  }
+
+  /**
    * Creates the collection (a table, a container) unless it exists; run by a command
    * (`leyyo run entity.schema`), never on connect. A store without such objects does nothing.
    */
@@ -341,8 +405,136 @@ export abstract class StoreCollection<N = unknown> {
   protected abstract readGroups(query: StoreGroupQuery): Promise<StoreGroupResult>;
   /** Creates the collection unless it exists. */
   protected abstract writeCollection(): Promise<void>;
+
+  /** The conditions of a due record that nobody holds now, for a checked claim. */
+  protected claimWhere(claim: StoreClaim): StoreWhere[] {
+    const { due, until } = claim.paths;
+    return [
+      ...(claim.where ?? []),
+      { path: due, op: 'lte', values: [claim.now] },
+      {
+        or: [
+          [{ path: until, op: 'undefined' }],
+          [{ path: until, op: 'null' }],
+          [{ path: until, op: 'lte', values: [claim.now] }],
+        ],
+      },
+    ];
+  }
+
+  /** The body of a claimed record: its claim token and until written. */
+  protected claimed(value: StoreValue, claim: StoreClaim): StoreValue {
+    return storePatcher.apply(value, {
+      set: { [claim.paths.token]: claim.token, [claim.paths.until]: claim.until },
+    });
+  }
+
+  /**
+   * Claims with a compare-and-set loop: reads the due records, writes each under the CAS it read
+   * (a record another claimer took meanwhile fails its CAS and is left), and reads again while
+   * records were lost and the limit is not reached. Adapters with a native way override it.
+   */
+  protected async writeClaim(claim: StoreClaim): Promise<StoreRecord[]> {
+    const where = this.claimWhere(claim);
+    const claimed: StoreRecord[] = [];
+    const taken = new Set<string>();
+    for (let round = 0; round < CLAIM_ROUNDS && claimed.length < claim.limit; round++) {
+      const found = await this.readQuery({
+        where,
+        orderBy: [{ path: claim.paths.due, direction: 'asc' }],
+        limit: claim.limit - claimed.length,
+        isConsistent: true,
+      });
+      let lost = 0;
+      for (const record of found) {
+        // A copy read from an index can lag behind the record; its body decides.
+        if (taken.has(record.key) || !storeMatcher.matches(record.value, where)) {
+          continue;
+        }
+        const value = this.claimed(record.value, claim);
+        try {
+          const cas = await this.writeReplace(
+            record.key,
+            value,
+            record.cas === undefined ? {} : { cas: record.cas },
+          );
+          taken.add(record.key);
+          claimed.push(
+            cas === undefined ? { key: record.key, value } : { key: record.key, value, cas },
+          );
+        } catch (e) {
+          if (!(e instanceof StoreChangedError || e instanceof StoreMissingError)) {
+            throw e;
+          }
+          lost++;
+        }
+      }
+      if (lost === 0 || found.length === 0) {
+        break;
+      }
+    }
+    return claimed;
+  }
+
+  /**
+   * Sweeps: reads the expired records in batches and removes each under the CAS it read, until a
+   * batch removes nothing more. Adapters with a native way override it.
+   */
+  protected async writeExpire(path: string, now: number): Promise<number> {
+    const where: StoreWhere[] = [{ path, op: 'lte', values: [now] }];
+    let removed = 0;
+    for (;;) {
+      const found = await this.readQuery({ where, limit: SWEEP_BATCH, isConsistent: true });
+      let round = 0;
+      for (const record of found) {
+        if (!storeMatcher.matches(record.value, where)) {
+          continue;
+        }
+        try {
+          await this.writeRemove(record.key, record.cas === undefined ? {} : { cas: record.cas });
+          round++;
+        } catch (e) {
+          if (!(e instanceof StoreChangedError || e instanceof StoreMissingError)) {
+            throw e;
+          }
+        }
+      }
+      removed += round;
+      if (found.length < SWEEP_BATCH || round === 0) {
+        return removed;
+      }
+    }
+  }
   /** Creates a checked index unless it exists. */
   protected abstract writeIndex(index: StoreIndex): Promise<void>;
+
+  private _claim(claim: StoreClaim): void {
+    const { due, token, until } = claim.paths;
+    [due, token, until].forEach((p) => storeCheck.path(p));
+    storeCheck.query({ where: claim.where ?? [] });
+    if (
+      !Number.isSafeInteger(claim.limit) ||
+      claim.limit < 1 ||
+      claim.limit > STORE_MAX_CLAIM ||
+      !Number.isFinite(claim.now) ||
+      !Number.isFinite(claim.until) ||
+      claim.until <= claim.now ||
+      claim.token === '' ||
+      new Set([due, token, until]).size !== 3
+    ) {
+      throw new DeveloperError(
+        'leyyo.entity.store.invalid-claim',
+        `A claim of ${this.name} takes 1 to ${String(STORE_MAX_CLAIM)} records, a token, three different paths and an until after now`,
+        {
+          collection: this.name,
+          limit: claim.limit,
+          paths: claim.paths,
+          hint: 'A claim holds a record until a time in the future; one without a token or with a limit out of range claims nothing useful.',
+          fix: "Call claimDue({ paths: { due: 'dueAt', token: 'claim', until: 'claimUntil' }, now, token: randomUUID(), until: now + 30_000, limit: 10 }).",
+        },
+      );
+    }
+  }
 
   private _key(key: string): void {
     if (key === '' || Buffer.byteLength(key) > MAX_KEY_BYTES) {

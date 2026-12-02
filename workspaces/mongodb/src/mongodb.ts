@@ -1,3 +1,4 @@
+import type { StoreRecordCapabilities } from '@leyyo/entity';
 import { DocumentMongodb } from '@leyyo/document-mongodb';
 import {
   DocumentEntityStore,
@@ -27,5 +28,15 @@ export class MongoEntityStore extends DocumentEntityStore<DocumentMongodb> {
     options: Readonly<Partial<DocumentEntityStoreOptions<DocumentMongodb>>>,
   ) {
     super('mongodb', name, options.store, DocumentMongodb, options.hasIsolationKeys);
+  }
+
+  /** Claims by CAS and sweeps; the clock is the server's (`localTime` of `hello`). */
+  override get recordCapabilities(): StoreRecordCapabilities {
+    return { claimDue: 'fallback', expire: 'fallback', clock: 'native' };
+  }
+
+  protected override async readClock(): Promise<number> {
+    const answer = await this.native.native.db('admin').command({ hello: 1 });
+    return new Date(answer['localTime'] as string | number | Date).getTime();
   }
 }

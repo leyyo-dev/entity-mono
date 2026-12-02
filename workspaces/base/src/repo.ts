@@ -246,6 +246,15 @@ export interface SetInternalOptions {
   readonly revision?: number;
 }
 
+/** Options of `trash` and `remove`. */
+export interface DeleteOptions {
+  /**
+   * The revision the caller read; another one fails with `RevisionConflictError` and deletes
+   * nothing (checked in the delete's transaction).
+   */
+  readonly revision?: number;
+}
+
 /** Which isolations `repo.across()` reads. */
 export interface AcrossOptions {
   /**
@@ -1782,10 +1791,12 @@ export abstract class Repo<
   /**
    * Moves a live record to the trash; returns the trash id, which `recover` takes. Its unique values
    * become free. A record the query filter of the call (`write`) hides is not found.
+   * With `options.revision`, a record at another revision is not moved.
    * @throws {RecordNotFoundError}; {RecordActionDeniedError} when the record's state does not allow
-   * `delete` (`actionsOf`); {DeveloperError} `leyyo.entity.no-soft-delete`.
+   * `delete` (`actionsOf`); {RevisionConflictError} when `options.revision` is not the record's;
+   * {DeveloperError} `leyyo.entity.no-soft-delete`.
    */
-  async trash(id: string | number): Promise<string> {
+  async trash(id: string | number, options: DeleteOptions = {}): Promise<string> {
     if (!this.definition.hasSoftDelete) {
       throw new DeveloperError(
         'leyyo.entity.no-soft-delete',
@@ -1800,7 +1811,17 @@ export abstract class Repo<
     this._checkId(id);
     const trashId = randomUUID();
     const filter = await this._filter('write');
-    if (!(await this._trashIn(this._iso(), String(id), trashId, true, filter, 'delete'))) {
+    if (
+      !(await this._trashIn(
+        this._iso(),
+        String(id),
+        trashId,
+        true,
+        filter,
+        'delete',
+        options.revision,
+      ))
+    ) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     return trashId;
@@ -1861,15 +1882,26 @@ export abstract class Repo<
   }
 
   /**
-   * Deletes a record for good, trashed or not, with its unique keys.
+   * Deletes a record for good, trashed or not, with its unique keys. With `options.revision`, a
+   * record at another revision is not deleted.
    * @throws {RecordNotFoundError} When there is none, or the query filter of the call (`write`)
    * hides it; {RecordActionDeniedError} when the record's state does not allow `delete`
-   * (`actionsOf`).
+   * (`actionsOf`); {RevisionConflictError} when `options.revision` is not the record's.
    */
-  async remove(id: string | number): Promise<void> {
+  async remove(id: string | number, options: DeleteOptions = {}): Promise<void> {
     this._checkId(id);
     const filter = await this._filter('write');
-    if (!(await this._removeIn(this._iso(), String(id), undefined, false, filter, 'delete'))) {
+    if (
+      !(await this._removeIn(
+        this._iso(),
+        String(id),
+        undefined,
+        false,
+        filter,
+        'delete',
+        options.revision,
+      ))
+    ) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
   }
@@ -2597,9 +2629,16 @@ export abstract class Repo<
       [...byTarget].map(async ([entity, group]) => {
         const ids = [...new Set(group.map((g) => scalar(g.ref['id'])))];
         const lookups = await this._lookupsOf(entity, ids, language ?? '');
+        // The cache is per isolation, never per caller: what the caller may see is asked per call.
+        const shown = ids.filter((id) => lookups?.has(id) === true);
+        const hidden = await this._hiddenOf(entity, shown);
         const gone = new Set<string>();
         for (const { ref } of group) {
           const id = scalar(ref['id']);
+          if (hidden.has(id)) {
+            this._hide(entity, ref);
+            continue;
+          }
           const lookup = lookups?.get(id);
           const isMarked = ref['_trashId'] !== undefined;
           Reflect.deleteProperty(ref, '_trashId');
@@ -2625,6 +2664,73 @@ export abstract class Repo<
         }
       }),
     );
+  }
+
+  /**
+   * The ids of a local target entity that the caller's query filter (`read`) hides, asked per call
+   * and never cached: one query of the ids only (`id in [...]` under the filter, in parts of
+   * `RelationSettings.partSize`). Empty without a caller (jobs, tasks, the startup: the system),
+   * without a filter or its answer, inside `queryFilters.without`, and for a `@Remote` target, whose
+   * service answers its `lookupsOf` under its own rules. When the check cannot be made, every id is
+   * hidden: going out never fails because of a relation, and never shows what it could not check.
+   */
+  private async _hiddenOf(entity: string, ids: readonly string[]): Promise<ReadonlySet<string>> {
+    const target = registry.findByFqn(entity);
+    if (ids.length === 0 || target === undefined || !this._isCaller()) {
+      return new Set();
+    }
+    try {
+      const filter = await target._filter('read');
+      if (filter === undefined) {
+        return new Set();
+      }
+      if (filter === 'none') {
+        return new Set(ids);
+      }
+      const where: StoreWhere[] = [...target._baseWhere(target._iso()), ...filter];
+      const col = target._collection();
+      const visible = new Set<string>();
+      for (const part of partsOf(ids)) {
+        const found = await col.find({
+          where: [...where, { path: 'id', op: 'in', values: part }],
+          limit: part.length,
+          isConsistent: true,
+          select: ['id'],
+        });
+        for (const r of found) {
+          visible.add(scalar(r.value['id']));
+        }
+      }
+      return new Set(ids.filter((id) => !visible.has(id)));
+    } catch (e) {
+      log.warn(
+        'the query filter of a relation cannot be checked; its records are named by their ids',
+        e,
+        {
+          entity,
+          ids: ids.length,
+        },
+      );
+      return new Set(ids);
+    }
+  }
+
+  /**
+   * Turns a ref the caller may not see into `{ id, name: '?{id}' }`, as a gone one: no name, no
+   * display field, no field the ref keeps of its target, nothing nested. A polymorphic ref keeps
+   * its `entity`, which the parent holds.
+   */
+  private _hide(entity: string, ref: EntityDocument): void {
+    const id = ref['id'];
+    const isPolymorphic = ref['entity'] === entity;
+    for (const key of Object.keys(ref)) {
+      Reflect.deleteProperty(ref, key);
+    }
+    ref['id'] = id;
+    if (isPolymorphic) {
+      ref['entity'] = entity;
+    }
+    ref['name'] = `?${scalar(id)}`;
   }
 
   /**
@@ -3046,9 +3152,20 @@ export abstract class Repo<
   }
 
   /**
+   * Fails a delete when the caller read another revision of the record (`DeleteOptions.revision`).
+   * @throws {RevisionConflictError} When `expected` is given and is not the record's revision.
+   */
+  private _checkRevision(id: string, expected: number | undefined, record: EntityDocument): void {
+    if (expected !== undefined && expected !== record['_revision']) {
+      throw new RevisionConflictError({ entity: this.definition.fqn, id });
+    }
+  }
+
+  /**
    * Moves a live record to the trash in a transaction of its own; `isFirst` writes the trash record
    * (a cascaded record shares its source's). Returns false when there is no live record, or the
-   * query filter's answer (`filter`, a caller's trash) hides it.
+   * query filter's answer (`filter`, a caller's trash) hides it. An `expected` revision other than
+   * the record's is `RevisionConflictError`.
    */
   private async _trashIn(
     iso: readonly string[],
@@ -3057,6 +3174,7 @@ export abstract class Repo<
     isFirst: boolean,
     filter?: QueryFilterAnswer,
     action?: string,
+    expected?: number,
   ): Promise<boolean> {
     const def = this.definition;
     const col = this._collection();
@@ -3075,6 +3193,7 @@ export abstract class Repo<
       if (action !== undefined) {
         this._checkState(action, current as T);
       }
+      this._checkRevision(id, expected, current);
       const revision = (current['_revision'] as number) + 1;
       const uniques = this._uniques(current, iso);
       found = { revision, uniques };
@@ -3156,7 +3275,8 @@ export abstract class Repo<
   /**
    * Deletes a record for good, trashed or not, or only while it is in the trash `trashId`; returns
    * false when there is none, or the query filter's answer (`filter`, a caller's remove) hides it.
-   * `isSystem` for the trash purge and a cascade.
+   * `isSystem` for the trash purge and a cascade. An `expected` revision other than the record's is
+   * `RevisionConflictError`.
    */
   private async _removeIn(
     iso: readonly string[],
@@ -3165,6 +3285,7 @@ export abstract class Repo<
     isSystem: boolean,
     filter?: QueryFilterAnswer,
     action?: string,
+    expected?: number,
   ): Promise<boolean> {
     const col = this._collection();
     let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
@@ -3180,6 +3301,7 @@ export abstract class Repo<
       if (action !== undefined) {
         this._checkState(action, live);
       }
+      this._checkRevision(id, expected, read.value);
       const revision = (read.value['_revision'] as number) + 1;
       const uniques = read.value['_trashId'] === undefined ? this._uniques(read.value, iso) : [];
       found = { revision, uniques };

@@ -15,7 +15,10 @@ export {
   type ViewInput,
   type LookupSearchInput,
   type RevisionInput,
+  type IfMatchInput,
+  type IfNoneMatchInput,
 } from './api.ts';
+export { RevisionPreconditionError } from './revision-precondition.error.ts';
 export { EntityController, EntityControllerHost } from './controller.ts';
 export type { EntityRoute } from './entity-route.ts';
 export { EntityRouteItems } from './entity-route.ts';

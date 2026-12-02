@@ -1,5 +1,6 @@
 import {
   arrayType,
+  builtin,
   defineValidator,
   DeveloperError,
   Field,
@@ -12,6 +13,7 @@ import {
   Output,
   PartialType,
   refType,
+  registry,
   toNode,
   unionType,
   type AnyClass,
@@ -189,6 +191,24 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
   return { create: Create, replace: Replace, patch: Change, clone: Clone };
 }
 
+/**
+ * Marks a generated lookup field (`brand`, `category`) as one that follows the access of its
+ * parent (finding graphql-229): it only hands on what the parent's view already holds, and the
+ * parent was allowed when its own resolver ran. Tagged `opens-security`, so the handler compiler
+ * of leyyo/core drops the security middleware of the app and of the class for it, as `@Public` of
+ * a security package does; the field rules of the parent's DTO (`@CanView`, `@DenyView`) still
+ * hide it. The class guard keeps covering the resolver's own operations and the record fields
+ * (`brandRecord`), which read the related records with the caller's query filter.
+ */
+const followsParentDef = builtin('leyyo.entity.graphql.FollowsParent', () =>
+  registry.define({
+    fqn: 'leyyo.entity.graphql.FollowsParent',
+    targets: ['method'],
+    tags: ['opens-security'],
+  }),
+);
+const FollowsParent = followsParentDef.factory(() => followsParentDef.decorate());
+
 /** The ids of the related records a parent holds in a relation field (`{ id }` or `{ id }[]`). */
 function idsOf(value: unknown): string[] {
   const refs = Array.isArray(value) ? (value as unknown[]) : [value];
@@ -255,6 +275,7 @@ function withLookup(base: EntityResolverClass, field: EntityField): EntityResolv
   class WithLookup extends base {
     /** The lookups the views filled the relation with, of every parent of the operation. */
     @GraphqlField({ name, isBatch: true })
+    @FollowsParent()
     @Output(arrayType(item))
     @NoInput()
     [`${name}Lookup`](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {
@@ -283,6 +304,7 @@ function withEnumLookup(base: EntityResolverClass, field: EntityField): EntityRe
   class WithEnumLookup extends base {
     /** The lookups the views filled the enum with, of every parent of the operation. */
     @GraphqlField({ name, isBatch: true })
+    @FollowsParent()
     @Output(arrayType(item))
     @NoInput()
     [`${name}Lookup`](_input: undefined, ctx: HandlerContext): Promise<unknown[]> {

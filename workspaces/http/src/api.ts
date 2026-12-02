@@ -22,6 +22,7 @@ import {
   HttpList,
   Delete,
   Get,
+  Header,
   PageQuery,
   Patch,
   Path,
@@ -48,8 +49,30 @@ export interface IdInput {
   id: string;
 }
 
-/** The id from the path and the revision the caller read (`?revision=3`). */
-export interface RevisionInput extends IdInput {
+/**
+ * The `If-Match` header of a write: the `ETag` the caller read (`"rev-3"`), or `*`. A record at
+ * another revision, or none, is 412 (`RevisionPreconditionError`); without it the write is
+ * unconditional.
+ * @see RFC 9110
+ */
+export interface IfMatchInput {
+  ifMatch?: string;
+}
+
+/**
+ * The `If-None-Match` header of `GET /:id`: the `ETag` the caller holds; while the record is at
+ * that revision the answer is 304 without a body.
+ * @see RFC 9110
+ */
+export interface IfNoneMatchInput {
+  ifNoneMatch?: string;
+}
+
+/**
+ * The id from the path, the revision the caller read (`?revision=3`) and the `If-Match` header
+ * (`"rev-3"`).
+ */
+export interface RevisionInput extends IdInput, IfMatchInput {
   revision?: number;
 }
 
@@ -149,10 +172,20 @@ class IdOnlyDto {
 }
 setFqn(IdOnlyDto, 'leyyo.entity.http.IdOnlyDto');
 
-/** The id of a record and how its answer is cut (`GET /:id`). Shared by every entity, so a document has it once. */
+/** The id of a record and the `If-Match` of its delete. Shared by every entity, so a document has it once. */
+class IfMatchDto extends IdOnlyDto {
+  @Header('If-Match') @Field('leyyo.core.PlainText | undefined') ifMatch?: string;
+}
+setFqn(IfMatchDto, 'leyyo.entity.http.IfMatchDto');
+
+/**
+ * The id of a record, how its answer is cut and the tag the caller holds (`GET /:id`). Shared by
+ * every entity, so a document has it once.
+ */
 class OneQueryDto extends IdOnlyDto {
   @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
   @Query() @Field('boolean | undefined') actions?: boolean;
+  @Header('If-None-Match') @Field('leyyo.core.PlainText | undefined') ifNoneMatch?: string;
 }
 setFqn(OneQueryDto, 'leyyo.entity.http.OneQueryDto');
 
@@ -238,10 +271,10 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
  * | `list` | `GET ?limit&offset` | a page of views |
  * | `create` | `POST` | inserts; 201 |
- * | `one` | `GET /:id` | one view |
- * | `replace` | `PUT /:id?revision` | replaces the declared fields |
- * | `patch` | `PATCH /:id?revision` | changes the given fields |
- * | `remove` | `DELETE /:id` | to the trash (hard delete without one); 204 |
+ * | `one` | `GET /:id` | one view, with its `ETag`; `If-None-Match` with it is 304 |
+ * | `replace` | `PUT /:id?revision` | replaces the declared fields; `If-Match` |
+ * | `patch` | `PATCH /:id?revision` | changes the given fields; `If-Match` |
+ * | `remove` | `DELETE /:id` | to the trash (hard delete without one); 204; `If-Match` |
  * | `recover` | `POST /:id/recover` | back from the trash with what its delete moved; 204; only with a trash |
  * | `clone` | `POST /:id/clone` | a new record from the clonable fields and the body; 201 |
  * | `raw` | `GET /:id/raw` | the record as stored; needs `<entity FQN>:raw` |
@@ -257,10 +290,10 @@ export interface EntityApiShape {
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
   list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>>;
   create(input: EntityDocument): Promise<EntityDocument>;
-  one(input: IdInput & ViewInput): Promise<EntityDocument>;
+  one(input: IdInput & ViewInput & IfNoneMatchInput): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
-  remove(input: IdInput): Promise<void>;
+  remove(input: IdInput & IfMatchInput): Promise<void>;
   recover(input: IdInput): Promise<void>;
   clone(input: IdInput & EntityDocument): Promise<EntityDocument>;
   raw(input: IdInput): Promise<EntityDocument>;
@@ -367,11 +400,13 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
   class Replace extends body {
     @Path() @Field('leyyo.core.PlainText') id!: string;
     @Query() @Field('leyyo.core.Integer | undefined') revision?: number;
+    @Header('If-Match') @Field('leyyo.core.PlainText | undefined') ifMatch?: string;
   }
 
   class Change extends PartialType(body) {
     @Path() @Field('leyyo.core.PlainText') id!: string;
     @Query() @Field('leyyo.core.Integer | undefined') revision?: number;
+    @Header('If-Match') @Field('leyyo.core.PlainText | undefined') ifMatch?: string;
   }
 
   class Clone extends PartialType(body) {
@@ -530,15 +565,25 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     }
 
     /**
-     *
+     * One view with its `ETag` (`"rev-<revision>"`); an `If-None-Match` that names it is 304
+     * without a body.
+     * @see RFC 9110
      */
-    @On('one', Get('/:id'), Input(OneQueryDto), Output(view))
-    one(input: IdInput & ViewInput): Promise<EntityDocument> {
+    // A 304 has no body, so the output may be nothing.
+    @On(
+      'one',
+      Get('/:id'),
+      Input(OneQueryDto),
+      Output(unionType(toNode(view), refType('undefined'))),
+    )
+    one(input: IdInput & ViewInput & IfNoneMatchInput): Promise<EntityDocument> {
       return contract(input);
     }
 
     /**
-     *
+     * Replaces the declared fields; with `If-Match` only while the record is at that revision
+     * (412 otherwise).
+     * @see RFC 9110
      */
     @On('replace', Put('/:id'), Input(inputs.replace), Output(view))
     replace(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
@@ -546,7 +591,9 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     }
 
     /**
-     *
+     * Changes the given fields; with `If-Match` only while the record is at that revision (412
+     * otherwise).
+     * @see RFC 9110
      */
     @On('patch', Patch('/:id'), Input(inputs.patch), Output(view))
     patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
@@ -554,10 +601,12 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     }
 
     /**
-     *
+     * To the trash, or for good without one; with `If-Match` only while the record is at that
+     * revision (412 otherwise).
+     * @see RFC 9110
      */
-    @On('remove', Delete('/:id'), Input(IdOnlyDto), Output('undefined'))
-    remove(input: IdInput): Promise<void> {
+    @On('remove', Delete('/:id'), Input(IfMatchDto), Output('undefined'))
+    remove(input: IdInput & IfMatchInput): Promise<void> {
       return contract(input);
     }
 

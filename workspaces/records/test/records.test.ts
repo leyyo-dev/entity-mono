@@ -1,0 +1,277 @@
+import { afterEach, beforeEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { config, DeveloperError } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
+import { documents } from '@leyyo/document';
+import { DocumentMemory } from '@leyyo/document/testing';
+import { entityStores, type StoreRecordCapabilities } from '@leyyo/entity';
+import { MemoryEntityStore, MemoryStoreSetup } from '@leyyo/entity/testing';
+import { DocumentEntityStore, DocumentEntityStoreSetup } from '@leyyo/entity-document';
+import type { DocumentEntityStoreOptions } from '@leyyo/entity-document';
+import { CouchbaseEntityStore } from '@leyyo/entity-couchbase';
+import { MongoEntityStore } from '@leyyo/entity-mongodb';
+import { MssqlEntityStore } from '@leyyo/entity-mssql';
+import { MysqlEntityStore } from '@leyyo/entity-mysql';
+import { OracleEntityStore } from '@leyyo/entity-oracle';
+import { PostgresEntityStore } from '@leyyo/entity-postgres';
+import { RecordCollection, RecordsConfig } from '@leyyo/entity-records';
+import { recordStoreSuite } from '@leyyo/entity-records/testing';
+
+/** The adapter on the memory document store, as the database adapters are on theirs. */
+class MemoryDocumentAdapter extends DocumentEntityStore<DocumentMemory> {
+  static create(name?: string): DocumentEntityStoreSetup<MemoryDocumentAdapter, DocumentMemory> {
+    return new DocumentEntityStoreSetup(name, (o, n) => new MemoryDocumentAdapter(n, o));
+  }
+
+  protected constructor(
+    name: string | undefined,
+    options: Readonly<Partial<DocumentEntityStoreOptions<DocumentMemory>>>,
+  ) {
+    super('memory', name, options.store, DocumentMemory);
+  }
+
+  /** The memory document store reads the process clock. */
+  override get recordCapabilities(): StoreRecordCapabilities {
+    return { claimDue: 'fallback', expire: 'fallback', clock: 'native' };
+  }
+
+  protected override readClock(): Promise<number> {
+    return Promise.resolve(Date.now());
+  }
+}
+
+/** A memory store that stands for one without claims (ClickHouse). */
+class NoClaimStore extends MemoryEntityStore {
+  static override create(name?: string): MemoryStoreSetup {
+    return new MemoryStoreSetup(name, (_o, n) => new NoClaimStore(n, true, false, Date.now));
+  }
+
+  override get recordCapabilities(): StoreRecordCapabilities {
+    return { claimDue: 'none', expire: 'fallback', clock: 'native' };
+  }
+}
+
+describe('on the memory store', () => {
+  recordStoreSuite(async (name) => {
+    const store = MemoryEntityStore.create(name.replaceAll('_', '-')).attach();
+    await store.connect();
+    return { store };
+  });
+});
+
+describe('on the memory document store', () => {
+  recordStoreSuite(async (name) => {
+    documents.$testReset();
+    const prefix = name.replaceAll('_', '-');
+    const document = DocumentMemory.create(`${prefix}-doc`).configure({}).attach();
+    const store = MemoryDocumentAdapter.create(prefix).store(document).attach();
+    await store.connect();
+    return {
+      store,
+      dispose: async () => {
+        await document.close();
+        documents.$testReset();
+      },
+    };
+  });
+});
+
+describe('definitions', () => {
+  beforeEach(() => {
+    config.load({ sources: [testTool.source({})] });
+  });
+
+  afterEach(() => {
+    entityStores.$testReset();
+    config.$testReset();
+  });
+
+  const open = async (setup = MemoryEntityStore.create()): Promise<void> => {
+    const store = setup.attach();
+    await store.connect();
+  };
+
+  test('[entity-t702] names are snake_case and fit 63 characters with the prefix, else a developer error at definition', () => {
+    const codeOf = (call: () => unknown): unknown => {
+      try {
+        call();
+      } catch (e) {
+        return e instanceof DeveloperError ? e.message : e;
+      }
+      return undefined;
+    };
+    assert.match(
+      String(codeOf(() => RecordCollection.define({ namespace: 'Delayed', name: 'jobs' }))),
+      /snake_case/,
+    );
+    assert.match(
+      String(codeOf(() => RecordCollection.define({ namespace: 'delayed', name: 'x'.repeat(60) }))),
+      /63/,
+    );
+    // The index name counts too: ix_leyyo_delayed_jobs_{index}.
+    assert.match(
+      String(
+        codeOf(() =>
+          RecordCollection.define({
+            namespace: 'delayed',
+            name: 'jobs',
+            indexes: [{ name: 'i'.repeat(45), fields: ['a'] }],
+          }),
+        ),
+      ),
+      /63/,
+    );
+    assert.throws(
+      () =>
+        RecordCollection.define({
+          namespace: 'delayed',
+          name: 'jobs',
+          ttl: 'expiresAt',
+          indexes: [{ name: 'ttl', fields: ['a'] }],
+        }),
+      DeveloperError,
+    );
+    assert.equal(
+      RecordCollection.define({ namespace: 'delayed', name: 'jobs' }).table,
+      'leyyo_delayed_jobs',
+    );
+  });
+
+  test('[entity-t703] the prefix comes from LEYYO_TABLE_PREFIX; one that is not snake_case stops the start', async () => {
+    await open();
+    config.$testSet(RecordsConfig, { tablePrefix: 'acme_' });
+    const jobs = RecordCollection.define({ namespace: 'delayed', name: 'jobs' });
+    await jobs.start();
+    assert.equal(jobs.collection.name, 'acme_delayed_jobs');
+    config.$testSet(RecordsConfig, { tablePrefix: '' });
+    assert.equal(
+      RecordCollection.define({ namespace: 'delayed', name: 'jobs' }).table,
+      'delayed_jobs',
+    );
+    config.$testSet(RecordsConfig, { tablePrefix: 'Acme-' });
+    const wrong = RecordCollection.define({ namespace: 'delayed', name: 'jobs' });
+    const error = await testTool.rejectionOf(wrong.start());
+    assert.ok(error instanceof DeveloperError);
+    assert.match(error.message, /prefix/);
+  });
+
+  test('[entity-t704] a store without a capability the collection needs stops the start, naming it', async () => {
+    await open(NoClaimStore.create());
+    const plain = RecordCollection.define({ namespace: 'plain', name: 'items', ttl: 'expiresAt' });
+    await plain.start();
+    const jobs = RecordCollection.define({
+      namespace: 'delayed',
+      name: 'jobs',
+      claims: { due: 'dueAt', token: 'claim', until: 'claimUntil' },
+    });
+    const error = await testTool.rejectionOf(jobs.start());
+    assert.ok(error instanceof DeveloperError);
+    assert.equal(error.params['capability'], 'claimDue');
+    assert.match(error.message, /claimDue/);
+  });
+
+  test('[entity-t705] queries only on indexes and within a limit; claims and expiry only when defined', async () => {
+    await open();
+    const items = RecordCollection.define({
+      namespace: 'plain',
+      name: 'items',
+      indexes: [{ name: 'state', fields: ['state'] }],
+    });
+    await assert.rejects(
+      items.find({ where: [{ path: 'owner', op: 'eq', values: ['u'] }], limit: 10 }),
+      (e: unknown) => e instanceof DeveloperError && e.message.includes('owner'),
+    );
+    await assert.rejects(
+      items.find({ orderBy: [{ path: 'owner', direction: 'asc' }], limit: 10 }),
+      DeveloperError,
+    );
+    await assert.rejects(items.find({ limit: 0 }), DeveloperError);
+    await assert.rejects(items.find({ limit: 1001 }), DeveloperError);
+    await assert.rejects(items.claimDue({ limit: 1, leaseMs: 1_000 }), /no claims/);
+    await assert.rejects(items.expire(), /no TTL/);
+    assert.deepEqual(
+      await items.find({ where: [{ path: 'state', op: 'eq', values: ['x'] }], limit: 5 }),
+      [],
+    );
+  });
+
+  test('[entity-t706] a claim of the store takes a limit in range, a token, three paths and an until after now', async () => {
+    await open();
+    const collection = entityStores.get().collection('items');
+    const paths = { due: 'dueAt', token: 'claim', until: 'claimUntil' };
+    const good = { paths, now: 10, token: 't', until: 20, limit: 1 };
+    assert.deepEqual(await collection.claimDue(good), []);
+    for (const bad of [
+      { ...good, limit: 0 },
+      { ...good, limit: 1001 },
+      { ...good, token: '' },
+      { ...good, until: 10 },
+      { ...good, paths: { ...paths, until: 'claim' } },
+    ]) {
+      await assert.rejects(collection.claimDue(bad), DeveloperError);
+    }
+    await assert.rejects(collection.expire('__proto__', 1), DeveloperError);
+  });
+
+  test('[entity-t707] keeps the offset to the store clock for clockRefreshMs, and reads it every time with 0', async () => {
+    let at = 1_000_000;
+    let reads = 0;
+    await open(
+      MemoryEntityStore.create().clock(() => {
+        reads++;
+        return at;
+      }),
+    );
+    const cached = RecordCollection.define({
+      namespace: 'clock',
+      name: 'cached',
+      ttl: 'expiresAt',
+    });
+    const first = await cached.now();
+    assert.equal(first, 1_000_000);
+    at = 5_000_000;
+    const second = await cached.now();
+    assert.equal(reads, 1);
+    // The process clock moved on from the offset, not the store's.
+    assert.ok(second >= first && second < first + 60_000);
+    const exact = RecordCollection.define({
+      namespace: 'clock',
+      name: 'exact',
+      ttl: 'expiresAt',
+      clockRefreshMs: 0,
+    });
+    assert.equal(await exact.now(), 5_000_000);
+    at = 6_000_000;
+    assert.equal(await exact.now(), 6_000_000);
+    assert.equal(reads, 3);
+  });
+
+  test('[entity-t708] the adapters say how they give each capability', () => {
+    const modes = (store: { readonly recordCapabilities: StoreRecordCapabilities }): string =>
+      Object.values(store.recordCapabilities).join(',');
+    assert.equal(modes(PostgresEntityStore.create('pg').attach()), 'native,native,native');
+    assert.equal(modes(MysqlEntityStore.create('my').attach()), 'native,native,native');
+    assert.equal(modes(MongoEntityStore.create('mongo').attach()), 'fallback,fallback,native');
+    assert.equal(modes(CouchbaseEntityStore.create('cb').attach()), 'fallback,fallback,native');
+    assert.equal(modes(MemoryEntityStore.create('mem').attach()), 'fallback,fallback,native');
+  });
+
+  test('[entity-t709] SQL Server claims with READPAST and Oracle with the CAS loop', () => {
+    const mssql = MssqlEntityStore.create('ms').attach();
+    assert.equal(Object.values(mssql.recordCapabilities).join(','), 'native,native,native');
+    const statement = mssql.dialect.claimable?.({
+      columns: 'd.[key]',
+      table: '[t]',
+      from: '',
+      where: '1 = 1',
+      order: 'x ASC',
+      limit: 5,
+    });
+    assert.match(statement ?? '', /^SELECT TOP \(5\) .* WITH \(UPDLOCK, READPAST, ROWLOCK\)/);
+    assert.match(mssql.dialect.deleteWhere('[t]', '1 = 1'), /^DELETE d FROM \[t\] d/);
+    const oracle = OracleEntityStore.create('ora').attach();
+    assert.equal(oracle.dialect.hasSkipLocked, false);
+    assert.equal('claimable' in oracle.dialect, false);
+    assert.equal(Object.values(oracle.recordCapabilities).join(','), 'fallback,native,native');
+  });
+});

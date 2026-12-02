@@ -1,3 +1,4 @@
+import type { StoreRecordCapabilities } from '@leyyo/entity';
 import { DocumentDynamodb } from '@leyyo/document-dynamodb';
 import {
   DocumentEntityStore,
@@ -27,5 +28,18 @@ export class DynamoEntityStore extends DocumentEntityStore<DocumentDynamodb> {
     options: Readonly<Partial<DocumentEntityStoreOptions<DocumentDynamodb>>>,
   ) {
     super('dynamodb', name, options.store, DocumentDynamodb, options.hasIsolationKeys);
+  }
+
+  /**
+   * Claims by CAS and sweeps. DynamoDB gives no server time, not even of a write, so the clock
+   * falls back to the process clock: the pods need synchronized clocks (NTP, as on AWS), and a
+   * lease should be longer than their skew.
+   */
+  override get recordCapabilities(): StoreRecordCapabilities {
+    return { claimDue: 'fallback', expire: 'fallback', clock: 'fallback' };
+  }
+
+  protected override readClock(): Promise<number> {
+    return Promise.resolve(Date.now());
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-oracle",
-  "version": "2.0.23",
+  "version": "2.0.24",
   "description": "Entity stores of @leyyo/entity on Oracle Database 21c and later, over @leyyo/sql-oracle: a (key, value json, cas) table per collection on the native JSON type",
   "keywords": [
     "leyyo",
@@ -55,14 +55,14 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.137",
+    "@leyyo/core": "^2.0.138",
     "@leyyo/entity": "^2.0.0",
     "@leyyo/entity-sql": "^2.0.0",
     "@leyyo/sql": "^2.0.0",
     "@leyyo/sql-oracle": "^2.0.16"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.137",
+    "@leyyo/core": "^2.0.138",
     "@leyyo/entity": "*",
     "@leyyo/entity-sql": "*",
     "@leyyo/entity-testing": "*",

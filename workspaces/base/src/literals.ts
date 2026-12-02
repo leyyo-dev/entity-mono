@@ -10,6 +10,7 @@ import {
 import { CascadeActionItems } from './cascade-action.ts';
 import { DerivedWhenItems } from './derived-when.ts';
 import { EntityConnectionScopeItems } from './store/entity-connection-scope.ts';
+import { StoreCapabilityModeItems } from './store/store-capability-mode.ts';
 import { EntityEventItems } from './entity-event.ts';
 import { OnDeleteItems } from './on-delete.ts';
 import { RefModeItems } from './ref-mode.ts';
@@ -30,3 +31,4 @@ defineLiteral(LookupKeyItems, 'leyyo.entity.LookupKey');
 defineLiteral(ReportFnItems, 'leyyo.entity.ReportFn');
 defineLiteral(SearchLevelItems, 'leyyo.entity.SearchLevel');
 defineLiteral(EntityConnectionScopeItems, 'leyyo.entity.EntityConnectionScope');
+defineLiteral(StoreCapabilityModeItems, 'leyyo.entity.StoreCapabilityMode');

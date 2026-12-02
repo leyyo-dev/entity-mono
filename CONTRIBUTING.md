@@ -26,6 +26,7 @@ nothing a CI runs needs it.
 | `workspaces/mssql`      | `@leyyo/entity-mssql`      | the entity store on SQL Server 2025 and Azure SQL            |
 | `workspaces/oracle`     | `@leyyo/entity-oracle`     | the entity store on Oracle Database 21c and later            |
 | `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica on ClickHouse, fed from the outbox (design 12.1)   |
+| `workspaces/records`    | `@leyyo/entity-records`    | system records on any entity store (design 12.2)             |
 
 ## Dependencies
 

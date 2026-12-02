@@ -11,6 +11,8 @@ import {
   type PooledConnectionClass,
   type PooledConnectionRef,
   type StoreCapabilities,
+  type StoreClaim,
+  type StoreRecordCapabilities,
   type StoreGroupQuery,
   type StoreGroupResult,
   type StoreIndex,
@@ -134,6 +136,18 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Poole
   /** Unique indexes as the dialect has them; transactions always. */
   get capabilities(): StoreCapabilities {
     return { hasUniqueIndexes: this.dialect.hasUniqueIndexes, hasTransactions: true };
+  }
+
+  /**
+   * Claims with a row lock that skips locked rows where the dialect has one (`hasSkipLocked`),
+   * else by a CAS loop; expires in one `DELETE`; the clock is the database's.
+   */
+  override get recordCapabilities(): StoreRecordCapabilities {
+    return {
+      claimDue: this.dialect.hasSkipLocked ? 'native' : 'fallback',
+      expire: 'native',
+      clock: this.dialect.clock() === undefined ? 'none' : 'native',
+    };
   }
 
   /**
@@ -275,6 +289,27 @@ export abstract class SqlEntityStore<Db extends SqlBase = SqlBase> extends Poole
       return StoreUnavailableError.from(error, own);
     }
     return error;
+  }
+
+  /** The database's clock (`SqlDialect.clock`). */
+  protected override async readClock(): Promise<number> {
+    const statement = this.dialect.clock() ?? '';
+    const result = await this.mapped({ op: 'now' }, () => this.session().run(statement));
+    const row = result.rows[0] ?? {};
+    const value = Number(row['t'] ?? row['T']);
+    if (!Number.isFinite(value)) {
+      throw new DeveloperError(
+        'leyyo.entity.sql.invalid-clock',
+        `The clock of the entity store ${this.name} (${this.tech}) is not a number`,
+        {
+          store: this.name,
+          tech: this.tech,
+          hint: 'The dialect reads the clock of the database in milliseconds since the epoch, in a column t.',
+          fix: 'Fix clock() of the dialect so it answers one row with a number t.',
+        },
+      );
+    }
+    return value;
   }
 
   protected async runTransaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
@@ -663,6 +698,51 @@ export class SqlStoreCollection extends StoreCollection<string> {
 
   protected writeCollection(): Promise<void> {
     return this.ensureTable();
+  }
+
+  /**
+   * Claims in one transaction: the due rows locked with `SKIP LOCKED` (`SqlDialect.claimable`), so
+   * claimers at once take different rows, then each written with its claim. Without the dialect's
+   * statement, the CAS loop of `StoreCollection`.
+   */
+  protected override async writeClaim(claim: StoreClaim): Promise<StoreRecord[]> {
+    const d = this._dialect;
+    const claimable = d.claimable?.bind(d);
+    if (claimable === undefined) {
+      return super.writeClaim(claim);
+    }
+    return this._inTransaction(claim.token, async (session) => {
+      const sql = d.builder('d.' + d.quote('value'));
+      const where = sql.where(this.claimWhere(claim));
+      const order = d.order(sql.orderKey(claim.paths.due), 'asc');
+      const statement = claimable({
+        columns: this._columns(),
+        table: this.table,
+        from: sql.from(),
+        where,
+        order,
+        limit: claim.limit,
+      });
+      const rows = await this._run(undefined, statement, sql.parameters, session);
+      const claimed: StoreRecord[] = [];
+      for (const row of rows) {
+        const record = this._record(row);
+        const value = this.claimed(record.value, claim);
+        const cas = newCas();
+        await this.updateIn(session, record.key, value, undefined, cas);
+        claimed.push({ key: record.key, value, cas });
+      }
+      return claimed;
+    });
+  }
+
+  /** Expires in one `DELETE` of the rows whose field is at or before `now`. */
+  protected override async writeExpire(path: string, now: number): Promise<number> {
+    const d = this._dialect;
+    const sql = d.builder('d.' + d.quote('value'));
+    const where = sql.where([{ path, op: 'lte', values: [now] }]);
+    const result = await this._runAll(undefined, d.deleteWhere(this.table, where), sql.parameters);
+    return result.affected;
   }
 
   protected async writeIndex(index: StoreIndex): Promise<void> {

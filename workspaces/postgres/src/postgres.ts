@@ -2,6 +2,7 @@ import type { StoreAny, StoreGroupValue, StoreIndex, StoreScalar } from '@leyyo/
 import {
   SqlBuilder,
   SqlDialect,
+  type SqlClaimParts,
   SqlEntityStore,
   SqlEntityStoreSetup,
   type SqlEntityStoreOptions,
@@ -226,6 +227,15 @@ class PostgresDialect extends SqlDialect {
 
   locked(columns: string, table: string, where: string): string {
     return `SELECT ${columns} FROM ${table} d WHERE ${where} FOR UPDATE`;
+  }
+
+  override claimable(p: SqlClaimParts): string {
+    return `SELECT ${p.columns} FROM ${p.table} d${p.from} WHERE ${p.where} ORDER BY ${p.order} LIMIT ${String(p.limit)} FOR UPDATE OF d SKIP LOCKED`;
+  }
+
+  /** `clock_timestamp()`: the time of the call, not of the transaction's start. */
+  override clock(): string {
+    return 'SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS bigint) AS t';
   }
 
   window(limit: number | undefined, offset: number | undefined): string {

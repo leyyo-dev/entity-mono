@@ -133,6 +133,7 @@ export {
   type ListWindow,
   type ActionRules,
   type SetInternalOptions,
+  type DeleteOptions,
   type InternalCondition,
   type RepoOptions,
   type RepoStorage,
