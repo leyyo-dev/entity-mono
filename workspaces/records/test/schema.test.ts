@@ -168,6 +168,45 @@ describe('schema steps', () => {
     assert.equal((await unchecked.collection.inspect())?.hasCollection, false);
   });
 
+  test('[entity-t740] a feature key of its own false keeps the start from making the table; unset falls back to SCHEMA_ON_START', async () => {
+    await strictStore('main');
+    let own: boolean | undefined = false;
+    const records = RecordCollection.define({
+      namespace: 'own_key',
+      name: 'jobs',
+      indexes: [{ name: 'state', fields: ['state'] }],
+      schemaOnStart: () => own,
+    });
+    // A test run makes the schema at start by default; the feature's false wins.
+    config.$testSet(SchemaConfig, {});
+    assert.equal(schemaSteps.isOnStart(), true);
+    const error = await testTool.rejectionOf(records.start());
+    assert.ok(error instanceof DeveloperError);
+    assert.equal(error.code, 'leyyo.entity.records.missing-collection');
+    assert.equal((await records.collection.inspect())?.hasCollection, false);
+    // Unset: SCHEMA_ON_START decides, off here.
+    own = undefined;
+    config.$testSet(SchemaConfig, { onStart: false });
+    assert.equal(
+      await testTool.rejectionCodeOf(records.start()),
+      'leyyo.entity.records.missing-collection',
+    );
+    // Unset with the default of a test run: made.
+    config.$testSet(SchemaConfig, {});
+    await records.start();
+    assert.ok(await isMade(records.collection, ['ix_leyyo_own_key_jobs_state']));
+    // The feature's true makes it where SCHEMA_ON_START is off.
+    own = true;
+    config.$testSet(SchemaConfig, { onStart: false });
+    const other = RecordCollection.define({
+      namespace: 'own_key',
+      name: 'refs',
+      schemaOnStart: () => own,
+    });
+    await other.start();
+    assert.equal((await other.collection.inspect())?.hasCollection, true);
+  });
+
   test('[entity-t738] the step runs a failed ensure again, up to 3 tries, and throws a developer error at once', async () => {
     await strictStore('main');
     const records = RecordCollection.define({ namespace: 'raced', name: 'jobs' });

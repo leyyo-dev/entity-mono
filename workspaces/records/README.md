@@ -99,9 +99,13 @@ export const jobs = RecordCollection.define<Job>({
   `leyyo.entity.records.invalid-store` at `define`.
 
 - **The start makes and checks the schema.** `start()` then makes the table and its indexes where
-  `schemaSteps.isOnStart()` of `@leyyo/core` says so (`SCHEMA_ON_START`; by default in
-  `development` and `test`, never in `staging`, `production` or a run of `leyyo run`), with the
-  same retries, so a developer needs neither the command nor `shouldCreateCollections`. It then
+  `schemaSteps.isOnStart()` of `@leyyo/core` says so (the feature's own key first, then
+  `SCHEMA_ON_START`; by default in `development` and `test`, never in `staging`, `production` or a
+  run of `leyyo run`), with the same retries, so a developer needs neither the command nor
+  `shouldCreateCollections`. A feature with a key of its own (`DELAYED_SCHEMA_ON_START`) hands it
+  over at `define`, read when `start()` runs: `schemaOnStart: () =>
+config.get(DelayedSchemaConfig).onStart`; its `false` keeps the start from making the table,
+  `undefined` falls back to `SCHEMA_ON_START` (entity-t740). It then
   checks that the table or collection and its indexes exist, in the database's catalog
   (`StoreCollection.inspect` of `@leyyo/entity`). In staging and production a service started
   before `leyyo run core.schema` stops there with the developer error

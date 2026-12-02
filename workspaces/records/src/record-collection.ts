@@ -53,6 +53,13 @@ export interface RecordCollectionOptions {
    * again, in milliseconds; 10 s by default, `0` reads the store's clock on every call.
    */
   readonly clockRefreshMs?: number;
+  /**
+   * The feature's own setting of whether `start()` makes the table and its indexes, read when
+   * `start()` runs and handed to `schemaSteps.isOnStart(own)` of `@leyyo/core`: e.g.
+   * `() => config.get(DelayedSchemaConfig).onStart` (`DELAYED_SCHEMA_ON_START`). `undefined` (or
+   * no function) falls back to `SCHEMA_ON_START`, else on in `development` and `test` only.
+   */
+  readonly schemaOnStart?: () => boolean | undefined;
 }
 
 /** A record as read or written: its key, its body and the revision that guards the next write. */
@@ -251,7 +258,8 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
    * Finds the entity store and checks that it gives what the collection needs: the clock with a
    * TTL or claims, `expire` with a TTL, `claimDue` with claims. Then, unless `shouldCheck` is
    * `false`, makes the table and its indexes where `schemaSteps.isOnStart()` of `@leyyo/core` says
-   * so (`SCHEMA_ON_START`; by default in `development` and `test`, never in `staging`,
+   * so (the feature's own `schemaOnStart`, else `SCHEMA_ON_START`; by default in `development` and
+   * `test`, never in `staging`,
    * `production` or a run of `leyyo run`), with the retry of the schema step, and checks that the table or collection and its indexes exist (`StoreCollection.inspect`),
    * so a service started before `leyyo run core.schema` stops here instead of at its first write;
    * a store that cannot tell (the memory store, see the README) is not checked. Call it at
@@ -265,7 +273,7 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
     if (options.shouldCheck === false) {
       return;
     }
-    if (schemaSteps.isOnStart()) {
+    if (schemaSteps.isOnStart(this.options.schemaOnStart?.())) {
       await recordSchema.ensure(this);
     }
     const state = await collection.inspect();
