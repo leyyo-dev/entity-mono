@@ -23,9 +23,17 @@ shape from the one class (`repo.view`, `repo.views`, `repo.lookup`, `repo.lookup
 ```ts
 @Entity('velo.catalog.Bike', { isolation: ['tenant'], mode: 'current' })
 class Bike {
-  @Field('leyyo.core.PlainText') @InLookup('name') @Filterable() @Sortable() title!: string;
-  @Field('object') @Relation(() => Supplier, { inRef: true }) supplier!: { id: string };
-  @Field('object') @Enum(BikeStatusItems, { inRef: true }) status!: { id: string };
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  @Filterable()
+  @Sortable()
+  title!: string;
+  @Field('object')
+  @Relation(() => Supplier, { inRef: true })
+  supplier!: { id: string };
+  @Field('object')
+  @Enum(BikeStatusItems, { inRef: true })
+  status!: { id: string };
 }
 ```
 
@@ -55,8 +63,13 @@ entity.
 ```ts
 @Entity('velo.Status', { lookup: { color: (d) => (d.isActive ? '#2e7d32' : '#c62828') } })
 class Status {
-  @Field('unknown') @I18n() @InLookup('name') title!: Record<string, string>;
-  @Field('leyyo.core.PlainText | undefined') @InLookup('icon') icon?: string;
+  @Field('unknown')
+  @I18n()
+  @InLookup('name')
+  title!: Record<string, string>;
+  @Field('leyyo.core.PlainText | undefined')
+  @InLookup('icon')
+  icon?: string;
 }
 ```
 
@@ -107,8 +120,10 @@ ref writes `{entity}.ref-changed` to the outbox; `EntityWorker` updates the owne
 batches selected by a condition the batch makes false, so every batch is idempotent.
 
 ```ts
-@Relation(() => Bike, { mode: 'historical', onDelete: 'keep' }) bike!: { id: string };
-@Relation(() => Brand, { mode: 'current' }) brand!: { id: string };
+@Relation(() => Bike, { mode: 'historical', onDelete: 'keep' })
+bike!: { id: string };
+@Relation(() => Brand, { mode: 'current' })
+brand!: { id: string };
 ```
 
 **What it brings.**
@@ -169,7 +184,9 @@ because of a relation: a missing one is named `?{id}`, the same whether it never
 deleted or cannot be read, so the answer gives nothing away about other records.
 
 ```ts
-@Field('leyyo.core.PlainText') @Unique({ isCode: true }) code!: string;
+@Field('leyyo.core.PlainText')
+@Unique({ isCode: true })
+code!: string;
 // a client may now send { country: { id: 'TR' } } for a country with a UUID id
 ```
 
@@ -247,7 +264,10 @@ invoice, a customer.
 the record exists going in, fills its lookup going out, and filters by `about.entity` and `about.id`.
 
 ```ts
-@Field('object') @Polymorphic() @Filterable() about!: { entity: string; id: string };
+@Field('object')
+@Polymorphic()
+@Filterable()
+about!: { entity: string; id: string };
 ```
 
 **What it brings.**
@@ -364,7 +384,9 @@ each value gets a key document written in the record's transaction. Either way a
 `UniqueConflictError` with the field in its params.
 
 ```ts
-@Field('leyyo.core.PlainText') @Unique() code!: string;
+@Field('leyyo.core.PlainText')
+@Unique()
+code!: string;
 
 const bike = await bikes.findBy('code', 'foo'); // undefined when missing
 ```
@@ -397,7 +419,9 @@ another `revision` fails with `RevisionConflictError`; a changed system field or
 field fails with `FieldNotWritableError`, unless the caller has `set-immutable`.
 
 ```ts
-@Field('leyyo.core.PlainText') @Immutable() number!: string;
+@Field('leyyo.core.PlainText')
+@Immutable()
+number!: string;
 
 await orders.update(id, { note: 'gift' }, { revision: 3 });
 ```
@@ -445,8 +469,14 @@ columns per database. Date breakdowns and multi-currency amounts are written by 
 a date; `@Exchange` stores an amount in every currency of the application at the rates of its day.
 
 ```ts
-@Field('leyyo.core.PlainText') @DateParts() @Filterable() saleDate!: string;
-@Field('object') @Exchange({ at: 'saleDate' }) @Filterable() total!: MoneyDimension;
+@Field('leyyo.core.PlainText')
+@DateParts()
+@Filterable()
+saleDate!: string;
+@Field('object')
+@Exchange({ at: 'saleDate' })
+@Filterable()
+total!: MoneyDimension;
 // stored: total.values = { try: 3450, usd: 100, eur: 86.25, inr: 8625 }
 ```
 
@@ -626,8 +656,12 @@ the secrets of the deployment.
 ```ts
 @Entity('velo.billing.Customer', { isolation: ['tenant'] })
 class Customer {
-  @Field('leyyo.core.PlainText') @Filterable() name!: string;
-  @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Encrypted()
+  iban!: string;
 }
 ```
 
@@ -681,7 +715,10 @@ awaited and retried by `EntitySearchFeeder`. A list with `query` asks the search
 only, then reads the records with the filters of the request.
 
 ```ts
-@Field('leyyo.core.PlainText') @Search('high') @InLookup('name') title!: string;
+@Field('leyyo.core.PlainText')
+@Search('high')
+@InLookup('name')
+title!: string;
 
 entities.hook(searchIndexHook(engine));
 ```
@@ -1053,8 +1090,13 @@ listens to the topics.
 ```ts
 @Entity('velo.workshop.RepairTicket', { isolation: ['branch'] })
 class RepairTicket {
-  @Field('leyyo.core.PlainText') @InHistory() status!: string;
-  @Field('leyyo.core.PlainText | undefined') @Pii() @InHistory() customerEmail?: string;
+  @Field('leyyo.core.PlainText')
+  @InHistory()
+  status!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Pii()
+  @InHistory()
+  customerEmail?: string;
 }
 // tickets.update(id, { status: 'in-progress' }) leaves on velo.workshop.repair-ticket.record-updated:
 // { entity, id, revision: 2, isolation: { branch: 'velo-istanbul' }, at, by: ['velo-web', 'defne-yildirim'],

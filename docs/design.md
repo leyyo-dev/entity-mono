@@ -134,8 +134,10 @@ Every relation (an edge from an owner field to a source entity) carries two sett
 They sit on the edge, not on the source, because one source answers differently to different owners: a deleted `Bike` is kept by `Sale.bike` (history), marked by `Cart.bike` (show "no longer sold"), and cascades into `BikeImage.bike` (a part of it). The owner entity's options give the defaults of its edges; a field overrides them.
 
 ```ts
-@Relation(() => Bike, { mode: 'historical', onDelete: 'keep' }) bike!: BikeRef;
-@Relation(() => Order, { mode: 'current', onDelete: 'cascade' }) order!: OrderRef;
+@Relation(() => Bike, { mode: 'historical', onDelete: 'keep' })
+bike!: BikeRef;
+@Relation(() => Order, { mode: 'current', onDelete: 'cascade' })
+order!: OrderRef;
 ```
 
 #### 4.3.4 The dependency graph
@@ -408,11 +410,20 @@ Built on the field registry of `@leyyo/core` (`@Field`, `@Pii`, validators); eve
 ```ts
 @Entity('velo.catalog.Bike', { isolation: ['tenant'], mode: 'historical' })
 class Bike {
-  @Field('text') @Filterable() @Sortable() name!: string;
-  @Field('text') @Unique() code!: string;
-  @Field('text') @Derived((d) => slug(d.name), { from: ['name'], when: 'insert' }) slug!: string;
-  @Relation(() => Brand, { mode: 'current' }) brand!: BrandRef;
-  @Enum(StatusItems, { inRef: true }) status!: Ref<Status>;
+  @Field('text')
+  @Filterable()
+  @Sortable()
+  name!: string;
+  @Field('text')
+  @Unique()
+  code!: string;
+  @Field('text')
+  @Derived((d) => slug(d.name), { from: ['name'], when: 'insert' })
+  slug!: string;
+  @Relation(() => Brand, { mode: 'current' })
+  brand!: BrandRef;
+  @Enum(StatusItems, { inRef: true })
+  status!: Ref<Status>;
 }
 ```
 
@@ -453,8 +464,13 @@ The lookup has fixed keys and types, the same for every entity, so a list item l
 ```ts
 @Entity('velo.Status', { lookup: { color: (d) => (d.isActive ? '#2e7d32' : '#c62828') } })
 class Status {
-  @Field('unknown') @I18n() @InLookup('name') title!: I18nText;
-  @Field('text | undefined') @InLookup('icon') icon?: string;
+  @Field('unknown')
+  @I18n()
+  @InLookup('name')
+  title!: I18nText;
+  @Field('text | undefined')
+  @InLookup('icon')
+  icon?: string;
 }
 ```
 
@@ -523,7 +539,9 @@ Labels come from one file per language, `src/assets/i18n/{language}.json` (alway
 Built on 2026-11-06. An amount is stored with its value in every exchange currency, so lists and reports sum it in any of them without rates:
 
 ```ts
-@Field('object') @Exchange({ at: 'saleDate' }) total!: MoneyDimension<ExchangeCurrency>;
+@Field('object')
+@Exchange({ at: 'saleDate' })
+total!: MoneyDimension<ExchangeCurrency>;
 // stored: { currency: { id: 'usd' }, amount: 100, rateAt: '2026-11-06',
 //           values: { try: 3450, usd: 100, eur: 86.25, inr: 8625 } }
 ```
@@ -540,7 +558,10 @@ Built on 2026-11-06. An amount is stored with its value in every exchange curren
 Built on 2026-11-06. `@DateParts()` on a date field stores its parts next to it, so lists and reports filter and group by them without date functions (and ClickHouse gets plain columns, 12.1):
 
 ```ts
-@Field('text') @DateParts() @Filterable() saleDate!: string;
+@Field('text')
+@DateParts()
+@Filterable()
+saleDate!: string;
 // stored: saleDateParts: { dateKey: 20261106, year: 2026, quarter: 4, month: 11, week: 45,
 //                          weekYear: 2026, day: 6, dayOfWeek: 5, hour: 9 }
 ```

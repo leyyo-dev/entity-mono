@@ -47,7 +47,9 @@ something that is no entity of this service (a payment provider's customer id, a
 another product's id) says so with `@PlainId()`, and the warning leaves it out:
 
 ```ts
-@Field('leyyo.core.PlainText') @PlainId() stripeCustomerId!: string;
+@Field('leyyo.core.PlainText')
+@PlainId()
+stripeCustomerId!: string;
 ```
 
 - A relation's kind follows from its options and is never given (entity-t659): `@Relation` alone is
