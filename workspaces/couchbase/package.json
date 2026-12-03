@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-couchbase",
-  "version": "2.0.28",
+  "version": "2.0.29",
   "description": "Entity stores of @leyyo/entity on Couchbase, over @leyyo/document-couchbase",
   "keywords": [
     "leyyo",
@@ -33,7 +33,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -58,7 +59,7 @@
     "@leyyo/core": "^2.0.144",
     "@leyyo/document": "^2.0.24",
     "@leyyo/document-couchbase": "^2.0.10",
-    "@leyyo/entity": "^2.0.0",
+    "@leyyo/entity": "^2.0.70",
     "@leyyo/entity-document": "^2.0.0"
   },
   "devDependencies": {

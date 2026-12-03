@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-records",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "System records of the Leyyo platform on any entity store: typed collections with indexes and a TTL, writes by revision, atomic claims of due records, expiry and the store's clock",
   "keywords": [
     "leyyo",
@@ -38,7 +38,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -61,7 +62,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.144",
-    "@leyyo/entity": "^2.0.57",
+    "@leyyo/entity": "^2.0.70",
     "vitest": "^5.0.0"
   },
   "peerDependenciesMeta": {

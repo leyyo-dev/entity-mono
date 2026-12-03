@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-sql",
-  "version": "2.0.25",
+  "version": "2.0.26",
   "description": "Entity stores on the SQL databases of @leyyo/sql: a (key, value, cas) table per collection, the shared part of the PostgreSQL, MySQL, MSSQL and Oracle adapters",
   "keywords": [
     "leyyo",
@@ -33,7 +33,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -56,7 +57,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.144",
-    "@leyyo/entity": "^2.0.0",
+    "@leyyo/entity": "^2.0.70",
     "@leyyo/sql": "^2.0.0"
   },
   "devDependencies": {
