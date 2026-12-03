@@ -8,20 +8,25 @@ import { Field, Settings } from '@leyyo/core';
 @Settings('leyyo.entity.RelationSettings')
 export class RelationSettings {
   /** The most ids of one target read at once (`getMany`, `lookupsOf`, `refsOf`). */
-  @Field('leyyo.core.Integer') partSize = 500;
+  @Field('leyyo.core.Integer')
+  partSize = 500;
   /** How long a lookup stays in the local lookup cache, in milliseconds; 0 turns the cache off. */
-  @Field('leyyo.core.Integer') lookupCacheTtlMs = 300_000;
+  @Field('leyyo.core.Integer')
+  lookupCacheTtlMs = 300_000;
   /** The most lookups the local lookup cache keeps; the oldest go first. */
-  @Field('leyyo.core.Integer') lookupCacheMax = 10_000;
+  @Field('leyyo.core.Integer')
+  lookupCacheMax = 10_000;
   /**
    * The cache connection of the shared lookup cache (`cache.get(name)` of `@leyyo/cache`), read after
    * the local lookup cache and before the lookup source; empty (the default) for none. Each service
    * keeps its own prefix: the writer retires its own key, and every other service retires its own
    * when its `EntityLookupListener` hears the record's `{entity}.lookup-changed` (design 4.5).
    */
-  @Field('string') sharedLookupCache = '';
+  @Field('string')
+  sharedLookupCache = '';
   /** How long a lookup stays in the shared lookup cache, in milliseconds. */
-  @Field('leyyo.core.Integer') sharedLookupCacheTtlMs = 600_000;
+  @Field('leyyo.core.Integer')
+  sharedLookupCacheTtlMs = 600_000;
   /**
    * Whether a write that changes a record's lookup (an update of a lookup field, a trash, a remove;
    * never an insert) leaves a `{entity}.lookup-changed` event in the outbox, so every pod of every
@@ -29,5 +34,6 @@ export class RelationSettings {
    * `EntityLookupListener` consumes these topics (read at its `start` and whenever a lookup source is
    * added). Off by default: the events need an outbox relay; a project turns it on in its settings.
    */
-  @Field('boolean') lookupEvents = false;
+  @Field('boolean')
+  lookupEvents = false;
 }

@@ -65,10 +65,16 @@ describe.skipIf(!isSet)('clickhouse', () => {
 
 @Entity('test.clickhouse.Sale', { isolation: ['tenant'], dateParts: ['createdAt'] })
 class Sale {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @DateParts() saleDate!: string;
-  @Field('object') @Exchange({ at: 'saleDate' }) total!: MoneyDimension;
-  @Field('leyyo.core.PlainText | undefined') note?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @DateParts()
+  saleDate!: string;
+  @Field('object')
+  @Exchange({ at: 'saleDate' })
+  total!: MoneyDimension;
+  @Field('leyyo.core.PlainText | undefined')
+  note?: string;
 }
 
 describe('setup without a server', () => {

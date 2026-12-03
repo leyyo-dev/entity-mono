@@ -11,5 +11,6 @@ export class TextSettings {
    * fields of this service's records (the text server is where they are translated, its `server`
    * mode). Off by default: a service that owns its texts (the `app` mode) never takes them back.
    */
-  @Field('boolean') shouldTakeResourceTexts = false;
+  @Field('boolean')
+  shouldTakeResourceTexts = false;
 }

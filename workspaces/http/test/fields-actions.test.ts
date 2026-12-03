@@ -28,11 +28,18 @@ import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @Entity('test.http.fields.Invoice', { mode: 'current', actions: ['share'] })
 class Invoice {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InList() number!: string;
-  @Field('leyyo.core.PlainText') @InList() status!: string;
-  @Field('leyyo.core.PlainText') note!: string;
-  @Field('object | undefined') customer?: { name: string; city: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InList()
+  number!: string;
+  @Field('leyyo.core.PlainText')
+  @InList()
+  status!: string;
+  @Field('leyyo.core.PlainText')
+  note!: string;
+  @Field('object | undefined')
+  customer?: { name: string; city: string };
 }
 
 class InvoiceRepo extends Repo<Invoice> {

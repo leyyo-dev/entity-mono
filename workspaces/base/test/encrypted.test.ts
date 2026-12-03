@@ -33,10 +33,17 @@ interface Iban {
 
 @Entity('test.encrypted.Customer', { isolation: ['tenant'] })
 class Customer {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() name!: string;
-  @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
-  @Field('object | undefined') @Encrypted() card?: Iban;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Encrypted()
+  iban!: string;
+  @Field('object | undefined')
+  @Encrypted()
+  card?: Iban;
 }
 
 /** An isolation whose name and value together pass the 256 characters of a purpose. */
@@ -141,8 +148,13 @@ describe('encrypted fields', () => {
   test('[entity-t137] an encrypted field that is also filterable, unique or in a ref is a developer error', () => {
     @Entity('test.encrypted.Wrong')
     class Wrong {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') @Encrypted() @Filterable() @Unique() secret!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      @Encrypted()
+      @Filterable()
+      @Unique()
+      secret!: string;
     }
     const error = testTool.errorOf(() => {
       entityMeta.verify([Wrong]);
@@ -157,8 +169,11 @@ describe('encrypted fields', () => {
   test('[entity-t589] an encrypted field that is the lookup source by its name is a developer error; the search document leaves encrypted fields out', async () => {
     @Entity('test.encrypted.SecretName')
     class SecretName {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') @Encrypted() name!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      @Encrypted()
+      name!: string;
     }
     const error = testTool.errorOf(() => {
       entityMeta.verify([SecretName]);
@@ -176,8 +191,11 @@ describe('encrypted fields', () => {
   test('[entity-t138] an entity with encrypted fields without data protection is a developer error at start', async () => {
     @Entity('test.encrypted.Unprotected')
     class Unprotected {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') @Encrypted() secret!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      @Encrypted()
+      secret!: string;
     }
     const repo = repoOf(Unprotected, { collection: 'unprotected' });
     const keys = new MemoryKeyStore();
@@ -201,8 +219,11 @@ describe('encrypted fields', () => {
     // leyyo-sample-start: entity#11
     @Entity('velo.purchasing.Supplier', { isolation: ['tenant'] })
     class Supplier {
-      @Field('leyyo.core.PlainText') name!: string;
-      @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
+      @Field('leyyo.core.PlainText')
+      name!: string;
+      @Field('leyyo.core.PlainText')
+      @Encrypted()
+      iban!: string;
     }
     // leyyo-sample-end
     const suppliers = repoOf(Supplier, { collection: 'suppliers', cache: 'main' });
@@ -281,8 +302,11 @@ describe('encrypted fields', () => {
     // 256 characters of a purpose.
     @Entity('test.encrypted.Ledger', { isolation: [LONG_ISOLATION] })
     class Ledger {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      @Encrypted()
+      iban!: string;
     }
     const ledgers = repoOf(Ledger, { collection: 'ledgers' });
     const rawOf = (id: string): Record<string, unknown> | undefined =>
@@ -319,9 +343,13 @@ describe('encrypted fields', () => {
       },
     })
     class Vault {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') label!: string;
-      @Field('leyyo.core.PlainText') @Encrypted() pin!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      label!: string;
+      @Field('leyyo.core.PlainText')
+      @Encrypted()
+      pin!: string;
     }
     const vaults = repoOf(Vault, { collection: 'vaults' });
     const vault = await vaults.insert({ label: 'Main', pin: '4821' });

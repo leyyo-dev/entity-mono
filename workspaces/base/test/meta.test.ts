@@ -26,37 +26,55 @@ afterEach(() => {
 
 @Entity('test.entity.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @I18n() name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @I18n()
+  name!: string;
 }
 
 @Entity('test.entity.Brand', { mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Relation(() => Country, { inRef: true }) country!: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Relation(() => Country, { inRef: true })
+  country!: unknown;
 }
 
 @Entity('test.entity.Product', { isolation: ['tenant'], mode: 'historical' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() @Sortable() @InHistory() name!: string;
-  @Field('leyyo.core.PlainText') @Unique() code!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  @Sortable()
+  @InHistory()
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  code!: string;
   @Field('leyyo.core.PlainText')
   @Derived((d) => String(d['name']).toLowerCase(), { from: ['name'], when: 'insert' })
   slug!: string;
-  @Relation(() => Brand, { mode: 'current' }) brand!: unknown;
-  @Enum(['active', 'passive'], { inRef: true }) @Clonable() status!: unknown;
-  @Relation(() => Country, { isMany: true }) markets!: unknown;
+  @Relation(() => Brand, { mode: 'current' })
+  brand!: unknown;
+  @Enum(['active', 'passive'], { inRef: true })
+  @Clonable()
+  status!: unknown;
+  @Relation(() => Country, { isMany: true })
+  markets!: unknown;
 }
 
 @Entity('test.entity.Category', { mode: 'current' })
 class Category {
-  @Relation(() => Category, { inRef: true }) parent!: unknown;
+  @Relation(() => Category, { inRef: true })
+  parent!: unknown;
 }
 
 @Entity('test.entity.Region', { mode: 'current' })
 class Region {
-  @Relation(() => Region, { inRef: true, cycleDepth: 1 }) parent!: unknown;
+  @Relation(() => Region, { inRef: true, cycleDepth: 1 })
+  parent!: unknown;
 }
 
 describe('definitions', () => {
@@ -117,10 +135,13 @@ describe('system fields', () => {
   test('[entity-t581] every entity declares the system fields of its records, set by the server only', () => {
     @Entity('test.entity.Note', { mode: 'current' })
     class Note {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') text!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      text!: string;
       // A system field the class declares itself stays its own.
-      @Field('date | undefined') updatedAt?: Date;
+      @Field('date | undefined')
+      updatedAt?: Date;
     }
     testMatch.same(systemFieldsOf(Note), ['createdAt', 'createdBy', 'updatedBy', '_revision']);
     const fields = new Map(fieldsOf(Note).map((f) => [f.name, f]));
@@ -208,7 +229,8 @@ describe('rules', () => {
   test('[entity-t200] a relation or enum needs a mode on the field or the entity', () => {
     @Entity('test.entity.NoMode')
     class NoMode {
-      @Enum(['a']) kind!: unknown;
+      @Enum(['a'])
+      kind!: unknown;
     }
     assert.equal(
       testTool.codeOf(() => entityMeta.of(NoMode)),
@@ -219,7 +241,8 @@ describe('rules', () => {
   test('[entity-t201] a relation targets an entity', () => {
     @Entity('test.entity.ToDate', { mode: 'current' })
     class ToDate {
-      @Relation(() => Date) when!: unknown;
+      @Relation(() => Date)
+      when!: unknown;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -232,16 +255,20 @@ describe('rules', () => {
   test('[entity-t202] an entity embeds only global entities or its own isolation', () => {
     @Entity('test.entity.Global', { mode: 'current' })
     class Global {
-      @Relation(() => Product) product!: unknown;
+      @Relation(() => Product)
+      product!: unknown;
     }
     @Entity('test.entity.OtherIsolation', { isolation: ['region'], mode: 'current' })
     class OtherIsolation {
-      @Relation(() => Product) product!: unknown;
+      @Relation(() => Product)
+      product!: unknown;
     }
     @Entity('test.entity.SameIsolation', { isolation: ['tenant'], mode: 'current' })
     class SameIsolation {
-      @Relation(() => Product) product!: unknown;
-      @Relation(() => Country) country!: unknown;
+      @Relation(() => Product)
+      product!: unknown;
+      @Relation(() => Country)
+      country!: unknown;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -266,7 +293,8 @@ describe('rules', () => {
   test('[entity-t203] fields starting with _ belong to the repository', () => {
     @Entity('test.entity.Reserved')
     class Reserved {
-      @Field('leyyo.core.Integer') _revision!: number;
+      @Field('leyyo.core.Integer')
+      _revision!: number;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -279,15 +307,21 @@ describe('rules', () => {
   test('[entity-t204] derived and unique fields name other declared fields', () => {
     @Entity('test.entity.BadDerived')
     class BadDerived {
-      @Field('leyyo.core.PlainText') @Derived(() => 'x', { from: ['missing'] }) slug!: string;
+      @Field('leyyo.core.PlainText')
+      @Derived(() => 'x', { from: ['missing'] })
+      slug!: string;
     }
     @Entity('test.entity.BadUnique', { isolation: ['tenant'] })
     class BadUnique {
-      @Field('leyyo.core.PlainText') @Unique({ with: ['tenant', 'nope'] }) code!: string;
+      @Field('leyyo.core.PlainText')
+      @Unique({ with: ['tenant', 'nope'] })
+      code!: string;
     }
     @Entity('test.entity.GoodUnique', { isolation: ['tenant'] })
     class GoodUnique {
-      @Field('leyyo.core.PlainText') @Unique({ with: ['tenant'] }) code!: string;
+      @Field('leyyo.core.PlainText')
+      @Unique({ with: ['tenant'] })
+      code!: string;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -312,7 +346,8 @@ describe('rules', () => {
   test('[entity-t536] a field both derived and unique names the faulty option by its key', () => {
     @Entity('test.entity.DerivedBadUnique', { isolation: ['tenant'] })
     class DerivedBadUnique {
-      @Field('leyyo.core.PlainText') name!: string;
+      @Field('leyyo.core.PlainText')
+      name!: string;
       @Field('leyyo.core.PlainText')
       @Derived(() => 'x', { from: ['name'] })
       @Unique({ with: ['tenant', 'nope'] })
@@ -358,7 +393,8 @@ describe('rules', () => {
     const lines = logger.$testCapture();
     @Entity('test.entity.Loose')
     class Loose {
-      @Field('leyyo.core.PlainText') brandId!: string;
+      @Field('leyyo.core.PlainText')
+      brandId!: string;
     }
     entityMeta.verify([Loose]);
     assert.ok(
@@ -370,8 +406,11 @@ describe('rules', () => {
     const lines = logger.$testCapture();
     @Entity('test.entity.Payment')
     class Payment {
-      @Field('leyyo.core.PlainText') @PlainId() stripeCustomerId!: string;
-      @Field('leyyo.core.PlainText') orderId!: string;
+      @Field('leyyo.core.PlainText')
+      @PlainId()
+      stripeCustomerId!: string;
+      @Field('leyyo.core.PlainText')
+      orderId!: string;
     }
     entityMeta.verify([Payment]);
     const warned = lines
@@ -383,11 +422,13 @@ describe('rules', () => {
   test('[entity-t207] system and isolation fields are never relations or enums', () => {
     @Entity('test.entity.SystemRelation', { mode: 'current' })
     class SystemRelation {
-      @Relation(() => Country) createdBy!: unknown;
+      @Relation(() => Country)
+      createdBy!: unknown;
     }
     @Entity('test.entity.IsolationRelation', { isolation: ['tenant'], mode: 'current' })
     class IsolationRelation {
-      @Relation(() => Country) tenant!: unknown;
+      @Relation(() => Country)
+      tenant!: unknown;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -406,19 +447,23 @@ describe('rules', () => {
   test('[entity-t208] mark needs a current relation; cascade a single one and an owner with a trash', () => {
     @Entity('test.entity.MarkHistorical', { mode: 'historical' })
     class MarkHistorical {
-      @Relation(() => Country, { onDelete: 'mark' }) country!: unknown;
+      @Relation(() => Country, { onDelete: 'mark' })
+      country!: unknown;
     }
     @Entity('test.entity.MarkMany', { mode: 'current' })
     class MarkMany {
-      @Relation(() => Country, { onDelete: 'mark', isMany: true }) countries!: unknown;
+      @Relation(() => Country, { onDelete: 'mark', isMany: true })
+      countries!: unknown;
     }
     @Entity('test.entity.CascadeMany', { mode: 'current' })
     class CascadeMany {
-      @Relation(() => Country, { onDelete: 'cascade', isMany: true }) countries!: unknown;
+      @Relation(() => Country, { onDelete: 'cascade', isMany: true })
+      countries!: unknown;
     }
     @Entity('test.entity.CascadeNoTrash', { mode: 'current', softDelete: false })
     class CascadeNoTrash {
-      @Relation(() => Country, { onDelete: 'cascade' }) country!: unknown;
+      @Relation(() => Country, { onDelete: 'cascade' })
+      country!: unknown;
     }
     assert.doesNotThrow(() => {
       entityMeta.verify([MarkMany]);
@@ -441,7 +486,8 @@ describe('entity names', () => {
     const NS = defineNamespace('velo.shop');
     @Entity(NS)
     class Basket {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     assert.equal(getFqn(Basket), 'velo.shop.Basket');
   });

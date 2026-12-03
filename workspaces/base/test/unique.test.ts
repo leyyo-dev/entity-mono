@@ -29,10 +29,16 @@ const stores: MemoryEntityStore[] = [];
 function itemRepo(mode: string, store: string): Repo {
   @Entity(`test.unique.${mode}-item`, { isolation: ['tenant'], mode: 'current' })
   class Item {
-    @Field('leyyo.core.PlainText') id!: string;
-    @Field('leyyo.core.PlainText | undefined') @Unique() code?: string;
-    @Field('leyyo.core.PlainText | undefined') group?: string;
-    @Field('leyyo.core.PlainText | undefined') @Unique({ with: ['group'] }) slot?: string;
+    @Field('leyyo.core.PlainText')
+    id!: string;
+    @Field('leyyo.core.PlainText | undefined')
+    @Unique()
+    code?: string;
+    @Field('leyyo.core.PlainText | undefined')
+    group?: string;
+    @Field('leyyo.core.PlainText | undefined')
+    @Unique({ with: ['group'] })
+    slot?: string;
   }
   return repoOf(Item, { collection: 'items', store });
 }

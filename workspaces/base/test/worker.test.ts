@@ -34,37 +34,53 @@ const RegionItems = ['europe', 'asia'] as const;
 
 @Entity('test.worker.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Enum(RegionItems, { inRef: true })
+  region!: { id: string };
 }
 
 @Entity('test.worker.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Country, { inRef: true })
+  country!: { id: string };
 }
 
 @Entity('test.worker.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Brand, { onDelete: 'mark' }) brand!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Brand, { onDelete: 'mark' })
+  brand!: { id: string };
 }
 
 @Entity('test.worker.Order', { isolation: ['tenant'], mode: 'current' })
 class Order {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.worker.OrderLine', { isolation: ['tenant'], mode: 'current' })
 class OrderLine {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Unique() code!: string;
-  @Field('object') @Relation(() => Order, { onDelete: 'cascade' }) order!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  code!: string;
+  @Field('object')
+  @Relation(() => Order, { onDelete: 'cascade' })
+  order!: { id: string };
 }
 
 @Entity('test.worker.Shop', { isolation: ['tenant'], mode: 'current' })
 class Shop {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
   @Field('object[]')
   @Relation(() => Country, { isMany: true, inRef: true, onDelete: 'mark' })
   countries!: { id: string }[];
@@ -72,20 +88,27 @@ class Shop {
 
 @Entity('test.worker.Mall', { isolation: ['tenant'], mode: 'current' })
 class Mall {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object[]') @Relation(() => Shop, { isMany: true }) shops!: { id: string }[];
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object[]')
+  @Relation(() => Shop, { isMany: true })
+  shops!: { id: string }[];
 }
 
 // A source reached only through a historical hop, with the default onDelete (keep).
 @Entity('test.worker.Supplier', { mode: 'current' })
 class Supplier {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.worker.Invoice', { mode: 'historical' })
 class Invoice {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Supplier) supplier!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Supplier)
+  supplier!: { id: string };
 }
 
 const repo = (cls: new () => object, collection: string, ids?: 'given'): Repo =>

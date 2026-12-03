@@ -43,22 +43,33 @@ const RegionItems = ['europe', 'asia'] as const;
 
 @Entity('test.outbox.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('object')
+  @Enum(RegionItems, { inRef: true })
+  region!: { id: string };
 }
 
 @Entity('test.outbox.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('object')
+  @Relation(() => Country, { inRef: true })
+  country!: { id: string };
 }
 
 @Entity('test.outbox.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Brand, { onDelete: 'mark' }) brand!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Brand, { onDelete: 'mark' })
+  brand!: { id: string };
 }
 
 class CountryRepo extends Repo {
@@ -129,7 +140,8 @@ describe('writes', () => {
   test('[entity-t591] the relay sends an event with the correlation id of the write that made it and its id', async () => {
     @Entity('velo.orders.Invoice', { mode: 'current' })
     class Invoice {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     const invoices = repoOf(Invoice, { collection: 'invoices', ids: 'given' });
     await clear();
@@ -275,8 +287,10 @@ describe('relay', () => {
   test('[entity-t214] an insert writes its record-created with the record; the relay of the loops publishes it (site card outbox)', async () => {
     @Entity('velo.orders.Order', { mode: 'current' })
     class Order {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') status!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      status!: string;
     }
     const orders = repoOf(Order, { collection: 'orders', ids: 'given' });
     const order = { id: 'order-000001', status: 'placed' };

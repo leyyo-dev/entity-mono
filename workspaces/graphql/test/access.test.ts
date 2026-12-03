@@ -55,16 +55,26 @@ const Public = publicDef.factory(() => publicDef.decorate());
 
 @Entity('accesstest.Brand', { mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  name!: string;
 }
 
 @Entity('accesstest.Bike', { mode: 'current' })
 class Bike {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') model!: string;
-  @Field('object | undefined') @Relation(() => Brand) brand?: unknown;
-  @Field('object | undefined') @Enum(BikeCategoryItems) category?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  model!: string;
+  @Field('object | undefined')
+  @Relation(() => Brand)
+  brand?: unknown;
+  @Field('object | undefined')
+  @Enum(BikeCategoryItems)
+  category?: unknown;
 }
 
 @GraphqlResolver(Bike)

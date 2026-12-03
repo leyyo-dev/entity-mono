@@ -47,61 +47,99 @@ interface Unfiltered {
 
 @Entity('test.relations.Country')
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 @Entity('test.relations.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('leyyo.core.PlainText | undefined') @Unique({ isCode: true }) code?: string;
-  @Field('object | undefined') @Relation(() => Country, { inRef: true }) country?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Unique({ isCode: true })
+  code?: string;
+  @Field('object | undefined')
+  @Relation(() => Country, { inRef: true })
+  country?: unknown;
 }
 
 @Entity('test.relations.Tag', { isolation: ['tenant'] })
 class Tag {
-  @Field('leyyo.core.Integer') id!: number;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('leyyo.core.PlainText | undefined') @Unique({ isCode: true }) code?: string;
+  @Field('leyyo.core.Integer')
+  id!: number;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Unique({ isCode: true })
+  code?: string;
 }
 
 /** An entity of another service: read through its remote only. */
 @Entity('test.relations.Supplier', { isolation: ['tenant'], mode: 'historical' })
 class Supplier {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText | undefined') @Unique({ isCode: true }) code?: string;
-  @Field('object | undefined') @Relation(() => Country, { inRef: true }) country?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Unique({ isCode: true })
+  code?: string;
+  @Field('object | undefined')
+  @Relation(() => Country, { inRef: true })
+  country?: unknown;
 }
 
 /** An entity with neither a repository nor a remote. */
 @Entity('test.relations.Maker', { isolation: ['tenant'] })
 class Maker {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.relations.Zone', { isolation: ['region'] })
 class Zone {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.relations.Product', { isolation: ['tenant'], mode: 'historical' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('object | undefined') @Relation(() => Brand) brand?: unknown;
-  @Field('object[] | undefined') @Relation(() => Tag, { isMany: true }) tags?: unknown;
-  @Field('object[] | undefined') @Enum(['new', 'sale'], { isMany: true }) labels?: unknown;
-  @Field('object | undefined') @Relation(() => Supplier) supplier?: unknown;
-  @Field('object | undefined') @Relation(() => Maker) maker?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('object | undefined')
+  @Relation(() => Brand)
+  brand?: unknown;
+  @Field('object[] | undefined')
+  @Relation(() => Tag, { isMany: true })
+  tags?: unknown;
+  @Field('object[] | undefined')
+  @Enum(['new', 'sale'], { isMany: true })
+  labels?: unknown;
+  @Field('object | undefined')
+  @Relation(() => Supplier)
+  supplier?: unknown;
+  @Field('object | undefined')
+  @Relation(() => Maker)
+  maker?: unknown;
 }
 
 @Entity('test.relations.Note', { isolation: ['tenant'] })
 class Note {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') text!: string;
-  @Field('object | undefined') @Polymorphic() @Filterable() about?: unknown;
-  @Field('object[] | undefined') @Polymorphic({ isMany: true }) links?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  text!: string;
+  @Field('object | undefined')
+  @Polymorphic()
+  @Filterable()
+  about?: unknown;
+  @Field('object[] | undefined')
+  @Polymorphic({ isMany: true })
+  links?: unknown;
 }
 
 const repo = (
@@ -324,8 +362,11 @@ describe('related values going in', () => {
       testTool.codeOf(() => {
         @Entity('test.relations.BadWith')
         class BadWith {
-          @Field('leyyo.core.PlainText') a!: string;
-          @Field('leyyo.core.PlainText') @Unique({ with: ['a'], isCode: true }) code!: string;
+          @Field('leyyo.core.PlainText')
+          a!: string;
+          @Field('leyyo.core.PlainText')
+          @Unique({ with: ['a'], isCode: true })
+          code!: string;
         }
         return BadWith;
       }),
@@ -333,8 +374,12 @@ describe('related values going in', () => {
     );
     @Entity('test.relations.TwoCodes')
     class TwoCodes {
-      @Field('leyyo.core.PlainText') @Unique({ isCode: true }) a!: string;
-      @Field('leyyo.core.PlainText') @Unique({ isCode: true }) b!: string;
+      @Field('leyyo.core.PlainText')
+      @Unique({ isCode: true })
+      a!: string;
+      @Field('leyyo.core.PlainText')
+      @Unique({ isCode: true })
+      b!: string;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -344,7 +389,9 @@ describe('related values going in', () => {
     );
     @Entity('test.relations.NumberCode')
     class NumberCode {
-      @Field('leyyo.core.Integer') @Unique({ isCode: true }) code!: number;
+      @Field('leyyo.core.Integer')
+      @Unique({ isCode: true })
+      code!: number;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -354,7 +401,9 @@ describe('related values going in', () => {
     );
     @Entity('test.relations.GivenCode')
     class GivenCode {
-      @Field('leyyo.core.PlainText') @Unique({ isCode: true }) code!: string;
+      @Field('leyyo.core.PlainText')
+      @Unique({ isCode: true })
+      code!: string;
     }
     assert.equal(
       testTool.codeOf(() => repo(GivenCode, 'given_codes', 'given')),
@@ -1059,13 +1108,19 @@ describe('codes of a remote target', () => {
     );
     @Entity('test.relations.Vendor', { isolation: ['tenant'] })
     class Vendor {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText | undefined') @Unique({ isCode: true }) code?: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText | undefined')
+      @Unique({ isCode: true })
+      code?: string;
     }
     @Entity('test.relations.Order', { isolation: ['tenant'], mode: 'historical' })
     class Order {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('object | undefined') @Relation(() => Vendor) vendor?: unknown;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('object | undefined')
+      @Relation(() => Vendor)
+      vendor?: unknown;
     }
     const calls: string[] = [];
     lookupSources.remote(Vendor, {

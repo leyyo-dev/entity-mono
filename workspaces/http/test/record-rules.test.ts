@@ -117,7 +117,9 @@ describe('record rules of a service', () => {
     // leyyo-sample-start: entity#8
     @Entity('velo.workshop.RepairTicket')
     class RepairTicket {
-      @Field('leyyo.core.PlainText') @Boundary('branch') branchId!: string;
+      @Field('leyyo.core.PlainText')
+      @Boundary('branch')
+      branchId!: string;
     }
     // leyyo-sample-end
 

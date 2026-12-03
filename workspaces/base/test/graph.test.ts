@@ -7,34 +7,42 @@ import { Entity, entityMeta, Relation } from '@leyyo/entity';
 /** The key of a developer error thrown by the call, or `undefined`. */
 @Entity('test.graph.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.graph.Brand', { mode: 'current' })
 class Brand {
-  @Relation(() => Country, { inRef: true, onDelete: 'mark' }) country!: unknown;
+  @Relation(() => Country, { inRef: true, onDelete: 'mark' })
+  country!: unknown;
 }
 
 @Entity('test.graph.Product', { mode: 'current', onDelete: 'mark' })
 class Product {
-  @Relation(() => Brand) brand!: unknown;
-  @Relation(() => Country, { isMany: true }) markets!: unknown;
+  @Relation(() => Brand)
+  brand!: unknown;
+  @Relation(() => Country, { isMany: true })
+  markets!: unknown;
 }
 
 @Entity('test.graph.Sale', { mode: 'historical' })
 class Sale {
-  @Relation(() => Product) product!: unknown;
-  @Relation(() => Brand) brand!: unknown;
+  @Relation(() => Product)
+  product!: unknown;
+  @Relation(() => Brand)
+  brand!: unknown;
 }
 
 @Entity('test.graph.Line', { mode: 'current' })
 class Line {
-  @Relation(() => Sale, { mode: 'historical', onDelete: 'cascade' }) sale!: unknown;
+  @Relation(() => Sale, { mode: 'historical', onDelete: 'cascade' })
+  sale!: unknown;
 }
 
 @Entity('test.graph.Category', { mode: 'current' })
 class Category {
-  @Relation(() => Category, { inRef: true }) parent!: unknown;
+  @Relation(() => Category, { inRef: true })
+  parent!: unknown;
 }
 
 const graph = entityMeta.graph([Country, Brand, Product, Sale, Line, Category]);
@@ -68,7 +76,8 @@ describe('edges', () => {
       testTool.codeOf(() => {
         @Entity('test.graph.BadMark', { mode: 'historical' })
         class BadMark {
-          @Relation(() => Country, { onDelete: 'mark' }) country!: unknown;
+          @Relation(() => Country, { onDelete: 'mark' })
+          country!: unknown;
         }
         return entityMeta.of(BadMark);
       }),

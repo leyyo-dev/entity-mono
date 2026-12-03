@@ -9,15 +9,18 @@ import { Field, Settings } from '@leyyo/core';
 @Settings('leyyo.entity.EntityCacheSettings')
 export class EntityCacheSettings {
   /** Whether the hub may clear the cache of records. */
-  @Field('boolean') canClearFromHub = false;
+  @Field('boolean')
+  canClearFromHub = false;
   /**
    * The most records per repository whose clear failed while the cache was unavailable and waits
    * to be done again; past it the oldest are dropped (and counted), their copies leave with the TTL.
    */
-  @Field('leyyo.core.Integer') lostMax = 10_000;
+  @Field('leyyo.core.Integer')
+  lostMax = 10_000;
   /**
    * The least time between two tries to do the lost clears again, in milliseconds; a try runs after
    * a cache call that succeeded.
    */
-  @Field('leyyo.core.Integer') replayIntervalMs = 1000;
+  @Field('leyyo.core.Integer')
+  replayIntervalMs = 1000;
 }

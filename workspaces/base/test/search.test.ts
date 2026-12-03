@@ -32,102 +32,183 @@ import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
 @Entity('test.search.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  name!: string;
 }
 
 @Entity('test.search.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') @Sortable() name!: string;
-  @Field('leyyo.core.PlainText | undefined') @Search('middle') code?: string;
-  @Field('leyyo.core.PlainText | undefined') note?: string;
-  @Field('object | undefined') @Relation(() => Brand) @Search('middle') brand?: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  @Sortable()
+  name!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Search('middle')
+  code?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  note?: string;
+  @Field('object | undefined')
+  @Relation(() => Brand)
+  @Search('middle')
+  brand?: { id: string };
 }
 
 @Entity('test.search.Tag', { isolation: ['tenant'] })
 class Tag {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 /** Relations of every kind to two targets, for one read per target. */
 @Entity('test.search.Kit', { isolation: ['tenant'], mode: 'historical' })
 class Kit {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') name!: string;
-  @Field('object | undefined') @Relation(() => Brand) maker?: { id: string };
-  @Field('object[] | undefined') @Relation(() => Brand, { isMany: true }) partners?: unknown;
-  @Field('object[] | undefined') @Relation(() => Tag, { isMany: true }) tags?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  name!: string;
+  @Field('object | undefined')
+  @Relation(() => Brand)
+  maker?: { id: string };
+  @Field('object[] | undefined')
+  @Relation(() => Brand, { isMany: true })
+  partners?: unknown;
+  @Field('object[] | undefined')
+  @Relation(() => Tag, { isMany: true })
+  tags?: unknown;
 }
 
 @Entity('test.search.Member', { isolation: ['tenant'], mode: 'historical' })
 class Member {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') name!: string;
-  @Field('leyyo.core.PlainText') @Pii() email!: string;
-  @Field('leyyo.core.PlainText') @Pii() @Search('middle') nickname!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Pii()
+  email!: string;
+  @Field('leyyo.core.PlainText')
+  @Pii()
+  @Search('middle')
+  nickname!: string;
 }
 
 @Fqn('test.search.Contact')
 class Contact {
-  @Field('leyyo.core.PlainText') label!: string;
-  @Field('leyyo.core.PlainText') @Pii() phone!: string;
-  @Field('leyyo.core.PlainText') @Secret() code!: string;
+  @Field('leyyo.core.PlainText')
+  label!: string;
+  @Field('leyyo.core.PlainText')
+  @Pii()
+  phone!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  code!: string;
 }
 
 /** A record with a secret and DTOs inside its fields, private fields at any depth. */
 @Entity('test.search.Courier', { isolation: ['tenant'], mode: 'historical' })
 class Courier {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') name!: string;
-  @Field('leyyo.core.PlainText') @Secret() apiKey!: string;
-  @Field('leyyo.core.PlainText') @Secret() @Search('middle') token!: string;
-  @Field('test.search.Contact') main!: Contact;
-  @Field('List<test.search.Contact>') others!: Contact[];
-  @Field('Record<string, test.search.Contact>') byCity!: Record<string, Contact>;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  apiKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Search('middle')
+  token!: string;
+  @Field('test.search.Contact')
+  main!: Contact;
+  @Field('List<test.search.Contact>')
+  others!: Contact[];
+  @Field('Record<string, test.search.Contact>')
+  byCity!: Record<string, Contact>;
 }
 
 /** The entity of a record another service owns; no repository here. */
 @Entity('test.search.RemoteClient')
 class RemoteClient {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('leyyo.core.PlainText') @Pii() email!: string;
-  @Field('leyyo.core.PlainText') @Secret() pin!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Pii()
+  email!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  pin!: string;
 }
 
 @Entity('test.search.Delivery', { isolation: ['tenant'], mode: 'historical' })
 class Delivery {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') name!: string;
-  @Field('object | undefined') @Relation(() => RemoteClient) client?: unknown;
-  @Field('object[] | undefined') @Relation(() => RemoteClient, { isMany: true }) cc?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  name!: string;
+  @Field('object | undefined')
+  @Relation(() => RemoteClient)
+  client?: unknown;
+  @Field('object[] | undefined')
+  @Relation(() => RemoteClient, { isMany: true })
+  cc?: unknown;
 }
 
 /** A target whose lookup name is personal data it does not search itself. */
 @Entity('test.search.Patient', { isolation: ['tenant'], mode: 'historical' })
 class Patient {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Pii() @InLookup('name') name!: string;
-  @Field('leyyo.core.PlainText') @Search('high') ward!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Pii()
+  @InLookup('name')
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  ward!: string;
 }
 
 @Entity('test.search.Visit', { isolation: ['tenant'], mode: 'historical' })
 class Visit {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') title!: string;
-  @Field('object | undefined') @Relation(() => Patient) patient?: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  title!: string;
+  @Field('object | undefined')
+  @Relation(() => Patient)
+  patient?: { id: string };
 }
 
 /** A record with a field some callers may not see. */
 @Entity('test.search.Employee', { isolation: ['tenant'], mode: 'historical' })
 class Employee {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') name!: string;
-  @Field('leyyo.core.PlainText') @Search('middle') salaryBand!: string;
-  @Field('leyyo.core.PlainText | undefined') note?: string;
-  @Field('object | undefined') @Relation(() => Brand) @Search('middle') employer?: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('middle')
+  salaryBand!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  note?: string;
+  @Field('object | undefined')
+  @Relation(() => Brand)
+  @Search('middle')
+  employer?: { id: string };
 }
 
 const PII_PHONE = '+90 532 765 43 21';

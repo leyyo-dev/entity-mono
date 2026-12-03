@@ -58,15 +58,21 @@ import { applySchema, openStores } from './stores.ts';
 
 @Entity('test.repo.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('unknown') @I18n() name!: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('unknown')
+  @I18n()
+  name!: unknown;
 }
 
 @Entity('test.repo.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Relation(() => Country, { inRef: true }) country!: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Relation(() => Country, { inRef: true })
+  country!: unknown;
 }
 
 @Entity('test.repo.Product', {
@@ -82,25 +88,39 @@ class Brand {
   },
 })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() @Sortable() name!: string;
-  @Field('leyyo.core.PlainText') @Unique() code!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  @Sortable()
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  code!: string;
   @Field('leyyo.core.PlainText')
   @Derived((d) => String(d['name']).toLowerCase().replaceAll(' ', '-'), {
     from: ['name'],
     when: 'insert',
   })
   slug!: string;
-  @Relation(() => Brand, { mode: 'current' }) brand!: unknown;
-  @Enum(['active', 'passive'], { inRef: true }) @Filterable() status!: unknown;
-  @Field('leyyo.core.PlainText | undefined') label?: string;
+  @Relation(() => Brand, { mode: 'current' })
+  brand!: unknown;
+  @Enum(['active', 'passive'], { inRef: true })
+  @Filterable()
+  status!: unknown;
+  @Field('leyyo.core.PlainText | undefined')
+  label?: string;
 }
 
 @Entity('test.repo.Account', { mode: 'current' })
 class Account {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Immutable() number!: string;
-  @Field('leyyo.core.PlainText') holder!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Immutable()
+  number!: string;
+  @Field('leyyo.core.PlainText')
+  holder!: string;
 }
 
 const Trim = definePipe({
@@ -111,9 +131,14 @@ const Trim = definePipe({
 
 @Entity('test.repo.Ledger', { mode: 'current' })
 class Ledger {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Trim() @Immutable() number!: string;
-  @Field('leyyo.core.PlainText | undefined') holder?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Trim()
+  @Immutable()
+  number!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  holder?: string;
 }
 
 class LedgerRepo extends Repo {
@@ -125,8 +150,10 @@ class LedgerRepo extends Repo {
 // Two deploys of one entity during a rolling deploy: the same name, store and cache.
 @Entity('test.repo.ShapeOld', { mode: 'current', schema: 1 })
 class ShapeOld {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText | undefined') title?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  title?: string;
 }
 
 @Entity('test.repo.ShapeNew', {
@@ -140,8 +167,10 @@ class ShapeOld {
   },
 })
 class ShapeNew {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText | undefined') label?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  label?: string;
 }
 
 class ShapeOldRepo extends Repo {
@@ -288,8 +317,10 @@ describe('insert and read', () => {
   test('[entity-t294] a repository with a cache reads and clears it inside find and update (site card cache-aside)', async () => {
     @Entity('velo.catalog.BikeModel', { mode: 'current' })
     class BikeModel {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') name!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      name!: string;
     }
     // leyyo-sample-start: entity#7
     @Injectable()
@@ -330,8 +361,10 @@ describe('stored records', () => {
   test('[entity-t606] reads and writes give the record as stored, its system fields typed (Stored)', async () => {
     @Entity('velo.catalog.Saddle', { mode: 'current' })
     class Saddle {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') name!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      name!: string;
     }
     @Injectable()
     class SaddleRepo extends Repo<Saddle> {
@@ -585,8 +618,10 @@ describe('hooks', () => {
   test('[entity-t312] before hooks change the record, after hooks see the stored one', async () => {
     @Entity('test.repo.Note')
     class Note {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') text!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      text!: string;
     }
     const seen: unknown[] = [];
     class NoteRepo extends Repo {
@@ -796,8 +831,10 @@ describe('clearing the cache', () => {
 
 @Entity('test.repo.Memo', { mode: 'current' })
 class Memo {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') text!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  text!: string;
 }
 
 class MemoRepo extends Repo {
@@ -839,7 +876,8 @@ describe('FQNs that give topics', () => {
   test('[entity-t324] an FQN with signs a topic does not take is refused when its repository is made', () => {
     @Entity('test.repo.order_line')
     class OddLine {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     class OddLineRepo extends Repo {
       constructor() {
@@ -858,7 +896,8 @@ describe('FQNs that give topics', () => {
   test('[entity-t325] an FQN starting with leyyo. is refused, for a repository and a remote', () => {
     @Entity('leyyo.repo.Own')
     class Own {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     class OwnRepo extends Repo {
       constructor() {
@@ -884,7 +923,8 @@ describe('FQNs that give topics', () => {
   test('[entity-t326] an entity a leyyo package ships may start with leyyo. (leyyoOwned)', () => {
     @Entity('leyyo.repo.Shipped', { softDelete: false })
     class Shipped {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     class ShippedRepo extends Repo {
       constructor() {
@@ -920,9 +960,13 @@ describe('values checked by their @Field', () => {
 
 @Entity('test.repo.Order', { mode: 'current' })
 class Order {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object[] | undefined') @Filterable() lines?: { sku: string; qty: number }[];
-  @Field('object[] | undefined') notes?: { text: string }[];
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object[] | undefined')
+  @Filterable()
+  lines?: { sku: string; qty: number }[];
+  @Field('object[] | undefined')
+  notes?: { text: string }[];
 }
 
 class OrderRepo extends Repo {
@@ -1009,9 +1053,12 @@ describe('projected reads', () => {
       lookup: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
     })
     class Person {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') first!: string;
-      @Field('leyyo.core.PlainText') last!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      first!: string;
+      @Field('leyyo.core.PlainText')
+      last!: string;
     }
     class PersonRepo extends Repo {
       constructor() {
@@ -1123,9 +1170,15 @@ describe('internal fields', () => {
 
 @Entity('test.repo.Snippet', { mode: 'current' })
 class Snippet {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() @Sortable() title!: string;
-  @Field('leyyo.core.PlainText') @Filterable({ isRegex: true }) body!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  @Sortable()
+  title!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable({ isRegex: true })
+  body!: string;
 }
 
 class SnippetRepo extends Repo {
@@ -1342,21 +1395,41 @@ describe('filters from callers', () => {
 @Fqn('test.repo.GaugePart')
 @Dto()
 class GaugePart {
-  @Field('number') qty!: number;
+  @Field('number')
+  qty!: number;
 }
 
 @Entity('test.repo.Gauge', { mode: 'current' })
 class Gauge {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() status!: string;
-  @Field('leyyo.core.Integer | null') @Filterable() level!: number | null;
-  @Field('boolean | undefined') @Filterable() isOn?: boolean;
-  @Field('date') @Filterable() seenAt!: Date;
-  @Field('string[]') @Filterable() tags!: string[];
-  @Field('object') @Filterable() meta!: Record<string, unknown>;
-  @Field('test.repo.GaugePart[]') @Filterable() parts!: GaugePart[];
-  @Field('unknown') @Filterable() extra!: unknown;
-  @Field('string | number') @Filterable() mixed!: string | number;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  status!: string;
+  @Field('leyyo.core.Integer | null')
+  @Filterable()
+  level!: number | null;
+  @Field('boolean | undefined')
+  @Filterable()
+  isOn?: boolean;
+  @Field('date')
+  @Filterable()
+  seenAt!: Date;
+  @Field('string[]')
+  @Filterable()
+  tags!: string[];
+  @Field('object')
+  @Filterable()
+  meta!: Record<string, unknown>;
+  @Field('test.repo.GaugePart[]')
+  @Filterable()
+  parts!: GaugePart[];
+  @Field('unknown')
+  @Filterable()
+  extra!: unknown;
+  @Field('string | number')
+  @Filterable()
+  mixed!: string | number;
 }
 
 class GaugeRepo extends Repo {
@@ -1370,15 +1443,24 @@ defineLiteral(['city', 'cargo'], 'test.repo.CycleKind');
 
 @Entity('test.repo.Maker', { mode: 'current' })
 class Maker {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Enum(['IT', 'DK'], { inRef: true }) country!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Enum(['IT', 'DK'], { inRef: true })
+  country!: { id: string };
 }
 
 @Entity('test.repo.Cycle', { mode: 'current' })
 class Cycle {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('test.repo.CycleKind') @Filterable() kind!: string;
-  @Field('object | undefined') @Relation(() => Maker) @Filterable() maker?: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('test.repo.CycleKind')
+  @Filterable()
+  kind!: string;
+  @Field('object | undefined')
+  @Relation(() => Maker)
+  @Filterable()
+  maker?: { id: string };
   @Field('object[] | undefined')
   @Relation(() => Maker, { isMany: true })
   @Filterable()

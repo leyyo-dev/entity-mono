@@ -23,11 +23,19 @@ import { applySchema, openStores } from './stores.ts';
 /** A bike of the shop: a cover photo, a gallery, and a manual with the caption of its use here. */
 @Entity('test.files.Bike', { isolation: ['tenant'] })
 class Bike {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('object | undefined') @FileRelation() cover?: unknown;
-  @Field('object[] | undefined') @FileRelation({ isMany: true }) gallery?: unknown;
-  @Field('object | undefined') @FileRelation({ isWrapped: true }) manual?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('object | undefined')
+  @FileRelation()
+  cover?: unknown;
+  @Field('object[] | undefined')
+  @FileRelation({ isMany: true })
+  gallery?: unknown;
+  @Field('object | undefined')
+  @FileRelation({ isWrapped: true })
+  manual?: unknown;
 }
 
 class BikeRepo extends Repo {

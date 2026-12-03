@@ -12,9 +12,13 @@ import { LookupDto } from './lookup.dto.ts';
 @GraphqlValueType()
 @GraphqlInterface()
 export class DisplayLookupDto extends LookupDto {
-  @Field('leyyo.core.PlainText | undefined') icon?: string;
-  @Field('leyyo.core.PlainText | undefined') color?: string;
-  @Field('leyyo.core.PlainText | undefined') bgColor?: string;
-  @Field('leyyo.core.PlainText | undefined') url?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  icon?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  color?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  bgColor?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  url?: string;
 }
 setFqn(DisplayLookupDto, 'leyyo.entity.graphql.DisplayLookupDto');

@@ -35,10 +35,14 @@ class OutOfStockError extends UnprocessableContentError {}
 
 @Entity('test.issues.Basket', { mode: 'current' })
 class Basket {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText | undefined') couponCode?: string;
-  @Field('number | undefined') qty?: number;
-  @Field('leyyo.core.PlainText | undefined') note?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  couponCode?: string;
+  @Field('number | undefined')
+  qty?: number;
+  @Field('leyyo.core.PlainText | undefined')
+  note?: string;
 }
 
 const STOCK = 5;

@@ -34,36 +34,60 @@ import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 
 @Entity('test.schema.Country', { mode: 'current', softDelete: false })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  name!: string;
 }
 
 @Entity('test.schema.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Unique() code!: string;
-  @Relation(() => Country, { mode: 'current' }) @Filterable() country!: unknown;
-  @Field('unknown') @I18n() @Filterable() title!: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  code!: string;
+  @Relation(() => Country, { mode: 'current' })
+  @Filterable()
+  country!: unknown;
+  @Field('unknown')
+  @I18n()
+  @Filterable()
+  title!: unknown;
 }
 
 @Entity('test.schema.Product', { isolation: ['tenant'], mode: 'historical' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Unique({ with: ['brand'] }) sku!: string;
-  @Field('leyyo.core.PlainText') @Filterable() @Sortable() name!: string;
-  @Relation(() => Brand, { mode: 'current' }) brand!: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique({ with: ['brand'] })
+  sku!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  @Sortable()
+  name!: string;
+  @Relation(() => Brand, { mode: 'current' })
+  brand!: unknown;
 }
 
 @Entity('test.schema.Gadget', { mode: 'current', softDelete: false })
 class Gadget {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() someRatherLongFieldNameForTheIndex!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  someRatherLongFieldNameForTheIndex!: string;
 }
 
 @Entity('test.schema.Note', { mode: 'current' })
 class Note {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Unique() title!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  title!: string;
 }
 
 const repo = (cls: abstract new () => unknown, collection: string, store?: string): Repo =>
@@ -327,8 +351,11 @@ describe('apply', () => {
   test('[entity-t150] records that already break a unique index stop the run; the index is not made', async () => {
     @Entity('test.schema.Code', { mode: 'current' })
     class Code {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') @Unique() value!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      @Unique()
+      value!: string;
     }
     const legacy = MemoryEntityStore.create('legacy').attach();
     await legacy.connect();
@@ -455,12 +482,15 @@ describe('the sources of the relations at start', () => {
 
     @Entity('test.schema.Maker', { mode: 'current' })
     class Maker {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     @Entity('test.schema.Cycle', { mode: 'current' })
     class Cycle {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Relation(() => Maker) maker!: unknown;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Relation(() => Maker)
+      maker!: unknown;
     }
     repo(Cycle, 'cycles');
     const error = await testTool.rejectionOf(
@@ -476,21 +506,27 @@ describe('the sources of the relations at start', () => {
   test('[entity-t642] a lookup source registered in an @OnReady hook counts; a missing one still fails the start', async () => {
     @Entity('test.schema.Vendor', { mode: 'current' })
     class Vendor {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     @Entity('test.schema.Gear', { mode: 'current' })
     class Gear {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Relation(() => Vendor) vendor!: unknown;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Relation(() => Vendor)
+      vendor!: unknown;
     }
     @Entity('test.schema.Ghost', { mode: 'current' })
     class Ghost {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     @Entity('test.schema.Part', { mode: 'current' })
     class Part {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Relation(() => Ghost) ghost!: unknown;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Relation(() => Ghost)
+      ghost!: unknown;
     }
     const remote: RemoteLookupSource = {
       lookupsOf: () => Promise.resolve({ items: [] }),

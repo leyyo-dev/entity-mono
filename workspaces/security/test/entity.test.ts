@@ -56,9 +56,13 @@ class NoteSecurityProvider extends PlainSecurityProvider {
 
 @Entity('security-entity-test.Note', { mode: 'current' })
 class Note {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Owner() owner!: string;
-  @Field('object') acl?: { allowTokens?: string[] };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Owner()
+  owner!: string;
+  @Field('object')
+  acl?: { allowTokens?: string[] };
 }
 
 class NoteRepo extends Repo {

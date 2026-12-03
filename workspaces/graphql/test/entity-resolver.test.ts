@@ -20,17 +20,30 @@ import { printSchema } from 'graphql';
 
 @Entity('test.graphql.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 @Entity('test.graphql.Product', { mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() @Sortable() @Clonable() name!: string;
-  @Field('leyyo.core.Integer | undefined') @Filterable() price?: number;
-  @Field('object | undefined') @Relation(() => Country) country?: unknown;
-  @Field('object[] | undefined') @Relation(() => Country, { isMany: true }) markets?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  @Sortable()
+  @Clonable()
+  name!: string;
+  @Field('leyyo.core.Integer | undefined')
+  @Filterable()
+  price?: number;
+  @Field('object | undefined')
+  @Relation(() => Country)
+  country?: unknown;
+  @Field('object[] | undefined')
+  @Relation(() => Country, { isMany: true })
+  markets?: unknown;
 }
 
 class CountryRepo extends Repo {
@@ -122,8 +135,10 @@ describe('schema', () => {
   test('[entity-t440] relations and enums need @Field to be served', () => {
     @Entity('test.graphql.Loose', { mode: 'current' })
     class Loose {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Relation(() => Country) country!: unknown;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Relation(() => Country)
+      country!: unknown;
     }
     let error: unknown;
     try {

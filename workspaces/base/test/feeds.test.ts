@@ -34,21 +34,32 @@ const RegionItems = ['europe', 'asia'] as const;
 
 @Entity('test.feeds.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Enum(RegionItems, { inRef: true })
+  region!: { id: string };
 }
 
 @Entity('test.feeds.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Country, { inRef: true })
+  country!: { id: string };
 }
 
 @Entity('test.feeds.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Brand, { onDelete: 'mark' }) brand!: { id: string };
-  @Field('object | undefined') @Exchange() price?: MoneyDimension;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Brand, { onDelete: 'mark' })
+  brand!: { id: string };
+  @Field('object | undefined')
+  @Exchange()
+  price?: MoneyDimension;
 }
 
 // Version 1 had `title`; 2 renamed it to `label`.
@@ -64,8 +75,11 @@ class Product {
   },
 })
 class Item {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Search('high') label!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Search('high')
+  label!: string;
 }
 
 const repo = (cls: new () => object, collection: string): Repo =>

@@ -31,26 +31,46 @@ defineLiteral(StatusItems, 'test.report.ProductStatus');
 
 @Entity('test.report.Supplier', { isolation: ['tenant'], mode: 'current' })
 class Supplier {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  name!: string;
 }
 
 @Entity('test.report.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') title!: string;
-  @Field('object') @Relation(() => Supplier, { inRef: true }) supplier!: { id: string };
-  @Field('object') @Enum(StatusItems, { inRef: true }) status!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  title!: string;
+  @Field('object')
+  @Relation(() => Supplier, { inRef: true })
+  supplier!: { id: string };
+  @Field('object')
+  @Enum(StatusItems, { inRef: true })
+  status!: { id: string };
   /** An entity field, but neither filterable nor in the lookup or the ref: others never read it. */
-  @Field('leyyo.core.PlainText | undefined') @InHistory() cost?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @InHistory()
+  cost?: string;
 }
 
 @Entity('test.report.OrderLine', { isolation: ['tenant'], mode: 'historical' })
 class OrderLine {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Product) @Filterable() product!: { id: string };
-  @Field('leyyo.core.Integer') @Filterable() @Sortable() quantity!: number;
-  @Field('leyyo.core.PlainText') note!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Product)
+  @Filterable()
+  product!: { id: string };
+  @Field('leyyo.core.Integer')
+  @Filterable()
+  @Sortable()
+  quantity!: number;
+  @Field('leyyo.core.PlainText')
+  note!: string;
 }
 
 const repo = (cls: new () => object, collection: string): Repo =>

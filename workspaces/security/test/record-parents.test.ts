@@ -16,40 +16,47 @@ import { recordAcls, recordParents, recordRefs, recordTree } from '@leyyo/securi
 
 @Entity('test.parents.Doc', { mode: 'current' })
 class Doc {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.parents.Folder', { mode: 'current' })
 @Contains(() => Doc)
 class Folder {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.parents.Note', { mode: 'current' })
 class Note {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.parents.Page', { mode: 'current' })
 class Page {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.parents.Shelf', { mode: 'current' })
 @Contains(() => Page)
 class Shelf {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.parents.Leaf', { mode: 'current' })
 class Leaf {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.parents.Bin', { mode: 'current' })
 @Contains(() => Leaf)
 class Bin {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 let folders: Repo<Folder>;

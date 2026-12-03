@@ -24,14 +24,18 @@ import {
 @Contains(() => Project)
 @Contains(() => Task)
 class Project {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 @Entity('test.acl.Task', { mode: 'current' })
 class Task {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 class ProjectRepo extends Repo<Project> {

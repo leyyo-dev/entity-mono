@@ -15,7 +15,8 @@ export class EntitySchemaConfig {
    * `development` and `test`, off in `staging` and `production`, where the deploy step
    * `leyyo run core.schema` makes the schema of every package (the entities are its step `entity`).
    */
-  @Field('boolean | undefined') onStart?: boolean;
+  @Field('boolean | undefined')
+  onStart?: boolean;
 }
 
 /**

@@ -27,25 +27,42 @@ import { veloBranches, veloFactories, veloFqns, veloPeople } from '@leyyo/test-v
 // The workshop of Velo: a repair ticket of a branch, about a bike of the catalog.
 @Entity(veloFqns.bike, { mode: 'current' })
 class Bike {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') frameNumber!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  frameNumber!: string;
 }
 
 @Entity(veloFqns.repairTicket, { isolation: ['branch'], mode: 'current' })
 class RepairTicket {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Bike, { onDelete: 'cascade' }) bike!: { id: string };
-  @Field('leyyo.core.PlainText') @InHistory() mechanic!: string;
-  @Field('leyyo.core.PlainText') issue!: string;
-  @Field('leyyo.core.PlainText') @InHistory() status!: string;
-  @Field('leyyo.core.PlainText | undefined') @Pii() @InHistory() customerEmail?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Bike, { onDelete: 'cascade' })
+  bike!: { id: string };
+  @Field('leyyo.core.PlainText')
+  @InHistory()
+  mechanic!: string;
+  @Field('leyyo.core.PlainText')
+  issue!: string;
+  @Field('leyyo.core.PlainText')
+  @InHistory()
+  status!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Pii()
+  @InHistory()
+  customerEmail?: string;
 }
 
 // The same with no data protection set up (entity-t176).
 @Entity('velo.workshop.Callback', { isolation: ['branch'] })
 class Callback {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText | undefined') @Pii() @InHistory() phone?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Pii()
+  @InHistory()
+  phone?: string;
 }
 
 const [istanbul, amsterdam] = veloBranches;
@@ -321,8 +338,10 @@ describe('entities of leyyo packages', () => {
   test('[entity-t178] an entity a leyyo package ships writes no lifecycle events: a broker refuses its topics', async () => {
     @Entity('leyyo.saga.VeloRun')
     class VeloRun {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') step!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      step!: string;
     }
     const runs = repoOf(VeloRun, { collection: 'velo_runs', leyyoOwned: true });
     await clear();

@@ -37,28 +37,51 @@ import { printSchema } from 'graphql';
 /** A brand of another service: read through its remote only; its logo makes it a display lookup. */
 @Entity(veloFqns.brand, { mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('leyyo.core.PlainText | undefined') @InLookup('icon') logo?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @InLookup('icon')
+  logo?: string;
 }
 
 @Entity(veloFqns.model, { mode: 'current' })
 class BikeModel {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('object | undefined') @Relation(() => Brand, { inRef: true }) brand?: unknown;
-  @Field('object | undefined') @Enum(BikeCategoryItems, { inRef: true }) category?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('object | undefined')
+  @Relation(() => Brand, { inRef: true })
+  brand?: unknown;
+  @Field('object | undefined')
+  @Enum(BikeCategoryItems, { inRef: true })
+  category?: unknown;
 }
 
 @Entity(veloFqns.bike, { mode: 'current' })
 class Bike {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') frameNumber!: string;
-  @Field('object | undefined') @Relation(() => Brand) brand?: unknown;
-  @Field('object | undefined') @Relation(() => BikeModel) model?: unknown;
-  @Field('object[] | undefined') @Relation(() => BikeModel, { isMany: true }) fits?: unknown;
-  @Field('object | undefined') @Enum(BikeCategoryItems) category?: unknown;
-  @Field('object[] | undefined') @Enum(BikeCategoryItems, { isMany: true }) uses?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  frameNumber!: string;
+  @Field('object | undefined')
+  @Relation(() => Brand)
+  brand?: unknown;
+  @Field('object | undefined')
+  @Relation(() => BikeModel)
+  model?: unknown;
+  @Field('object[] | undefined')
+  @Relation(() => BikeModel, { isMany: true })
+  fits?: unknown;
+  @Field('object | undefined')
+  @Enum(BikeCategoryItems)
+  category?: unknown;
+  @Field('object[] | undefined')
+  @Enum(BikeCategoryItems, { isMany: true })
+  uses?: unknown;
 }
 
 @GraphqlResolver(Bike)

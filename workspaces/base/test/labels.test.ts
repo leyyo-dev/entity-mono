@@ -32,17 +32,29 @@ defineLiteral(ToneItems, 'test.labels.Tone', {
 
 @Entity('test.labels.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Enum(RegionItems, { inRef: true })
+  region!: { id: string };
 }
 
 @Entity('test.labels.Product', { mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
-  @Field('object[]') @Enum(RegionItems, { isMany: true }) markets!: { id: string }[];
-  @Field('object') @Enum(StatusItems) status!: { id: string };
-  @Field('object[]') @Enum(ToneItems, { isMany: true }) tones!: { id: string }[];
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Country, { inRef: true })
+  country!: { id: string };
+  @Field('object[]')
+  @Enum(RegionItems, { isMany: true })
+  markets!: { id: string }[];
+  @Field('object')
+  @Enum(StatusItems)
+  status!: { id: string };
+  @Field('object[]')
+  @Enum(ToneItems, { isMany: true })
+  tones!: { id: string }[];
 }
 
 @Injectable()

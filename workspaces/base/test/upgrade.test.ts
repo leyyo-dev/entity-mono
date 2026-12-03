@@ -38,15 +38,20 @@ import { repoOf, drainOutbox } from '@leyyo/entity/testing';
   },
 })
 class Item {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') label!: string;
-  @Field('leyyo.core.PlainText') @Unique() code!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  label!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  code!: string;
 }
 
 // Version 1 holds `createdBy` / `updatedBy` as tuples `[client, user?, actor?]`.
 @Entity('test.upgrade.Note', { mode: 'current', schema: 2, upgrades: { 2: sysUserUpgrade() } })
 class Note {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 // Version 1 tuples written before 2026-11-08T10:00 hold the older order `[user, client?, actor?]`.
@@ -56,7 +61,8 @@ class Note {
   upgrades: { 2: sysUserUpgrade({ userFirstBefore: '2026-11-08T10:00:00Z' }) },
 })
 class Memo {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 class ItemRepo extends Repo {

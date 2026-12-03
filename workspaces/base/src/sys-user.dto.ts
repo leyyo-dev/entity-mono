@@ -10,9 +10,14 @@ import { FQN } from './namespace.ts';
  */
 @Fqn(FQN)
 export class SysUserDto implements SysUser {
-  @Field('leyyo.core.PlainText | undefined') user?: string;
-  @Field('leyyo.core.PlainText | undefined') client?: string;
-  @Field('leyyo.core.PlainText | undefined') actor?: string;
-  @Field('leyyo.core.PlainText | undefined') kind?: string;
-  @Field('leyyo.core.PlainText | undefined') source?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  user?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  client?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  actor?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  kind?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  source?: string;
 }

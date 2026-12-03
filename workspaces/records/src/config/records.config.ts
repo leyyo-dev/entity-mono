@@ -9,5 +9,6 @@ export class RecordsConfig {
    * before the namespace and the name of a feature (`leyyo_delayed_jobs`); `leyyo_` by default.
    * snake_case and ending with `_`, or empty for no prefix.
    */
-  @Field('string') tablePrefix = 'leyyo_';
+  @Field('string')
+  tablePrefix = 'leyyo_';
 }

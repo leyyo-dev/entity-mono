@@ -118,7 +118,8 @@ class LookupTypesImpl implements LookupTypes {
     const key = name as 'field';
 
     class WithField extends (base as new () => object) {
-      @Field(type) [key]?: unknown;
+      @Field(type)
+      [key]?: unknown;
     }
 
     return WithField;

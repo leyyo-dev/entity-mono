@@ -37,19 +37,32 @@ import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @Entity('test.http.Doc', { mode: 'current' })
 class Doc {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') title!: string;
-  @Field('leyyo.core.PlainText | undefined') @Owner() ownerId?: string;
-  @Field('leyyo.core.PlainText | undefined') @Classification() level?: string;
-  @Field('leyyo.core.PlainText | undefined') @Boundary('location') locationId?: string;
-  @Field('leyyo.core.PlainText | undefined') @Parent() folderId?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  title!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Owner()
+  ownerId?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Classification()
+  level?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Boundary('location')
+  locationId?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Parent()
+  folderId?: string;
 }
 
 @Entity('test.http.Folder', { mode: 'current' })
 @Contains(() => Doc)
 class Folder {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText | undefined') @Owner() ownerId?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Owner()
+  ownerId?: string;
 }
 
 class DocRepo extends Repo {

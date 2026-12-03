@@ -34,9 +34,12 @@ const SETUP_MS = 120_000;
 /** A record of the repository section: a code that the hook checks. */
 @Entity('leyyo.entity.testing.SuiteBasket', { softDelete: false })
 class SuiteBasket {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText | undefined') code?: string;
-  @Field('number | undefined') qty?: number;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  code?: string;
+  @Field('number | undefined')
+  qty?: number;
 }
 
 /** The error the hook of the repository section reports for a code other than `ok`. */
@@ -81,10 +84,17 @@ class SuiteBasketRepo extends Repo {
 /** A record of the file section: a single file, a list and a wrapped file. */
 @Entity('leyyo.entity.testing.SuiteAlbum', { softDelete: false })
 class SuiteAlbum {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object | undefined') @FileRelation() cover?: unknown;
-  @Field('object[] | undefined') @FileRelation({ isMany: true }) photos?: unknown;
-  @Field('object | undefined') @FileRelation({ isWrapped: true }) banner?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object | undefined')
+  @FileRelation()
+  cover?: unknown;
+  @Field('object[] | undefined')
+  @FileRelation({ isMany: true })
+  photos?: unknown;
+  @Field('object | undefined')
+  @FileRelation({ isWrapped: true })
+  banner?: unknown;
 }
 
 /** A repository of albums on the collection of the suite; its events go there too. */

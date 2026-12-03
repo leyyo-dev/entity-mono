@@ -23,8 +23,11 @@ import {
 
 @Entity('test.lookup-filter.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  name!: string;
 }
 
 @Entity('test.lookup-filter.Brand', {
@@ -32,25 +35,42 @@ class Country {
   lookup: { color: () => '#2e7d32' },
 })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') name!: string;
-  @Field('object | undefined') @Relation(() => Country, { inRef: true }) country?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  name!: string;
+  @Field('object | undefined')
+  @Relation(() => Country, { inRef: true })
+  country?: unknown;
 }
 
 /** An entity the query filter never restricts. */
 @Entity('test.lookup-filter.Maker', { mode: 'current' })
 class Maker {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  name!: string;
 }
 
 @Entity('test.lookup-filter.Bike', { mode: 'current' })
 class Bike {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') model!: string;
-  @Field('object | undefined') @Relation(() => Brand) brand?: unknown;
-  @Field('object | undefined') @Relation(() => Maker) maker?: unknown;
-  @Field('object | undefined') @Polymorphic() about?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  model!: string;
+  @Field('object | undefined')
+  @Relation(() => Brand)
+  brand?: unknown;
+  @Field('object | undefined')
+  @Relation(() => Maker)
+  maker?: unknown;
+  @Field('object | undefined')
+  @Polymorphic()
+  about?: unknown;
 }
 
 const repo = (cls: abstract new () => unknown, collection: string): Repo =>

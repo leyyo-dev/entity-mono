@@ -40,24 +40,39 @@ import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
 @Entity('test.http.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 /** A brand with a logo: its lookup has a display key. */
 @Entity('test.http.Brand', { mode: 'current' })
 class Brand {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('leyyo.core.PlainText | undefined') @InLookup('icon') logo?: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @InLookup('icon')
+  logo?: string;
 }
 
 @Entity('test.http.Product', { mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() @Sortable() @Clonable() name!: string;
-  @Field('leyyo.core.PlainText') @Unique({ isCode: true }) code!: string;
-  @Field('object | undefined') @Relation(() => Country, { inRef: true }) country?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  @Sortable()
+  @Clonable()
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique({ isCode: true })
+  code!: string;
+  @Field('object | undefined')
+  @Relation(() => Country, { inRef: true })
+  country?: unknown;
 }
 
 class CountryRepo extends Repo {
@@ -194,7 +209,8 @@ describe('contract', () => {
   test('[entity-t456] relations and enums need @Field to be served', () => {
     @Entity('test.http.Loose', { mode: 'current' })
     class Loose {
-      @Relation(() => Country) country!: unknown;
+      @Relation(() => Country)
+      country!: unknown;
     }
     assert.throws(() => EntityApi(Loose), DeveloperError);
   });
@@ -476,7 +492,8 @@ describe('records', () => {
   test('[entity-t638] an entity without a trash serves no recover, and refuses it in routes', () => {
     @Entity('test.http.Burnt', { mode: 'current', softDelete: false })
     class Burnt {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     const paths = routesOf(EntityApi(Burnt), '/burnt').map((r) => `${r.method} ${r.path}`);
     assert.ok(paths.includes('DELETE /burnt/:id'));
@@ -545,10 +562,17 @@ describe('lists and lookups', () => {
     // leyyo-sample-start: entity#3
     @Entity('velo.orders.Order')
     class Order {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') @Filterable() status!: string;
-      @Field('leyyo.core.Integer') @Filterable() @Sortable() total!: number;
-      @Field('leyyo.core.PlainText') note!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      @Filterable()
+      status!: string;
+      @Field('leyyo.core.Integer')
+      @Filterable()
+      @Sortable()
+      total!: number;
+      @Field('leyyo.core.PlainText')
+      note!: string;
     }
 
     class OrderRepo extends Repo {
@@ -676,7 +700,8 @@ describe('repositories at start', () => {
 
     @Entity('test.http.Shelf', { mode: 'current' })
     class Shelf {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     @HttpApi('/shelves')
     class ShelfApi extends EntityApi(Shelf) {}
@@ -694,7 +719,8 @@ describe('repositories at start', () => {
   test('[entity-t643] a repository made in an @OnReady hook counts; a controller without one still fails the start', async () => {
     @Entity('test.http.Rack', { mode: 'current' })
     class Rack {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     @HttpApi('/racks')
     class RackApi extends EntityApi(Rack) {}
@@ -718,7 +744,8 @@ describe('repositories at start', () => {
 
     @Entity('test.http.Bin', { mode: 'current' })
     class Bin {
-      @Field('leyyo.core.PlainText') id!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
     }
     @HttpApi('/bins')
     class BinApi extends EntityApi(Bin) {}
@@ -863,8 +890,10 @@ describe('relations to another service', () => {
   test('[entity-t483] views fill relations by id from a local repository and a @Remote, one read per target (site card relations)', async () => {
     @Entity('velo.catalog.BikeModel', { mode: 'current' })
     class BikeModel {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') name!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      name!: string;
     }
 
     @HttpApi('/bike-models')
@@ -875,8 +904,10 @@ describe('relations to another service', () => {
 
     @Entity('velo.branches.Branch', { mode: 'current' })
     class Branch {
-      @Field('leyyo.core.PlainText') id!: string;
-      @Field('leyyo.core.PlainText') name!: string;
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      name!: string;
     }
 
     // The models of the catalog service, by id; a test takes one away.
@@ -899,9 +930,14 @@ describe('relations to another service', () => {
       // leyyo-sample-start: entity#1
       @Entity('velo.orders.OrderLine', { mode: 'current' })
       class OrderLine {
-        @Field('object') @Relation(() => BikeModel) model!: { id: string };
-        @Field('object') @Relation(() => Branch) branch!: { id: string };
-        @Field('leyyo.core.Integer') quantity!: number;
+        @Field('object')
+        @Relation(() => BikeModel)
+        model!: { id: string };
+        @Field('object')
+        @Relation(() => Branch)
+        branch!: { id: string };
+        @Field('leyyo.core.Integer')
+        quantity!: number;
       }
 
       // main.ts, once: the catalog's own entity, through its @Remote

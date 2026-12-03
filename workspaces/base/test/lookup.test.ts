@@ -19,25 +19,37 @@ import {
   lookup: { color: (d) => (d['isActive'] === true ? '#2e7d32' : '#c62828') },
 })
 class Status {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('unknown') @I18n() @InLookup('name') title!: unknown;
-  @Field('leyyo.core.PlainText | undefined') @InLookup('icon') icon?: string;
-  @Field('boolean') isActive!: boolean;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('unknown')
+  @I18n()
+  @InLookup('name')
+  title!: unknown;
+  @Field('leyyo.core.PlainText | undefined')
+  @InLookup('icon')
+  icon?: string;
+  @Field('boolean')
+  isActive!: boolean;
 }
 
 @Entity('test.lookup.Person', {
   lookup: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
 })
 class Person {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') first!: string;
-  @Field('leyyo.core.PlainText') last!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  first!: string;
+  @Field('leyyo.core.PlainText')
+  last!: string;
 }
 
 @Entity('test.lookup.Tag')
 class Tag {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 
 class StatusRepo extends Repo {
@@ -97,7 +109,9 @@ describe('lookup spec', () => {
       testTool.codeOf(() => {
         @Entity('test.lookup.Twice', { lookup: { icon: () => 'x' } })
         class Twice {
-          @Field('leyyo.core.PlainText') @InLookup('icon') icon!: string;
+          @Field('leyyo.core.PlainText')
+          @InLookup('icon')
+          icon!: string;
         }
         return entityMeta.of(Twice);
       }),
@@ -109,7 +123,9 @@ describe('lookup spec', () => {
     );
     @Entity('test.lookup.NotText')
     class NotText {
-      @Field('leyyo.core.Integer') @InLookup('color') color!: number;
+      @Field('leyyo.core.Integer')
+      @InLookup('color')
+      color!: number;
     }
     assert.equal(
       testTool.codeOf(() => {

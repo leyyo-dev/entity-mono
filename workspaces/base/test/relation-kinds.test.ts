@@ -14,43 +14,66 @@ import {
 
 @Entity('test.kinds.Company', { mode: 'current' })
 class Company {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Inverse(() => Order, 'company') orders?: unknown;
-  @Inverse(() => Profile, 'company') profile?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Inverse(() => Order, 'company')
+  orders?: unknown;
+  @Inverse(() => Profile, 'company')
+  profile?: unknown;
 }
 
 @Entity('test.kinds.Profile', { mode: 'current' })
 class Profile {
-  @Field('object') @Relation(() => Company) @Unique() company!: { id: string };
+  @Field('object')
+  @Relation(() => Company)
+  @Unique()
+  company!: { id: string };
 }
 
 @Entity('test.kinds.Tag', { mode: 'current' })
 class Tag {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 @Entity('test.kinds.Order', { mode: 'historical' })
 class Order {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') number!: string;
-  @Field('object') @Relation(() => Company) company!: { id: string };
-  @Field('object') @Relation(() => Company) @Unique({ with: ['number'] }) issuer!: { id: string };
-  @Field('object') @Relation(() => Tag, { isMany: true }) tags!: { id: string }[];
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  number!: string;
+  @Field('object')
+  @Relation(() => Company)
+  company!: { id: string };
+  @Field('object')
+  @Relation(() => Company)
+  @Unique({ with: ['number'] })
+  issuer!: { id: string };
+  @Field('object')
+  @Relation(() => Tag, { isMany: true })
+  tags!: { id: string }[];
 }
 
 @Entity('test.kinds.Line', { mode: 'historical' })
 class Line {
-  @Field('object') @Relation(() => Order, { role: 'parent' }) order!: { id: string };
+  @Field('object')
+  @Relation(() => Order, { role: 'parent' })
+  order!: { id: string };
   @Field('object')
   @Relation(() => Order, { role: 'parent', mode: 'historical', onDelete: 'keep' })
   source!: { id: string };
-  @Field('object') @Relation(() => Tag) tag!: { id: string };
+  @Field('object')
+  @Relation(() => Tag)
+  tag!: { id: string };
 }
 
 @Entity('test.kinds.Folder', { mode: 'historical', onDelete: 'keep' })
 class Folder {
-  @Field('object') @Relation(() => Folder, { role: 'parent' }) parent?: { id: string };
-  @Inverse(() => Folder, 'parent') children?: unknown;
+  @Field('object')
+  @Relation(() => Folder, { role: 'parent' })
+  parent?: { id: string };
+  @Inverse(() => Folder, 'parent')
+  children?: unknown;
 }
 
 const relationOf = (cls: AnyClass, field: string) => entityMeta.of(cls).fields.get(field)?.relation;
@@ -118,7 +141,8 @@ describe('relation kinds', () => {
   test('[entity-t661] the start refuses an inverse that is no relation back to its entity', () => {
     @Entity('test.kinds.Shop', { mode: 'current' })
     class Shop {
-      @Inverse(() => Order, 'company') orders?: unknown;
+      @Inverse(() => Order, 'company')
+      orders?: unknown;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -129,7 +153,8 @@ describe('relation kinds', () => {
 
     @Entity('test.kinds.Mall', { mode: 'current' })
     class Mall {
-      @Inverse(() => Order, 'number') orders?: unknown;
+      @Inverse(() => Order, 'number')
+      orders?: unknown;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -140,7 +165,8 @@ describe('relation kinds', () => {
 
     @Entity('test.kinds.Kiosk', { mode: 'current' })
     class Kiosk {
-      @Inverse(() => Date, 'company') orders?: unknown;
+      @Inverse(() => Date, 'company')
+      orders?: unknown;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -157,7 +183,9 @@ describe('relation kinds', () => {
   test('[entity-t662] an inverse carries no @Field and no other entity decorator', () => {
     @Entity('test.kinds.Holding', { mode: 'current' })
     class Holding {
-      @Field('object[] | undefined') @Inverse(() => Order, 'company') orders?: unknown;
+      @Field('object[] | undefined')
+      @Inverse(() => Order, 'company')
+      orders?: unknown;
     }
     assert.equal(
       testTool.codeOf(() => {
@@ -168,7 +196,9 @@ describe('relation kinds', () => {
 
     @Entity('test.kinds.Group', { mode: 'current' })
     class Group {
-      @Filterable() @Inverse(() => Order, 'company') orders?: unknown;
+      @Filterable()
+      @Inverse(() => Order, 'company')
+      orders?: unknown;
     }
     assert.equal(
       testTool.codeOf(() => entityMeta.of(Group)),

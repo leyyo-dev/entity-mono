@@ -34,32 +34,51 @@ const ProductStatusItems = ['draft', 'active', 'retired'] as const;
 
 @Entity('velo.shop.Country', { mode: 'current' })
 class Country {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('unknown') @I18n() @InLookup('name') name!: Record<string, string>;
-  @Field('leyyo.core.PlainText') @InLookup('icon') flag!: string;
-  @Field('object') @Enum(RegionItems, { inRef: true }) region!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('unknown')
+  @I18n()
+  @InLookup('name')
+  name!: Record<string, string>;
+  @Field('leyyo.core.PlainText')
+  @InLookup('icon')
+  flag!: string;
+  @Field('object')
+  @Enum(RegionItems, { inRef: true })
+  region!: { id: string };
 }
 
 @Entity('velo.shop.City', { mode: 'current' })
 class City {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('object') @Relation(() => Country, { inRef: true }) country!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('object')
+  @Relation(() => Country, { inRef: true })
+  country!: { id: string };
 }
 
 // ── Data of a tenant ─────────────────────────────────────────────────────
 
 @Entity('velo.shop.Supplier', { isolation: ['tenant'], mode: 'current' })
 class Supplier {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Unique() name!: string;
-  @Field('object') @Relation(() => City, { inRef: true }) city!: { id: string };
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  name!: string;
+  @Field('object')
+  @Relation(() => City, { inRef: true })
+  city!: { id: string };
 }
 
 @Entity('velo.shop.Category', { isolation: ['tenant'], mode: 'current' })
 class Category {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
   @Field('object | undefined')
   @Relation(() => Category, { inRef: true, cycleDepth: 1 })
   parent?: { id: string };
@@ -67,12 +86,26 @@ class Category {
 
 @Entity('velo.shop.Product', { isolation: ['tenant'], mode: 'current' })
 class Product {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Unique() code!: string;
-  @Field('leyyo.core.PlainText') @InLookup('name') @Filterable() @Sortable() title!: string;
-  @Field('object') @Relation(() => Supplier, { inRef: true }) supplier!: { id: string };
-  @Field('object') @Relation(() => Category, { inRef: true }) category!: { id: string };
-  @Field('object') @Enum(ProductStatusItems, { inRef: true }) @Filterable() status!: {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  code!: string;
+  @Field('leyyo.core.PlainText')
+  @InLookup('name')
+  @Filterable()
+  @Sortable()
+  title!: string;
+  @Field('object')
+  @Relation(() => Supplier, { inRef: true })
+  supplier!: { id: string };
+  @Field('object')
+  @Relation(() => Category, { inRef: true })
+  category!: { id: string };
+  @Field('object')
+  @Enum(ProductStatusItems, { inRef: true })
+  @Filterable()
+  status!: {
     id: string;
   };
 }
@@ -81,16 +114,25 @@ class Product {
 
 @Entity('velo.shop.Order', { isolation: ['tenant'], mode: 'historical' })
 class Order {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Unique() number!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Unique()
+  number!: string;
 }
 
 @Entity('velo.shop.OrderLine', { isolation: ['tenant'], mode: 'historical' })
 class OrderLine {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('object') @Relation(() => Order, { onDelete: 'cascade' }) order!: { id: string };
-  @Field('object') @Relation(() => Product) product!: { id: string };
-  @Field('leyyo.core.Integer') quantity!: number;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Relation(() => Order, { onDelete: 'cascade' })
+  order!: { id: string };
+  @Field('object')
+  @Relation(() => Product)
+  product!: { id: string };
+  @Field('leyyo.core.Integer')
+  quantity!: number;
 }
 
 // ── Repositories ─────────────────────────────────────────────────────────

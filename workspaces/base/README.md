@@ -287,8 +287,12 @@ memory, views, hooks and upgrades see the clear value.
 ```ts
 @Entity('velo.billing.Customer', { isolation: ['tenant'] })
 class Customer {
-  @Field('leyyo.core.PlainText') @Filterable() name!: string;
-  @Field('leyyo.core.PlainText') @Encrypted() iban!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  name!: string;
+  @Field('leyyo.core.PlainText')
+  @Encrypted()
+  iban!: string;
 }
 
 dataProtection.configure({ store: new EntityKeyStore() }); // @leyyo/protect, @leyyo/protect-entity

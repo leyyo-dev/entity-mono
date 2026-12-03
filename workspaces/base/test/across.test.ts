@@ -21,22 +21,32 @@ import { veloBranches, veloFactories, veloFqns } from '@leyyo/test-velo';
 // The rental e-bike fleet of Velo: each rental belongs to the branch whose dock it left.
 @Entity(veloFqns.rental, { isolation: ['branch'] })
 class Rental {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() model!: string;
-  @Field('leyyo.core.PlainText') customer!: string;
-  @Field('leyyo.core.Integer') @Filterable() @Sortable() batteryPercent!: number;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  model!: string;
+  @Field('leyyo.core.PlainText')
+  customer!: string;
+  @Field('leyyo.core.Integer')
+  @Filterable()
+  @Sortable()
+  batteryPercent!: number;
 }
 
 @Entity(veloFqns.city)
 class City {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 // A repair ticket keeps the counter ids of its branch: they repeat across branches.
 @Entity(veloFqns.repairTicket, { isolation: ['branch'] })
 class RepairTicket {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') issue!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  issue!: string;
 }
 
 const branches = veloBranches.slice(0, 3).map((b) => b.id);

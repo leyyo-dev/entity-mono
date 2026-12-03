@@ -12,7 +12,9 @@ import { GraphqlInterface, GraphqlValueType } from '@leyyo/graphql';
 @GraphqlValueType()
 @GraphqlInterface()
 export class LookupDto {
-  @Field('leyyo.core.PlainText | leyyo.core.Integer') id!: string | number;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText | leyyo.core.Integer')
+  id!: string | number;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 setFqn(LookupDto, 'leyyo.entity.graphql.LookupDto');

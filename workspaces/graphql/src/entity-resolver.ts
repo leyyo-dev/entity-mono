@@ -166,21 +166,27 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
   const body = omitted.length > 0 ? OmitType(record, omitted) : record;
 
   class Create extends body {
-    @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined') id?: string | number;
+    @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined')
+    id?: string | number;
   }
 
   class Replace extends body {
-    @Field('leyyo.core.PlainText') id!: string;
-    @Field('leyyo.core.Integer | undefined') revision?: number;
+    @Field('leyyo.core.PlainText')
+    id!: string;
+    @Field('leyyo.core.Integer | undefined')
+    revision?: number;
   }
 
   class Change extends PartialType(body) {
-    @Field('leyyo.core.PlainText') id!: string;
-    @Field('leyyo.core.Integer | undefined') revision?: number;
+    @Field('leyyo.core.PlainText')
+    id!: string;
+    @Field('leyyo.core.Integer | undefined')
+    revision?: number;
   }
 
   class Clone extends PartialType(body) {
-    @Field('leyyo.core.PlainText') id!: string;
+    @Field('leyyo.core.PlainText')
+    id!: string;
   }
 
   // Named after the entity in documents: `velo.orders.OrderCreate`, never `Create_2`.
@@ -343,19 +349,24 @@ export function EntityResolver(
   const lookup = lookupTypes.of(entity);
 
   class IdOnly {
-    @Field('leyyo.core.PlainText') id!: string;
+    @Field('leyyo.core.PlainText')
+    id!: string;
   }
 
   class Ids {
-    @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) ids!: string[];
+    @Field('List<leyyo.core.PlainText>')
+    @MaxItems(MAX_IDS)
+    ids!: string[];
   }
 
   class LookupSearch extends PageQuery {
-    @Field('leyyo.core.PlainText | undefined') query?: string;
+    @Field('leyyo.core.PlainText | undefined')
+    query?: string;
   }
 
   class Filter extends PageQuery {
-    @Field('leyyo.core.PlainText | undefined') query?: string;
+    @Field('leyyo.core.PlainText | undefined')
+    query?: string;
     @Field(unionType(arrayType(toNode(FilterConditionDto)), refType('undefined')))
     where?: FilterCondition[];
     @Field(unionType(arrayType(toNode(FilterOrderDto)), refType('undefined')))

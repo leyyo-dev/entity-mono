@@ -8,7 +8,9 @@ import { Field, Settings } from '@leyyo/core';
 @Settings('leyyo.entity.WorkerSettings')
 export class WorkerSettings {
   /** Records per batch; at least 1. */
-  @Field('leyyo.core.Integer') batchSize = 500;
+  @Field('leyyo.core.Integer')
+  batchSize = 500;
   /** The wait between batches, in milliseconds, so a large job stays light. */
-  @Field('leyyo.core.Integer') pauseMs = 0;
+  @Field('leyyo.core.Integer')
+  pauseMs = 0;
 }

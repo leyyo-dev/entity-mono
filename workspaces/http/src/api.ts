@@ -109,31 +109,41 @@ const MaxItems = defineValidator<number>({
 
 /** A condition of `POST .../filter` and `.../report`; the repository checks the rest (`pag.2.8`). */
 class FilterConditionDto {
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field('leyyo.entity.FilterOp') op!: FilterOp;
-  @Field('(string | number | boolean)[] | undefined') values?: (string | number | boolean)[];
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('leyyo.entity.FilterOp')
+  op!: FilterOp;
+  @Field('(string | number | boolean)[] | undefined')
+  values?: (string | number | boolean)[];
 }
 setFqn(FilterConditionDto, 'leyyo.entity.http.FilterConditionDto');
 
 /** A sort key of `POST .../filter` and `.../report`: a field and `asc` or `desc`. */
 class FilterOrderDto {
-  @Field('leyyo.core.PlainText') name!: string;
-  @Field("'asc' | 'desc'") direction!: 'asc' | 'desc';
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field("'asc' | 'desc'")
+  direction!: 'asc' | 'desc';
 }
 setFqn(FilterOrderDto, 'leyyo.entity.http.FilterOrderDto');
 
 /** A value of each group of `POST .../report`. */
 class ReportValueDto {
-  @Field('leyyo.core.PlainText') as!: string;
-  @Field('leyyo.entity.ReportFn') fn!: ReportFn;
-  @Field('leyyo.core.PlainText | undefined') name?: string;
+  @Field('leyyo.core.PlainText')
+  as!: string;
+  @Field('leyyo.entity.ReportFn')
+  fn!: ReportFn;
+  @Field('leyyo.core.PlainText | undefined')
+  name?: string;
 }
 setFqn(ReportValueDto, 'leyyo.entity.http.ReportValueDto');
 
 /** A lookup as the routes send it (`BaseLookup` of `@leyyo/entity-types`): the id and the name. */
 class LookupDto {
-  @Field('leyyo.core.PlainText | leyyo.core.Integer') id!: string | number;
-  @Field('leyyo.core.PlainText') name!: string;
+  @Field('leyyo.core.PlainText | leyyo.core.Integer')
+  id!: string | number;
+  @Field('leyyo.core.PlainText')
+  name!: string;
 }
 setFqn(LookupDto, 'leyyo.entity.http.LookupDto');
 
@@ -142,20 +152,29 @@ setFqn(LookupDto, 'leyyo.entity.http.LookupDto');
  * lookup has a display key, and of who wrote.
  */
 class DisplayLookupDto extends LookupDto {
-  @Field('leyyo.core.PlainText | undefined') icon?: string;
-  @Field('leyyo.core.PlainText | undefined') color?: string;
-  @Field('leyyo.core.PlainText | undefined') bgColor?: string;
-  @Field('leyyo.core.PlainText | undefined') url?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  icon?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  color?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  bgColor?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  url?: string;
 }
 setFqn(DisplayLookupDto, 'leyyo.entity.http.DisplayLookupDto');
 
 /** Who wrote, as the routes send it (`SysUserView` of `@leyyo/entity-types`). */
 class SysUserViewDto {
-  @Field('leyyo.entity.http.DisplayLookupDto | undefined') user?: DisplayLookup;
-  @Field('leyyo.entity.http.DisplayLookupDto | undefined') client?: DisplayLookup;
-  @Field('leyyo.entity.http.DisplayLookupDto | undefined') actor?: DisplayLookup;
-  @Field('leyyo.core.PlainText | undefined') kind?: string;
-  @Field('leyyo.core.PlainText | undefined') source?: string;
+  @Field('leyyo.entity.http.DisplayLookupDto | undefined')
+  user?: DisplayLookup;
+  @Field('leyyo.entity.http.DisplayLookupDto | undefined')
+  client?: DisplayLookup;
+  @Field('leyyo.entity.http.DisplayLookupDto | undefined')
+  actor?: DisplayLookup;
+  @Field('leyyo.core.PlainText | undefined')
+  kind?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  source?: string;
 }
 setFqn(SysUserViewDto, 'leyyo.entity.http.SysUserViewDto');
 
@@ -168,13 +187,17 @@ const listOf = (cls: AnyClass): ReturnType<typeof unionType> =>
 
 /** The id of a record, from the path. Shared by every entity, so a document has it once. */
 class IdOnlyDto {
-  @Path() @Field('leyyo.core.PlainText') id!: string;
+  @Path()
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 setFqn(IdOnlyDto, 'leyyo.entity.http.IdOnlyDto');
 
 /** The id of a record and the `If-Match` of its delete. Shared by every entity, so a document has it once. */
 class IfMatchDto extends IdOnlyDto {
-  @Header('If-Match') @Field('leyyo.core.PlainText | undefined') ifMatch?: string;
+  @Header('If-Match')
+  @Field('leyyo.core.PlainText | undefined')
+  ifMatch?: string;
 }
 setFqn(IfMatchDto, 'leyyo.entity.http.IfMatchDto');
 
@@ -183,53 +206,78 @@ setFqn(IfMatchDto, 'leyyo.entity.http.IfMatchDto');
  * every entity, so a document has it once.
  */
 class OneQueryDto extends IdOnlyDto {
-  @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
-  @Query() @Field('boolean | undefined') actions?: boolean;
-  @Header('If-None-Match') @Field('leyyo.core.PlainText | undefined') ifNoneMatch?: string;
+  @Query()
+  @Field('leyyo.core.PlainText | undefined')
+  fields?: string;
+  @Query()
+  @Field('boolean | undefined')
+  actions?: boolean;
+  @Header('If-None-Match')
+  @Field('leyyo.core.PlainText | undefined')
+  ifNoneMatch?: string;
 }
 setFqn(OneQueryDto, 'leyyo.entity.http.OneQueryDto');
 
 /** A page of views and how they are cut (`GET`). Shared by every entity, so a document has it once. */
 class ViewQueryDto extends PageQuery {
-  @Query() @Field('leyyo.core.PlainText | undefined') fields?: string;
-  @Query() @Field('boolean | undefined') actions?: boolean;
+  @Query()
+  @Field('leyyo.core.PlainText | undefined')
+  fields?: string;
+  @Query()
+  @Field('boolean | undefined')
+  actions?: boolean;
 }
 setFqn(ViewQueryDto, 'leyyo.entity.http.ViewQueryDto');
 
 /** A page of lookups and the text searched. Shared by every entity, so a document has it once. */
 class LookupSearchDto extends PageQuery {
-  @Query() @Field('leyyo.core.PlainText | undefined') query?: string;
+  @Query()
+  @Field('leyyo.core.PlainText | undefined')
+  query?: string;
 }
 setFqn(LookupSearchDto, 'leyyo.entity.http.LookupSearchDto');
 
 /** The ids of `POST .../lookups` and `.../refs`. Shared by every entity, so a document has it once. */
 class IdsDto {
-  @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) ids!: string[];
+  @Field('List<leyyo.core.PlainText>')
+  @MaxItems(MAX_IDS)
+  ids!: string[];
 }
 setFqn(IdsDto, 'leyyo.entity.http.IdsDto');
 
 /** The codes of `POST .../refs/find`. Shared by every entity, so a document has it once. */
 class CodesDto {
-  @Field('List<leyyo.core.PlainText>') @MaxItems(MAX_IDS) codes!: string[];
+  @Field('List<leyyo.core.PlainText>')
+  @MaxItems(MAX_IDS)
+  codes!: string[];
 }
 setFqn(CodesDto, 'leyyo.entity.http.CodesDto');
 
 /** The search, conditions and sort of `POST .../filter`. Shared by every entity, so a document has it once. */
 class FilterDto extends ViewQueryDto {
-  @Field('leyyo.core.PlainText | undefined') query?: string;
-  @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
-  @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
+  @Field('leyyo.core.PlainText | undefined')
+  query?: string;
+  @Field(listOf(FilterConditionDto))
+  where?: FilterCondition[];
+  @Field(listOf(FilterOrderDto))
+  orderBy?: FilterOrder[];
 }
 setFqn(FilterDto, 'leyyo.entity.http.FilterDto');
 
 /** The groups, values, conditions and sort of `POST .../report`. Shared by every entity, so a document has it once. */
 class ReportDto extends PageQuery {
-  @Field('leyyo.core.PlainText | undefined') yaml?: string;
-  @Field('leyyo.core.PlainText[] | undefined') groupBy?: string[];
-  @Field(listOf(ReportValueDto)) values?: ReportValue[];
-  @Field(listOf(FilterConditionDto)) where?: FilterCondition[];
-  @Field(listOf(FilterConditionDto)) having?: FilterCondition[];
-  @Field(listOf(FilterOrderDto)) orderBy?: FilterOrder[];
+  @Field('leyyo.core.PlainText | undefined')
+  yaml?: string;
+  @Field('leyyo.core.PlainText[] | undefined')
+  groupBy?: string[];
+  @Field(listOf(ReportValueDto))
+  values?: ReportValue[];
+  @Field(listOf(FilterConditionDto))
+  where?: FilterCondition[];
+  @Field(listOf(FilterConditionDto))
+  having?: FilterCondition[];
+  @Field(listOf(FilterOrderDto))
+  orderBy?: FilterOrder[];
 }
 setFqn(ReportDto, 'leyyo.entity.http.ReportDto');
 
@@ -394,23 +442,38 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
 
   // Sources are declared on subclasses: mapped types copy field types, not HTTP sources.
   class Create extends body {
-    @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined') id?: string | number;
+    @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined')
+    id?: string | number;
   }
 
   class Replace extends body {
-    @Path() @Field('leyyo.core.PlainText') id!: string;
-    @Query() @Field('leyyo.core.Integer | undefined') revision?: number;
-    @Header('If-Match') @Field('leyyo.core.PlainText | undefined') ifMatch?: string;
+    @Path()
+    @Field('leyyo.core.PlainText')
+    id!: string;
+    @Query()
+    @Field('leyyo.core.Integer | undefined')
+    revision?: number;
+    @Header('If-Match')
+    @Field('leyyo.core.PlainText | undefined')
+    ifMatch?: string;
   }
 
   class Change extends PartialType(body) {
-    @Path() @Field('leyyo.core.PlainText') id!: string;
-    @Query() @Field('leyyo.core.Integer | undefined') revision?: number;
-    @Header('If-Match') @Field('leyyo.core.PlainText | undefined') ifMatch?: string;
+    @Path()
+    @Field('leyyo.core.PlainText')
+    id!: string;
+    @Query()
+    @Field('leyyo.core.Integer | undefined')
+    revision?: number;
+    @Header('If-Match')
+    @Field('leyyo.core.PlainText | undefined')
+    ifMatch?: string;
   }
 
   class Clone extends PartialType(body) {
-    @Path() @Field('leyyo.core.PlainText') id!: string;
+    @Path()
+    @Field('leyyo.core.PlainText')
+    id!: string;
   }
 
   // Named after the entity in documents: `velo.orders.OrderCreate`, never `Create_2`.
@@ -444,12 +507,18 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   // text alone at a collection (common-1339); the class is kept alive here too.
   const sysUserView = unionType(toNode(SysUserViewDto), refType('undefined'));
   class View extends PartialType(entity as DtoClass<EntityDocument>) {
-    @Field('leyyo.core.PlainText | undefined') createdAt?: string;
-    @Field(sysUserView) createdBy?: unknown;
-    @Field('leyyo.core.PlainText | undefined') updatedAt?: string;
-    @Field(sysUserView) updatedBy?: unknown;
-    @Field('leyyo.core.Integer | undefined') _revision?: number;
-    @Field('List<leyyo.core.PlainText> | undefined') _actions?: string[];
+    @Field('leyyo.core.PlainText | undefined')
+    createdAt?: string;
+    @Field(sysUserView)
+    createdBy?: unknown;
+    @Field('leyyo.core.PlainText | undefined')
+    updatedAt?: string;
+    @Field(sysUserView)
+    updatedBy?: unknown;
+    @Field('leyyo.core.Integer | undefined')
+    _revision?: number;
+    @Field('List<leyyo.core.PlainText> | undefined')
+    _actions?: string[];
   }
   // Its component is `velo.orders.OrderView`, its list `leyyo.http.HttpList_velo.orders.OrderView`.
   entityNames.nameType(View, entity, 'View', 'EntityApi');

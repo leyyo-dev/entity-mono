@@ -8,7 +8,9 @@ import { Field, Settings } from '@leyyo/core';
 @Settings('leyyo.entity.TrashSettings')
 export class TrashSettings {
   /** Days a trashed record waits; 0 removes it at the next round. */
-  @Field('leyyo.core.Integer') retentionDays = 30;
+  @Field('leyyo.core.Integer')
+  retentionDays = 30;
   /** The wait between purge rounds, in milliseconds. */
-  @Field('leyyo.core.Integer') intervalMs = 3_600_000;
+  @Field('leyyo.core.Integer')
+  intervalMs = 3_600_000;
 }

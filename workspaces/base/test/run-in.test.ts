@@ -8,8 +8,10 @@ import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
 // A job of the rental service closes overdue rentals of a tenant; no call carries the tenant.
 @Entity('test.runin.Rental', { isolation: ['tenant'], mode: 'current' })
 class Rental {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') status!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  status!: string;
 }
 
 let rentals: Repo;

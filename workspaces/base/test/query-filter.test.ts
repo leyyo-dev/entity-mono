@@ -24,10 +24,17 @@ import {
 
 @Entity('test.query-filter.Note', { isolation: ['tenant'], mode: 'current' })
 class Note {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() owner!: string;
-  @Field('boolean') shared!: boolean;
-  @Field('leyyo.core.Integer') @Filterable() @Sortable() size!: number;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  owner!: string;
+  @Field('boolean')
+  shared!: boolean;
+  @Field('leyyo.core.Integer')
+  @Filterable()
+  @Sortable()
+  size!: number;
 }
 
 class NoteRepo extends Repo {
@@ -38,11 +45,18 @@ class NoteRepo extends Repo {
 
 @Entity('test.query-filter.Link', { isolation: ['tenant'], mode: 'current' })
 class Link {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() owner!: string;
-  @Field('boolean') shared!: boolean;
-  @Field('leyyo.core.PlainText | undefined') title?: string;
-  @Field('object | undefined') @Relation(() => Note) note?: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  owner!: string;
+  @Field('boolean')
+  shared!: boolean;
+  @Field('leyyo.core.PlainText | undefined')
+  title?: string;
+  @Field('object | undefined')
+  @Relation(() => Note)
+  note?: unknown;
 }
 
 class LinkRepo extends Repo {
