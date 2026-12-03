@@ -70,6 +70,33 @@ export function sqlSetupSuite(target: SqlSetupTarget): void {
       );
     });
 
+    test('[entity-t754] connect opens the database and sends no statement: no table, no index', async () => {
+      const calls: string[] = [];
+      const database = {
+        isConnected: false,
+        connectionScope: 'process',
+        connect(): Promise<void> {
+          calls.push('connect');
+          database.isConnected = true;
+          return Promise.resolve();
+        },
+        execute(sql: string): Promise<never> {
+          calls.push(sql);
+          return Promise.reject(new Error('no statement expected'));
+        },
+        transaction(): Promise<never> {
+          calls.push('transaction');
+          return Promise.reject(new Error('no transaction expected'));
+        },
+      };
+      const store = create('lazy').attach();
+      // The database of the setup, without a server: what the store asks of it is recorded.
+      Object.defineProperty(store, 'connection', { get: () => database });
+      await store.connect();
+      assert.equal(store.isConnected, true);
+      testMatch.same(calls, ['connect']);
+    });
+
     test('[entity-t82] a schema is an identifier', () => {
       assert.throws(() => create('bad').schema('a-b').attach(), DeveloperError);
       assert.equal(create('own').schema('docs').attach().collection('x').table, target.tables[1]);

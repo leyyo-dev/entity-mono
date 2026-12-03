@@ -3,7 +3,9 @@ import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   asl,
+  backgroundWork,
   Field,
+  isolateBackgroundWorkHost,
   Logger,
   logger,
   scheduledRounds,
@@ -797,6 +799,53 @@ describe('lifecycle', () => {
     relay.start();
     assert.equal(await relay.tick(), 0);
     await relay.stop();
+  });
+
+  test('[entity-t751] the wait between two rounds runs on backgroundWork: on an isolate the next round is due at runDue', async () => {
+    await clear();
+    entityLoops.$testReset();
+    backgroundWork.use(isolateBackgroundWorkHost);
+    const got: string[] = [];
+    const relay = new OutboxRelay({
+      intervalMs: 60_000,
+      handlers: [
+        {
+          handle: (_topic, data) => {
+            got.push((data as EntityEventData).id);
+            return Promise.resolve();
+          },
+        },
+      ],
+    });
+    try {
+      relay.start();
+      // The first round found nothing; the relay waits now.
+      await testTool.settle(5);
+      const event: OutboxEvent = {
+        id: 'w-1',
+        topic: 'test.outbox.brand.record-updated',
+        key: 'urn:wait:w-1',
+        data: { entity: 'test.outbox.Brand', id: 'w-1', revision: 1 },
+        dataVersion: 1,
+        createdAt: new Date(Date.now() - 1_000).toISOString(),
+        revision: 1,
+        seq: 0,
+      };
+      await entityStores
+        .get()
+        .collection('outbox')
+        .insert(event.id, event as unknown as Record<string, unknown>);
+      await testTool.settle(5);
+      // No timer of Node.js runs the wait: only the host of backgroundWork does.
+      testMatch.same(got, []);
+      await backgroundWork.runDue(new Date(Date.now() + 61_000));
+      await testTool.settle(5);
+      testMatch.same(got, ['w-1']);
+    } finally {
+      await relay.stop();
+      backgroundWork.$testReset();
+      await clear();
+    }
   });
 
   test('[entity-t647] the host adds the round of the loops to the scheduled entry point of core; a tick runs every loop with a tick, a failed one is logged', async () => {

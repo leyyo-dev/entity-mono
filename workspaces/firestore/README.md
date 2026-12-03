@@ -50,6 +50,6 @@ FirestoreEntityStore.create().store('main').attach(); // the entity store `main`
 ```
 
 - `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.
-- Collections (and their indexes) are created by a command, never on connect.
+- Collections (and their indexes) are created by a command, never on connect (entity-t753).
 - Its tests run the shared tests of `@leyyo/entity-testing` on a real server; see the workspace's
   `test/firestore.test.ts` for the variables.

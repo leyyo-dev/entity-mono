@@ -51,7 +51,7 @@ the adapter of their database, not this package:
   errors come out as the errors of `@leyyo/entity` (`StoreExistsError`, `StoreChangedError`, ...).
 - `.store(...)` takes the document store by its name, a DI token or itself; `main` when left out.
   A store of another kind stops the start (`leyyo.entity.store.wrong-connection`).
-- The adapter connects the document store when it is not connected and never closes it.
+- The adapter connects the document store when it is not connected and never closes it (entity-t436).
 - The adapter runs on a store whose client lives for the process only: a document store with
   `connectionScope: 'request'` stops the start with `leyyo.entity.store.unsupported-scope` (see
   "Connection scope" in `@leyyo/entity`).

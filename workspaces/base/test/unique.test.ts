@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import type { Repo } from '@leyyo/entity';
 import {
   Entity,
@@ -91,6 +91,14 @@ function suite(_section: number, m: (typeof MODES)[number]): void {
       assert.equal(await conflict(items.insert({ code: 'C2', group: 'g1', slot: 's1' })), 'slot');
       await items.insert({ code: 'C3', group: 'g2', slot: 's1' });
       await inTenant('t2', () => items.insert({ code: 'C1', group: 'g1', slot: 's1' }));
+    });
+
+    test(`[entity-t755] a conflict names the entity and the field, never the taken value`, async () => {
+      const error = await testTool.rejectionOf(items.insert({ code: 'C1' }));
+      assert.ok(error instanceof UniqueConflictError);
+      testMatch.like(error.params, { entity: `test.unique.${m.mode}-item`, field: 'code' });
+      assert.ok(!JSON.stringify(error.params).includes('C1'));
+      assert.ok(!error.message.includes('C1'));
     });
 
     test(`[entity-t400] key documents only where the store has no unique indexes`, () => {

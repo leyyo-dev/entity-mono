@@ -261,6 +261,18 @@ describe('query filters on writes', () => {
     testMatch.like(await notes.find('n2'), { id: 'n2' });
   });
 
+  test('[entity-t757] a bulk job of the workers is the system: it never asks the filter', async () => {
+    await notes.insert({ id: 'n7', owner: 'u3', shared: false, size: 7 });
+    await notes.trash('n7');
+    answer = 'none';
+    asked.length = 0;
+    const purged = await notes.purgeTrash(new Date(Date.now() + 60_000));
+    assert.ok(purged >= 1);
+    testMatch.same(asked, []);
+    answer = undefined;
+    assert.equal(await notes.find('n7'), undefined);
+  });
+
   test('[entity-t258] none writes nothing; no answer restricts nothing', async () => {
     answer = 'none';
     await assert.rejects(notes.update('n1', { size: 11 }), RecordNotFoundError);

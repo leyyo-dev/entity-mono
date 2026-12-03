@@ -69,6 +69,23 @@ describe('setup', () => {
     await assert.rejects(adapter.collection('items').get('k'), StoreUnavailableError);
   });
 
+  test('[entity-t753] connect makes no collection and no index of the document store; ensureCollection does', async () => {
+    const store = DocumentMemory.create('main').configure({}).attach();
+    const proto = Object.getPrototypeOf(store.collection('probe')) as {
+      ensureCollection(): Promise<void>;
+      ensureIndex(index: unknown): Promise<void>;
+    };
+    const collections = vi.spyOn(proto, 'ensureCollection');
+    const indexes = vi.spyOn(proto, 'ensureIndex');
+    const adapter = MemoryAdapter.create().store('main').attach();
+    await adapter.connect();
+    assert.equal(collections.mock.calls.length, 0);
+    assert.equal(indexes.mock.calls.length, 0);
+    await adapter.collection('items').ensureCollection();
+    assert.equal(collections.mock.calls.length, 1);
+    vi.restoreAllMocks();
+  });
+
   test('[entity-t437] a missing name or a store of another kind is a developer error', async () => {
     assert.equal(
       await testTool.rejectionCodeOf(() =>

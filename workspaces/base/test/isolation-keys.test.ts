@@ -234,3 +234,29 @@ describe('isolation values with ::', () => {
     );
   });
 });
+
+describe('empty isolation values', () => {
+  test('[entity-t756] an empty value is no isolation: a call fails closed', async () => {
+    const notes = repositories.list().find((r) => r.definition.fqn === 'test.keys.Note');
+    assert.ok(notes !== undefined);
+    const before = [tenant, region] as const;
+    for (const [t, r] of [
+      ['', 'eu'],
+      ['t1', ''],
+    ] as const) {
+      [tenant, region] = [t, r];
+      try {
+        for (const call of [
+          () => notes.insert({ id: 'n3', text: 'never written' }),
+          () => notes.find('n1'),
+          () => notes.list(),
+        ]) {
+          const error = await testTool.rejectionOf(call());
+          assert.ok(error instanceof IsolationMissingError, `'${t}' '${r}'`);
+        }
+      } finally {
+        [tenant, region] = before;
+      }
+    }
+  });
+});

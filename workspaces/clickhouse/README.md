@@ -40,7 +40,7 @@ Stability: experimental, no stability promise yet.
 A replica of entity records on ClickHouse, for reports and BI: an entity store of
 `@leyyo/entity` over a database of `@leyyo/columnar-clickhouse`, and `ClickhouseEntityMirror`,
 which copies the records from the store that owns them through the outbox (change data capture,
-never a second write of the repository). The design is section 12.1 of entity-mono's
+never a second write of the repository; entity-t430). The design is section 12.1 of entity-mono's
 `docs/design.md`.
 
 ```bash

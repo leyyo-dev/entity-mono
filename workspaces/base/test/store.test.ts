@@ -299,3 +299,21 @@ describe('a store over a connection of another pool', () => {
     assert.equal(store.isConnected, false);
   });
 });
+
+describe('the schema of a store', () => {
+  afterEach(() => {
+    entityStores.$testReset();
+  });
+
+  test('[entity-t752] connect makes no collection and no index; only ensureCollection and ensureIndex do', async () => {
+    const store = MemoryEntityStore.create('lazy-schema').strictSchema(true).attach();
+    await store.connect();
+    const notes = store.collection('notes');
+    testMatch.same(await notes.inspect(), { hasCollection: false, indexes: [] });
+    await store.close();
+    await store.connect();
+    testMatch.same(await notes.inspect(), { hasCollection: false, indexes: [] });
+    await notes.ensureCollection();
+    testMatch.same(await notes.inspect(), { hasCollection: true, indexes: [] });
+  });
+});

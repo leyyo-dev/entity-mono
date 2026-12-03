@@ -69,7 +69,7 @@ export class BikeResolver extends EntityResolver(Bike) {}
   `[BrandLookup!]`. Every lookup type implements `interface Lookup { id name icon color bgColor url }`
   and adds the relations and enums of the entity's ref, typed with their own lookup types
   (`model: BikeModelLookup` with `brand: BrandLookup`). A related record without a source is
-  `{ id, name: "?{id}" }`, the same whether it never existed, was deleted or cannot be read.
+  `{ id, name: "?{id}" }`, the same whether it never existed, was deleted or cannot be read (entity-t449, entity-t693).
 - An enum is typed as the lookup of its list: `category: BikeCategoryLookup` for the list
   `velo.catalog.BikeCategory`, `[BikeCategoryLookup!]` for many; `id: ID!` is the key (not a GraphQL
   enum), `name` its text. The list needs an FQN (`defineLiteral(BikeCategoryItems, ...)`), else
@@ -110,7 +110,7 @@ export class BikeResolver extends EntityResolver(Bike) {}
 - A relation `brand` also gets `brandRecord`, the view of the brand, loaded with one `getMany`
   for every bike of the operation; a relation of many gives a list. It needs a local
   repository of the target.
-- Refs never reach GraphQL; only the lookups the views fill them with.
+- Refs never reach GraphQL; only the lookups the views fill them with (entity-t444, entity-t448).
 - A security decorator on the class (`@Authenticate()` on `BikeResolver`) covers the resolver's
   own queries and mutations and the record fields (`brandRecord`), which read the related records
   with the caller's query filter: a record it hides is `null`. The lookup fields of relations and

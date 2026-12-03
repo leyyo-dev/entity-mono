@@ -51,7 +51,7 @@ database, not this package:
   transaction. Each adapter runs transactions on one connection of its driver. The errors of the
   database (its statements, BEGIN, COMMIT) come out as errors of `@leyyo/entity`; an error of the
   work's own comes out as it was thrown (`SqlEntityStore.transact`). PostgreSQL answers a COMMIT
-  of a failed transaction with ROLLBACK: that is a `SqlDatabaseError`, never a success.
+  of a failed transaction with ROLLBACK: that is a `SqlDatabaseError`, never a success (entity-t495).
 - `matches` runs a `*` `?` pattern as `LIKE`, the wildcards of `LIKE` in it escaped per dialect;
   only a regular expression (`/.../`) goes to the database's regular expressions.
 - `.database(...)` takes the database by its name, a DI token or itself (`PooledEntityStore` of
@@ -59,4 +59,4 @@ database, not this package:
   database with `connectionScope: 'request'` is `leyyo.entity.store.unsupported-scope`: the
   adapters run on a client for the process only);
   `.schema(...)` the schema of the tables. Tables (`ensureTable`) and indexes (`ensureIndex`) are created by a command, never on
-  connect.
+  connect (entity-t754).
