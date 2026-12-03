@@ -110,6 +110,7 @@ export interface EntityResolverShape {
   list(input: PageInput): Promise<HttpList<EntityDocument>>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>>;
+  /** The display lookups of the given ids, in one call (`productLookupsOf(ids)`). */
   lookupsOf(input: IdsInput): Promise<HttpList<DisplayLookup>>;
   lookup(input: IdInput): Promise<DisplayLookup>;
   create(input: EntityDocument): Promise<EntityDocument>;

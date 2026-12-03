@@ -432,6 +432,30 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
   booleans, so a list served by a repository and one filtered by `httpListFilter` take the same
   operators on a field.
 
+## List views
+
+A view is a named set of fields and a default order of an entity's list, chosen by the client with
+`Prefer: view=<name>` on the list and filter routes of `@leyyo/entity-http` (entity-765):
+
+```ts
+@EntityView('card', { fields: ['number', 'status', 'total'], orderBy: [{ name: 'createdAt', direction: 'desc' }] })
+@EntityView('short', { fields: ['number'] })
+@Entity(FQN)
+class Order { ... }
+```
+
+- The fields and the sort keys are checked when the class is defined: each must be a field of the
+  entity or a system field (`leyyo.entity.view.unknown-field`); a name is lower-case kebab-case
+  (`invalid-name`), one view per name (`repeated`).
+- `EntityViewSettings` overrides a view or adds one per entity FQN at run time, and the hub over
+  both (`entity.views-changed`, `entity.views` at start; leyyo/common-mono `docs/hooks.md` 6.13):
+  `{ "leyyo.entity.EntityViewSettings": { "views": { "sales.Order": { "card": { "fields":
+["number"] } } } } }`. The later layer wins: the class, the settings, the hub. A view whose field
+  a list cannot read, or sort by (`@Sortable`), is skipped with a warning; the last good one of its
+  name stays.
+- `entityViews.find(fqn, name)` gives the view in force, `entityViews.of(fqn)` every view of the
+  entity, `repo.checkView(spec)` the problems of a view.
+
 ## Query filter
 
 A security package restricts which records a call may read and write with one filter, set at

@@ -1,12 +1,14 @@
 import { Injectable, OnVerify, registry, type AnyClass, type HandlerContext } from '@leyyo/core';
-import { HTTP_RESPONSE, HttpList } from '@leyyo/common-http';
+import { HTTP_RESPONSE, HttpList, httpPrefer } from '@leyyo/common-http';
 import {
   entityMeta,
+  entityViews,
   RecordNotFoundError,
   repositories,
   RevisionConflictError,
   type ActionRules,
   type EntityDocument,
+  type EntityViewSpec,
   type Repo,
 } from '@leyyo/entity';
 import { AllowM2m, Authenticate, AuthorizeRecord, RequireM2m } from '@leyyo/security';
@@ -60,6 +62,31 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
   return Object.fromEntries(
     Object.entries(input).filter(([k, v]) => !drop.includes(k) && v !== undefined),
   );
+}
+
+/**
+ * The view a list call asks for with `Prefer: view=<name>` (entity-765), when the entity has it
+ * and the call names no `fields` of its own; the answer then says it applied it
+ * (`Preference-Applied`). The answer of a list varies with `Prefer` either way (`Vary`). An
+ * unknown view is a hint not taken: the list answers as without it.
+ * @see RFC 7240 2
+ * @see RFC 9110 12.5.5
+ */
+function viewOf(
+  r: Repo,
+  input: ViewInput,
+  ctx: HandlerContext | undefined,
+): EntityViewSpec | undefined {
+  ctx?.find(HTTP_RESPONSE)?.setHeader('Vary', 'Prefer');
+  const name = httpPrefer.valueOf('view');
+  if (name === undefined || name === '' || input.fields !== undefined) {
+    return undefined;
+  }
+  const view = entityViews.find(r.definition.fqn, name);
+  if (view !== undefined) {
+    httpPrefer.apply('view');
+  }
+  return view;
 }
 
 /** Sets the `ETag` of a record's revision on the answer of an HTTP call; other calls have none. */
@@ -231,15 +258,20 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async filter(input: FilterInput): Promise<HttpList<EntityDocument>> {
+    override async filter(
+      input: FilterInput,
+      ctx?: HandlerContext,
+    ): Promise<HttpList<EntityDocument>> {
       const r = repo();
-      const select = r.selectOf(input.fields, 'list');
+      const view = viewOf(r, input, ctx);
+      const select = r.selectOf(input.fields ?? view?.fields.join(','), 'list');
       const rules = await this._rules(r, input);
+      const orderBy = input.orderBy ?? view?.orderBy;
       const page = await r.list(
         {
           ...(input.query === undefined ? {} : { query: input.query }),
           ...(input.where === undefined ? {} : { where: input.where }),
-          ...(input.orderBy === undefined ? {} : { orderBy: input.orderBy }),
+          ...(orderBy === undefined ? {} : { orderBy: [...orderBy] }),
         },
         { limit: input.limit, offset: input.offset, ...readSelect(select, rules) },
       );
@@ -249,14 +281,19 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>> {
+    override async list(
+      input: PageInput & ViewInput,
+      ctx?: HandlerContext,
+    ): Promise<HttpList<EntityDocument>> {
       const r = repo();
-      const select = r.selectOf(input.fields, 'list');
+      const view = viewOf(r, input, ctx);
+      const select = r.selectOf(input.fields ?? view?.fields.join(','), 'list');
       const rules = await this._rules(r, input);
-      const page = await r.list(
-        {},
-        { limit: input.limit, offset: input.offset, ...readSelect(select, rules) },
-      );
+      const page = await r.list(view?.orderBy === undefined ? {} : { orderBy: [...view.orderBy] }, {
+        limit: input.limit,
+        offset: input.offset,
+        ...readSelect(select, rules),
+      });
       return HttpList.of(await viewsOf(r, page.items, select, rules), page.pagination);
     }
 

@@ -211,3 +211,5 @@ export {
   type EntityTextListenerOptions,
   type ResourceTextChannel,
 } from './text-listener.ts';
+export { EntityView, entityViews, type EntityViews, type EntityViewSpec } from './entity-view.ts';
+export { EntityViewSettings } from './entity-view.settings.ts';

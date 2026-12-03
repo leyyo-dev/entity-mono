@@ -132,6 +132,7 @@ import { recordFeeds } from './record-feeds.ts';
 import { markerFields } from './marker-fields.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
+import type { EntityViewSpec } from './entity-view.ts';
 
 /** The isolation values of a record, by name; empty for a global entity. */
 export type EntityIsolation = Readonly<Record<string, string>>;
@@ -1235,6 +1236,30 @@ export abstract class Repo<
       }
     }
     return [...new Set(['id', ...paths])];
+  }
+
+  /**
+   * The problems of a view of this entity (`@EntityView`, its settings or the hub's): every field
+   * it reads must be one a list may read (`selectOf`), every field it sorts by one a list may sort
+   * by (`@Sortable`); empty when the view is fine (entity-765).
+   */
+  checkView(view: EntityViewSpec): readonly string[] {
+    const problems: string[] = [];
+    try {
+      this.selectOf(view.fields.join(','), 'list');
+    } catch (e) {
+      problems.push(
+        `fields: ${e instanceof FilterFieldError ? String(e.params['field']) : 'unreadable'}`,
+      );
+    }
+    for (const order of view.orderBy ?? []) {
+      try {
+        this._checkListField(order.name, 'sort');
+      } catch {
+        problems.push(`orderBy: ${order.name}`);
+      }
+    }
+    return problems;
   }
 
   /** The record cut to the paths of `select` (`selectOf`) and `id`; the whole record without it. */

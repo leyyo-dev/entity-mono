@@ -54,7 +54,9 @@ export interface LookupSource {
  * `POST .../refs` (and `POST .../refs/find` for codes), each answering `{ items }`.
  */
 export interface RemoteLookupSource {
+  /** `POST .../lookups` with `{ ids }`: the display lookups of the ids, in `{ items }`. */
   lookupsOf(input: { ids: string[] }): Promise<{ readonly items: readonly DisplayLookup[] }>;
+  /** `POST .../refs` with `{ ids }`: the refs (the fields a relation copies) of the ids. */
   refsOf(input: { ids: string[] }): Promise<{ readonly items: readonly EntityDocument[] }>;
   /**
    * `POST .../refs/find` with `{ codes }`: the refs of the codes, each with its code under

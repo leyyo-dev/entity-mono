@@ -1,6 +1,8 @@
 import { hub, logger, settings, systemInfo } from '@leyyo/core';
 import { entityNames } from './entity-names.ts';
 import { EntityCacheSettings } from './entity-cache.settings.ts';
+import { entityViews } from './entity-view.ts';
+import { EntityViewSettings } from './entity-view.settings.ts';
 import { lookupCache, sharedLookupCache } from './relations.ts';
 import { repositories } from './repositories.ts';
 
@@ -113,9 +115,31 @@ export const entityCacheClearer: EntityCacheClearer = entityCacheClearerImpl;
 // One topic, heard twice: by one pod of the service for the shared cache, and by every pod for
 // its local caches. Off unless the settings turn it on.
 const isOn = (): boolean => settings.get(EntityCacheSettings).canClearFromHub;
+const canChangeViews = (): boolean => settings.get(EntityViewSettings).canChangeFromHub;
 hub.area({
   name: 'entity',
+  // The views of `@EntityView` go up, so a central product shows and overrides them (entity-765).
+  declare: () => {
+    const views = entityViews.declared();
+    return Object.keys(views).length === 0 ? undefined : { views };
+  },
+  resync: {
+    channel: 'entity.views',
+    isOn: canChangeViews,
+    request: () => ({ service: systemInfo.serviceName }),
+    apply: (answer) => {
+      entityViews.applyAll(answer);
+    },
+  },
   channels: [
+    {
+      channel: 'entity.views-changed',
+      mode: 'broadcast',
+      isOn: canChangeViews,
+      apply: (data) => {
+        entityViews.applyChange(data);
+      },
+    },
     {
       channel: 'entity.clear-cache',
       mode: 'shared',

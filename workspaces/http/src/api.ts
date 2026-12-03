@@ -329,8 +329,10 @@ export interface ReportInput extends PageInput, ReportRequest {
  */
 export interface EntityApiShape {
   lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>>;
+  /** `POST /lookups` with `{ ids }`: the display lookups of the ids, in one call. */
   lookupsOf(input: IdsInput): Promise<HttpList<DisplayLookup>>;
   lookup(input: IdInput): Promise<DisplayLookup>;
+  /** `POST /refs` with `{ ids }`: the refs of the ids; services only (a machine token). */
   refsOf(input: IdsInput): Promise<HttpList<EntityDocument>>;
   refsByCode(input: CodesInput): Promise<HttpList<EntityDocument>>;
   ref(input: IdInput): Promise<EntityDocument>;

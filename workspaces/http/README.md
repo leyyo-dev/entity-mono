@@ -82,6 +82,12 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
 - `fields=name,customer.city,createdBy` sends only those paths and `id`; `*` the whole record.
   Without it a list sends the `@InList` fields of the entity (the whole record when it marks none)
   and `GET /:id` the whole record. A path the entity has not, an index or a hidden field is 422.
+- `Prefer: view=card` picks a view of the entity on the list and filter routes (entity-765): the
+  fields and the default order of `@EntityView('card', { fields, orderBy })`, or of the view of that
+  name the settings or the hub give (`entityViews` of `@leyyo/entity`). The answer says
+  `Preference-Applied: view=card`; `orderBy` of the call wins over the view's, and `fields` of the
+  call leaves the view out. An unknown view is a hint not taken (RFC 7240): the list answers as
+  without it. Every list answer carries `Vary: Prefer`. `GET /:id` takes no view.
 - `actions=true` adds `_actions` to each record: `update` (with `replace` or `patch` served),
   `delete` (with `remove`), the actions of own routes with `@AuthorizeRecord(...)` and the verbs of
   `@Entity({ actions })`, as far as the caller holds them on the type, the record matches their
