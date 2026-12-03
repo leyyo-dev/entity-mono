@@ -1,4 +1,11 @@
-import { Injectable, OnVerify, registry, type AnyClass, type HandlerContext } from '@leyyo/core';
+import {
+  Injectable,
+  OnVerify,
+  registry,
+  type AnyClass,
+  type HandlerContext,
+  type UniversalDecorator,
+} from '@leyyo/core';
 import { HTTP_RESPONSE, HttpList, httpPrefer } from '@leyyo/common-http';
 import {
   entityMeta,
@@ -20,7 +27,6 @@ import type {
   ReportInput,
   IdInput,
   IdsInput,
-  IfMatchInput,
   IfNoneMatchInput,
   PageInput,
   LookupSearchInput,
@@ -28,6 +34,7 @@ import type {
   ViewInput,
 } from './api.ts';
 import { servedRoutes } from './api.ts';
+import type { EntityRoute } from './entity-route.ts';
 import { entityTag } from './entity-tag.ts';
 import { RevisionPreconditionError } from './revision-precondition.error.ts';
 
@@ -130,18 +137,42 @@ function tagAnswer(ctx: HandlerContext | undefined, record: EntityDocument): str
 export function EntityController<A extends EntityApiClass>(api: A, entity: AnyClass): A {
   servedEntities.add(entity);
   const repo = (): Repo => repositories.of(entity);
+  /** The routes the contract serves (`EntityApi(..., { routes })`); the class `EntityApi` made is a base of it. */
+  const servedOf = (): ReadonlySet<string> => {
+    for (let c: unknown = api; typeof c === 'function'; c = Object.getPrototypeOf(c)) {
+      const found = servedRoutes.get(c as AnyClass);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+    return new Set();
+  };
+  const servedAtDefine = servedOf();
+  /**
+   * The security of a ref route, only when the contract serves it (nvl-t640): an unserved method
+   * is no route, so its decorators would ask for a security provider that a service of only public
+   * routes does not attach.
+   */
+  const machineOnly = (route: EntityRoute): readonly UniversalDecorator[] =>
+    servedAtDefine.has(route) ? [Authenticate(), RequireM2m(), AllowM2m()] : [];
+  const refsOfSecurity = machineOnly('refsOf');
+  const refsByCodeSecurity = machineOnly('refsByCode');
+  const refSecurity = machineOnly('ref');
+  /** Applies the decorators in their written order (TC39 applies them bottom-up). */
+  const all =
+    (decorators: readonly UniversalDecorator[]): UniversalDecorator =>
+    (value, context) => {
+      for (const decorator of [...decorators].reverse()) {
+        decorator(value, context);
+      }
+    };
   /** The candidates of `_actions` per controller class (a subclass may add routes). */
   const candidates = new WeakMap<AnyClass, readonly string[]>();
   const candidatesOf = (cls: AnyClass): readonly string[] => {
     let found = candidates.get(cls);
     if (found === undefined) {
       // The class `EntityApi` made is a base of the application's contract class.
-      let served: ReadonlySet<string> | undefined;
-      for (let c: unknown = api; served === undefined && typeof c === 'function';) {
-        served = servedRoutes.get(c as AnyClass);
-        c = Object.getPrototypeOf(c);
-      }
-      served ??= new Set();
+      const served = servedOf();
       const own = [cls, api].flatMap((c) =>
         registry.decoratorsOf(c, { def: AuthorizeRecord }).map((e) => String(e.options)),
       );
@@ -220,9 +251,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     }
 
     /** For services only: a machine token. */
-    @Authenticate()
-    @RequireM2m()
-    @AllowM2m()
+    @all(refsOfSecurity)
     override async refsOf(input: IdsInput): Promise<HttpList<EntityDocument>> {
       const r = repo();
       const docs = await r.getMany(input.ids);
@@ -230,17 +259,13 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     }
 
     /** For services only: a machine token. */
-    @Authenticate()
-    @RequireM2m()
-    @AllowM2m()
+    @all(refsByCodeSecurity)
     override async refsByCode(input: CodesInput): Promise<HttpList<EntityDocument>> {
       return HttpList.of(await repo().refsByCode(input.codes));
     }
 
     /** For services only: a machine token. */
-    @Authenticate()
-    @RequireM2m()
-    @AllowM2m()
+    @all(refSecurity)
     override async ref(input: IdInput): Promise<EntityDocument> {
       const r = repo();
       return r.ref(await r.get(input.id));
@@ -375,7 +400,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async remove(input: IdInput & IfMatchInput): Promise<void> {
+    override async remove(input: RevisionInput): Promise<void> {
       const r = repo();
       await this._conditional(r, input, async (options) => {
         if (r.definition.hasSoftDelete) {

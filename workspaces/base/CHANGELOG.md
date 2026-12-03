@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.72 (2026-12-03)
+
+DELETE compares ?revision; ref routes secured only when served; no-op update writes nothing; eager hint
+
 ## 2.0.71 (2026-12-03)
 
 Raise peer floors to the versions the packages import from

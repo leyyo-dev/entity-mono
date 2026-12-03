@@ -71,7 +71,7 @@ export class BikeRemote extends BikeApi {}
 | `GET /:id?fields&actions`                  | `one`        | one view with its `ETag`; 304 for an `If-None-Match` that names it                  |
 | `PUT /:id?revision`                        | `replace`    | replaces the declared fields; `If-Match`                                            |
 | `PATCH /:id?revision`                      | `patch`      | changes the given fields; `If-Match`                                                |
-| `DELETE /:id`                              | `remove`     | to the trash, or for good without one; 204; `If-Match`                              |
+| `DELETE /:id?revision`                     | `remove`     | to the trash, or for good without one; 204; `If-Match`                              |
 | `POST /:id/recover`                        | `recover`    | back from the trash with what its delete moved; 204; only with a trash              |
 | `POST /:id/clone`                          | `clone`      | the clonable fields plus the body; 201                                              |
 | `GET /:id/raw`                             | `raw`        | the record as stored, personal and secret values included; needs `<entity FQN>:raw` |

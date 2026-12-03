@@ -1585,7 +1585,9 @@ export abstract class Repo<
 
   /**
    * Changes fields of a live record; derived fields, refs and unique keys follow. Returns the
-   * stored record.
+   * stored record. A change that leaves every stored value as it is writes nothing: the revision,
+   * `updatedAt` and `updatedBy` stay, no event is written and `afterUpdate` is not called, unless
+   * `options.events` asks for events.
    * @throws {RecordNotFoundError}, {RevisionConflictError}, {UniqueConflictError}, {UnknownFieldError},
    * {InvalidRefError}, {RelationNotFoundError}; the error of the field rules when the caller may
    * not set, change or clear a field (`fieldGuard.authorizeWrite` of `@leyyo/core`). A record the
@@ -1641,6 +1643,12 @@ export abstract class Repo<
     await this._refs(next, changed, current);
     await this._files(next, changed, current);
     await this._checkParent(next, current);
+    // A write that changes no stored value leaves the record as it is: no new revision, no
+    // `updatedBy`, no event with empty `fields`, no `afterUpdate` (nvl-t659). Events the caller
+    // asked for still write.
+    if (this._changedFields(current, next).length === 0 && (options.events ?? []).length === 0) {
+      return this._stored(current as T);
+    }
     Object.assign(next, {
       updatedAt: new Date().toISOString(),
       updatedBy: this._user(),

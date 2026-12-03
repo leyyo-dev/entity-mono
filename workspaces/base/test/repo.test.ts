@@ -454,6 +454,15 @@ describe('updates', () => {
     assert.equal((await products.get(bike['id'] as string))['name'], 'Blue Bike');
   });
 
+  test('[entity-t773] an update that changes no value writes nothing and keeps the revision', async () => {
+    const id = bike['id'] as string;
+    const before = await products.get(id);
+    const next = await products.update(id, { name: before['name'] });
+    assert.equal(next._revision, before._revision);
+    testMatch.same(next.updatedAt, before.updatedAt);
+    assert.equal((await products.get(id))._revision, before._revision);
+  });
+
   test('[entity-t301] moves a unique value to its new key', async () => {
     await products.update(bike['id'] as string, { code: 'RB2' });
     assert.equal(await products.findBy('code', 'RB1'), undefined);
@@ -472,7 +481,8 @@ describe('updates', () => {
       _revision: 3,
     });
     testMatch.same(next.createdBy, { user: 'u1' });
-    assert.equal(next._revision, 4);
+    // The same values change nothing, so the revision stays (nvl-t659).
+    assert.equal(next._revision, 3);
     await assert.rejects(
       products.update(bike['id'] as string, { color: 'red' }),
       UnknownFieldError,

@@ -193,8 +193,15 @@ class IdOnlyDto {
 }
 setFqn(IdOnlyDto, 'leyyo.entity.http.IdOnlyDto');
 
-/** The id of a record and the `If-Match` of its delete. Shared by every entity, so a document has it once. */
+/**
+ * The id of a record and the revision of its delete: `?revision` (a stale one is 409) or the
+ * `If-Match` header (412), as for `PUT` and `PATCH`. Shared by every entity, so a document has it
+ * once.
+ */
 class IfMatchDto extends IdOnlyDto {
+  @Query()
+  @Field('leyyo.core.Integer | undefined')
+  revision?: number;
   @Header('If-Match')
   @Field('leyyo.core.PlainText | undefined')
   ifMatch?: string;
@@ -322,7 +329,7 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `one` | `GET /:id` | one view, with its `ETag`; `If-None-Match` with it is 304 |
  * | `replace` | `PUT /:id?revision` | replaces the declared fields; `If-Match` |
  * | `patch` | `PATCH /:id?revision` | changes the given fields; `If-Match` |
- * | `remove` | `DELETE /:id` | to the trash (hard delete without one); 204; `If-Match` |
+ * | `remove` | `DELETE /:id?revision` | to the trash (hard delete without one); 204; `If-Match` |
  * | `recover` | `POST /:id/recover` | back from the trash with what its delete moved; 204; only with a trash |
  * | `clone` | `POST /:id/clone` | a new record from the clonable fields and the body; 201 |
  * | `raw` | `GET /:id/raw` | the record as stored; needs `<entity FQN>:raw` |
@@ -343,7 +350,7 @@ export interface EntityApiShape {
   one(input: IdInput & ViewInput & IfNoneMatchInput): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
-  remove(input: IdInput & IfMatchInput): Promise<void>;
+  remove(input: RevisionInput): Promise<void>;
   recover(input: IdInput): Promise<void>;
   clone(input: IdInput & EntityDocument): Promise<EntityDocument>;
   raw(input: IdInput): Promise<EntityDocument>;
@@ -673,11 +680,11 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
 
     /**
      * To the trash, or for good without one; with `If-Match` only while the record is at that
-     * revision (412 otherwise).
+     * revision (412 otherwise), with `?revision` only at that revision (409 otherwise).
      * @see RFC 9110
      */
     @On('remove', Delete('/:id'), Input(IfMatchDto), Output('undefined'))
-    remove(input: IdInput & IfMatchInput): Promise<void> {
+    remove(input: RevisionInput): Promise<void> {
       return contract(input);
     }
 

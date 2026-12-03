@@ -467,7 +467,10 @@ describe('records', () => {
     assert.equal((await call('PATCH', `/${tag}`, { name: 'Plain 2' })).status, 200);
     // `?revision` alone keeps its 409.
     assert.equal((await call('PATCH', `/${tag}?revision=1`, { name: 'X' })).status, 409);
-    assert.equal((await call('DELETE', `/${tag}`)).status, 204);
+    // A DELETE compares `?revision` too (nvl-t711): a stale one deletes nothing.
+    assert.equal((await call('DELETE', `/${tag}?revision=1`)).status, 409);
+    assert.equal((await call('GET', `/${tag}`)).status, 200);
+    assert.equal((await call('DELETE', `/${tag}?revision=2`)).status, 204);
     assert.equal((await call('DELETE', `/${tag}`)).status, 404);
   });
 
