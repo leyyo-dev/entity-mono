@@ -62,8 +62,13 @@ export class BikeResolver extends EntityResolver(Bike) {}
 | `create`    | `createProduct(...)`                                | inserts                                |
 | `replace`   | `replaceProduct(id, revision, ...)`                 | replaces the declared fields           |
 | `patch`     | `patchProduct(id, revision, ...)`                   | changes the given fields               |
-| `remove`    | `removeProduct(id)`                                 | to the trash, or for good without one  |
+| `remove`    | `removeProduct(id, revision)`                       | to the trash, or for good without one  |
 | `clone`     | `cloneProduct(id, ...)`                             | the clonable fields and the given ones |
+
+- `revision` is the revision the caller read: a stale one writes nothing (409,
+  `RevisionConflictError`). Without it a write is unconditional and the repository tries it again
+  when another write came first. An entity of `@Entity({ requireRevision: true })` refuses
+  `replace`, `patch` and `remove` without it (`RevisionRequiredError`, entity-t790).
 
 - A relation is typed as the lookup the views fill it with: `brand: BrandLookup`, a relation of many
   `[BrandLookup!]`. Every lookup type implements `interface Lookup { id name icon color bgColor url }`

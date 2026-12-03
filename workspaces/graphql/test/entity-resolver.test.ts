@@ -61,6 +61,24 @@ class ProductRepo extends Repo {
 @GraphqlResolver(Product)
 class ProductResolver extends EntityResolver(Product) {}
 
+/** A memo whose writes must name the revision they read. */
+@Entity('test.graphql.Memo', { mode: 'current', requireRevision: true })
+class Memo {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  text!: string;
+}
+
+class MemoRepo extends Repo {
+  constructor() {
+    super(Memo, { collection: 'memos' });
+  }
+}
+
+@GraphqlResolver(Memo)
+class MemoResolver extends EntityResolver(Memo) {}
+
 let runtime: GraphqlRuntime;
 let countryLoads = 0;
 
@@ -86,11 +104,12 @@ beforeAll(async () => {
     return getMany(ids);
   };
   new ProductRepo();
+  new MemoRepo();
   await countries.insert({ id: 'TR', name: 'Türkiye' });
   await countries.insert({ id: 'DE', name: 'Germany' });
   runtime = graphqlEngine.create({
-    resolvers: [ProductResolver],
-    container: new Container({ classes: [ProductResolver] }),
+    resolvers: [ProductResolver, MemoResolver],
+    container: new Container({ classes: [ProductResolver, MemoResolver] }),
     pipeline: new PipelineSettings(),
   });
 });
@@ -243,5 +262,32 @@ describe('operations', () => {
     });
     // One load per relation field for both products, besides what the views read.
     assert.equal(countryLoads - baseline, 2);
+  });
+});
+
+describe('revisions', () => {
+  test('[entity-t790] an entity that requires the revision refuses replace, patch and remove without one; with one they write', async () => {
+    const created = await run('mutation { createMemo(text: "Draft") { id } }');
+    const id = (created.data?.['createMemo'] as { id: string }).id;
+    for (const write of [
+      'mutation ($id: String!) { patchMemo(id: $id, text: "X") { text } }',
+      'mutation ($id: String!) { replaceMemo(id: $id, text: "X") { text } }',
+      'mutation ($id: String!) { removeMemo(id: $id) }',
+    ]) {
+      const refused = await run(write, { id });
+      assert.match(refused.errors?.[0]?.message ?? '', /must name the revision/);
+    }
+    const patched = await run(
+      'mutation ($id: String!) { patchMemo(id: $id, revision: 1, text: "Two") { text _revision } }',
+      { id },
+    );
+    testMatch.same(patched.data, { patchMemo: { text: 'Two', _revision: 2 } });
+    // A stale revision deletes nothing; the current one deletes.
+    const stale = await run('mutation ($id: String!) { removeMemo(id: $id, revision: 1) }', { id });
+    assert.equal(typeof stale.errors?.[0]?.message, 'string');
+    const removed = await run('mutation ($id: String!) { removeMemo(id: $id, revision: 2) }', {
+      id,
+    });
+    testMatch.same(removed.data, { removeMemo: true });
   });
 });

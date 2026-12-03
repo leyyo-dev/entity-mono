@@ -8,6 +8,7 @@ const ITEMS = [
   'ref',
   'filter',
   'report',
+  'trash',
   'list',
   'create',
   'one',

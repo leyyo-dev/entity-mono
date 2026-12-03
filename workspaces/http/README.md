@@ -57,24 +57,25 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
 export class BikeRemote extends BikeApi {}
 ```
 
-| Route                                      | Method       | Does                                                                                |
-| ------------------------------------------ | ------------ | ----------------------------------------------------------------------------------- |
-| `GET /lookups?limit&offset`                | `lookups`    | a page of lookups                                                                   |
-| `POST /lookups`                            | `lookupsOf`  | the lookups of the ids in the body                                                  |
-| `GET /lookups/:id`                         | `lookup`     | one lookup                                                                          |
-| `POST /refs`                               | `refsOf`     | the refs of the ids in the body; for services                                       |
-| `POST /refs/find`                          | `refsByCode` | the refs of the codes in the body; for services                                     |
-| `GET /refs/:id`                            | `ref`        | one ref; for services                                                               |
-| `POST /filter?limit&offset&fields&actions` | `filter`     | a page of views that match the filter in the body                                   |
-| `GET ?limit&offset&fields&actions`         | `list`       | a page of views                                                                     |
-| `POST`                                     | `create`     | inserts; 201                                                                        |
-| `GET /:id?fields&actions`                  | `one`        | one view with its `ETag`; 304 for an `If-None-Match` that names it                  |
-| `PUT /:id?revision`                        | `replace`    | replaces the declared fields; `If-Match`                                            |
-| `PATCH /:id?revision`                      | `patch`      | changes the given fields; `If-Match`                                                |
-| `DELETE /:id?revision`                     | `remove`     | to the trash, or for good without one; 204; `If-Match`                              |
-| `POST /:id/recover`                        | `recover`    | back from the trash with what its delete moved; 204; only with a trash              |
-| `POST /:id/clone`                          | `clone`      | the clonable fields plus the body; 201                                              |
-| `GET /:id/raw`                             | `raw`        | the record as stored, personal and secret values included; needs `<entity FQN>:raw` |
+| Route                                      | Method       | Does                                                                                  |
+| ------------------------------------------ | ------------ | ------------------------------------------------------------------------------------- |
+| `GET /lookups?limit&offset`                | `lookups`    | a page of lookups                                                                     |
+| `POST /lookups`                            | `lookupsOf`  | the lookups of the ids in the body                                                    |
+| `GET /lookups/:id`                         | `lookup`     | one lookup                                                                            |
+| `POST /refs`                               | `refsOf`     | the refs of the ids in the body; for services                                         |
+| `POST /refs/find`                          | `refsByCode` | the refs of the codes in the body; for services                                       |
+| `GET /refs/:id`                            | `ref`        | one ref; for services                                                                 |
+| `POST /filter?limit&offset&fields&actions` | `filter`     | a page of views that match the filter in the body                                     |
+| `GET /trash?limit&offset&fields`           | `trash`      | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; with a trash |
+| `GET ?limit&offset&fields&actions`         | `list`       | a page of views                                                                       |
+| `POST`                                     | `create`     | inserts; 201                                                                          |
+| `GET /:id?fields&actions`                  | `one`        | one view with its `ETag`; 304 for an `If-None-Match` that names it                    |
+| `PUT /:id?revision`                        | `replace`    | replaces the declared fields; `If-Match`                                              |
+| `PATCH /:id?revision`                      | `patch`      | changes the given fields; `If-Match`                                                  |
+| `DELETE /:id?revision`                     | `remove`     | to the trash, or for good without one; 204; `If-Match`                                |
+| `POST /:id/recover`                        | `recover`    | back from the trash with what its delete moved; 204; only with a trash                |
+| `POST /:id/clone`                          | `clone`      | the clonable fields plus the body; 201                                                |
+| `GET /:id/raw`                             | `raw`        | the record as stored, personal and secret values included; needs `<entity FQN>:raw`   |
 
 Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy` with
 `user`, `client` and `actor` as lookups, `_revision`). The system parameters (the leyyo rule `pag`):
@@ -119,6 +120,22 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   does. An entity without a trash (`softDelete: false`) serves no `recover`, and naming it in
   `routes` is `leyyo.entity.http.invalid-routes`. An application that lists its routes with
   `except` serves `recover` too unless it adds it there.
+- `GET /trash?limit&offset&fields` lists the trash (`repo.listTrash`), the last deleted first, as
+  `{ items, pagination }` of `TrashItem` (`@leyyo/entity-types`): `trashId`, `deletedAt`,
+  `deletedBy` (a `SysUserView`, like `updatedBy` of a view), `isCascaded` (it went with another
+  record, so `POST /:id/recover` of its id finds nothing: it comes back with that record) and
+  `record`, a view cut by `fields` like a list (the `@InList` fields without it). Like `raw` it
+  needs the permission `<entity FQN>:trash` (403 `TrashDeniedError` without it, also without a
+  security hook); the query filter of the call (`list`) applies. An entity without a trash serves
+  no `trash`, and naming it in `routes` is `leyyo.entity.http.invalid-routes` (entity-t787).
+- A write without a condition (no `If-Match`, no `?revision`) is taken; the repository reads the
+  record again and tries again when another write came first, so concurrent unconditional writes
+  all land, the last one winning (`RevisionSettings` of `@leyyo/entity`). A write that names a
+  revision still answers 409 or 412 at once. To make the condition required, set
+  `@Entity({ requireRevision: true })` (every route of the entity, GraphQL too) or
+  `EntityApi(Product, { requireRevision: true })` (the routes of that contract only): `PUT`, `PATCH`
+  and `DELETE` without `?revision` or an `If-Match` that names a revision (`*` names none) are then
+  428, `RevisionRequiredError` (RFC 6585), and write nothing (entity-t788, entity-t789).
 - The entity of an `EntityController` must have its repository when the application starts:
   `EntityControllerHost` (it joins the application with the package) checks it in a verify hook
   (`@OnVerify` of `@leyyo/core`, after every `@OnReady` hook and the loads they defer, so a

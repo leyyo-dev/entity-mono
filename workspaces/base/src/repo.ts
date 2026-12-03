@@ -30,6 +30,7 @@ import {
 import { texts } from '@leyyo/common-i18n';
 import { cache, type CacheBase } from '@leyyo/cache';
 import { uuidTool } from '@leyyo/util-uuid';
+import { retryTool } from '@leyyo/util-retry';
 import {
   ENTITY_DEFAULT_NAME,
   StoreChangedError,
@@ -89,6 +90,7 @@ import { RawDeniedError } from './errors/raw-denied.error.ts';
 import { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 import { ReportSyntaxError } from './errors/report-syntax.error.ts';
 import { RevisionConflictError } from './errors/revision-conflict.error.ts';
+import { TrashDeniedError } from './errors/trash-denied.error.ts';
 import { BulkStalledError } from './errors/bulk-stalled.error.ts';
 import { RecordBehindError } from './errors/record-behind.error.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
@@ -132,6 +134,7 @@ import { recordFeeds } from './record-feeds.ts';
 import { markerFields } from './marker-fields.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
+import { RevisionSettings } from './revision.settings.ts';
 import type { EntityViewSpec } from './entity-view.ts';
 
 /** The isolation values of a record, by name; empty for a global entity. */
@@ -246,6 +249,27 @@ export interface InternalCondition {
 export interface SetInternalOptions {
   /** The revision the caller read; another one is `RevisionConflictError`. */
   readonly revision?: number;
+}
+
+/**
+ * A record in the trash, as `listTrash` gives it: the record (upgraded, as `list` reads it), the
+ * trash id that `recover` takes, when it was moved to the trash and by whom (its `updatedAt` and
+ * `updatedBy`, which no later job changes).
+ */
+export interface TrashedRecord<S> {
+  /** The id of the `trash` call that moved it; `recover` takes it. */
+  readonly trashId: string;
+  /** When it was moved to the trash (ISO 8601, UTC). */
+  readonly deletedAt: string;
+  /** Who moved it to the trash, as stored. */
+  readonly deletedBy: SysUser;
+  /**
+   * It went to the trash with another record (a cascade of `onDelete: 'cascade'`): it comes back
+   * when that record is recovered, and `recover` of its trash id does not find it here.
+   */
+  readonly isCascaded: boolean;
+  /** The record as it was when it was moved. */
+  readonly record: S;
 }
 
 /** Options of `trash` and `remove`. */
@@ -1045,15 +1069,17 @@ export abstract class Repo<
   }
 
   /**
-   * A page of the records under `base` (the isolation, or the scope of a view, and "not trashed");
-   * see `list`. `iso` is the caller's isolation, which a search text needs; `undefined` across
-   * isolations, where the isolation fields are read with `select` too.
+   * A page of the records under `base` (the isolation, or the scope of a view, and "not trashed";
+   * the trash for `listTrash`); see `list`. `iso` is the caller's isolation, which a search text
+   * needs; `undefined` across isolations, where the isolation fields are read with `select` too.
+   * `order` is the sort when the request gives none.
    */
   private async _list(
     base: StoreWhere[],
     request: FilterRequest,
     window: ListWindow,
     iso: readonly string[] | undefined,
+    order: readonly StoreOrder[] = [],
   ): Promise<ListResponse<T>> {
     const where: StoreWhere[] = base;
     const query = (request.query ?? '').trim();
@@ -1062,10 +1088,11 @@ export abstract class Repo<
       this._checkListField(c.name, 'filter', viewer);
       where.push(this._conditionOf(c.name, c.op, c.values));
     }
-    const orderBy: StoreOrder[] = (request.orderBy ?? []).map((o) => {
+    const asked: StoreOrder[] = (request.orderBy ?? []).map((o) => {
       this._checkListField(o.name, 'sort', viewer);
       return { path: o.name, direction: o.direction };
     });
+    const orderBy: StoreOrder[] = asked.length === 0 ? [...order] : asked;
     const { limit, offset } = this._window(window);
     const isConsistent = window.isConsistent === true;
     // `_schema` comes too, so `_read` sees which records need an upgrade.
@@ -1594,11 +1621,60 @@ export abstract class Repo<
    * query filter of the call (`write`) hides is not found; {RecordOutOfReachError} when the change
    * would take the record out of its reach; {RecordActionDeniedError} when the record's state does
    * not allow `update` (`actionsOf`).
+   *
+   * Without `options.revision` the write is unconditional: when another write came between its
+   * read and its write, it reads the record again and tries again, a few times with a random wait
+   * (`RevisionSettings`), so concurrent unconditional writes all land, the last one winning; a
+   * conflict is thrown only after the last try. With `options.revision` a conflict is
+   * `RevisionConflictError` at once: the caller decides what to do with a record it did not see.
    */
   async update(
     id: string | number,
     changes: Partial<T>,
     options: UpdateOptions = {},
+  ): Promise<StoredRecord<E, T>> {
+    if (options.revision !== undefined) {
+      return this._updateOnce(id, changes, options);
+    }
+    const retry = settings.get(RevisionSettings);
+    return retryTool.run(() => this._updateOnce(id, changes, options), {
+      times: Math.max(0, Math.trunc(retry.conflictRetries)),
+      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
+      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
+      jitter: 'full',
+      isRetryable: (e) => e instanceof RevisionConflictError,
+      onRetry: ({ attempt, delayMs }) => {
+        log.debug('an unconditional update met another write; it is tried again', {
+          entity: this.definition.fqn,
+          id,
+          attempt,
+          delayMs,
+        });
+      },
+    });
+  }
+
+  /**
+   * Runs the write of a change; a record that changed since it was read (`StoreChangedError` of the
+   * store's CAS) is `RevisionConflictError`, like a revision read again in the write.
+   * @throws {RevisionConflictError}
+   */
+  private async _changeGuarded(id: string | number, write: () => Promise<void>): Promise<void> {
+    try {
+      await write();
+    } catch (e) {
+      if (e instanceof StoreChangedError) {
+        throw RevisionConflictError.from(e, { entity: this.definition.fqn, id });
+      }
+      throw e;
+    }
+  }
+
+  /** One try of `update`; see there. */
+  private async _updateOnce(
+    id: string | number,
+    changes: Partial<T>,
+    options: UpdateOptions,
   ): Promise<StoredRecord<E, T>> {
     this._checkId(id);
     options.events?.forEach((e) => {
@@ -1692,26 +1768,30 @@ export abstract class Repo<
       before: current,
       isSystem: false,
     });
-    await this._transaction(async (tx) => {
-      const read = await tx.get(col, key);
-      if (read === undefined || read.value['_revision'] !== current['_revision']) {
-        throw new RevisionConflictError({ entity: this.definition.fqn, id });
-      }
-      await tx.replace(col, read, this._sealed(next));
-      await this._removeKeys(tx, removed);
-      for (const u of added) {
-        await this._claim(tx, col, u.key, { id: String(id) }, u.field);
-      }
-      const emit = this._emitter(tx, iso, next['_revision'] as number);
-      await emit(updated);
-      await emit(event);
-      await emit(written);
-      await emit(lookupChanged);
-      await emit(files);
-      for (const e of own) {
-        await emit(e);
-      }
-    });
+    // Another write that came between the read and the write (its revision, or the CAS of the
+    // store) is a revision conflict, which an unconditional `update` tries again.
+    await this._changeGuarded(id, () =>
+      this._transaction(async (tx) => {
+        const read = await tx.get(col, key);
+        if (read === undefined || read.value['_revision'] !== current['_revision']) {
+          throw new RevisionConflictError({ entity: this.definition.fqn, id });
+        }
+        await tx.replace(col, read, this._sealed(next));
+        await this._removeKeys(tx, removed);
+        for (const u of added) {
+          await this._claim(tx, col, u.key, { id: String(id) }, u.field);
+        }
+        const emit = this._emitter(tx, iso, next['_revision'] as number);
+        await emit(updated);
+        await emit(event);
+        await emit(written);
+        await emit(lookupChanged);
+        await emit(files);
+        for (const e of own) {
+          await emit(e);
+        }
+      }),
+    );
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
     await this.afterUpdate?.(next as T, current as T);
     return this._stored(next as T);
@@ -1941,6 +2021,74 @@ export abstract class Repo<
       return undefined;
     }
     return this._readable(filter, this._live(found.value)) === undefined ? undefined : trashId;
+  }
+
+  /**
+   * A page of the records in the trash of the caller's isolation, the last trashed first unless
+   * the request sorts otherwise: each with its trash id (which `recover` takes), when and by whom
+   * it was moved (`TrashedRecord`). The filter and the sort take the fields `list` takes; a search
+   * text is refused (the search holds live records only). The query filter of the call (`list`)
+   * applies as in `list`. The trash holds deleted records, so it needs the permission `trash` of the
+   * entity (`<entity FQN>:trash`, no fallback: without a security hook it is refused), like `raw`.
+   * An entity without a trash (`softDelete: false`) has an empty one.
+   * @throws {TrashDeniedError} Without the permission; {InvalidFilterError}, {FilterFieldError} as
+   * in `list`, and for a search text.
+   */
+  async listTrash(
+    request: FilterRequest = {},
+    window: Omit<ListWindow, 'select' | 'scope'> = {},
+  ): Promise<ListResponse<TrashedRecord<StoredRecord<E, T>>>> {
+    const def = this.definition;
+    if (!permissionCheck.has('trash', def.fqn, { fallback: false })) {
+      throw new TrashDeniedError({ entity: def.fqn, permission: `${def.fqn}:trash` });
+    }
+    filterCheck.request(def.fqn, request, this._fieldPolicy());
+    if ((request.query ?? '').trim() !== '') {
+      throw new FilterFieldError({ entity: def.fqn, field: 'query', use: 'search' });
+    }
+    if (!def.hasSoftDelete) {
+      const { limit, offset } = this._window(window);
+      return { items: [], pagination: { limit, offset, total: 0 } };
+    }
+    const iso = this._iso();
+    const base: StoreWhere[] = [
+      ...def.isolation.map((name, i): StoreCondition => ({
+        path: `${name}.id`,
+        op: 'eq',
+        values: [iso[i] ?? ''],
+      })),
+      { path: '_revision', op: 'not-undefined' },
+      { path: '_trashId', op: 'not-undefined' },
+    ];
+    // A trash moves `updatedAt`, so the last trashed come first; `id` keeps the order stable.
+    const page = await this._list(base, request, window, iso, [
+      { path: 'updatedAt', direction: 'desc' },
+      { path: 'id', direction: 'asc' },
+    ]);
+    // The trash records of the page: a record trashed with another one has none of its own here.
+    const trashIds = [...new Set(page.items.map((d) => String(d['_trashId'])))];
+    const found = await this._trashCollection().getMany(trashIds.map((t) => this._docKey(iso, t)));
+    const own = new Map<string, readonly string[]>();
+    found.forEach((r, i) => {
+      const trashId = trashIds[i];
+      if (r !== undefined && trashId !== undefined && r.value['entity'] === def.fqn) {
+        own.set(trashId, (r.value['ids'] as unknown[]).map(String));
+      }
+    });
+    return {
+      items: page.items.map((doc) => {
+        const trashId = String(doc['_trashId']);
+        const id = scalar(doc['id']);
+        return {
+          trashId,
+          deletedAt: String(doc['updatedAt']),
+          deletedBy: doc['updatedBy'] ?? {},
+          isCascaded: own.get(trashId)?.includes(id) !== true,
+          record: this._stored(doc),
+        };
+      }),
+      pagination: page.pagination,
+    };
   }
 
   /**

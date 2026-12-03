@@ -249,3 +249,44 @@ describe('raw', () => {
     assert.equal((await call('/nope/raw')).status, 404);
   });
 });
+
+describe('trash', () => {
+  test('[entity-t787] GET /trash sends a page of the trash, the last deleted first: the trash id, when and who, the record cut by fields', async () => {
+    const one = await invoices.insert({ number: 'T-1', status: 'draft', note: 'first' });
+    const two = await invoices.insert({ number: 'T-2', status: 'draft', note: 'second' });
+    const firstTrash = await invoices.trash(one.id);
+    await new Promise((r) => setTimeout(r, 5));
+    const secondTrash = await invoices.trash(two.id);
+    const reply = await call('/trash?limit=2');
+    assert.equal(reply.status, 200);
+    // The invoice of the raw test went to the trash first.
+    testMatch.like(reply.body, {
+      items: [
+        {
+          trashId: secondTrash,
+          isCascaded: false,
+          deletedBy: { user: { id: 'u1' } },
+          record: { id: two.id, number: 'T-2', status: 'draft' },
+        },
+        {
+          trashId: firstTrash,
+          isCascaded: false,
+          deletedBy: { user: { id: 'u1' } },
+          record: { id: one.id, number: 'T-1', status: 'draft' },
+        },
+      ],
+      pagination: { limit: 2, offset: 0, total: 3 },
+    });
+    const [first] = items(reply.body);
+    assert.equal(typeof first?.['deletedAt'], 'string');
+    // A list without fields sends the @InList fields; `fields` cuts the record like a list.
+    assert.equal((first?.['record'] as EntityDocument)['note'], undefined);
+    const cut = await call('/trash?limit=1&fields=note');
+    testMatch.same(items(cut.body)[0]?.['record'], { id: two.id, note: 'second' });
+    assert.equal(
+      (await http.inject({ method: 'POST', path: `/shop/invoices/${one.id}/recover` })).status,
+      204,
+    );
+    testMatch.like((await call('/trash')).body, { pagination: { total: 2 } });
+  });
+});

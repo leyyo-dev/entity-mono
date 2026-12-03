@@ -13,13 +13,20 @@ import {
   RecordNotFoundError,
   repositories,
   RevisionConflictError,
+  RevisionRequiredError,
   type ActionRules,
   type EntityDocument,
   type EntityViewSpec,
   type Repo,
 } from '@leyyo/entity';
 import { AllowM2m, Authenticate, AuthorizeRecord, RequireM2m } from '@leyyo/security';
-import type { DisplayLookup, ReportRequest, ReportRow } from '@leyyo/entity-types';
+import type {
+  DisplayLookup,
+  ReportRequest,
+  ReportRow,
+  SysUserView,
+  TrashItem,
+} from '@leyyo/entity-types';
 import type {
   CodesInput,
   EntityApiClass,
@@ -31,9 +38,10 @@ import type {
   PageInput,
   LookupSearchInput,
   RevisionInput,
+  TrashInput,
   ViewInput,
 } from './api.ts';
-import { servedRoutes } from './api.ts';
+import { revisionRoutes, servedRoutes } from './api.ts';
 import type { EntityRoute } from './entity-route.ts';
 import { entityTag } from './entity-tag.ts';
 import { RevisionPreconditionError } from './revision-precondition.error.ts';
@@ -148,6 +156,15 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     return new Set();
   };
   const servedAtDefine = servedOf();
+  /** Whether the contract asks writes to name a revision (`EntityApi(..., { requireRevision })`). */
+  const isRevisionRoute = (): boolean => {
+    for (let c: unknown = api; typeof c === 'function'; c = Object.getPrototypeOf(c)) {
+      if (revisionRoutes.has(c as AnyClass)) {
+        return true;
+      }
+    }
+    return false;
+  };
   /**
    * The security of a ref route, only when the contract serves it (nvl-t640): an unserved method
    * is no route, so its decorators would ask for a security provider that a service of only public
@@ -304,6 +321,35 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     }
 
     /**
+     * The trash: the repository's `listTrash` (it checks the permission `trash`), each record a
+     * view cut by `fields`, who deleted it a `SysUserView` like `updatedBy` of a view.
+     */
+    override async trash(input: TrashInput): Promise<HttpList<TrashItem<EntityDocument>>> {
+      const r = repo();
+      const select = r.selectOf(input.fields, 'list');
+      const page = await r.listTrash({}, { limit: input.limit, offset: input.offset });
+      const docs = page.items.map((i) => i.record);
+      // One pass of views for the records and for who deleted them, so each lookup is read once.
+      const views = await r.views([
+        ...docs.map((d) => r.pick(d, select)),
+        ...page.items.map((i) => ({ id: i.record['id'], updatedBy: i.deletedBy })),
+      ]);
+      return HttpList.of(
+        page.items.map((item, index) => {
+          const deletedBy = views[docs.length + index]?.['updatedBy'] as SysUserView | undefined;
+          return {
+            trashId: item.trashId,
+            deletedAt: item.deletedAt,
+            ...(deletedBy === undefined ? {} : { deletedBy }),
+            isCascaded: item.isCascaded,
+            record: views[index] ?? {},
+          };
+        }),
+        page.pagination,
+      );
+    }
+
+    /**
      *
      */
     override async list(
@@ -416,13 +462,25 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
      * repository's revision check, so the check and the write are one step; a record at another
      * revision, or none, is `RevisionPreconditionError` (412). Without `If-Match` the write takes
      * `?revision` as before (a stale one is 409). A weak or foreign tag names no revision.
-     * @throws {RevisionPreconditionError} When the record is not at a revision `If-Match` names.
+     * When the entity or the contract requires a revision (`requireRevision`), a write that names
+     * none (no `?revision`, no `If-Match` or only `*`) is `RevisionRequiredError` (428) and
+     * writes nothing; a write without a condition is otherwise taken, and the repository tries it
+     * again on a revision conflict.
+     * @throws {RevisionPreconditionError} When the record is not at a revision `If-Match` names;
+     * {RevisionRequiredError} when a required revision is missing.
+     * @see RFC 6585 3
      */
     private async _conditional<T>(
       r: Repo,
       input: RevisionInput,
       write: (options: { readonly revision?: number }) => Promise<T>,
     ): Promise<T> {
+      const isNamed =
+        input.revision !== undefined ||
+        (input.ifMatch !== undefined && entityTag.revisionsOf(input.ifMatch) !== 'any');
+      if (!isNamed && (r.definition.isRevisionRequired || isRevisionRoute())) {
+        throw new RevisionRequiredError({ entity: r.definition.fqn, id: input.id });
+      }
       if (input.ifMatch === undefined) {
         return write(input.revision === undefined ? {} : { revision: input.revision });
       }

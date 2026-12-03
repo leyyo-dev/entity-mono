@@ -25,6 +25,7 @@ import {
   entityMeta,
   entityNames,
   repositories,
+  RevisionRequiredError,
   systemFieldsOf,
   type EntityDocument,
   type EntityField,
@@ -102,7 +103,7 @@ export interface EntityResolverOptions {
  * | `create` | `createProduct(...)` | inserts |
  * | `replace` | `replaceProduct(id, revision, ...)` | replaces the declared fields |
  * | `patch` | `patchProduct(id, revision, ...)` | changes the given fields |
- * | `remove` | `removeProduct(id)` | to the trash (for good without one); `true` |
+ * | `remove` | `removeProduct(id, revision)` | to the trash (for good without one); `true` |
  * | `clone` | `cloneProduct(id, ...)` | the clonable fields and the given ones |
  */
 export interface EntityResolverShape {
@@ -116,7 +117,7 @@ export interface EntityResolverShape {
   create(input: EntityDocument): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
-  remove(input: IdInput): Promise<boolean>;
+  remove(input: RevisionInput): Promise<boolean>;
   clone(input: IdInput & EntityDocument): Promise<EntityDocument>;
 }
 
@@ -354,6 +355,27 @@ export function EntityResolver(
     id!: string;
   }
 
+  class IdRevision extends IdOnly {
+    @Field('leyyo.core.Integer | undefined')
+    revision?: number;
+  }
+
+  /**
+   * The options of a write: the revision the caller read. An entity that requires it
+   * (`@Entity({ requireRevision: true })`) refuses a write without it.
+   * @throws {RevisionRequiredError}
+   */
+  const revisionOf = (input: RevisionInput): { readonly revision?: number } => {
+    if (input.revision === undefined) {
+      const def = repo().definition;
+      if (def.isRevisionRequired) {
+        throw new RevisionRequiredError({ entity: def.fqn, id: input.id });
+      }
+      return {};
+    }
+    return { revision: input.revision };
+  };
+
   class Ids {
     @Field('List<leyyo.core.PlainText>')
     @MaxItems(MAX_IDS)
@@ -481,8 +503,9 @@ export function EntityResolver(
     @Output(entity)
     async replace(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       const r = repo();
-      const options = input.revision === undefined ? {} : { revision: input.revision };
-      return r.viewOf(await r.replace(input.id, recordOf(input, ['id', 'revision']), options));
+      return r.viewOf(
+        await r.replace(input.id, recordOf(input, ['id', 'revision']), revisionOf(input)),
+      );
     }
 
     /**
@@ -493,22 +516,24 @@ export function EntityResolver(
     @Output(entity)
     async patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       const r = repo();
-      const options = input.revision === undefined ? {} : { revision: input.revision };
-      return r.viewOf(await r.update(input.id, recordOf(input, ['id', 'revision']), options));
+      return r.viewOf(
+        await r.update(input.id, recordOf(input, ['id', 'revision']), revisionOf(input)),
+      );
     }
 
     /**
      *
      */
     @GraphqlMutation(`remove${pascal}`)
-    @Input(IdOnly)
+    @Input(IdRevision)
     @Output('boolean')
-    async remove(input: IdInput): Promise<boolean> {
+    async remove(input: RevisionInput): Promise<boolean> {
       const r = repo();
+      const options = revisionOf(input);
       if (r.definition.hasSoftDelete) {
-        await r.trash(input.id);
+        await r.trash(input.id, options);
       } else {
-        await r.remove(input.id);
+        await r.remove(input.id, options);
       }
       return true;
     }

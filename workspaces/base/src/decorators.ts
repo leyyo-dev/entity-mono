@@ -72,6 +72,15 @@ export interface EntityOptions {
    * when missing.
    */
   readonly trashRetentionDays?: number;
+  /**
+   * The writes of callers must name the revision they read: `PUT`, `PATCH` and `DELETE` of
+   * `@leyyo/entity-http` without `If-Match` (other than `*`) or `?revision` are 428
+   * (`RevisionRequiredError`), and so are `replace`, `patch` and `remove` of `@leyyo/entity-graphql`
+   * without `revision`. `false` by default: an unconditional write is taken, and a revision
+   * conflict it meets is tried again (`RevisionSettings`). The repository's own methods do not ask
+   * it; jobs and listeners write without a revision.
+   */
+  readonly requireRevision?: boolean;
 }
 
 /** Options of `@Relation`. */

@@ -212,6 +212,18 @@ stripeCustomerId!: string;
   take the revision the caller read (`{ revision: 3 }`); at another one they write nothing and
   throw `RevisionConflictError` (409), checked in the write's own transaction. `@leyyo/entity-http`
   builds `ETag` and `If-Match` (412) on it.
+- An `update` or `replace` without a revision is unconditional: when another write came between
+  its read and its write (the revision read again in the write, or the store's CAS), it reads the
+  record again and tries again, up to `RevisionSettings.conflictRetries` (5) more times, waiting a
+  random time up to `retryDelayMs` (20 ms) doubled per try, at most `maxRetryDelayMs` (500 ms), so
+  20 concurrent `PATCH`es without a revision all land, the last one winning (nvl-t716, nvl-t719;
+  entity-t785). A conflict comes out only after the last try. A write with a revision is never
+  tried again: a stale one is 409 at once (entity-t786).
+- `@Entity(fqn, { requireRevision: true })` makes callers name the revision: `PUT`, `PATCH` and
+  `DELETE` of `@leyyo/entity-http` without `If-Match` (other than `*`) or `?revision`, and
+  `replace`, `patch` and `remove` of `@leyyo/entity-graphql` without `revision`, are 428
+  (`RevisionRequiredError`) and write nothing. The repository's own methods do not ask it: jobs and
+  listeners (`EntityTextListener`) write without a revision.
 - Answers carry the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy`,
   `_revision`); `_trashId`, `_schema` and `_auth` stay inside. `@Entity` declares them on the class
   (`@ServerSet`, so an input never sets them; `createdBy` and `updatedBy` as `SysUserDto`, a named
@@ -478,6 +490,17 @@ it does not restrict the call.
 - `repo.findTrashId(id)` gives the trash id of a record in the trash, which `recover` takes
   (`POST /:id/recover` of `@leyyo/entity-http` uses it); it asks with `write` and answers
   `undefined` for a live, missing or hidden record, so a hidden record shows no trash id.
+- `repo.listTrash(request?, { limit, offset })` lists the trash of the caller's isolation as
+  `{ items, pagination }`, the last trashed first (`updatedAt` descending, then `id`) unless the
+  request sorts otherwise. Each item is a `TrashedRecord`: `trashId` (which `recover` takes),
+  `deletedAt` and `deletedBy` (the record's `updatedAt` and `updatedBy`, which no later job
+  changes), `isCascaded` (it went with another record and comes back with that one's recover) and
+  the `record`. The filter and the sort take the fields of `list`; a search text is refused
+  (`FilterFieldError`: the search holds live records only). It asks with `list`, like `list`.
+  Deleted records are sensitive, so it needs the permission `trash` of the entity
+  (`<entity FQN>:trash`, no fallback; `TrashDeniedError`, 403), like `raw`. It reads the records
+  (`_trashId` set) through the store's own query, so it works on every entity store
+  (entity-t783, entity-t784). An entity without a trash has an empty one.
 - What records show of their targets is not filtered: the relations of writes, views, lookups,
   refs and report columns.
 

@@ -26,4 +26,5 @@ export type {
   FilterRequest,
   ListResponse,
   Pagination,
+  TrashItem,
 } from './list.ts';

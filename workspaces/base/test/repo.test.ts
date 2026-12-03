@@ -42,7 +42,9 @@ import {
   Repo,
   repositories,
   RevisionConflictError,
+  RevisionSettings,
   Sortable,
+  TrashDeniedError,
   Unique,
   UniqueConflictError,
   UnknownFieldError,
@@ -54,6 +56,7 @@ import {
   lookupSources,
 } from '@leyyo/entity';
 import type { Stored } from '@leyyo/entity-types';
+import { retryTool } from '@leyyo/util-retry';
 import { applySchema, openStores } from './stores.ts';
 
 @Entity('test.repo.Country', { mode: 'current' })
@@ -1948,5 +1951,108 @@ describe('invalidations lost while the cache is down', () => {
     warned.mockRestore();
     vi.spyOn(conn, 'get').mockRejectedValueOnce(new DeveloperError('leyyo.test.cache-misuse'));
     await assert.rejects(products.get(id), DeveloperError);
+  });
+});
+
+describe('trash list', () => {
+  test('[entity-t783] lists the trash of the tenant, the last trashed first, with when, who and the trash id recover takes', async () => {
+    const asked = (): Promise<unknown> => products.listTrash({}, { isConsistent: true });
+    // A sensitive read like raw: no permission, and no fallback without a security hook.
+    assert.ok((await testTool.rejectionOf(asked())) instanceof TrashDeniedError);
+    permissionCheck.use(
+      (action, resource) => action === 'trash' && resource === 'test.repo.Product',
+    );
+    try {
+      const first = await products.insert({ name: 'Trash A', code: 'TA' });
+      const second = await products.insert({ name: 'Trash B', code: 'TB' });
+      const firstTrash = await products.trash(first['id'] as string);
+      await new Promise((r) => setTimeout(r, 5));
+      const secondTrash = await products.trash(second['id'] as string);
+      // Another tenant's trash is not listed.
+      await inTenant('t2', async () => {
+        const other = await products.insert({ name: 'Trash C', code: 'TC' });
+        await products.trash(other['id'] as string);
+      });
+      const mine = { where: [{ name: 'name', op: 'starts' as const, values: ['Trash '] }] };
+      const page = await products.listTrash(mine, { isConsistent: true });
+      testMatch.same(page.pagination, { limit: 20, offset: 0, total: 2 });
+      testMatch.like(page.items, [
+        {
+          trashId: secondTrash,
+          deletedBy: { user: 'u1' },
+          isCascaded: false,
+          record: { id: second['id'], name: 'Trash B' },
+        },
+        {
+          trashId: firstTrash,
+          deletedBy: { user: 'u1' },
+          isCascaded: false,
+          record: { id: first['id'], name: 'Trash A' },
+        },
+      ]);
+      assert.equal(page.items[0]?.deletedAt, page.items[0]?.record.updatedAt);
+      const paged = await products.listTrash(mine, { limit: 1, offset: 1, isConsistent: true });
+      testMatch.same(
+        paged.items.map((i) => i.trashId),
+        [firstTrash],
+      );
+      testMatch.same(paged.pagination, { limit: 1, offset: 1, total: 2 });
+      // A search text is refused: the search holds live records only.
+      assert.ok(
+        (await testTool.rejectionOf(products.listTrash({ query: 'Trash' }))) instanceof
+          FilterFieldError,
+      );
+      assert.equal(await products.recover(firstTrash), 1);
+      testMatch.same(
+        (await products.listTrash(mine, { isConsistent: true })).items.map((i) => i.trashId),
+        [secondTrash],
+      );
+      permissionCheck.$testReset();
+      assert.ok((await testTool.rejectionOf(asked())) instanceof TrashDeniedError);
+    } finally {
+      permissionCheck.$testReset();
+    }
+  });
+});
+
+describe('unconditional writes', () => {
+  test('[entity-t785] concurrent updates without a revision all land, each one read again after a conflict', async () => {
+    const item = await products.insert({ name: 'Counter', code: 'CNT' });
+    const id = item['id'] as string;
+    const results = await Promise.allSettled(
+      Array.from({ length: 20 }, (_, i) => products.update(id, { label: `v${String(i)}` })),
+    );
+    testMatch.same(
+      results.filter((r) => r.status === 'rejected'),
+      [],
+    );
+    assert.equal((await products.get(id))._revision, (item._revision ?? 0) + 20);
+  });
+
+  test('[entity-t786] a write that names its revision fails at once on a conflict; without tries left an unconditional one fails too', async () => {
+    const item = await products.insert({ name: 'Stale', code: 'STL' });
+    const id = item['id'] as string;
+    await products.update(id, { label: 'a' });
+    const runs = vi.spyOn(retryTool, 'run');
+    try {
+      await assert.rejects(
+        products.update(id, { label: 'b' }, { revision: item._revision ?? 0 }),
+        RevisionConflictError,
+      );
+      assert.equal(runs.mock.calls.length, 0);
+    } finally {
+      runs.mockRestore();
+    }
+    settings.$testSet(RevisionSettings, { conflictRetries: 0 });
+    try {
+      const results = await Promise.allSettled(
+        Array.from({ length: 5 }, (_, i) => products.update(id, { label: `w${String(i)}` })),
+      );
+      assert.ok(
+        results.some((r) => r.status === 'rejected' && r.reason instanceof RevisionConflictError),
+      );
+    } finally {
+      settings.$testReset();
+    }
   });
 });

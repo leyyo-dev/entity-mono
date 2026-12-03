@@ -164,6 +164,8 @@ export interface EntityDefinition {
   readonly dateParts: readonly string[];
   /** Days a trashed record waits before it is removed; `undefined` for the settings' value. */
   readonly trashRetentionDays: number | undefined;
+  /** The writes of callers must name the revision they read (`@Entity({ requireRevision })`). */
+  readonly isRevisionRequired: boolean;
   /**
    * The paths of the search document by level (`name`, `brand.name` for a relation); both empty for
    * an entity that is not searched.
@@ -311,6 +313,7 @@ class EntityMetaImpl implements EntityMeta {
         ...(options.dateParts ?? []),
       ],
       trashRetentionDays: options.trashRetentionDays,
+      isRevisionRequired: options.requireRevision === true,
       search: this._search(fields),
     };
     this._cache.set(cls, definition);

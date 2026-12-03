@@ -41,6 +41,7 @@ import type {
   ReportRequest,
   ReportRow,
   ReportValue,
+  TrashItem,
 } from '@leyyo/entity-types';
 import { EntityRouteItems, type EntityRoute } from './entity-route.ts';
 
@@ -89,6 +90,11 @@ export interface PageInput {
 export interface ViewInput {
   fields?: string;
   actions?: boolean;
+}
+
+/** A page of the trash and how its records are cut (`fields`, as for a list). */
+export interface TrashInput extends PageInput {
+  fields?: string;
 }
 
 /** A page of lookups; `query` searches the high and middle fields (needs `entities.hook(...)`). */
@@ -181,6 +187,9 @@ setFqn(SysUserViewDto, 'leyyo.entity.http.SysUserViewDto');
 /** The routes each `EntityApi` class serves, read by `EntityController` for `_actions`. */
 export const servedRoutes = new WeakMap<AnyClass, ReadonlySet<EntityRoute>>();
 
+/** The `EntityApi` classes whose writes must name a revision (`requireRevision`). */
+export const revisionRoutes = new WeakSet<AnyClass>();
+
 /** An optional list of a DTO. */
 const listOf = (cls: AnyClass): ReturnType<typeof unionType> =>
   unionType(arrayType(toNode(cls)), refType('undefined'));
@@ -235,6 +244,14 @@ class ViewQueryDto extends PageQuery {
   actions?: boolean;
 }
 setFqn(ViewQueryDto, 'leyyo.entity.http.ViewQueryDto');
+
+/** A page of the trash and how its records are cut. Shared by every entity, so a document has it once. */
+class TrashQueryDto extends PageQuery {
+  @Query()
+  @Field('leyyo.core.PlainText | undefined')
+  fields?: string;
+}
+setFqn(TrashQueryDto, 'leyyo.entity.http.TrashQueryDto');
 
 /** A page of lookups and the text searched. Shared by every entity, so a document has it once. */
 class LookupSearchDto extends PageQuery {
@@ -324,6 +341,7 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `ref` | `GET /refs/:id` | one ref; services only |
  * | `filter` | `POST /filter?limit&offset` | a page of views that match the filter in the body |
  * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
+ * | `trash` | `GET /trash?limit&offset&fields` | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; only with a trash |
  * | `list` | `GET ?limit&offset` | a page of views |
  * | `create` | `POST` | inserts; 201 |
  * | `one` | `GET /:id` | one view, with its `ETag`; `If-None-Match` with it is 304 |
@@ -345,6 +363,8 @@ export interface EntityApiShape {
   ref(input: IdInput): Promise<EntityDocument>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
+  /** `GET /trash`: a page of the records in the trash, with who deleted each and when. */
+  trash(input: TrashInput): Promise<HttpList<TrashItem<EntityDocument>>>;
   list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>>;
   create(input: EntityDocument): Promise<EntityDocument>;
   one(input: IdInput & ViewInput & IfNoneMatchInput): Promise<EntityDocument>;
@@ -357,14 +377,22 @@ export interface EntityApiShape {
 }
 
 /**
- * Which standard routes an entity serves; every one by default (`recover` only for an entity with
- * a trash). Give either `routes` or `except`, not both.
+ * Which standard routes an entity serves; every one by default (`recover` and `trash` only for an
+ * entity with a trash). Give either `routes` or `except`, not both.
  */
 export interface EntityApiOptions {
   /** Only these routes: `{ routes: ['lookups', 'lookupsOf', 'lookup', 'list', 'one'] }`. */
   readonly routes?: readonly EntityRoute[];
   /** Every route but these: `{ except: ['remove', 'clone'] }`. */
   readonly except?: readonly EntityRoute[];
+  /**
+   * `PUT`, `PATCH` and `DELETE` must name the revision the caller read, with `If-Match` (not `*`)
+   * or `?revision`; without it they are 428 (`RevisionRequiredError` of `@leyyo/entity`) and write
+   * nothing. The entity's own `@Entity({ requireRevision: true })` asks it of every route already;
+   * this asks it of these routes only. `false` by default: an unconditional write is taken, and the
+   * repository tries it again on a revision conflict.
+   */
+  readonly requireRevision?: boolean;
 }
 
 /** A class with the routes of an entity. */
@@ -407,20 +435,22 @@ function routesOn(
       },
     );
   }
-  if (!hasTrash && routes?.includes('recover') === true) {
+  const trashOnly = named.filter((r) => r === 'recover' || r === 'trash');
+  if (!hasTrash && routes !== undefined && trashOnly.length > 0) {
     throw new DeveloperError(
       'leyyo.entity.http.invalid-routes',
-      `${fqn}: recover brings a record back from the trash, and the entity has none`,
+      `${fqn}: ${trashOnly.join(', ')} needs the trash, and the entity has none`,
       {
         entity: fqn,
-        hint: 'An entity declared with softDelete: false deletes for good, so nothing can come back.',
-        fix: 'Leave recover out of routes, or remove softDelete: false from its @Entity.',
+        routes: trashOnly,
+        hint: 'An entity declared with softDelete: false deletes for good, so nothing is in a trash or comes back.',
+        fix: `Leave ${trashOnly.join(' and ')} out of routes, or remove softDelete: false from its @Entity.`,
       },
     );
   }
   const served = routes ?? EntityRouteItems.filter((r) => !named.includes(r));
-  // Without a trash there is nothing to bring back.
-  return new Set(hasTrash ? served : served.filter((r) => r !== 'recover'));
+  // Without a trash there is nothing to list or bring back.
+  return new Set(hasTrash ? served : served.filter((r) => r !== 'recover' && r !== 'trash'));
 }
 
 /**
@@ -536,6 +566,22 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   const lookup = entityMeta.of(entity).lookup.isDisplay ? DisplayLookupDto : LookupDto;
   const lookups = HttpList.type(lookup);
   const views = HttpList.type(view);
+  // A record of the trash: who deleted it, when, and the record as it was.
+  class TrashView {
+    @Field('leyyo.core.PlainText')
+    trashId!: string;
+    @Field('leyyo.core.PlainText')
+    deletedAt!: string;
+    @Field(sysUserView)
+    deletedBy?: unknown;
+    @Field('boolean')
+    isCascaded!: boolean;
+    @Field(toNode(View))
+    record!: EntityDocument;
+  }
+  // Its component is `velo.orders.OrderTrashItem`.
+  entityNames.nameType(TrashView, entity, 'TrashItem', 'EntityApi');
+  const trashItems = HttpList.type(TrashView);
   const served = routesOn(
     getFqn(entity) ?? entity.name,
     options,
@@ -623,6 +669,17 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
       Status(200),
     )
     report(input: ReportInput): Promise<HttpList<ReportRow>> {
+      return contract(input);
+    }
+
+    /**
+     * A page of the records in the trash, the last deleted first: each with its trash id, when and
+     * by whom it was deleted, whether it went with another record (`isCascaded`: it comes back with
+     * that one) and the record, cut by `fields` like a list. Like `raw`, it needs the permission
+     * `<entity FQN>:trash`. Only for an entity with a trash.
+     */
+    @On('trash', Get('/trash'), Input(TrashQueryDto), Output(trashItems))
+    trash(input: TrashInput): Promise<HttpList<TrashItem<EntityDocument>>> {
       return contract(input);
     }
 
@@ -717,5 +774,8 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   }
 
   servedRoutes.set(Api, served);
+  if (options.requireRevision === true) {
+    revisionRoutes.add(Api);
+  }
   return Api;
 }

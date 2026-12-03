@@ -87,6 +87,34 @@ class ProductRepo extends Repo {
   }
 }
 
+/** A note whose writes must name the revision they read. */
+@Entity('test.http.Note', { mode: 'current', requireRevision: true })
+class Note {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  text!: string;
+}
+
+class NoteRepo extends Repo {
+  constructor() {
+    super(Note, { collection: 'notes' });
+  }
+}
+
+@HttpApi('/notes')
+class NoteApi extends EntityApi(Note) {}
+
+@Controller()
+class NoteController extends EntityController(NoteApi, Note) {}
+
+// The products again, under routes whose writes must name the revision.
+@HttpApi('/strict-products')
+class StrictProductApi extends EntityApi(Product, { requireRevision: true }) {}
+
+@Controller()
+class StrictProductController extends EntityController(StrictProductApi, Product) {}
+
 @HttpApi('/products')
 class ProductApi extends EntityApi(Product) {}
 
@@ -148,11 +176,14 @@ beforeAll(async () => {
   entityContext.use({ user: () => 'u1' });
   const countries = new CountryRepo();
   new ProductRepo();
+  new NoteRepo();
   // A deploy step: the unique indexes exist before the first write.
   await entitySchema.apply();
   await countries.insert({ id: 'TR', name: 'Türkiye' });
   http = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
-  httpServer.mount({ controllers: [ProductController, CountryController] });
+  httpServer.mount({
+    controllers: [ProductController, CountryController, NoteController, StrictProductController],
+  });
 });
 
 afterAll(() => {
@@ -193,6 +224,7 @@ describe('contract', () => {
         'GET /products/refs/:id',
         'POST /products/filter',
         'POST /products/report',
+        'GET /products/trash',
         'GET /products',
         'POST /products',
         'GET /products/:id',
@@ -472,6 +504,76 @@ describe('records', () => {
     assert.equal((await call('GET', `/${tag}`)).status, 200);
     assert.equal((await call('DELETE', `/${tag}?revision=2`)).status, 204);
     assert.equal((await call('DELETE', `/${tag}`)).status, 404);
+  });
+
+  /** A write under `/shop/<path>`, with the headers given. */
+  async function write(
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+    body?: unknown,
+  ): Promise<Reply> {
+    const reply = await http.inject({
+      method: method as 'GET',
+      path: `/shop${path}`,
+      headers,
+      ...(body === undefined ? {} : { body }),
+    });
+    return { status: reply.status, body: (reply.body ?? {}) as Record<string, unknown> };
+  }
+
+  test('[entity-t788] an entity that requires the revision refuses a write without one with 428; with one it writes', async () => {
+    const note = (await write('POST', '/notes', {}, { text: 'Draft' })).body['id'] as string;
+    const required = { status: 428, body: { name: 'leyyo.entity.RevisionRequiredError' } };
+    testMatch.like(await write('PATCH', `/notes/${note}`, {}, { text: 'X' }), required);
+    testMatch.like(await write('PUT', `/notes/${note}`, {}, { text: 'X' }), required);
+    testMatch.like(await write('DELETE', `/notes/${note}`), required);
+    // `*` names no revision: it does not keep a write from overwriting another.
+    testMatch.like(
+      await write('PATCH', `/notes/${note}`, { 'If-Match': '*' }, { text: 'X' }),
+      required,
+    );
+    testMatch.like(await write('GET', `/notes/${note}`), {
+      status: 200,
+      body: { text: 'Draft', _revision: 1 },
+    });
+    assert.equal(
+      (await write('PATCH', `/notes/${note}?revision=1`, {}, { text: 'Two' })).status,
+      200,
+    );
+    assert.equal(
+      (await write('PUT', `/notes/${note}`, { 'If-Match': '"rev-2"' }, { text: 'Three' })).status,
+      200,
+    );
+    // A stale revision is still 409 at once, and a stale If-Match 412.
+    assert.equal(
+      (await write('PATCH', `/notes/${note}?revision=1`, {}, { text: 'X' })).status,
+      409,
+    );
+    assert.equal((await write('DELETE', `/notes/${note}`, { 'If-Match': '"rev-3"' })).status, 204);
+  });
+
+  test('[entity-t789] requireRevision of the routes asks it of their writes only; the other routes of the entity write without', async () => {
+    const product = (await write('POST', '/strict-products', {}, { name: 'Strict', code: 'ST1' }))
+      .body['id'] as string;
+    testMatch.like(await write('PATCH', `/strict-products/${product}`, {}, { name: 'X' }), {
+      status: 428,
+      body: { name: 'leyyo.entity.RevisionRequiredError' },
+    });
+    assert.equal(
+      (
+        await write(
+          'PATCH',
+          `/strict-products/${product}`,
+          { 'If-Match': '"rev-1"' },
+          { name: 'Y' },
+        )
+      ).status,
+      200,
+    );
+    // The same record through the routes without the option.
+    assert.equal((await call('PATCH', `/${product}`, { name: 'Z' })).status, 200);
+    assert.equal((await write('DELETE', `/strict-products/${product}?revision=3`)).status, 204);
   });
 
   test('[entity-t637] recovers a deleted record by its id with 204; a live or missing one is 404', async () => {
@@ -794,6 +896,7 @@ describe('route subsets', () => {
         'ref',
         'filter',
         'report',
+        'trash',
         'list',
         'one',
         'recover',

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, hub, settings } from '@leyyo/core';
+import { Field, hub, permissionCheck, settings } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -274,6 +274,33 @@ describe('cascade', () => {
     await settle(broker);
     assert.equal(await lines.find(ids[1] ?? ''), undefined);
     await assert.rejects(lines.recover(trashId));
+  });
+
+  test("[entity-t784] the trash of the lines lists those an order took with it as cascaded, under the order's trash id", async () => {
+    tenant = 't1';
+    permissionCheck.use((action) => action === 'trash');
+    try {
+      const order = await orders.insert({});
+      const line = await lines.insert({ code: 'L-listed', order: { id: order['id'] } });
+      const trashId = await orders.trash(order['id'] as string);
+      await settle(broker);
+      const byId = (id: unknown): { where: { name: string; op: 'eq'; values: string[] }[] } => ({
+        where: [{ name: 'id', op: 'eq', values: [String(id)] }],
+      });
+      testMatch.like((await orders.listTrash(byId(order['id']), { isConsistent: true })).items, [
+        { trashId, isCascaded: false, record: { id: order['id'] } },
+      ]);
+      testMatch.like((await lines.listTrash(byId(line['id']), { isConsistent: true })).items, [
+        { trashId, isCascaded: true, record: { id: line['id'], code: 'L-listed' } },
+      ]);
+      // It comes back with its order, not by its own trash id.
+      await assert.rejects(lines.recover(trashId));
+      await orders.recover(trashId);
+      await settle(broker);
+      testMatch.like(await lines.find(line['id'] as string), { code: 'L-listed' });
+    } finally {
+      permissionCheck.$testReset();
+    }
   });
 });
 

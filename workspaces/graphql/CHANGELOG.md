@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.32 (2026-12-04)
+
+entity: list the trash, retry unconditional writes on a revision conflict, requireRevision
+
 ## 2.0.31 (2026-12-03)
 
 List views: @EntityView, settings and hub layers, Prefer: view= on list and filter

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.73 (2026-12-04)
+
+entity: list the trash, retry unconditional writes on a revision conflict, requireRevision
+
 ## 2.0.72 (2026-12-03)
 
 DELETE compares ?revision; ref routes secured only when served; no-op update writes nothing; eager hint

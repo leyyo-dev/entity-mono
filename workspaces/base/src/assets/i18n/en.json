@@ -57,6 +57,8 @@
     "RawDeniedError": "Reading {{entity}} as stored needs the permission {{permission}}",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",
+    "RevisionRequiredError": "A write of {{entity}} {{id}} must name the revision it read",
+    "TrashDeniedError": "Listing the trash of {{entity}} needs the permission {{permission}}",
     "RelationNotFoundError": "{{entity}}.{{field}} refers to a missing record {{id}}",
     "InvalidRefError": "{{entity}}.{{field}} is not a valid ref",
     "InvalidCodeError": "{{entity}}.{{field}} has the form of an id",

@@ -73,6 +73,8 @@ export { RecordActionDeniedError } from './errors/record-action-denied.error.ts'
 export { RawDeniedError } from './errors/raw-denied.error.ts';
 export { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 export { RevisionConflictError } from './errors/revision-conflict.error.ts';
+export { RevisionRequiredError } from './errors/revision-required.error.ts';
+export { TrashDeniedError } from './errors/trash-denied.error.ts';
 export { UniqueConflictError } from './errors/unique-conflict.error.ts';
 export { BulkStalledError } from './errors/bulk-stalled.error.ts';
 export { RecordBehindError } from './errors/record-behind.error.ts';
@@ -138,6 +140,7 @@ export {
   type RepoOptions,
   type RepoStorage,
   type StoredRecord,
+  type TrashedRecord,
   type UpdateOptions,
 } from './repo.ts';
 export * from './store/index.ts';
@@ -195,6 +198,7 @@ export {
 } from './search.ts';
 export { searchIndexHook, type SearchIndexHookOptions } from './search-index-hook.ts';
 export { TrashSettings } from './trash.settings.ts';
+export { RevisionSettings } from './revision.settings.ts';
 export { WorkerSettings } from './worker.settings.ts';
 export { sysUserUpgrade, type SysUserUpgradeOptions } from './sys-user-upgrade.ts';
 export {

@@ -19,6 +19,8 @@ import {
   RecordNotFoundError,
   RelationNotFoundError,
   RevisionConflictError,
+  RevisionRequiredError,
+  TrashDeniedError,
   UniqueConflictError,
   UnknownFieldError,
   UnknownFieldPolicyItems,
@@ -56,6 +58,8 @@ describe('en texts', () => {
       RecordNotFoundError,
       RelationNotFoundError,
       RevisionConflictError,
+      RevisionRequiredError,
+      TrashDeniedError,
       UniqueConflictError,
       UnknownFieldError,
     ]) {
