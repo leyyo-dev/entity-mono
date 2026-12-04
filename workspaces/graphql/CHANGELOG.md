@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.33 (2026-12-04)
+
+entity-http, entity-graphql: raise the peer floors
+
 ## 2.0.32 (2026-12-04)
 
 entity: list the trash, retry unconditional writes on a revision conflict, requireRevision
