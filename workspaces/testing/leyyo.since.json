@@ -1,0 +1,11 @@
+{
+  "leyyo.entity.testing.SuiteAlbum": "2.0.0",
+  "leyyo.entity.testing.SuiteAlbum.banner": "2.0.0",
+  "leyyo.entity.testing.SuiteAlbum.cover": "2.0.0",
+  "leyyo.entity.testing.SuiteAlbum.id": "2.0.0",
+  "leyyo.entity.testing.SuiteAlbum.photos": "2.0.0",
+  "leyyo.entity.testing.SuiteBasket": "2.0.0",
+  "leyyo.entity.testing.SuiteBasket.code": "2.0.0",
+  "leyyo.entity.testing.SuiteBasket.id": "2.0.0",
+  "leyyo.entity.testing.SuiteBasket.qty": "2.0.0"
+}

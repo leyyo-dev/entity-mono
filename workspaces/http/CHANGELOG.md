@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.47 (2026-12-07)
+
+Gate entity loops and the store host on a completed startup
+
 ## 2.0.46 (2026-12-04)
 
 entity-http, entity-graphql: raise the peer floors

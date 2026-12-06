@@ -1,4 +1,5 @@
 import {
+  type HookCall,
   Injectable,
   logger,
   OnBootstrap,
@@ -7,10 +8,13 @@ import {
   OnShutdown,
   scheduledRounds,
   testResets,
+  timeLimits,
 } from '@leyyo/core';
+import { EntityStoreHost } from './store/host.ts';
 
 /** The name of the round of the entity loops in `scheduledRounds` of `@leyyo/core`. */
 const ROUND = 'leyyo.entity.loops';
+const DEFAULT_STOP_MS = 10_000;
 
 /**
  * A loop of the package the lifecycle can start and stop: `OutboxRelay`, `EntityWorker`,
@@ -55,10 +59,10 @@ export interface EntityLoops {
   startAll(): Promise<void>;
   /**
    * Stops the started loops in the reverse order (the relay added last stops sending first, then
-   * the handlers it fed); a failed stop is logged and the others still stop. `EntityLoopHost` calls
-   * it when the application drains.
+   * the handlers it fed). Each loop gets part of the budget; a failure or timeout is logged and
+   * the others still get a chance to stop. The host calls this at drain or after a failed start.
    */
-  stopAll(): Promise<void>;
+  stopAll(timeoutMs?: number): Promise<void>;
   /**
    * Runs `tick(deadline)` of every loop added that has one, in the order they were added, each
    * after the one before; a loop is not ticked once `deadline` passed. A failed tick is logged and
@@ -115,14 +119,20 @@ class EntityLoopsImpl implements EntityLoops {
     }
   }
 
-  async stopAll(): Promise<void> {
+  async stopAll(timeoutMs = DEFAULT_STOP_MS): Promise<void> {
     this._isStarted = false;
     const started = this._started.splice(0).reverse();
+    const availableMs = Math.max(0, timeoutMs - Math.min(timeoutMs / 10, 1000));
+    const perLoopMs = Math.floor(availableMs / Math.max(1, started.length));
     for (const loop of started) {
-      try {
-        await loop.stop();
-      } catch (e) {
-        log.warn('an entity loop failed to stop', e, { loop: loop.constructor.name });
+      const fields = { loop: loop.constructor.name };
+      const stopping = Promise.resolve()
+        .then(() => loop.stop())
+        .catch((e: unknown) => {
+          log.warn('an entity loop failed to stop', e, fields);
+        });
+      if (await timeLimits.outlasts(stopping, perLoopMs)) {
+        log.warn('an entity loop did not stop in time', { ...fields, timeoutMs: perLoopMs });
       }
     }
   }
@@ -183,8 +193,14 @@ export class EntityLoopHost {
 
   /** Stops the loops started, the last added first. */
   @OnDrain()
-  async stop(): Promise<void> {
-    await entityLoops.stopAll();
+  async stop(call?: HookCall): Promise<void> {
+    await entityLoops.stopAll(call?.timeoutMs);
+  }
+
+  /** Stops loops before closing their stores if startup rollback skips the drain stage. */
+  @OnShutdown({ before: [EntityStoreHost] })
+  async rollback(call: HookCall): Promise<void> {
+    await this.stop(call);
   }
 
   /** Removes the round of the loops from `scheduledRounds`. */

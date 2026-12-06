@@ -1,0 +1,10 @@
+{
+  "leyyo.security.entity.RecordAclConfig": "2.0.0",
+  "leyyo.security.entity.RecordAclConfig.moveSyncMax": "2.0.0",
+  "leyyo.security.entity.RecordAclConfig.parentsBroadcastTtlMs": "2.0.0",
+  "leyyo.security.entity.RecordAclConfig.parentsCacheMax": "2.0.0",
+  "leyyo.security.entity.RecordAclConfig.parentsMax": "2.0.0",
+  "leyyo.security.entity.RecordAclConfig.parentsTtlMs": "2.0.0",
+  "leyyo.security.entity.RecordAclCycleError": "2.0.0",
+  "leyyo.security.entity.RecordAclMoveError": "2.0.0"
+}

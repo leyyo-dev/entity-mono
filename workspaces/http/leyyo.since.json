@@ -1,0 +1,22 @@
+{
+  "leyyo.entity.http.EntityRoute": "2.0.0",
+  "leyyo.entity.http.EntityRoute#clone": "2.0.0",
+  "leyyo.entity.http.EntityRoute#create": "2.0.0",
+  "leyyo.entity.http.EntityRoute#filter": "2.0.0",
+  "leyyo.entity.http.EntityRoute#list": "2.0.0",
+  "leyyo.entity.http.EntityRoute#lookup": "2.0.0",
+  "leyyo.entity.http.EntityRoute#lookups": "2.0.0",
+  "leyyo.entity.http.EntityRoute#lookupsOf": "2.0.0",
+  "leyyo.entity.http.EntityRoute#one": "2.0.0",
+  "leyyo.entity.http.EntityRoute#patch": "2.0.0",
+  "leyyo.entity.http.EntityRoute#raw": "2.0.0",
+  "leyyo.entity.http.EntityRoute#recover": "2.0.0",
+  "leyyo.entity.http.EntityRoute#ref": "2.0.0",
+  "leyyo.entity.http.EntityRoute#refsByCode": "2.0.0",
+  "leyyo.entity.http.EntityRoute#refsOf": "2.0.0",
+  "leyyo.entity.http.EntityRoute#remove": "2.0.0",
+  "leyyo.entity.http.EntityRoute#replace": "2.0.0",
+  "leyyo.entity.http.EntityRoute#report": "2.0.0",
+  "leyyo.entity.http.EntityRoute#trash": "2.0.0",
+  "leyyo.entity.http.RevisionPreconditionError": "2.0.0"
+}

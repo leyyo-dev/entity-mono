@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.74 (2026-12-07)
+
+Gate entity loops and the store host on a completed startup
+
 ## 2.0.73 (2026-12-04)
 
 entity: list the trash, retry unconditional writes on a revision conflict, requireRevision

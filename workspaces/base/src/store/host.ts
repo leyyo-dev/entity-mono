@@ -2,9 +2,12 @@ import {
   connections,
   healthChecks,
   Injectable,
+  logger,
   OnBootstrap,
   OnShutdown,
+  timeLimits,
   type Connection,
+  type HookCall,
 } from '@leyyo/core';
 import { entityFiles } from '../file-relations.ts';
 import { encryptedFields } from '../encrypted-fields.ts';
@@ -14,6 +17,8 @@ import { entityStores, type EntityStoresImpl } from './pool.ts';
 
 // The pool with the methods the package uses itself.
 const storePool = entityStores as EntityStoresImpl;
+const log = logger.named('leyyo.entity.EntityStoreHost');
+const DEFAULT_CLOSE_MS = 10_000;
 
 /**
  * Puts the entity stores into the lifecycle: they open at bootstrap and close at shutdown.
@@ -52,11 +57,25 @@ export class EntityStoreHost {
     this._registerChecks();
   }
 
-  /** Closes every connection; one that fails to close does not keep the others open. */
+  /** Closes every connection concurrently, reporting failures and closing work past the deadline. */
   @OnShutdown()
-  async close(): Promise<void> {
+  async close(call?: HookCall): Promise<void> {
     connections.stop('entity-store');
-    await Promise.allSettled(storePool.list().map((c) => c.close()));
+    const budget = call?.timeoutMs ?? DEFAULT_CLOSE_MS;
+    const timeoutMs = Math.max(0, budget - Math.min(budget / 10, 1000));
+    await Promise.all(
+      storePool.list().map(async (store) => {
+        const fields = { store: store.name };
+        const closing = Promise.resolve()
+          .then(() => store.close())
+          .catch((e: unknown) => {
+            log.warn('an entity store failed to close', e, fields);
+          });
+        if (await timeLimits.outlasts(closing, timeoutMs)) {
+          log.warn('an entity store did not close in time', { ...fields, timeoutMs });
+        }
+      }),
+    );
   }
 
   /** A check per store in `healthChecks` of `@leyyo/core`, once per process. */

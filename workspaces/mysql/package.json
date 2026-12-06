@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-mysql",
-  "version": "2.0.28",
+  "version": "2.0.29",
   "description": "Entity stores of @leyyo/entity on MySQL, over @leyyo/sql-mysql: a (key, value JSON, cas) table per collection",
   "keywords": [
     "leyyo",
@@ -56,19 +56,19 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.168",
     "@leyyo/entity": "^2.0.0",
     "@leyyo/entity-sql": "^2.0.25",
     "@leyyo/sql": "^2.0.0",
     "@leyyo/sql-mysql": "^2.0.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.168",
     "@leyyo/entity": "*",
     "@leyyo/entity-sql": "*",
     "@leyyo/entity-testing": "*",
     "@leyyo/http": "^2.0.0",
-    "@leyyo/server": "^2.0.0",
+    "@leyyo/server": "^2.0.78",
     "@leyyo/sql": "^2.0.0",
     "@leyyo/sql-mysql": "^2.0.0",
     "@leyyo/test": "^2.0.0",
