@@ -28,19 +28,7 @@
     "workspaces/http",
     "workspaces/security",
     "workspaces/graphql",
-    "workspaces/document",
-    "workspaces/couchbase",
-    "workspaces/mongodb",
-    "workspaces/firestore",
-    "workspaces/dynamodb",
-    "workspaces/cosmos",
-    "workspaces/sql",
-    "workspaces/postgres",
-    "workspaces/mysql",
-    "workspaces/mssql",
-    "workspaces/oracle",
-    "workspaces/clickhouse",
-    "workspaces/records"
+    "workspaces/clickhouse"
   ],
   "engines": {
     "node": ">=24"

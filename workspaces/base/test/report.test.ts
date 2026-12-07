@@ -4,7 +4,8 @@ import { testMatch } from '@leyyo/core/testing';
 import { asl, defineLiteral, Field, fieldGuard } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import type { Repo } from '@leyyo/entity';
 import {
   Entity,
@@ -21,9 +22,8 @@ import {
   reportYaml,
   Sortable,
   repositories,
-  entityStores,
-  StoreCollection,
 } from '@leyyo/entity';
+import { recordStores, StoreCollection } from '@leyyo/record';
 
 // leyyo-define:literal
 const StatusItems = ['draft', 'active'] as const;
@@ -79,7 +79,7 @@ const repo = (cls: new () => object, collection: string): Repo =>
 let lines: Repo;
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'report' }).attach().connect();
   entityContext.use({ isolation: { tenant: () => 't1' } });
   const suppliers = repo(Supplier, 'suppliers');
@@ -117,7 +117,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

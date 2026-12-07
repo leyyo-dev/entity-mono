@@ -41,15 +41,6 @@
     "record-recovered": "Brought back",
     "record-removed": "Deleted for good"
   },
-  "leyyo.entity.EntityConnectionScope": {
-    "process": "One client for the process",
-    "request": "One client per request"
-  },
-  "leyyo.entity.StoreCapabilityMode": {
-    "native": "By the database",
-    "fallback": "By a generic way",
-    "none": "Not available"
-  },
   "leyyo.entity.error": {
     "RecordNotFoundError": "{{entity}} {{id}} was not found",
     "RecordOutOfReachError": "{{entity}} {{id}} would be out of your reach",
@@ -69,12 +60,6 @@
     "ReportSyntaxError": "The report is not valid: {{problem}}",
     "InvalidExchangeError": "{{entity}}.{{field}} is not a valid exchange amount",
     "ExchangeRateMissingError": "No exchange rates of {{day}} for {{currency}}",
-    "StoreExistsError": "Record {{key}} already exists in {{collection}}",
-    "StoreChangedError": "Record {{key}} in {{collection}} changed since it was read",
-    "StoreMissingError": "Record {{key}} does not exist in {{collection}}",
-    "StoreUnavailableError": "Entity store {{store}} is unavailable ({{op}})",
-    "StoreFailedError": "Entity store {{store}} failed ({{op}})",
-    "StoreRegexLimitError": "Entity store {{store}} stopped a regular expression at its limit ({{op}})",
     "FieldNotWritableError": "{{entity}} {{id}} cannot change {{fields}}",
     "BulkStalledError": "A bulk job of {{entity}} cannot go on; it is tried again later",
     "RecordBehindError": "{{entity}} {{id}} is read at revision {{read}}, behind its event ({{revision}}); it is tried again later",

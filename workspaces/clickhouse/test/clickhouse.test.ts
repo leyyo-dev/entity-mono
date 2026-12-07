@@ -11,21 +11,22 @@ import {
   Entity,
   entityContext,
   entityMeta,
-  entityStores,
   Exchange,
   OutboxRelay,
   recordFeeds,
   repositories,
 } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
-  entityStoreSuite,
-  entityStoreUniqueSuite,
-  type EntityStoreSuiteFactory,
-} from '@leyyo/entity-testing';
+  recordStoreSuite,
+  recordStoreUniqueSuite,
+  type RecordStoreSuiteFactory,
+} from '@leyyo/record-testing';
 import {
   ClickhouseEntityMirror,
-  ClickhouseEntityStore,
+  ClickhouseRecordStore,
   clickhouseColumns,
 } from '@leyyo/entity-clickhouse';
 
@@ -41,11 +42,11 @@ const options = (): ColumnarClickhouseOptions => ({
   database: env['database'],
 });
 
-const create: EntityStoreSuiteFactory = async (name) => {
+const create: RecordStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
   const database = ColumnarClickhouse.create(`${prefix}-db`).configure(options()).attach();
   await database.connect();
-  const store = ClickhouseEntityStore.create(prefix).database(database).attach();
+  const store = ClickhouseRecordStore.create(prefix).database(database).attach();
   await store.connect();
   const collection = store.collection(name);
   await collection.ensureCollection();
@@ -59,8 +60,8 @@ const create: EntityStoreSuiteFactory = async (name) => {
 };
 
 describe.skipIf(!isSet)('clickhouse', () => {
-  entityStoreSuite(2, create);
-  entityStoreUniqueSuite(2, 5, create);
+  recordStoreSuite(2, create);
+  recordStoreUniqueSuite(2, 5, create);
 });
 
 @Entity('test.clickhouse.Sale', { isolation: ['tenant'], dateParts: ['createdAt'] })
@@ -79,12 +80,12 @@ class Sale {
 
 describe('setup without a server', () => {
   afterEach(() => {
-    entityStores.$testReset();
+    recordStores.$testReset();
     columnars.$testReset();
   });
 
   test('[entity-t422] the database is not there before connecting; no transactions, no unique indexes', () => {
-    const store = ClickhouseEntityStore.create('early').attach();
+    const store = ClickhouseRecordStore.create('early').attach();
     assert.equal(store.isConnected, false);
     assert.equal(store.tech, 'clickhouse');
     assert.throws(() => store.native, DeveloperError);
@@ -95,7 +96,7 @@ describe('setup without a server', () => {
   test('[entity-t423] a missing name or a token of something else is a developer error', async () => {
     assert.equal(
       await testTool.rejectionCodeOf(() =>
-        ClickhouseEntityStore.create('none').database('missing').attach().connect(),
+        ClickhouseRecordStore.create('none').database('missing').attach().connect(),
       ),
       'leyyo.columnar.not-found',
     );
@@ -103,14 +104,14 @@ describe('setup without a server', () => {
     container.provide(key, { useValue: {} as ColumnarClickhouse });
     assert.equal(
       await testTool.rejectionCodeOf(() =>
-        ClickhouseEntityStore.create('wrong').database(key).attach().connect(),
+        ClickhouseRecordStore.create('wrong').database(key).attach().connect(),
       ),
-      'leyyo.entity.store.wrong-connection',
+      'leyyo.record.store.wrong-connection',
     );
   });
 
   test('[entity-t424] a plain column has a snake_case name of its own, a path and one type', async () => {
-    const col = ClickhouseEntityStore.create('cols').attach().collection('items');
+    const col = ClickhouseRecordStore.create('cols').attach().collection('items');
     for (const column of [
       { name: 'Bad', path: 'a', type: 'UInt8' },
       { name: 'value', path: 'a', type: 'UInt8' },
@@ -122,10 +123,10 @@ describe('setup without a server', () => {
   });
 
   test('[entity-t425] a transaction is refused', async () => {
-    const store = ClickhouseEntityStore.create('tx').attach();
+    const store = ClickhouseRecordStore.create('tx').attach();
     assert.equal(
       await testTool.rejectionCodeOf(() => store.transaction(() => Promise.resolve())),
-      'leyyo.entity.store.no-transactions',
+      'leyyo.record.store.no-transactions',
     );
   });
 });
@@ -168,10 +169,10 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
     ).rows;
 
   beforeAll(async () => {
-    await MemoryEntityStore.create().attach().connect();
+    await MemoryRecordStore.create().attach().connect();
     database = ColumnarClickhouse.create('mirror-db').configure(options()).attach();
     await database.connect();
-    await ClickhouseEntityStore.create('analytics').database(database).attach().connect();
+    await ClickhouseRecordStore.create('analytics').database(database).attach().connect();
     entityContext.use({
       isolation: { tenant: () => 't1' },
       exchange: {
@@ -189,7 +190,7 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
     await mirror.stop();
     await database.execute(`DROP TABLE IF EXISTS ${table}`).catch(() => undefined);
     await database.close();
-    entityStores.$testReset();
+    recordStores.$testReset();
     columnars.$testReset();
     repositories.$testReset();
     entityContext.$testReset();
@@ -278,7 +279,7 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
   }, 60_000);
 
   test('[entity-t433] a mirror into a store of another kind is a developer error', async () => {
-    await MemoryEntityStore.create('other').attach().connect();
+    await MemoryRecordStore.create('other').attach().connect();
     const wrong = new ClickhouseEntityMirror({ store: 'other', entities: [Sale] });
     testMatch.same(wrong.repositories, [sales]);
     assert.equal(

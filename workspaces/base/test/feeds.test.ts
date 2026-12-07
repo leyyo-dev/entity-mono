@@ -10,7 +10,6 @@ import {
   Entity,
   entityContext,
   EntitySearchFeeder,
-  entityStores,
   EntityWorker,
   Enum,
   Exchange,
@@ -23,8 +22,8 @@ import {
   type EntityDocument,
   type EntityEventData,
   type OutboxHandler,
-  type StoreCollection,
 } from '@leyyo/entity';
+import { recordStores, type StoreCollection } from '@leyyo/record';
 import { SearchMemory, searches } from '@leyyo/search';
 import { applySchema, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
@@ -166,7 +165,7 @@ beforeAll(async () => {
   brands = repo(Brand, 'brands');
   products = repo(Product, 'products');
   items = repo(Item, 'items');
-  itemCol = entityStores.get().collection('items');
+  itemCol = recordStores.get().collection('items');
   await applySchema();
   relay = new OutboxRelay({ handlers: [new EntityWorker({ batchSize: 2 }), recorder] });
   await countries.insert({ id: 'TR', region: { id: 'europe' } });
@@ -185,7 +184,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeStores();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

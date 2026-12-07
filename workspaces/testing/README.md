@@ -38,30 +38,33 @@ Stability: stable — follows semantic versioning from 1.0.
 
 # @leyyo/entity-testing
 
-The shared tests of the entity packages, on Vitest: every package built on `@leyyo/entity` runs
-them from its own test file against its own connection, so all of them keep the same behaviour.
+The shared tests of the entity repositories, on Vitest: the hooks of a repository (field issues)
+and its file relations, run against a collection of any record store, so a repository behaves the
+same on every database. The shared tests of the record stores themselves are in
+`@leyyo/record-testing` (leyyo/record-mono).
 
 ```bash
 npm install --save-dev vitest @leyyo/entity-testing
 ```
 
 ```ts
-import { entityStoreSuite, entityStoreUniqueSuite } from '@leyyo/entity-testing';
+import { recordStores } from '@leyyo/record';
+import { entityRepoSuite } from '@leyyo/entity-testing';
 
-entityStoreSuite(2, async (name) => ({ collection, dispose }));
-entityStoreUniqueSuite(2, 5, create);
+entityRepoSuite(async (name) => ({ collection: recordStores.get().collection(name), dispose }));
 ```
 
 It is a test package: a dev dependency of tests only, never a dependency of production code, so
 an application installed with `npm ci --omit=dev` carries neither it nor Vitest. The fakes that
-need no Vitest (memory drivers and helpers) stay in `@leyyo/entity/testing`.
+need no Vitest stay in `@leyyo/entity/testing`; the memory record store is in
+`@leyyo/record/testing`.
 
 ## Exports
 
-- `entityStoreSuite`: the behaviour every record driver must have, on a queryable collection; it closes the store at the end, after `dispose`.
-- `entityStoreUniqueSuite`: unique indexes, after `entityStoreSuite` on a collection of its own: a store with `hasUniqueIndexes` enforces them, one without refuses them.
+- `entityRepoSuite`: repository hooks that report field issues, and file relations (claims and
+  releases through `fileHooks`), on an empty collection of the store.
 
 Types:
 
-- `EntityStoreSuiteFactory`: opens the store and gives an empty collection whose name is unique per call.
-- `EntityStoreSuiteTarget`: an empty, queryable collection, with how to remove it afterwards.
+- `EntityRepoSuiteFactory`: opens the store and gives an empty collection whose name is unique per call.
+- `EntityRepoSuiteTarget`: an empty collection, with how to remove it afterwards.

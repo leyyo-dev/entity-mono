@@ -17,7 +17,8 @@ import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
@@ -33,10 +34,10 @@ import {
   repositories,
   type EntityEventData,
   type OutboxEvent,
-  entityStores,
   EntityLoopHost,
   entityLoops,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 
 // leyyo-define:literal
 const RegionItems = ['europe', 'asia'] as const;
@@ -94,7 +95,7 @@ let broker: BrokerMemory;
 
 /** The events waiting in the outbox, oldest first, in the order of the relay. */
 async function waiting(): Promise<OutboxEvent[]> {
-  const records = await entityStores
+  const records = await recordStores
     .get()
     .collection('outbox')
     .find({
@@ -109,14 +110,14 @@ async function waiting(): Promise<OutboxEvent[]> {
 }
 
 async function clear(): Promise<void> {
-  const col = entityStores.get().collection('outbox');
+  const col = recordStores.get().collection('outbox');
   for (const e of await waiting()) {
     await col.remove(e.id);
   }
 }
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'outbox' }).attach().connect();
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
@@ -128,7 +129,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();
@@ -496,7 +497,7 @@ describe('relay without a broker', () => {
 
   test('[entity-t222] with more failed records than it holds, a round sends no event that may pass a failed one', async () => {
     await clear();
-    const col = entityStores.get().collection('outbox');
+    const col = recordStores.get().collection('outbox');
     const now = Date.now();
     const later = new Date(now + 600_000).toISOString();
     const event = (id: string, key: string, at: number, failed: boolean): OutboxEvent => ({
@@ -584,7 +585,7 @@ describe('relay without a broker', () => {
 
   test('[entity-t224] an event another relay claimed waits with the later ones of its record until the claim ends', async () => {
     await clear();
-    const col = entityStores.get().collection('outbox');
+    const col = recordStores.get().collection('outbox');
     const now = Date.now();
     const event = (id: string, at: number, revision: number): OutboxEvent => ({
       id,
@@ -671,7 +672,7 @@ describe('order across pods', () => {
 
   test('[entity-t592] the revisions of a record go out in order when the pod of the first had a clock ahead', async () => {
     await clear();
-    const col = entityStores.get().collection('outbox');
+    const col = recordStores.get().collection('outbox');
     const now = Date.now();
     // Revision 1 came from a pod 2 seconds ahead: its `createdAt` is after revision 2 and after
     // an event of another record.
@@ -693,7 +694,7 @@ describe('order across pods', () => {
 
   test('[entity-t593] a lower revision another relay holds keeps the later ones of its record back, not other records', async () => {
     await clear();
-    const col = entityStores.get().collection('outbox');
+    const col = recordStores.get().collection('outbox');
     const now = Date.now();
     const first = {
       ...skewed('c-1', 'urn:skew:c', 1, now - 1000),
@@ -776,7 +777,7 @@ describe('lifecycle', () => {
   test('[entity-t645] a relay sends at a tick without a loop of its own: batches until one is short, none after the deadline, nothing while its loop runs', async () => {
     await clear();
     entityLoops.$testReset();
-    const col = entityStores.get().collection('outbox');
+    const col = recordStores.get().collection('outbox');
     const now = Date.now();
     const ids = ['k-1', 'k-2', 'k-3', 'k-4', 'k-5'];
     for (const [index, id] of ids.entries()) {
@@ -845,7 +846,7 @@ describe('lifecycle', () => {
         revision: 1,
         seq: 0,
       };
-      await entityStores
+      await recordStores
         .get()
         .collection('outbox')
         .insert(event.id, event as unknown as Record<string, unknown>);

@@ -1,6 +1,6 @@
 import { Config, config, Field, Injectable, OnBootstrap, schemaSteps } from '@leyyo/core';
 import { entitySchema } from './entity-schema.ts';
-import { EntityStoreHost } from './store/host.ts';
+import { RecordStoreHost } from '@leyyo/record';
 
 /** How long the schema may take at bootstrap: 10 minutes. */
 const SCHEMA_TIMEOUT_MS = 600_000;
@@ -30,7 +30,7 @@ export class EntitySchemaHost {
   /** Makes the collections and indexes the repositories need, unless they exist. */
   // Its own time limit: a store makes a collection and its indexes in seconds (Couchbase takes
   // 3-4 s each), so a real schema outlasts the lifecycle's hookTimeoutMs (10 s) by far.
-  @OnBootstrap({ after: [EntityStoreHost], timeoutMs: SCHEMA_TIMEOUT_MS })
+  @OnBootstrap({ after: [RecordStoreHost], timeoutMs: SCHEMA_TIMEOUT_MS })
   async apply(): Promise<void> {
     // `ENTITY_SCHEMA_ON_START` for the entities alone, else `SCHEMA_ON_START` of every step.
     if (schemaSteps.isOnStart(config.get(EntitySchemaConfig).onStart)) {

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
@@ -11,8 +11,8 @@ import {
   InLookup,
   Repo,
   repositories,
-  entityStores,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 @Entity('test.lookup.Status', {
@@ -75,7 +75,7 @@ let people: PersonRepo;
 let tags: TagRepo;
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ language: () => 'tr' });
   statuses = new StatusRepo();
   people = new PersonRepo();
@@ -83,7 +83,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });

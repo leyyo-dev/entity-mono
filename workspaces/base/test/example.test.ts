@@ -7,7 +7,7 @@ import { testMatch } from '@leyyo/core/testing';
 import { Field } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
@@ -22,8 +22,8 @@ import {
   Sortable,
   Unique,
   type EntityDocument,
-  entityStores,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 
 // leyyo-define:literal
 const RegionItems = ['europe', 'asia', 'america'] as const;
@@ -179,7 +179,7 @@ let product: EntityDocument;
 let line: EntityDocument;
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create('main').configure({ prefix: 'example' }).attach().connect();
   entityContext.use({ user: () => 'u-1', language: () => 'tr', isolation: { tenant: () => 't1' } });
 
@@ -220,7 +220,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

@@ -12,7 +12,6 @@ import {
   entityContext,
   entityMeta,
   EntitySearchFeeder,
-  entityStores,
   FilterFieldError,
   InLookup,
   OutboxRelay,
@@ -25,6 +24,7 @@ import {
   type EntityHook,
   type EntitySearchDocument,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import { SearchMemory, searches, type SearchBase } from '@leyyo/search';
 import { SearchMeili } from '@leyyo/search-meili';
 import { openStores } from './stores.ts';
@@ -263,7 +263,7 @@ afterAll(async () => {
   await hub.stop();
   hub.$testReset();
   await closeStores();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();

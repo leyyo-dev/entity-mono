@@ -6,7 +6,7 @@ import { testKit, type TestFolder } from '@leyyo/test';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { texts } from '@leyyo/common-i18n';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
@@ -16,8 +16,8 @@ import {
   Repo,
   repositories,
   type EntityDocument,
-  entityStores,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 
 // leyyo-define:literal
 const RegionItems = ['europe', 'asia'] as const;
@@ -88,7 +88,7 @@ beforeAll(async () => {
   });
   packageAssets.useAppDir(root.path);
   texts.load();
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'labels' }).attach().connect();
   entityContext.use({ language: () => language });
   const countries = new CountryRepo();
@@ -103,7 +103,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

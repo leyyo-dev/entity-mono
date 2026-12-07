@@ -10,7 +10,6 @@ import {
   entityNames,
   EntityLookupListener,
   EntitySearchFeeder,
-  entityStores,
   EntityWorker,
   InHistory,
   Relation,
@@ -19,7 +18,9 @@ import {
   type OutboxEvent,
   type Repo,
 } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { dataProtection, keyRing } from '@leyyo/protect';
 import { MemoryKeyStore } from '@leyyo/protect/testing';
 import { veloBranches, veloFactories, veloFqns, veloPeople } from '@leyyo/test-velo';
@@ -73,7 +74,7 @@ let tickets: Repo;
 
 /** The events waiting in the outbox, oldest first. */
 async function waiting(): Promise<OutboxEvent[]> {
-  const records = await entityStores
+  const records = await recordStores
     .get()
     .collection('outbox')
     .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
@@ -81,7 +82,7 @@ async function waiting(): Promise<OutboxEvent[]> {
 }
 
 async function clear(): Promise<void> {
-  const col = entityStores.get().collection('outbox');
+  const col = recordStores.get().collection('outbox');
   for (const e of await waiting()) {
     await col.remove(e.id);
   }
@@ -125,7 +126,7 @@ beforeAll(async () => {
   });
   dataProtection.configure({ store: new MemoryKeyStore() });
   await keyRing.refresh();
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({
     client: () => 'velo-web',
     user: () => 'defne-yildirim',
@@ -141,7 +142,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

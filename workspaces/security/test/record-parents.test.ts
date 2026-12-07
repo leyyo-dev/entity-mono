@@ -2,15 +2,9 @@ import { afterAll, afterEach, beforeAll, describe, onTestFinished, test, vi } fr
 import { strict as assert } from 'node:assert';
 import { config, Field, hub } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import {
-  Entity,
-  entityContext,
-  entityStores,
-  queryFilters,
-  Repo,
-  repositories,
-} from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { Entity, entityContext, queryFilters, Repo, repositories } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { Contains } from '@leyyo/security';
 import { recordAcls, recordParents, recordRefs, recordTree } from '@leyyo/security-entity';
 
@@ -71,7 +65,7 @@ const load = (keys: Record<string, string> = {}): void => {
 
 beforeAll(async () => {
   load();
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => 'us.writer', language: () => 'en' });
   recordRefs.use((_repo, id) => `do.${id}`);
   folders = new (class extends Repo<Folder> {
@@ -162,7 +156,7 @@ afterAll(() => {
   queryFilters.$testReset();
   recordRefs.$testReset();
   config.$testReset();
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });

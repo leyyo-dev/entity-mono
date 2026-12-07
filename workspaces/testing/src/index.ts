@@ -1,10 +1,9 @@
 // The shared tests of the entity packages. They need Vitest, so they live in this test-only
-// package (a dev dependency); the fakes that need no Vitest stay in `@leyyo/entity/testing`.
+// package (a dev dependency); the shared tests of the record stores are in `@leyyo/record-testing`.
 import './guard.ts';
 
 export {
-  entityStoreSuite,
-  entityStoreUniqueSuite,
-  type EntityStoreSuiteFactory,
-  type EntityStoreSuiteTarget,
+  entityRepoSuite,
+  type EntityRepoSuiteFactory,
+  type EntityRepoSuiteTarget,
 } from './suite.ts';

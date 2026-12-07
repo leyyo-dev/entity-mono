@@ -4,11 +4,10 @@ import { testMatch } from '@leyyo/core/testing';
 import { asl, Field, logger } from '@leyyo/core';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
-  entityStores,
   Filterable,
   queryFilters,
   RecordNotFoundError,
@@ -21,6 +20,7 @@ import {
   type QueryFilterAnswer,
   type QueryFilterQuestion,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 
 @Entity('test.query-filter.Note', { isolation: ['tenant'], mode: 'current' })
 class Note {
@@ -72,7 +72,7 @@ const asked: QueryFilterQuestion[] = [];
 let answer: QueryFilterAnswer;
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'query-filter' }).attach().connect();
   entityContext.use({ isolation: { tenant: () => 't1' } });
   notes = new NoteRepo();
@@ -92,7 +92,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

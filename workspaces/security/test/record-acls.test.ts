@@ -5,13 +5,13 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Entity,
   entityContext,
-  entityStores,
   queryFilters,
   Repo,
   repositories,
   RevisionConflictError,
 } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { Contains } from '@leyyo/security';
 import {
   RecordAclCycleError,
@@ -55,7 +55,7 @@ let tasks: TaskRepo;
 
 beforeAll(async () => {
   config.load({ sources: [testTool.source({})] });
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => 'us.writer', language: () => 'en' });
   // The application's names of its records: ids unique across its entities.
   recordRefs.use((_repo, id) => `do.${id}`);
@@ -71,7 +71,7 @@ beforeAll(async () => {
 afterAll(() => {
   recordRefs.$testReset();
   config.$testReset();
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });

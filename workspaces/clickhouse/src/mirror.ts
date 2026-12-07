@@ -4,20 +4,22 @@ import {
   entityContext,
   entityEventCheck,
   entityNames,
-  entityStores,
   recordFeeds,
   repositories,
-  StoreMissingError,
   type EntityEvent,
   type EntityEventData,
   type OutboxEvent,
   type OutboxHandler,
   type Repo,
+} from '@leyyo/entity';
+import {
+  recordStores,
+  StoreMissingError,
   type StoreCollection,
   type StoreOrder,
   type StoreWhere,
-} from '@leyyo/entity';
-import { ClickhouseEntityStore, type ClickhouseStoreCollection } from './clickhouse-store.ts';
+} from '@leyyo/record';
+import { ClickhouseRecordStore, type ClickhouseStoreCollection } from './clickhouse-store.ts';
 import { clickhouseColumns } from './columns.ts';
 
 /** The events of an entity whose records leave the mirror or come back, besides `entity.record-written`. */
@@ -33,7 +35,7 @@ const log = logger.named('leyyo.entity.ClickhouseEntityMirror');
 
 /** Where the mirror copies to and which entities it copies. */
 export interface ClickhouseEntityMirrorOptions {
-  /** The ClickHouse entity store (`ClickhouseEntityStore`) the records are copied into, by name. */
+  /** The ClickHouse record store (`ClickhouseRecordStore`) the records are copied into, by name. */
   readonly store: string;
   /**
    * The entities copied; every entity with a repository on another store when left out, also the
@@ -50,7 +52,7 @@ export interface ClickhouseCopyOptions {
 
 /**
  * Copies the live records of entities from the store that owns them (Couchbase, ...) into a
- * ClickHouse entity store: change data capture through the outbox, never a second write of the
+ * ClickHouse record store: change data capture through the outbox, never a second write of the
  * repository (`docs/design.md`, section 12.1). The tables have the same names as the source
  * collections and the records the same keys and bodies.
  *
@@ -261,7 +263,7 @@ export class ClickhouseEntityMirror implements OutboxHandler {
   }
 
   private _source(repo: Repo): StoreCollection {
-    return entityStores.get(repo.storage.store).collection(repo.storage.collection);
+    return recordStores.get(repo.storage.store).collection(repo.storage.collection);
   }
 
   /**
@@ -269,16 +271,16 @@ export class ClickhouseEntityMirror implements OutboxHandler {
    * @throws {DeveloperError} `leyyo.entity.clickhouse.not-clickhouse` for a store of another kind.
    */
   private _target(repo: Repo): ClickhouseStoreCollection {
-    const store = entityStores.get(this._store);
-    if (!(store instanceof ClickhouseEntityStore)) {
+    const store = recordStores.get(this._store);
+    if (!(store instanceof ClickhouseRecordStore)) {
       throw new DeveloperError(
         'leyyo.entity.clickhouse.not-clickhouse',
-        `The entity store ${this._store} of the ClickHouse mirror is a ${store.tech} store`,
+        `The record store ${this._store} of the ClickHouse mirror is a ${store.tech} store`,
         {
           store: this._store,
           tech: store.tech,
-          hint: 'The mirror copies records into the tables of a ClickHouse entity store only.',
-          fix: "Attach one, ClickhouseEntityStore.create('analytics').database('main').attach(), and give its name: new ClickhouseEntityMirror({ store: 'analytics' }).",
+          hint: 'The mirror copies records into the tables of a ClickHouse record store only.',
+          fix: "Attach one, ClickhouseRecordStore.create('analytics').database('main').attach(), and give its name: new ClickhouseEntityMirror({ store: 'analytics' }).",
         },
       );
     }

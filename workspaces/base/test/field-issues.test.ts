@@ -15,12 +15,12 @@ import { uuidTool } from '@leyyo/util-uuid';
 import {
   Entity,
   entityContext,
-  entityStores,
   Repo,
   repositories,
   type EntityDocument,
   type FieldIssues,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import { openStores } from './stores.ts';
 
 const FQN = defineNamespace('test.issues');
@@ -99,7 +99,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeStores();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
@@ -176,7 +176,7 @@ describe('ids', () => {
       [],
       old,
     );
-    await entityStores.get().collection('baskets').insert(key, {
+    await recordStores.get().collection('baskets').insert(key, {
       id: old,
       note: 'old',
       createdAt: '2026-01-01T00:00:00.000Z',

@@ -13,17 +13,17 @@ import {
   provider,
 } from '@leyyo/core';
 import { Get, HttpList, Post } from '@leyyo/common-http';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
   entitySchema,
-  entityStores,
   queryFilters,
   Repo,
   repositories,
   type EntityDocument,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import {
   Authenticate,
   AuthorizeQuery,
@@ -95,7 +95,7 @@ async function call(
 beforeAll(async () => {
   // Without a subject first: the start check below fails.
   PlainSecurityProvider.create().security({ schemes: { jwt } }).attach();
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => sub() || undefined });
   http = MemoryHttpProvider.create().http({ contextPath: 'workshop' }).attach();
 });
@@ -104,7 +104,7 @@ afterAll(() => {
   provider.$testClear('security');
   httpServer.$testReset();
   provider.$testClear('http-server');
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
   queryFilters.$testReset();

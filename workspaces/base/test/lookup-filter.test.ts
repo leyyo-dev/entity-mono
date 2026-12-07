@@ -2,11 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { asl, Field } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
-  entityStores,
   InLookup,
   lookupSources,
   Polymorphic,
@@ -14,9 +13,9 @@ import {
   Relation,
   Repo,
   repositories,
-  StoreCollection,
   type QueryFilterAnswer,
 } from '@leyyo/entity';
+import { recordStores, StoreCollection } from '@leyyo/record';
 
 // The lookups the views fill go through the caller's query filter of their target (entity-689):
 // a related record the filter hides is named by its id only, as a gone one.
@@ -88,7 +87,7 @@ const isIdCheck = (query: unknown): boolean =>
   JSON.stringify((query as { select?: unknown }).select) === '["id"]';
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ language: () => 'en' });
   const countries = repo(Country, 'countries');
   const brands = repo(Brand, 'brands');
@@ -125,7 +124,7 @@ afterEach(() => {
 
 afterAll(() => {
   queryFilters.$testReset();
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   lookupSources.$testReset();
   entityContext.$testReset();

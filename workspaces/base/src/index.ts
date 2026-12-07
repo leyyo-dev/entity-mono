@@ -143,7 +143,6 @@ export {
   type TrashedRecord,
   type UpdateOptions,
 } from './repo.ts';
-export * from './store/index.ts';
 export {
   entitySchema,
   type EntitySchema,
@@ -180,6 +179,7 @@ export { EntityLookupListener } from './lookup-listener.ts';
 export { EntityWorker, type EntityWorkerOptions } from './worker.ts';
 export { EntitySearchFeeder } from './feeder.ts';
 export { EntityHookHost } from './hook-host.ts';
+export { EntityRepoHost } from './repo-host.ts';
 export { EntitySourceHost } from './entity-source.host.ts';
 export { EntityLoopHost, entityLoops, type EntityLoop, type EntityLoops } from './loop-host.ts';
 export {

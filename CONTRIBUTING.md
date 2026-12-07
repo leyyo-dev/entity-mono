@@ -6,36 +6,27 @@ decisions are in `docs/design.md`, the later phases in `docs/todo.md` of leyyo/c
 (version, commit, publish, banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`);
 nothing a CI runs needs it.
 
-| Folder                  | Package                    | Role                                                         |
-| ----------------------- | -------------------------- | ------------------------------------------------------------ |
-| `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends               |
-| `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories, cache-aside, entity stores |
-| `workspaces/testing`    | `@leyyo/entity-testing`    | the shared store suites, on Vitest (a dev dependency)        |
-| `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract            |
-| `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on the repositories    |
-| `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                     |
-| `workspaces/document`   | `@leyyo/entity-document`   | entity stores on the document stores of `@leyyo/document`    |
-| `workspaces/couchbase`  | `@leyyo/entity-couchbase`  | the entity store on Couchbase                                |
-| `workspaces/mongodb`    | `@leyyo/entity-mongodb`    | the entity store on MongoDB                                  |
-| `workspaces/firestore`  | `@leyyo/entity-firestore`  | the entity store on Firestore                                |
-| `workspaces/dynamodb`   | `@leyyo/entity-dynamodb`   | the entity store on DynamoDB                                 |
-| `workspaces/cosmos`     | `@leyyo/entity-cosmos`     | the entity store on Azure Cosmos DB                          |
-| `workspaces/sql`        | `@leyyo/entity-sql`        | entity stores on the SQL databases of `@leyyo/sql`           |
-| `workspaces/postgres`   | `@leyyo/entity-postgres`   | the entity store on PostgreSQL                               |
-| `workspaces/mysql`      | `@leyyo/entity-mysql`      | the entity store on MySQL                                    |
-| `workspaces/mssql`      | `@leyyo/entity-mssql`      | the entity store on SQL Server 2025 and Azure SQL            |
-| `workspaces/oracle`     | `@leyyo/entity-oracle`     | the entity store on Oracle Database 21c and later            |
-| `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica on ClickHouse, fed from the outbox (design 12.1)   |
-| `workspaces/records`    | `@leyyo/entity-records`    | system records on any entity store (design 12.2)             |
+| Folder                  | Package                    | Role                                                       |
+| ----------------------- | -------------------------- | ---------------------------------------------------------- |
+| `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends             |
+| `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories, cache-aside              |
+| `workspaces/testing`    | `@leyyo/entity-testing`    | the shared repository suite, on Vitest (a dev dependency)  |
+| `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract          |
+| `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on the repositories  |
+| `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                   |
+| `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica on ClickHouse, fed from the outbox (design 12.1) |
 
 ## Dependencies
 
 - `@leyyo/core` comes from the registry (leyyo/common-mono publishes it). It is a peer dependency
   of every package except `@leyyo/entity-types`, and a dev dependency for its own tests.
-- `@leyyo/entity` depends on no database: it has its own entity store interface. Each database has
-  an adapter workspace, `@leyyo/entity-<database>`, that depends on its driver (`@leyyo/document-*`
-  of leyyo/document-mono, `@leyyo/sql-*` of leyyo/sql-mono) and on the shared adapter of its kind
-  (`@leyyo/entity-document`, `@leyyo/entity-sql`). The cache is `@leyyo/cache` of leyyo/cache-mono.
+- `@leyyo/entity` depends on no database: its repositories run on the record stores of
+  `@leyyo/record` (leyyo/record-mono), a peer dependency: the store contract (`RecordStore`,
+  `StoreCollection`, `recordStores`), the store lifecycle (`RecordStoreHost`) and one driver per
+  database, `@leyyo/record-<database>`. The store layer and its drivers lived here until
+  2026-12-07 (`docs/stores.md` of leyyo/common-mono, section 3.4). `EntityRepoHost` checks the
+  repositories before `RecordStoreHost` opens the stores. The cache is `@leyyo/cache` of
+  leyyo/cache-mono.
 - `@leyyo/entity-http` builds on `@leyyo/common-http` and `@leyyo/security` (from the registry;
   the ref routes take a machine token only) and `@leyyo/entity` (linked with `"*"`), all peer
   dependencies.
@@ -107,11 +98,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   topic, so the outbox relay without a broker calls them as they are. Every handler checks the
   shape of an event's data first (`entityEventCheck`) and skips `record-created` and
   `record-updated`, which no job of this repository acts on.
-- What the adapters share lives once: `storePatcher` of `@leyyo/entity` applies a patch in memory
-  (SQL, ClickHouse, the memory store); `sqlText` of `@leyyo/entity-sql` writes JSON paths and
-  escapes `LIKE` values; a SQL driver's `inTransaction` gives its connection's steps to
-  `SqlEntityStore.stepTransaction`, which runs begin, work, commit, rollback and release in the
-  same order on every database (a connection whose rollback failed is released as broken).
+- The ClickHouse replica applies a patch in memory with `storePatcher` of `@leyyo/record`, like the
+  SQL drivers and the memory store there.
 - Repositories join the reads of a tick and keep the call's memo (`asl.memo`): a test that counts
   store or cache reads awaits each call, or runs them in one tick on purpose.
 
@@ -125,21 +113,21 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `expect`; ESLint asks for `test` and for an assertion in every test.
 - Test runs are quiet: console output shows only for failing tests.
 - `@leyyo/entity/testing` has `repoOf(cls, options)` for a repository without methods of its own
-  and `drainOutbox(relay, between?)`; the setup suite of the SQL stores, which only the
-  tests of this repository share, is in the root's `test/` folder.
+  and `drainOutbox(relay, between?)`; the memory record store is `MemoryRecordStore` of
+  `@leyyo/record/testing`.
 - The shared test helpers come from the registry: `testTool` of `@leyyo/core/testing` (config
   sources, `codeOf` / `rejectionOf`, `settle`, `lifecycle`, `envOf` for the server keys),
   `guardSuite` of `@leyyo/test/vitest` for every `guard.test.ts` and `testKit.tempFolder` of
   `@leyyo/test`.
 - Every workspace is a Vitest project of its own (the root config runs them all), so each has its
-  own resolve conditions: the DynamoDB workspace runs without `module`, which the AWS SDK cannot
-  load under Node.
-- The entity stores pass the shared tests of `@leyyo/entity-testing` (`entityStoreSuite`): the
-  memory store always, each adapter on a real server when its keys are set, in a place of its own
-  that is removed at the end. The keys are those of the root drivers' configs (the leyyo `dsr.7.1`
-  rule); a SQL server is `SQL_{DRIVER}_HOST` with `_PORT`, `_DATABASE`, `_USER` and `_PASSWORD`.
-  The repository tests of `workspaces/base` run on the memory store, or on the first server whose
-  keys are set (see `workspaces/base/test/stores.ts`):
+  own resolve conditions: the repository tests on DynamoDB Local run without `module`, which the
+  AWS SDK cannot load under Node.
+- The record stores run their own shared tests in leyyo/record-mono. The repository tests of
+  `workspaces/base` (with `entityRepoSuite` of `@leyyo/entity-testing` in `test/repo-suite.test.ts`)
+  run on the memory store, or on the first server whose keys are set (see
+  `workspaces/base/test/stores.ts`); the keys are those of the root drivers' configs (the leyyo
+  `dsr.7.1` rule), a SQL server is `SQL_{DRIVER}_HOST` with `_PORT`, `_DATABASE`, `_USER` and
+  `_PASSWORD`:
 
   | Keys                                                                | Store                  | Place of a run                                        |
   | ------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------- |
@@ -153,22 +141,21 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `DOCUMENT_DYNAMODB_ENDPOINT`                                        | DynamoDB Local         | a table prefix                                        |
   | `DOCUMENT_COSMOS_ENDPOINT`, `_KEY`, `_DATABASE`                     | Cosmos DB              | a container in `leyyo_test`                           |
 
-| `COLUMNAR_CLICKHOUSE_URL`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse (only its own tests) | tables of their own |
-
-With `CACHE_REDIS_URL` the cache is Redis, with a key prefix of its own. The local servers are the
-
-containers of the leyyo catalog (`test-containers/README.md` of leyyo/docker-compose; start one with
-`docker compose -f ~/projects/leyyo/docker-compose/test-containers/compose.yaml --profile <name> up -d`),
-whose Env blocks give the variables:
-`ly-couchbase`, `ly-mongo`, `ly-postgres`, `ly-mysql` (as root: it creates databases),
-`ly-mssql` (SQL Server 2025, limited to 2 GB of memory, or Docker kills it),
-`ly-oracle` (as SYSTEM: it creates a user per run), `ly-firestore-emulator`, `ly-dynamodb`,
-`ly-cosmos` (it does not check the key), `ly-clickhouse` and `ly-redis`. SQL Server runs emulated on Apple
-silicon, so the repository tests of `workspaces/base` need `--no-file-parallelism` on it.
+  ClickHouse (`COLUMNAR_CLICKHOUSE_URL`, `_USER`, `_PASSWORD`, `_DATABASE`) runs only the tests of
+  `workspaces/clickhouse`. With `CACHE_REDIS_URL` the cache is Redis, with a key prefix of its own.
+  The local servers are the containers of the leyyo catalog (`test-containers/README.md` of
+  leyyo/docker-compose; start one with
+  `docker compose -f ~/projects/leyyo/docker-compose/test-containers/compose.yaml --profile <name> up -d`),
+  whose Env blocks give the variables: `ly-couchbase`, `ly-mongo`, `ly-postgres`, `ly-mysql` (as
+  root: it creates databases), `ly-mssql` (SQL Server 2025, limited to 2 GB of memory, or Docker
+  kills it), `ly-oracle` (as SYSTEM: it creates a user per run), `ly-firestore-emulator`,
+  `ly-dynamodb`, `ly-cosmos` (it does not check the key), `ly-clickhouse` and `ly-redis`. SQL
+  Server runs emulated on Apple silicon, so the repository tests of `workspaces/base` need
+  `--no-file-parallelism` on it.
 
 - The local Couchbase is shared with other projects: only `leyyo_test`, never `infra` or
-  `infra_test`. In `workspaces/base` the drivers and adapters are dev dependencies of the tests
-  only; its `src` never imports them.
+  `infra_test`. In `workspaces/base` the record drivers are dev dependencies of the tests only;
+  its `src` never imports them.
 
 ## Before committing
 

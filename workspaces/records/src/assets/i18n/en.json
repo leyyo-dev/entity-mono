@@ -1,5 +1,0 @@
-{
-  "leyyo.entity.records.error": {
-    "RecordConflictError": "Record {{key}} in {{collection}} is not at the revision the write was based on"
-  }
-}

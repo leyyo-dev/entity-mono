@@ -3,7 +3,8 @@ import { strict as assert } from 'node:assert';
 import { Field } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Entity, entityContext, IsolationMissingError, type Repo } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 
 // A job of the rental service closes overdue rentals of a tenant; no call carries the tenant.
 @Entity('test.runin.Rental', { isolation: ['tenant'], mode: 'current' })
@@ -17,7 +18,7 @@ class Rental {
 let rentals: Repo;
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   // The reader of a job: nothing in the context names a tenant.
   entityContext.use({
     client: () => 'rental',

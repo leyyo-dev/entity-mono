@@ -3,12 +3,11 @@ import { strict as assert } from 'node:assert';
 import { Field, provider } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { HttpApi } from '@leyyo/common-http';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
   entitySchema,
-  entityStores,
   EntityView,
   InList,
   Repo,
@@ -16,6 +15,7 @@ import {
   Sortable,
   type EntityDocument,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import { EntityApi, EntityController } from '@leyyo/entity-http';
 import { Controller, httpServer, MemoryHttpProvider } from '@leyyo/server';
 
@@ -48,7 +48,7 @@ class TicketController extends EntityController(TicketApi, Ticket) {}
 let http: MemoryHttpProvider;
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => 'u1' });
   const tickets = new TicketRepo();
   await entitySchema.apply();
@@ -61,7 +61,7 @@ beforeAll(async () => {
 afterAll(() => {
   httpServer.$testReset();
   provider.$testClear('http-server');
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });

@@ -1,5 +1,4 @@
-// A memory store for tests of code that uses repositories; the shared tests of entity store
-// adapters (they need Vitest) are in `@leyyo/entity-testing`.
-export { MemoryEntityStore, MemoryStoreCollection, MemoryStoreSetup } from './memory.ts';
+// Helpers for tests of code that uses repositories; the memory record store is in
+// `@leyyo/record/testing`, the shared repository suite (it needs Vitest) in `@leyyo/entity-testing`.
 export { repoOf } from './repo-of.ts';
 export { drainOutbox } from './drain-outbox.ts';

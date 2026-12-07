@@ -15,10 +15,9 @@ import {
   sysUserUpgrade,
   Unique,
   type EntityDocument,
-  entityStores,
-  type StoreCollection,
   entitySchema,
 } from '@leyyo/entity';
+import { recordStores, type StoreCollection } from '@leyyo/record';
 import { openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
@@ -102,7 +101,7 @@ async function settle(): Promise<void> {
 
 beforeAll(async () => {
   closeStores = await openStores(['items', 'notes', 'memos', 'outbox', 'trashes'], 'upgrade');
-  col = entityStores.get().collection('items');
+  col = recordStores.get().collection('items');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   relay = new OutboxRelay({ broker });
@@ -123,7 +122,7 @@ afterAll(async () => {
   await hub.stop();
   hub.$testReset();
   await closeStores();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();
@@ -181,9 +180,9 @@ describe('the old order of createdBy and updatedBy', () => {
   beforeAll(async () => {
     notes = repoOf(Note, { collection: 'notes', ids: 'given' });
     memos = repoOf(Memo, { collection: 'memos', ids: 'given' });
-    const notesCol = entityStores.get().collection('notes');
+    const notesCol = recordStores.get().collection('notes');
     const put = (key: string, doc: EntityDocument) =>
-      (key.startsWith('m') ? entityStores.get().collection('memos') : notesCol).insert(key, {
+      (key.startsWith('m') ? recordStores.get().collection('memos') : notesCol).insert(key, {
         _revision: 1,
         ...doc,
       });
@@ -242,7 +241,7 @@ describe('the old order of createdBy and updatedBy', () => {
 
   test('[entity-t410] the stored records are turned once by the upgrade of stored records', async () => {
     assert.equal(await notes.upgradeStored(), 2);
-    const notesCol = entityStores.get().collection('notes');
+    const notesCol = recordStores.get().collection('notes');
     testMatch.like((await notesCol.get('n1'))?.value, {
       createdBy: { user: 'u1' },
       _schema: 2,

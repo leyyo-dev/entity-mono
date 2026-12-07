@@ -322,7 +322,7 @@ write.
 
 **What Leyyo offers.** With `.isolationKeys(true)` on the store setup every key a repository
 writes starts with the isolation (`t1::101`, `t1::unique::code::foo`, `t1::counter`), and
-`cosmosEntityPartitions.partitioner` of `@leyyo/entity-cosmos` takes the first segment as the
+`cosmosRecordPartitions.partitioner` of `@leyyo/record-cosmos` takes the first segment as the
 partition. Built offline; it has not been run on a Cosmos DB account yet (todo [6]).
 
 **What it brings.**
@@ -970,15 +970,15 @@ Moving the entity layer means rewriting repositories and finding new bugs.
 MongoDB, Mongoose MongoDB only; MikroORM is the closest to one model over several. Couchbase,
 Firestore, DynamoDB and Cosmos DB need their own code.
 
-**What Leyyo offers.** `@leyyo/entity` depends on no database; adapters exist for Couchbase,
-MongoDB, Firestore, DynamoDB and Cosmos DB (on `@leyyo/document`), PostgreSQL, MySQL, SQL Server
-and Oracle (a JSON table per collection on `@leyyo/sql`), and ClickHouse as a replica. Every
-adapter passes `entityStoreSuite` and `entityStoreUniqueSuite`, which also run on
-`MemoryEntityStore`.
+**What Leyyo offers.** `@leyyo/entity` depends on no database: it runs on the record stores of
+`@leyyo/record`, with drivers for Couchbase, MongoDB, Firestore, DynamoDB and Cosmos DB (on
+`@leyyo/document`), PostgreSQL, MySQL, SQL Server and Oracle (a JSON table per collection on
+`@leyyo/sql`), and ClickHouse as a replica. Every driver passes `recordStoreSuite` and
+`recordStoreUniqueSuite` of `@leyyo/record-testing`, which also run on `MemoryRecordStore`.
 
 ```ts
-CouchbaseEntityStore.create().store('main').attach(); // the entity store `main`
-// tests: await MemoryEntityStore.create().attach().connect();
+CouchbaseRecordStore.create().store('main').attach(); // the record store `main`
+// tests: await MemoryRecordStore.create().attach().connect();
 ```
 
 **What it brings.**
@@ -1302,7 +1302,7 @@ await scheduledRounds.run({ at: new Date(controller.scheduledTime), cron: contro
 
 **entity-u649** entity-t645, entity-t646, entity-t647
 
-## A client per request is never kept by an entity store (2026-11-28)
+## A client per request is never kept by a record store (2026-11-28)
 
 **Situation.** A SQL database or a document store runs with a client per request
 (`connectionScope: 'request'`), because the runtime forbids reusing a socket across requests. An
@@ -1314,7 +1314,7 @@ by hand, and nothing tells a repository that the client it holds belongs to a re
 
 **What Leyyo offers.** `store.connectionScope` tells the scope of the store's connection, and an
 adapter lists the scopes it runs on (`connectionScopes`, `process` only today). A connection
-whose scope its adapter does not run stops the start with `leyyo.entity.store.unsupported-scope`,
+whose scope its adapter does not run stops the start with `leyyo.record.store.unsupported-scope`,
 which names the store, the adapter, the scope and the scopes it runs on.
 
 **What it brings.**

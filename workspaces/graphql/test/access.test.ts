@@ -12,11 +12,10 @@ import {
   token,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
-  entityStores,
   Enum,
   InLookup,
   lookupSources,
@@ -26,6 +25,7 @@ import {
   repositories,
   type EntityDocument,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import { EntityResolver, type IdInput } from '@leyyo/entity-graphql';
 import { graphqlEngine, GraphqlResolver, type GraphqlRuntime } from '@leyyo/graphql';
 import { BikeCategoryItems } from '@leyyo/test-velo';
@@ -109,7 +109,7 @@ async function run(
 
 beforeAll(async () => {
   config.load({ sources: [testTool.source()] });
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => 'u1', language: () => 'en' });
   const brands = new (class extends Repo {
     constructor() {
@@ -149,7 +149,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   queryFilters.$testReset();
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   lookupSources.$testReset();
   entityContext.$testReset();

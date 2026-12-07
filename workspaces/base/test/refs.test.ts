@@ -22,9 +22,8 @@ import {
   Relation,
   repositories,
   type EntityDocument,
-  entityStores,
-  type StoreCollection,
 } from '@leyyo/entity';
+import { recordStores, type StoreCollection } from '@leyyo/record';
 import { openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
@@ -84,7 +83,7 @@ async function settle(): Promise<void> {
 
 beforeAll(async () => {
   closeStores = await openStores(['sales', 'baskets', 'basket_items', 'outbox', 'trashes'], 'refs');
-  col = entityStores.get().collection('sales');
+  col = recordStores.get().collection('sales');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   relay = new OutboxRelay({ broker });
@@ -117,7 +116,7 @@ afterAll(async () => {
   await hub.stop();
   hub.$testReset();
   await closeStores();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();
@@ -293,16 +292,16 @@ describe('trash purge', () => {
     await basketItems.insert({ id: 'i1', basket: { id: 'b1' } });
     await baskets.trash('b1');
     await settle();
-    const items = entityStores.get().collection('basket_items');
+    const items = recordStores.get().collection('basket_items');
     assert.notEqual((await items.get('t1::i1'))?.value['_trashId'], undefined);
     // Within the retention (30 days) nothing goes.
     assert.equal(await baskets.purgeTrash(), 0);
     assert.equal(await baskets.purgeTrash(new Date(Date.now() + 1000)), 1);
     await settle();
-    assert.equal(await entityStores.get().collection('baskets').get('t1::b1'), undefined);
+    assert.equal(await recordStores.get().collection('baskets').get('t1::b1'), undefined);
     assert.equal(await items.get('t1::i1'), undefined);
     assert.equal(
-      await entityStores.get().collection('trashes').count([], { isConsistent: true }),
+      await recordStores.get().collection('trashes').count([], { isConsistent: true }),
       0,
     );
     await worker.stop();
@@ -316,7 +315,7 @@ describe('trash purge', () => {
     await baskets.trash('b3');
     const later = new Date(Date.now() + 1000);
     // A trash record whose record moved on to another trash.
-    await entityStores
+    await recordStores
       .get()
       .collection('trashes')
       .insert('t1::old', {
@@ -329,12 +328,12 @@ describe('trash purge', () => {
       });
     assert.equal(await baskets.purgeTrash('2026-02-01T00:00:00.000Z'), 1);
     assert.equal((await baskets.find('b2'))?.['id'], 'b2');
-    assert.notEqual(await entityStores.get().collection('baskets').get('t1::b3'), undefined);
+    assert.notEqual(await recordStores.get().collection('baskets').get('t1::b3'), undefined);
     const worker = new EntityWorker();
     await worker.start();
     await worker.stop();
     assert.equal(await worker.purgeTrash(), 0);
     assert.equal(await baskets.purgeTrash(later), 1);
-    assert.equal(await entityStores.get().collection('baskets').get('t1::b3'), undefined);
+    assert.equal(await recordStores.get().collection('baskets').get('t1::b3'), undefined);
   });
 });

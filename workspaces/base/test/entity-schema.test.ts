@@ -16,8 +16,6 @@ import {
   entityContext,
   entitySchema,
   EntitySourceHost,
-  EntityStoreHost,
-  entityStores,
   Filterable,
   I18n,
   lookupSources,
@@ -25,12 +23,13 @@ import {
   type RemoteLookupSource,
   repositories,
   Sortable,
-  StoreExistsError,
   Unique,
   UniqueConflictError,
   type EntitySchemaCollection,
 } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { recordStores, RecordStoreHost, StoreExistsError } from '@leyyo/record';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 
 @Entity('test.schema.Country', { mode: 'current', softDelete: false })
 class Country {
@@ -94,8 +93,8 @@ const repo = (cls: abstract new () => unknown, collection: string, store?: strin
   repoOf(cls, { collection, ...(store === undefined ? {} : { store }) });
 
 const LONG = 'gadgets_with_a_rather_long_collection_name';
-let main: MemoryEntityStore;
-let archive: MemoryEntityStore;
+let main: MemoryRecordStore;
+let archive: MemoryRecordStore;
 let brands: Repo;
 let notes: Repo;
 
@@ -107,12 +106,12 @@ const planned = (
 ): EntitySchemaCollection | undefined =>
   plan.find((c) => c.store === store && c.collection === collection);
 
-/** A lifecycle that opens the entity stores, for a run of the task. */
-const lifecycle = (): Lifecycle => testTool.lifecycle([EntityStoreHost]);
+/** A lifecycle that opens the record stores, for a run of the task. */
+const lifecycle = (): Lifecycle => testTool.lifecycle([RecordStoreHost]);
 
 beforeAll(async () => {
-  main = MemoryEntityStore.create().attach();
-  archive = MemoryEntityStore.create('archive').uniqueIndexes(false).attach();
+  main = MemoryRecordStore.create().attach();
+  archive = MemoryRecordStore.create('archive').uniqueIndexes(false).attach();
   await main.connect();
   await archive.connect();
   entityContext.use({ user: () => 'u1', isolation: { tenant: () => 't1' } });
@@ -131,7 +130,7 @@ afterEach(() => {
 afterAll(async () => {
   await main.close();
   await archive.close();
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });
@@ -357,7 +356,7 @@ describe('apply', () => {
       @Unique()
       value!: string;
     }
-    const legacy = MemoryEntityStore.create('legacy').attach();
+    const legacy = MemoryRecordStore.create('legacy').attach();
     await legacy.connect();
     repo(Code, 'codes', 'legacy');
     const col = legacy.collection('codes');
@@ -476,7 +475,7 @@ describe('the writes of a task', () => {
 
 describe('the sources of the relations at start', () => {
   test('[entity-t639] a relation whose target has no repository or remote fails the start, not the first write', async () => {
-    const started = testTool.lifecycle([EntityStoreHost, EntitySourceHost]);
+    const started = testTool.lifecycle([RecordStoreHost, EntitySourceHost]);
     await started.start();
     await started.stop();
 
@@ -494,11 +493,11 @@ describe('the sources of the relations at start', () => {
     }
     repo(Cycle, 'cycles');
     const error = await testTool.rejectionOf(
-      testTool.lifecycle([EntityStoreHost, EntitySourceHost]).start(),
+      testTool.lifecycle([RecordStoreHost, EntitySourceHost]).start(),
     );
     testMatch.like(error, { code: 'leyyo.entity.no-lookup-source' });
     repo(Maker, 'makers');
-    const again = testTool.lifecycle([EntityStoreHost, EntitySourceHost]);
+    const again = testTool.lifecycle([RecordStoreHost, EntitySourceHost]);
     await again.start();
     await again.stop();
   });
@@ -544,14 +543,14 @@ describe('the sources of the relations at start', () => {
       }
     }
     repo(Gear, 'gears');
-    const started = testTool.lifecycle([EntityStoreHost, EntitySourceHost, VendorRemotes]);
+    const started = testTool.lifecycle([RecordStoreHost, EntitySourceHost, VendorRemotes]);
     await started.start();
     await started.stop();
     assert.notEqual(lookupSources.find('test.schema.Vendor'), undefined);
 
     repo(Part, 'parts');
     const error = await testTool.rejectionOf(
-      testTool.lifecycle([EntityStoreHost, EntitySourceHost, VendorRemotes]).start(),
+      testTool.lifecycle([RecordStoreHost, EntitySourceHost, VendorRemotes]).start(),
     );
     testMatch.like(error, {
       code: 'leyyo.entity.no-lookup-source',

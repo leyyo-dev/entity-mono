@@ -18,13 +18,13 @@ import { CacheMemory } from '@leyyo/cache/testing';
 import {
   Entity,
   entitySchema,
-  entityStores,
   queryFilters,
   Repo,
   repositories,
   type QueryUse,
 } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Authenticate,
   AuthorizeQuery,
@@ -183,7 +183,7 @@ beforeAll(async () => {
       },
     ],
   });
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'security-entity' }).attach().connect();
   notes = new NoteRepo();
   await notes.insert({ id: 'n1', owner: 'u1', acl: { allowTokens: ['x'] } });
@@ -207,7 +207,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   queryFilters.$testReset();

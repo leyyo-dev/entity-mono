@@ -320,7 +320,7 @@ dataProtection.configure({ store: new EntityKeyStore() }); // @leyyo/protect, @l
   system or an isolation field: `leyyo.entity.encrypted-field` when the entity is verified (entity-t137, entity-t589). A lookup
   function, a derived field or an event written from the clear value copies it out in clear; keep
   them on fields that are not secret.
-- Without data protection set up (`@leyyo/protect` loaded with a key store), the entity store host
+- Without data protection set up (`@leyyo/protect` loaded with a key store), the record store host
   refuses to start and the repository its first use: `leyyo.entity.encrypted-without-protection`.
 - `null` and missing values are stored as they are.
 
@@ -343,7 +343,7 @@ In `development` and `test` the start runs it too, after the stores opened (`Ent
 ```bash
 leyyo run entity.schema --dry-run     # prints the plan, changes nothing
 leyyo run entity.schema               # creates what is missing, prints what it ensured
-leyyo run entity.schema --store main  # only that entity store (repeatable)
+leyyo run entity.schema --store main  # only that record store (repeatable)
 ```
 
 - The record collection of each repository: a unique index per `@Unique` field where the store
@@ -359,7 +359,7 @@ leyyo run entity.schema --store main  # only that entity store (repeatable)
 - `inspect()` of a store collection says what exists of it, `{ hasCollection, indexes }`, read
   from the database's catalog without creating anything (PostgreSQL, MySQL, SQL Server, Oracle,
   MongoDB), or `undefined` where the store cannot tell; the record layer
-  (`@leyyo/entity-records`) checks it at `start`. The memory store answers `undefined`, or, with
+  (`@leyyo/record`) checks it at `start`. The memory store answers `undefined`, or, with
   `.strictSchema(true)` of its setup, what `ensureCollection` and `ensureIndex` made.
 - Unique values (`@Unique`): where the store enforces unique indexes (MongoDB, PostgreSQL, MySQL,
   Oracle, the memory store) the unique index keeps them, and a write that breaks one fails with
@@ -499,7 +499,7 @@ it does not restrict the call.
   (`FilterFieldError`: the search holds live records only). It asks with `list`, like `list`.
   Deleted records are sensitive, so it needs the permission `trash` of the entity
   (`<entity FQN>:trash`, no fallback; `TrashDeniedError`, 403), like `raw`. It reads the records
-  (`_trashId` set) through the store's own query, so it works on every entity store
+  (`_trashId` set) through the store's own query, so it works on every record store
   (entity-t783, entity-t784). An entity without a trash has an empty one.
 - What records show of their targets is not filtered: the relations of writes, views, lookups,
   refs and report columns.
@@ -568,43 +568,10 @@ The repository of a call is a `Repo<Entity>` or a class extending `Repo` that na
 `super(Entity, …)`. A name that is no field gets the fix "Change to '…'" when one field is close to
 it. An entity with a base class that cannot be read is not checked for unknown names.
 
-## Connection scope
+## Record stores
 
-`store.connectionScope` (`EntityConnectionScope`) says how long the client under a store lives:
-`process`, one client shared by every call until shutdown (Node.js), or `request`, one client per
-request, for a runtime that forbids reusing a socket across requests (Cloudflare Workers). The
-memory store is always `process`; a store over a connection of another package
-(`PooledEntityStore`: the document, SQL and ClickHouse adapters) takes the `connectionScope` of
-that connection (`@leyyo/sql`, `@leyyo/document`), `process` when it does not say (entity-t644).
-
-- With `request`, what `native` of the connection holds (the client of the driver's library) may
-  belong to the current request only: read it where it is used, never keep it in a field or across
-  requests. The connection itself (`store.native`) is one object for the process.
-- An adapter says which scopes it runs on with the protected getter `connectionScopes`; every
-  adapter today runs `process` only. A store whose connection has a scope its adapter does not run
-  stops the start at `connect` with the developer error `leyyo.entity.store.unsupported-scope`
-  (params `store`, `tech`, `adapter`, `scope`, `scopes`), so a client per request is never kept
-  for the process (entity-t644). Leave `connectionScope` out of the options of that connection.
-- An adapter author adds `request` only when the adapter never keeps the client beyond a request
-  (its statements and transactions included); `connectionScopes` is a getter, since `connect`
-  asks it:
-  ```ts
-  class MyEntityStore extends PooledEntityStore<MyConnection> {
-    protected override get connectionScopes(): readonly EntityConnectionScope[] {
-      return ['process', 'request'];
-    }
-  }
-  ```
-- `EntityConnectionScopeItems` lists the values; the literal is defined as
-  `leyyo.entity.EntityConnectionScope`, with a text per value.
-
-## Health and metrics
-
-`EntityStoreHost` gives every attached store a non-critical health check, `entity-store-<name>`
-(`ping()` of the store), registered once per process through `healthChecks` of `@leyyo/core` (entity-t385, entity-t386). A
-store that cannot be reached makes the service `DEGRADED`, not `DOWN`; the report shows the
-store's connection (`required`, `usedBy`). The check runs once the application has imported
-`@leyyo/app-infra`, which plugs itself into the core; `@leyyo/entity` never depends on it (entity-t750). The
-package has no metrics of its own: the stores measure through the areas they are built on
-(`@leyyo/document`, `@leyyo/sql`, ...). Tests read the check from the recorder of
-`testTool.infra()` (`@leyyo/core/testing`).
+The repositories run on the record stores of `@leyyo/record` (leyyo/record-mono): attaching a
+store, its connection scope, its health check (`record-store-<name>`) and its drivers are
+described there. `EntityRepoHost` checks the repositories (encrypted fields, file hooks) before
+`RecordStoreHost` opens the stores. The package has no metrics of its own: the stores measure
+through the areas they are built on (`@leyyo/document`, `@leyyo/sql`, ...).

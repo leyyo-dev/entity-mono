@@ -18,7 +18,7 @@ export interface SecurityEntity {
    * config is loaded, so a path set in `SECURITY_RECORD_*` is the one indexed.
    * @throws {DeveloperError} `leyyo.entity.query-filter-set` when another filter is set,
    * `leyyo.security.record.applier-set` when installed twice,
-   * `leyyo.entity.store.invalid-path` for a configured path that is not a record path.
+   * `leyyo.record.store.invalid-path` for a configured path that is not a record path.
    */
   install(): void;
 }

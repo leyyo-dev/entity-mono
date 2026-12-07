@@ -10,14 +10,14 @@ import { drainOutbox } from '@leyyo/entity/testing';
 import {
   Entity,
   entityContext,
-  entityStores,
-  EntityStoreHost,
+  EntityRepoHost,
   EntityWorker,
   FileRelation,
   OutboxRelay,
   Repo,
   repositories,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import { applySchema, openStores } from './stores.ts';
 
 /** A bike of the shop: a cover photo, a gallery, and a manual with the caption of its use here. */
@@ -68,7 +68,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await close();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
@@ -168,7 +168,9 @@ describe('files through the memory hook', () => {
     fileHooks.$testReset();
     try {
       assert.equal(
-        await testTool.rejectionCodeOf(() => new EntityStoreHost().connect()),
+        testTool.codeOf(() => {
+          new EntityRepoHost().check();
+        }),
         'leyyo.entity.file-hook-missing',
       );
     } finally {

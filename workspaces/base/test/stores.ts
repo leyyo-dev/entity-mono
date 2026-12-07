@@ -1,5 +1,5 @@
 /**
- * The entity store and the cache of a test. The store is a real server when its keys are set (the
+ * The record store and the cache of a test. The store is a real server when its keys are set (the
  * keys of the root drivers' configs), the first of these: DOCUMENT_COUCHBASE_URL (with
  * DOCUMENT_COUCHBASE_USERNAME, DOCUMENT_COUCHBASE_PASSWORD and DOCUMENT_COUCHBASE_BUCKET,
  * `leyyo_test`), DOCUMENT_MONGODB_URL (a replica set, with DOCUMENT_MONGODB_DATABASE, `leyyo_test`),
@@ -17,8 +17,9 @@ import type { SqlServerOptions } from '@leyyo/sql';
 import { cache, type CacheBase } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { CacheRedis } from '@leyyo/cache-redis';
-import { entitySchema, entityStores } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { entitySchema } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 
 const couchbase = testTool.envOf('DOCUMENT_COUCHBASE');
 const mongo = testTool.envOf('DOCUMENT_MONGODB');
@@ -44,7 +45,7 @@ type StoreOpener = (collections: readonly string[], run: string) => Promise<() =
 
 const openCouchbase: StoreOpener = async (collections, run) => {
   const { DocumentCouchbase } = await import('@leyyo/document-couchbase');
-  const { CouchbaseEntityStore } = await import('@leyyo/entity-couchbase');
+  const { CouchbaseRecordStore } = await import('@leyyo/record-couchbase');
   const store = DocumentCouchbase.create('test')
     .configure({
       url: couchbase['url'] ?? '',
@@ -68,7 +69,7 @@ const openCouchbase: StoreOpener = async (collections, run) => {
       await collection.ensureCollection();
       await store.native.query(`CREATE PRIMARY INDEX ON ${collection.keyspace}`);
     }
-    await CouchbaseEntityStore.create().store(store).attach().connect();
+    await CouchbaseRecordStore.create().store(store).attach().connect();
   } catch (e) {
     // A failed setup leaves no scope behind.
     await close();
@@ -79,7 +80,7 @@ const openCouchbase: StoreOpener = async (collections, run) => {
 
 const openMongo: StoreOpener = async (collections, run) => {
   const { DocumentMongodb } = await import('@leyyo/document-mongodb');
-  const { MongoEntityStore } = await import('@leyyo/entity-mongodb');
+  const { MongoRecordStore } = await import('@leyyo/record-mongodb');
   const store = DocumentMongodb.create('test')
     .configure({
       url: mongo['url'] ?? '',
@@ -96,7 +97,7 @@ const openMongo: StoreOpener = async (collections, run) => {
     for (const name of collections) {
       await store.collection(name).ensureCollection();
     }
-    await MongoEntityStore.create().store(store).attach().connect();
+    await MongoRecordStore.create().store(store).attach().connect();
   } catch (e) {
     await close();
     throw e;
@@ -106,7 +107,7 @@ const openMongo: StoreOpener = async (collections, run) => {
 
 const openPostgres: StoreOpener = async (collections, run) => {
   const { SqlPostgres } = await import('@leyyo/sql-postgres');
-  const { PostgresEntityStore } = await import('@leyyo/entity-postgres');
+  const { PostgresRecordStore } = await import('@leyyo/record-postgres');
   const database = SqlPostgres.create('entity-test').configure(server('SQL_POSTGRES')).attach();
   await database.connect();
   await database.execute(`CREATE SCHEMA ${run}`);
@@ -115,7 +116,7 @@ const openPostgres: StoreOpener = async (collections, run) => {
     await database.close();
   };
   try {
-    const store = PostgresEntityStore.create().database(database).schema(run).attach();
+    const store = PostgresRecordStore.create().database(database).schema(run).attach();
     await store.connect();
     for (const name of collections) {
       await store.collection(name).ensureCollection();
@@ -129,7 +130,7 @@ const openPostgres: StoreOpener = async (collections, run) => {
 
 const openMysql: StoreOpener = async (collections, run) => {
   const { SqlMysql } = await import('@leyyo/sql-mysql');
-  const { MysqlEntityStore } = await import('@leyyo/entity-mysql');
+  const { MysqlRecordStore } = await import('@leyyo/record-mysql');
   const database = SqlMysql.create('entity-test').configure(server('SQL_MYSQL')).attach();
   await database.connect();
   await database.execute(`CREATE DATABASE ${run}`);
@@ -138,7 +139,7 @@ const openMysql: StoreOpener = async (collections, run) => {
     await database.close();
   };
   try {
-    const store = MysqlEntityStore.create().database(database).schema(run).attach();
+    const store = MysqlRecordStore.create().database(database).schema(run).attach();
     await store.connect();
     for (const name of collections) {
       await store.collection(name).ensureCollection();
@@ -152,7 +153,7 @@ const openMysql: StoreOpener = async (collections, run) => {
 
 const openMssql: StoreOpener = async (collections, run) => {
   const { SqlMssql } = await import('@leyyo/sql-mssql');
-  const { MssqlEntityStore } = await import('@leyyo/entity-mssql');
+  const { MssqlRecordStore } = await import('@leyyo/record-mssql');
   const database = SqlMssql.create('entity-test')
     .configure(server('SQL_MSSQL'))
     .native({ options: { trustServerCertificate: true } })
@@ -170,7 +171,7 @@ const openMssql: StoreOpener = async (collections, run) => {
     await database.close();
   };
   try {
-    const store = MssqlEntityStore.create().database(database).schema(run).attach();
+    const store = MssqlRecordStore.create().database(database).schema(run).attach();
     await store.connect();
     for (const name of collections) {
       await store.collection(name).ensureCollection();
@@ -184,7 +185,7 @@ const openMssql: StoreOpener = async (collections, run) => {
 
 const openOracle: StoreOpener = async (collections, run) => {
   const { SqlOracle } = await import('@leyyo/sql-oracle');
-  const { OracleEntityStore } = await import('@leyyo/entity-oracle');
+  const { OracleRecordStore } = await import('@leyyo/record-oracle');
   const database = SqlOracle.create('entity-test').configure(server('SQL_ORACLE')).attach();
   await database.connect();
   await database.execute(`CREATE USER "${run}" NO AUTHENTICATION`);
@@ -194,7 +195,7 @@ const openOracle: StoreOpener = async (collections, run) => {
     await database.close();
   };
   try {
-    const store = OracleEntityStore.create().database(database).schema(run).attach();
+    const store = OracleRecordStore.create().database(database).schema(run).attach();
     await store.connect();
     for (const name of collections) {
       await store.collection(name).ensureCollection();
@@ -208,7 +209,7 @@ const openOracle: StoreOpener = async (collections, run) => {
 
 const openFirestore: StoreOpener = async (collections, run) => {
   const { DocumentFirestore } = await import('@leyyo/document-firestore');
-  const { FirestoreEntityStore } = await import('@leyyo/entity-firestore');
+  const { FirestoreRecordStore } = await import('@leyyo/record-firestore');
   const store = DocumentFirestore.create('test')
     .configure({
       projectId: `leyyo-test-${run.replaceAll('_', '-')}`,
@@ -216,7 +217,7 @@ const openFirestore: StoreOpener = async (collections, run) => {
     })
     .attach();
   await store.connect();
-  await FirestoreEntityStore.create().store(store).attach().connect();
+  await FirestoreRecordStore.create().store(store).attach().connect();
   return async () => {
     for (const name of collections) {
       await store.native.recursiveDelete(store.collection(name).native);
@@ -228,7 +229,7 @@ const openFirestore: StoreOpener = async (collections, run) => {
 const openDynamo: StoreOpener = async (collections, run) => {
   const { DocumentDynamodb } = await import('@leyyo/document-dynamodb');
   const { dynamodb } = await import('@leyyo/document-dynamodb/sdk');
-  const { DynamoEntityStore } = await import('@leyyo/entity-dynamodb');
+  const { DynamoRecordStore } = await import('@leyyo/record-dynamodb');
   const store = DocumentDynamodb.create('test')
     .configure({
       endpoint: dynamo['endpoint'] ?? '',
@@ -251,7 +252,7 @@ const openDynamo: StoreOpener = async (collections, run) => {
       await collection.ensureCollection();
       created.push(collection.table);
     }
-    await DynamoEntityStore.create().store(store).attach().connect();
+    await DynamoRecordStore.create().store(store).attach().connect();
   } catch (e) {
     await close();
     throw e;
@@ -260,14 +261,14 @@ const openDynamo: StoreOpener = async (collections, run) => {
 };
 
 const openMemory: StoreOpener = async () => {
-  const store = MemoryEntityStore.create().attach();
+  const store = MemoryRecordStore.create().attach();
   await store.connect();
   return () => store.close();
 };
 
 const openCosmos: StoreOpener = async (collections, run) => {
   const { DocumentCosmos } = await import('@leyyo/document-cosmos');
-  const { CosmosEntityStore } = await import('@leyyo/entity-cosmos');
+  const { CosmosRecordStore } = await import('@leyyo/record-cosmos');
   const store = DocumentCosmos.create('test')
     .configure({
       endpoint: cosmos['endpoint'] ?? '',
@@ -285,7 +286,7 @@ const openCosmos: StoreOpener = async (collections, run) => {
   };
   try {
     await container.ensureCollection();
-    await CosmosEntityStore.create().store(store).attach().connect();
+    await CosmosRecordStore.create().store(store).attach().connect();
   } catch (e) {
     await close();
     throw e;
@@ -361,7 +362,7 @@ export async function openStores(
  * index); `upgrade.test.ts` applies the schema on every store.
  */
 export async function applySchema(): Promise<void> {
-  if (entityStores.get().capabilities.hasUniqueIndexes) {
+  if (recordStores.get().capabilities.hasUniqueIndexes) {
     await entitySchema.apply();
   }
 }

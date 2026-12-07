@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DeveloperError, logger, testResets, type AnyClass } from '@leyyo/core';
-import type { StoreWhere } from './store/query.ts';
+import type { StoreWhere } from '@leyyo/record';
 
 /**
  * Which call of a repository asks: a list (`list`), a report (`report`), a read by id or key

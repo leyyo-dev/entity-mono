@@ -10,7 +10,7 @@ import {
   testResets,
   timeLimits,
 } from '@leyyo/core';
-import { EntityStoreHost } from './store/host.ts';
+import { RecordStoreHost } from '@leyyo/record';
 
 /** The name of the round of the entity loops in `scheduledRounds` of `@leyyo/core`. */
 const ROUND = 'leyyo.entity.loops';
@@ -198,7 +198,7 @@ export class EntityLoopHost {
   }
 
   /** Stops loops before closing their stores if startup rollback skips the drain stage. */
-  @OnShutdown({ before: [EntityStoreHost] })
+  @OnShutdown({ before: [RecordStoreHost] })
   async rollback(call: HookCall): Promise<void> {
     await this.stop(call);
   }

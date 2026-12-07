@@ -4,12 +4,12 @@ import { retryTool } from '@leyyo/util-retry';
 import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
-import type { StoreIndex } from './store/collection.ts';
-import { StoreChangedError } from './store/errors/store-changed.error.ts';
-import { StoreExistsError } from './store/errors/store-exists.error.ts';
-import { StoreMissingError } from './store/errors/store-missing.error.ts';
-import { storeCheck, type StoreScalar } from './store/query.ts';
-import { entityStores } from './store/pool.ts';
+import type { StoreIndex } from '@leyyo/record';
+import { StoreChangedError } from '@leyyo/record';
+import { StoreExistsError } from '@leyyo/record';
+import { StoreMissingError } from '@leyyo/record';
+import { storeCheck, type StoreScalar } from '@leyyo/record';
+import { recordStores } from '@leyyo/record';
 
 /** A unique index of a repository's records, with the field it keeps unique. */
 export interface EntityUniqueIndex {
@@ -24,7 +24,7 @@ export interface EntityUniqueIndex {
 
 /** A collection the entities need, with its indexes. */
 export interface EntitySchemaCollection {
-  /** The entity store, by name. */
+  /** The record store, by name. */
   readonly store: string;
   /** The database of the store (`mongodb`, `postgres`, `memory`, ...). */
   readonly tech: string;
@@ -50,7 +50,7 @@ export interface InternalPathIndex {
 
 /** Which stores `plan` and `apply` look at. */
 export interface EntitySchemaOptions {
-  /** The entity stores, by name; every store a repository uses when missing. */
+  /** The record stores, by name; every store a repository uses when missing. */
   readonly stores?: readonly string[];
 }
 
@@ -80,7 +80,7 @@ export interface EntitySchema {
   /**
    * What the repositories made so far need, per store and collection, in the order of the
    * repositories.
-   * @throws {DeveloperError} `leyyo.entity.store.not-found` for a store that is not attached,
+   * @throws {DeveloperError} `leyyo.record.store.not-found` for a store that is not attached,
    * `leyyo.entity.schema.index-name-clash` for two different indexes of one name.
    */
   plan(options?: EntitySchemaOptions): EntitySchemaCollection[];
@@ -104,7 +104,7 @@ export interface EntitySchema {
    * each record collection a list index (`StoreIndex.isList`) per path. Once per owner, at startup,
    * before `entity.schema` runs.
    * @throws {DeveloperError} `leyyo.entity.schema.list-paths-set` when the owner added its paths
-   * already, `leyyo.entity.store.invalid-path` for a path that is not a record path.
+   * already, `leyyo.record.store.invalid-path` for a path that is not a record path.
    */
   useListPaths(owner: string, paths: readonly string[]): void;
   /**
@@ -114,7 +114,7 @@ export interface EntitySchema {
    * per owner, at startup, before `entity.schema` runs.
    * @throws {DeveloperError} `leyyo.entity.schema.internal-paths-set` when the owner added its paths
    * already, `leyyo.entity.schema.not-internal` for a path outside an internal field,
-   * `leyyo.entity.store.invalid-path` for a path that is not a record path.
+   * `leyyo.record.store.invalid-path` for a path that is not a record path.
    */
   useInternalPaths(owner: string, paths: readonly (string | InternalPathIndex)[]): void;
   /** Forgets the paths of `useListPaths` and `useInternalPaths`. Only for tests. */
@@ -213,7 +213,7 @@ class EntitySchemaImpl implements EntitySchema {
       if (options.stores !== undefined && !options.stores.includes(storage.store)) {
         continue;
       }
-      const store = entityStores.get(storage.store);
+      const store = recordStores.get(storage.store);
       const def = repo.definition;
       const at = (collection: string): Planned => {
         const key = `${store.name}\u0000${collection}`;
@@ -276,7 +276,7 @@ class EntitySchemaImpl implements EntitySchema {
   async apply(options: EntitySchemaOptions = {}): Promise<EntitySchemaCollection[]> {
     const plan = this.plan(options);
     for (const item of plan) {
-      const collection = entityStores.get(item.store).collection(item.collection);
+      const collection = recordStores.get(item.store).collection(item.collection);
       await this._ensure(item, 'collection', () => collection.ensureCollection());
       for (const index of item.indexes) {
         await this._ensure(item, index.name, () => collection.ensureIndex(index));
@@ -394,7 +394,7 @@ class EntitySchemaImpl implements EntitySchema {
           `entity.schema does not take ${arg === '' ? 'an empty argument' : arg}`,
           {
             argument: arg,
-            hint: 'entity.schema takes --dry-run (print the plan only) and --store <name> (only that entity store, repeatable).',
+            hint: 'entity.schema takes --dry-run (print the plan only) and --store <name> (only that record store, repeatable).',
             fix: 'Run leyyo run entity.schema --dry-run to see the plan, then leyyo run entity.schema to apply it.',
           },
         );

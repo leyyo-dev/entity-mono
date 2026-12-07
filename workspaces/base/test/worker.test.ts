@@ -19,13 +19,11 @@ import {
   repositories,
   Unique,
   type EntityDocument,
-  entityStores,
   BulkStalledError,
-  StoreChangedError,
-  StoreCollection,
   TrashSettings,
   WorkerStoppedError,
 } from '@leyyo/entity';
+import { recordStores, StoreChangedError, StoreCollection } from '@leyyo/record';
 import { applySchema, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
@@ -171,7 +169,7 @@ afterAll(async () => {
   await hub.stop();
   hub.$testReset();
   await closeStores();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
   repositories.$testReset();
@@ -473,7 +471,7 @@ describe('stale events, stalls and stops', () => {
     for (let i = 0; i < 3; i++) {
       await orders.trash((await orders.insert({}))['id'] as string);
     }
-    const trash = entityStores.get().collection('trashes');
+    const trash = recordStores.get().collection('trashes');
     const waiting = (): Promise<number> =>
       trash.count([{ path: 'entity', op: 'eq', values: ['test.worker.Order'] }]);
     const before = await waiting();
@@ -503,7 +501,7 @@ describe('stale events, stalls and stops', () => {
     for (let i = 0; i < 2; i++) {
       await orders.trash((await orders.insert({}))['id'] as string);
     }
-    const trash = entityStores.get().collection('trashes');
+    const trash = recordStores.get().collection('trashes');
     const waiting = (): Promise<number> =>
       trash.count([{ path: 'entity', op: 'eq', values: ['test.worker.Order'] }]);
     settings.$testSet(TrashSettings, { retentionDays: 0, intervalMs: 3_600_000 });

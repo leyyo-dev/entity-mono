@@ -3,12 +3,11 @@ import { strict as assert } from 'node:assert';
 import { AUTH_CLAIMS, CALL_REQUEST, Field, provider } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { HttpApi } from '@leyyo/common-http';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
   entitySchema,
-  entityStores,
   InList,
   queryFilters,
   RecordActionDeniedError,
@@ -16,6 +15,7 @@ import {
   repositories,
   type EntityDocument,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import { EntityApi, EntityController } from '@leyyo/entity-http';
 import {
   SecurityProvider,
@@ -105,7 +105,7 @@ beforeAll(async () => {
       },
     })
     .attach();
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => 'u1' });
   invoices = new InvoiceRepo();
   await entitySchema.apply();
@@ -129,7 +129,7 @@ afterAll(() => {
   provider.$testClear('security');
   httpServer.$testReset();
   provider.$testClear('http-server');
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });

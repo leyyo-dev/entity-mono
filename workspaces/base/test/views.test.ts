@@ -5,14 +5,15 @@ import { testMatch } from '@leyyo/core/testing';
 import {
   Entity,
   EntityView,
-  entityStores,
   entityViews,
   EntityViewSettings,
   InList,
   repositories,
   Sortable,
 } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 
 const ORDER = 'test.views.Order';
 
@@ -37,7 +38,7 @@ class Order {
 
 // The resets after each test drop the repositories too, so each test makes its own.
 beforeEach(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   repoOf(Order, { collection: 'orders' });
 });
 
@@ -46,7 +47,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
 });
 

@@ -2,12 +2,11 @@ import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
 import { Field, settings } from '@leyyo/core';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
   EntityTextListener,
-  entityStores,
   I18n,
   InLookup,
   Repo,
@@ -15,6 +14,7 @@ import {
   TextSettings,
   type ResourceTextChannel,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 
 @Entity('test.text.Product')
 class Product {
@@ -71,7 +71,7 @@ class FakeChannel implements ResourceTextChannel {
 let products: ProductRepo;
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ language: () => 'tr' });
   products = new ProductRepo();
   new PlainRepo();
@@ -79,7 +79,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   settings.$testReset();
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });

@@ -49,12 +49,11 @@ import {
   UniqueConflictError,
   UnknownFieldError,
   type EntityDocument,
-  entityStores,
-  StoreCollection,
   entityCacheClearer,
   EntityCacheSettings,
   lookupSources,
 } from '@leyyo/entity';
+import { recordStores, StoreCollection } from '@leyyo/record';
 import type { Stored } from '@leyyo/entity-types';
 import { retryTool } from '@leyyo/util-retry';
 import { applySchema, openStores } from './stores.ts';
@@ -272,7 +271,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeStores();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
@@ -606,7 +605,7 @@ describe('projections', () => {
 
 describe('schema versions and failures', () => {
   test('[entity-t310] upgrades an old document when it is read', async () => {
-    await entityStores
+    await recordStores
       .get()
       .collection('products')
       .insert('t1::old', {
@@ -766,7 +765,7 @@ describe('fields a write may not change', () => {
     const ledgers = new LedgerRepo();
     await ledgers.insert({ id: 'L1', number: 'N-1' });
     // Stored before the trimming pipe existed.
-    const col = entityStores.get().collection('ledgers');
+    const col = recordStores.get().collection('ledgers');
     const [stored] = await col.find({
       where: [{ path: 'id', op: 'eq', values: ['L1'] }],
       isConsistent: true,
@@ -1043,7 +1042,7 @@ describe('projected reads', () => {
   });
 
   test('[entity-t332] a record of an older schema is read whole, upgraded, then cut', async () => {
-    await entityStores
+    await recordStores
       .get()
       .collection('products')
       .insert('t1::old2', {

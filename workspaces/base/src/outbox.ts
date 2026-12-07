@@ -11,13 +11,13 @@ import {
 import type { BrokerBase } from '@leyyo/broker';
 import { retryTool } from '@leyyo/util-retry';
 import {
-  ENTITY_DEFAULT_NAME,
-  entityStores,
+  RECORD_DEFAULT_NAME,
+  recordStores,
   StoreChangedError,
   StoreMissingError,
   type StoreCollection,
   type StoreRecord,
-} from './store/index.ts';
+} from '@leyyo/record';
 import type { SysUser } from '@leyyo/entity-types';
 import type { EntityLoop } from './loop-host.ts';
 import { OutboxSettings } from './outbox.settings.ts';
@@ -250,7 +250,7 @@ export interface OutboxRelayOptions {
    * tried again later, as with a broker (see `OutboxRelay`).
    */
   readonly handlers?: readonly OutboxHandler[];
-  /** The entity store of the outbox; `main` when missing. */
+  /** The record store of the outbox; `main` when missing. */
   readonly store?: string;
   /** The outbox collection; `outbox` when missing. */
   readonly collection?: string;
@@ -727,8 +727,8 @@ export class OutboxRelay implements EntityLoop {
   }
 
   private _collection(): StoreCollection {
-    return entityStores
-      .get(this._options.store ?? ENTITY_DEFAULT_NAME)
+    return recordStores
+      .get(this._options.store ?? RECORD_DEFAULT_NAME)
       .collection(this._options.collection ?? 'outbox');
   }
 }

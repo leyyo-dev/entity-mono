@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, Container, DeveloperError, Field, PipelineSettings } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Clonable,
   Entity,
@@ -12,8 +12,8 @@ import {
   Repo,
   repositories,
   Sortable,
-  entityStores,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import { EntityResolver } from '@leyyo/entity-graphql';
 import { graphqlEngine, GraphqlResolver, type GraphqlRuntime } from '@leyyo/graphql';
 import { printSchema } from 'graphql';
@@ -95,7 +95,7 @@ async function run(
 
 beforeAll(async () => {
   config.load({ sources: [testTool.source()] });
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => 'u1' });
   const countries = new CountryRepo();
   const getMany = countries.getMany.bind(countries);
@@ -115,7 +115,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
   config.$testReset();

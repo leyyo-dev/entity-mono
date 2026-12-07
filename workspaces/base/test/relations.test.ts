@@ -12,7 +12,6 @@ import {
   entityNames,
   EntityLookupListener,
   entityMeta,
-  entityStores,
   Enum,
   Filterable,
   FilterFieldError,
@@ -27,7 +26,6 @@ import {
   RelationSettings,
   Repo,
   repositories,
-  StoreCollection,
   Unique,
   type EntityDocument,
   type EntityEventData,
@@ -36,6 +34,7 @@ import {
   clients,
   users,
 } from '@leyyo/entity';
+import { recordStores, StoreCollection } from '@leyyo/record';
 import { openCache, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 
@@ -226,7 +225,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await closeStores();
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   lookupSources.$testReset();
@@ -896,7 +895,7 @@ describe('the shared lookup cache and lookup events', () => {
     const handled: OutboxEvent[] = [];
     const relay = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
     await drainOutbox(relay);
-    const outbox = entityStores.get('main').collection('outbox');
+    const outbox = recordStores.get('main').collection('outbox');
     const lookupEvents = async (): Promise<OutboxEvent[]> => {
       const records = await outbox.find({ isConsistent: true });
       const events = records

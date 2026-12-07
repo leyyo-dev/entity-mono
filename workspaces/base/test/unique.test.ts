@@ -7,14 +7,15 @@ import {
   Entity,
   entityContext,
   entitySchema,
-  entityStores,
   RecordNotFoundError,
   repositories,
   Unique,
   UniqueConflictError,
   type EntityDocument,
 } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 
 /** A store with unique indexes (`native`) and one that keeps key documents (`keyed`). */
 const MODES = [
@@ -23,7 +24,7 @@ const MODES = [
 ] as const;
 
 let tenant = 't1';
-const stores: MemoryEntityStore[] = [];
+const stores: MemoryRecordStore[] = [];
 
 /** The repository of an entity of its own in the store of the mode. */
 function itemRepo(mode: string, store: string): Repo {
@@ -62,7 +63,7 @@ async function conflict(call: Promise<unknown>): Promise<unknown> {
 
 beforeAll(async () => {
   for (const m of MODES) {
-    const store = MemoryEntityStore.create(m.store).uniqueIndexes(m.hasUniqueIndexes).attach();
+    const store = MemoryRecordStore.create(m.store).uniqueIndexes(m.hasUniqueIndexes).attach();
     await store.connect();
     stores.push(store);
   }
@@ -73,7 +74,7 @@ afterAll(async () => {
   for (const store of stores) {
     await store.close();
   }
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });
@@ -82,12 +83,12 @@ afterAll(async () => {
 function suite(_section: number, m: (typeof MODES)[number]): void {
   describe(`unique values on a store of mode ${m.mode}`, () => {
     let items: Repo;
-    let store: MemoryEntityStore;
+    let store: MemoryRecordStore;
     let first: EntityDocument;
 
     beforeAll(async () => {
       items = itemRepo(m.mode, m.store);
-      store = entityStores.get(m.store) as MemoryEntityStore;
+      store = recordStores.get(m.store) as MemoryRecordStore;
       await entitySchema.apply({ stores: [m.store] });
       first = await items.insert({ code: 'C1', group: 'g1', slot: 's1' });
     });

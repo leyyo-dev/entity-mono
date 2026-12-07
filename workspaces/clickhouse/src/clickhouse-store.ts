@@ -2,8 +2,8 @@ import { DeveloperError, type ErrorParams } from '@leyyo/core';
 import { ColumnarAuthenticationError, ColumnarUnavailableError, columnars } from '@leyyo/columnar';
 import { ColumnarClickhouse } from '@leyyo/columnar-clickhouse';
 import {
-  EntityStoreSetup,
-  PooledEntityStore,
+  RecordStoreSetup,
+  PooledRecordStore,
   StoreChangedError,
   StoreCollection,
   StoreExistsError,
@@ -23,11 +23,11 @@ import {
   type StoreWhere,
   type StoreWriteOptions,
   storePatcher,
-} from '@leyyo/entity';
+} from '@leyyo/record';
 import { ClickhouseBuilder } from './builder.ts';
 
 /** Options the setup collects, by setup method. */
-export interface ClickhouseEntityStoreOptions {
+export interface ClickhouseRecordStoreOptions {
   readonly database?: PooledConnectionRef<ColumnarClickhouse>;
 }
 
@@ -44,10 +44,10 @@ export interface ClickhouseColumn {
   readonly type: string;
 }
 
-/** The setup of `ClickhouseEntityStore`: `.database(...)`, `.attach()`. */
-export class ClickhouseEntityStoreSetup extends EntityStoreSetup<
-  ClickhouseEntityStore,
-  ClickhouseEntityStoreOptions
+/** The setup of `ClickhouseRecordStore`: `.database(...)`, `.attach()`. */
+export class ClickhouseRecordStoreSetup extends RecordStoreSetup<
+  ClickhouseRecordStore,
+  ClickhouseRecordStoreOptions
 > {
   /**
    * The ClickHouse database of `@leyyo/columnar-clickhouse` the tables live in (its default
@@ -76,8 +76,8 @@ function newCas(): number {
 }
 
 /**
- * An entity store on ClickHouse, over a database of `@leyyo/columnar-clickhouse`:
- * `ClickhouseEntityStore.create('analytics').database('main').attach()`. It is a replica for
+ * A record store on ClickHouse, over a database of `@leyyo/columnar-clickhouse`:
+ * `ClickhouseRecordStore.create('analytics').database('main').attach()`. It is a replica for
  * reports, fed from the outbox of the store that owns the records (`ClickhouseEntityMirror`), never
  * written by repositories: it has no transactions, so a repository refuses it
  * (`leyyo.entity.no-transactions`).
@@ -93,15 +93,15 @@ function newCas(): number {
  * `increment` read, check and then write, which is right for one writer per key (the mirror, whose
  * events of a record come in order), not for writers that race.
  */
-export class ClickhouseEntityStore extends PooledEntityStore<ColumnarClickhouse> {
-  /** The setup of a ClickHouse entity store. */
-  static create(name?: string): ClickhouseEntityStoreSetup {
-    return new ClickhouseEntityStoreSetup(name, (o, n) => new ClickhouseEntityStore(n, o));
+export class ClickhouseRecordStore extends PooledRecordStore<ColumnarClickhouse> {
+  /** The setup of a ClickHouse record store. */
+  static create(name?: string): ClickhouseRecordStoreSetup {
+    return new ClickhouseRecordStoreSetup(name, (o, n) => new ClickhouseRecordStore(n, o));
   }
 
   protected constructor(
     name: string | undefined,
-    options: Readonly<Partial<ClickhouseEntityStoreOptions>>,
+    options: Readonly<Partial<ClickhouseRecordStoreOptions>>,
   ) {
     super('clickhouse', name, options.database, ColumnarClickhouse);
   }
@@ -120,7 +120,7 @@ export class ClickhouseEntityStore extends PooledEntityStore<ColumnarClickhouse>
   }
 
   /**
-   * @throws {DeveloperError} `leyyo.entity.store.invalid-collection`.
+   * @throws {DeveloperError} `leyyo.record.store.invalid-collection`.
    */
   collection(name: string): ClickhouseStoreCollection {
     return new ClickhouseStoreCollection(this, name);
@@ -142,7 +142,7 @@ export class ClickhouseEntityStore extends PooledEntityStore<ColumnarClickhouse>
   protected runTransaction<T>(): Promise<T> {
     throw new DeveloperError(
       'leyyo.entity.clickhouse.no-transactions',
-      `The entity store ${this.name} (clickhouse) has no transactions`,
+      `The record store ${this.name} (clickhouse) has no transactions`,
       {
         store: this.name,
         hint: 'ClickHouse writes rows one by one; nothing groups them into one atomic change.',
@@ -163,15 +163,15 @@ interface ClickhouseRow {
   readonly cas: string;
 }
 
-/** A collection of a ClickHouse entity store: a table of the database. */
+/** A collection of a ClickHouse record store: a table of the database. */
 export class ClickhouseStoreCollection extends StoreCollection<string> {
-  private readonly _store: ClickhouseEntityStore;
+  private readonly _store: ClickhouseRecordStore;
 
   /**
    * Takes the store and the name.
-   * @throws {DeveloperError} `leyyo.entity.store.invalid-collection`.
+   * @throws {DeveloperError} `leyyo.record.store.invalid-collection`.
    */
-  constructor(store: ClickhouseEntityStore, name: string) {
+  constructor(store: ClickhouseRecordStore, name: string) {
     super(store, name);
     this._store = store;
   }

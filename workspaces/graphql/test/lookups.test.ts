@@ -10,11 +10,10 @@ import {
   settings,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { MemoryEntityStore, MemoryStoreCollection } from '@leyyo/entity/testing';
+import { MemoryRecordStore, MemoryStoreCollection } from '@leyyo/record/testing';
 import {
   Entity,
   entityContext,
-  entityStores,
   Enum,
   InLookup,
   lookupSources,
@@ -25,6 +24,7 @@ import {
   type EntityDocument,
   type RemoteLookupSource,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import type { DisplayLookup } from '@leyyo/entity-types';
 import { DisplayLookupDto, EntityResolver, LookupDto, lookupTypes } from '@leyyo/entity-graphql';
 import { graphqlEngine, GraphqlResolver, type GraphqlRuntime } from '@leyyo/graphql';
@@ -144,7 +144,7 @@ async function run(
 
 beforeAll(async () => {
   config.load({ sources: [testTool.source()] });
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => 'u1', language: () => 'en' });
   lookupSources.remote(Brand, brandRemote);
   const models = new (class extends Repo {
@@ -191,7 +191,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   lookupSources.$testReset();
   entityContext.$testReset();

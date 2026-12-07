@@ -1,11 +1,11 @@
 import './guard.ts';
 
 export {
-  ClickhouseEntityStore,
-  ClickhouseEntityStoreSetup,
+  ClickhouseRecordStore,
+  ClickhouseRecordStoreSetup,
   ClickhouseStoreCollection,
   type ClickhouseColumn,
-  type ClickhouseEntityStoreOptions,
+  type ClickhouseRecordStoreOptions,
 } from './clickhouse-store.ts';
 export { clickhouseColumns, type ClickhouseColumns } from './columns.ts';
 export {

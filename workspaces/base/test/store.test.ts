@@ -2,22 +2,18 @@ import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { container, DeveloperError, Field, token, type ErrorParams } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
+import { Entity, entityContext, Filterable, Repo, repositories } from '@leyyo/entity';
 import {
-  Entity,
-  entityContext,
-  entityStores,
-  Filterable,
-  PooledEntityStore,
-  Repo,
-  repositories,
+  recordStores,
+  PooledRecordStore,
   StoreUnavailableError,
   storeCheck,
   storePatcher,
-  type EntityConnectionScope,
+  type RecordConnectionScope,
   type StoreCapabilities,
   type StoreCollection,
-} from '@leyyo/entity';
+} from '@leyyo/record';
 
 @Entity('test.store.Note', { mode: 'current' })
 class Note {
@@ -35,15 +31,15 @@ class NoteRepo extends Repo {
 }
 
 afterEach(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });
 
 describe('a store without transactions', () => {
   test('[entity-t387] fails with a developer error on the first use, before any write', async () => {
-    await MemoryEntityStore.create().attach().connect();
-    const store = entityStores.get('main') as MemoryEntityStore;
+    await MemoryRecordStore.create().attach().connect();
+    const store = recordStores.get('main') as MemoryRecordStore;
     Object.defineProperty(store, 'capabilities', {
       get: () => ({ hasUniqueIndexes: false, hasTransactions: false }),
     });
@@ -72,7 +68,7 @@ describe('regular expressions in the process', () => {
       assert.equal(storeCheck.test(pattern, long), false, pattern);
       assert.equal(storeCheck.test(pattern, `${long}b`), true, pattern);
     }
-    const store = MemoryEntityStore.create().attach();
+    const store = MemoryRecordStore.create().attach();
     await store.connect();
     const texts_ = store.collection('texts');
     await texts_.insert('long', { body: long });
@@ -179,7 +175,7 @@ class DownConnection extends TestConnection {
 /** The pool of that package, by name. */
 const pool = new Map<string, unknown>();
 
-class TestPooledStore extends PooledEntityStore<TestConnection> {
+class TestPooledStore extends PooledRecordStore<TestConnection> {
   constructor(given?: string | TestConnection | ReturnType<typeof token<TestConnection>>) {
     super('test', undefined, given, TestConnection);
   }
@@ -206,7 +202,7 @@ class TestPooledStore extends PooledEntityStore<TestConnection> {
 
 /** An adapter that runs on a client per request too. */
 class PerRequestPooledStore extends TestPooledStore {
-  protected override get connectionScopes(): readonly EntityConnectionScope[] {
+  protected override get connectionScopes(): readonly RecordConnectionScope[] {
     return ['process', 'request'];
   }
 }
@@ -261,10 +257,10 @@ describe('a store over a connection of another pool', () => {
   test('[entity-t392] native before connect and a connection of another class are developer errors', async () => {
     pool.set('main', {});
     const store = new TestPooledStore();
-    assert.equal(await keyOf(() => store.native), 'leyyo.entity.store.not-connected');
-    assert.equal(await keyOf(() => store.connect()), 'leyyo.entity.store.wrong-connection');
+    assert.equal(await keyOf(() => store.native), 'leyyo.record.store.not-connected');
+    assert.equal(await keyOf(() => store.connect()), 'leyyo.record.store.wrong-connection');
     pool.set('main', null);
-    assert.equal(await keyOf(() => store.connect()), 'leyyo.entity.store.wrong-connection');
+    assert.equal(await keyOf(() => store.connect()), 'leyyo.record.store.wrong-connection');
   });
 
   test('[entity-t644] the store takes the connection scope of its connection and refuses one its adapter does not run', async () => {
@@ -282,7 +278,7 @@ describe('a store over a connection of another pool', () => {
     await assert.rejects(
       refused.connect(),
       testMatch.error({
-        code: 'leyyo.entity.store.unsupported-scope',
+        code: 'leyyo.record.store.unsupported-scope',
         params: { store: 'main', tech: 'test', scope: 'request', scopes: ['process'] },
       }),
     );
@@ -292,7 +288,7 @@ describe('a store over a connection of another pool', () => {
     await accepted.connect();
     assert.equal(accepted.isConnected, true);
     assert.equal(accepted.native, perRequest);
-    assert.equal(MemoryEntityStore.create('scoped').attach().connectionScope, 'process');
+    assert.equal(MemoryRecordStore.create('scoped').attach().connectionScope, 'process');
   });
 
   test("[entity-t393] a connection that cannot open comes out through the adapter's mapping", async () => {
@@ -305,11 +301,11 @@ describe('a store over a connection of another pool', () => {
 
 describe('the schema of a store', () => {
   afterEach(() => {
-    entityStores.$testReset();
+    recordStores.$testReset();
   });
 
   test('[entity-t752] connect makes no collection and no index; only ensureCollection and ensureIndex do', async () => {
-    const store = MemoryEntityStore.create('lazy-schema').strictSchema(true).attach();
+    const store = MemoryRecordStore.create('lazy-schema').strictSchema(true).attach();
     await store.connect();
     const notes = store.collection('notes');
     testMatch.same(await notes.inspect(), { hasCollection: false, indexes: [] });

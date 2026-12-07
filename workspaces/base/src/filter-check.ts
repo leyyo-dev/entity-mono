@@ -21,7 +21,7 @@ import {
   VALUE_NAME,
   storeCheck,
   type FilterFieldType,
-} from './store/query.ts';
+} from '@leyyo/record';
 import { entityMeta, type RefNode } from './meta.ts';
 
 /**

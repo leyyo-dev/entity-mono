@@ -37,7 +37,7 @@ Stability: experimental, no stability promise yet.
 
 # @leyyo/entity-clickhouse
 
-A replica of entity records on ClickHouse, for reports and BI: an entity store of
+A replica of entity records on ClickHouse, for reports and BI: a record store of
 `@leyyo/entity` over a database of `@leyyo/columnar-clickhouse`, and `ClickhouseEntityMirror`,
 which copies the records from the store that owns them through the outbox (change data capture,
 never a second write of the repository; entity-t430). The design is section 12.1 of entity-mono's
@@ -49,7 +49,7 @@ npm install @leyyo/core @leyyo/columnar @leyyo/columnar-clickhouse @leyyo/entity
 
 ```ts
 ColumnarClickhouse.create('main').configure(COLUMNAR_CLICKHOUSE_CONFIG).attach();
-ClickhouseEntityStore.create('analytics').database('main').attach();
+ClickhouseRecordStore.create('analytics').database('main').attach();
 
 // In every pod of the service that owns the entities (Couchbase, ...):
 const mirror = new ClickhouseEntityMirror({ store: 'analytics' }); // or { entities: [Sale] }

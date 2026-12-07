@@ -8,14 +8,15 @@ import {
   RawDeniedError,
   Entity,
   entityContext,
-  entityStores,
   Filterable,
   Sortable,
   FilterFieldError,
   repositories,
   type Repo,
 } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { veloBranches, veloFactories, veloFqns } from '@leyyo/test-velo';
 
 // The rental e-bike fleet of Velo: each rental belongs to the branch whose dock it left.
@@ -61,7 +62,7 @@ let granted: string[] = [];
 const byBranch = new Map<string, string[]>();
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({
     client: () => 'velo-ops',
     user: () => 'arjun-mehta',
@@ -93,7 +94,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();

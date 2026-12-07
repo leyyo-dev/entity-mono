@@ -6,7 +6,7 @@ import {
   type StoreHaving,
   type StoreScalar,
   type StoreWhere,
-} from '@leyyo/entity';
+} from '@leyyo/record';
 
 // The JSONType values of numbers.
 const NUMBER_TYPES = "('Int64', 'UInt64', 'Double')";

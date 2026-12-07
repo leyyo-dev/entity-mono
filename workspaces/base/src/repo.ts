@@ -32,23 +32,23 @@ import { cache, type CacheBase } from '@leyyo/cache';
 import { uuidTool } from '@leyyo/util-uuid';
 import { retryTool } from '@leyyo/util-retry';
 import {
-  ENTITY_DEFAULT_NAME,
+  RECORD_DEFAULT_NAME,
   StoreChangedError,
   StoreExistsError,
   StoreMissingError,
   StoreRegexLimitError,
-  entityStores,
+  recordStores,
   type StoreCollection,
   type StoreCondition,
   type StoreHaving,
   type StoreOrder,
   type StoreRecord,
-  type EntityStore,
+  type RecordStore,
   type StoreTransaction,
   type StoreValue,
   type StoreScalar,
   type StoreWhere,
-} from './store/index.ts';
+} from '@leyyo/record';
 import {
   LookupKeyItems,
   type MoneyDimension,
@@ -67,7 +67,7 @@ import type { CascadeAction } from './cascade-action.ts';
 import { entityContext } from './context.ts';
 import { clients, users } from './sys-user-hooks.ts';
 import { queryFilters, type QueryFilterAnswer, type QueryUse } from './query-filter.ts';
-import { storeMatcher } from './store/matcher.ts';
+import { storeMatcher } from '@leyyo/record';
 import { datePartsTool } from './date-parts.ts';
 import { searchCopy } from './search-copy.ts';
 import { reportYaml } from './report-yaml.ts';
@@ -163,7 +163,7 @@ export interface BulkOptions {
 
 /** Where a repository keeps its records. */
 export interface RepoOptions {
-  /** The entity store, by name; `main` when missing. */
+  /** The record store, by name; `main` when missing. */
   readonly store?: string;
   /** The collection of the records. */
   readonly collection: string;
@@ -197,7 +197,7 @@ export interface RepoOptions {
 
 /** Where a repository keeps its records, its trash records and its events, defaults filled in. */
 export interface RepoStorage {
-  /** The entity store, by name. */
+  /** The record store, by name. */
   readonly store: string;
   /** The collection of the records (with their unique key documents and id counters). */
   readonly collection: string;
@@ -573,7 +573,7 @@ export abstract class Repo<
   // The reads waiting for the end of the tick, by isolation.
   private readonly _batches = new Map<string, ReadBatch>();
   private _isVerified = false;
-  private _checkedStore: EntityStore | undefined;
+  private _checkedStore: RecordStore | undefined;
   private _usedCache: CacheBase | undefined;
   // The keys a running transaction inserts, with the field each one claims.
   private readonly _claims = new WeakMap<StoreTransaction, Map<string, string>>();
@@ -620,7 +620,7 @@ export abstract class Repo<
   get storage(): RepoStorage {
     const o = this._options;
     return {
-      store: o.store ?? ENTITY_DEFAULT_NAME,
+      store: o.store ?? RECORD_DEFAULT_NAME,
       collection: o.collection,
       trashCollection: o.trashCollection ?? 'trashes',
       outboxCollection: o.outboxCollection ?? 'outbox',
@@ -3958,7 +3958,7 @@ export abstract class Repo<
     return this.definition.isolation.map((name) => scalar(doc[name]));
   }
 
-  /** The shape of the ref this entity stores at a path; `undefined` past a cut cycle. */
+  /** The shape of the ref this record stores at a path; `undefined` past a cut cycle. */
   private _shapeAt(path: GraphPath): RefShape | undefined {
     const [first, ...rest] = path.hops;
     if (first === undefined) {
@@ -4300,21 +4300,21 @@ export abstract class Repo<
    * written with their unique keys, trash records and outbox events in one.
    * @throws {DeveloperError} `leyyo.entity.no-transactions` when the store has none.
    */
-  private _store(): EntityStore {
-    const store = entityStores.get(this._options.store ?? ENTITY_DEFAULT_NAME);
+  private _store(): RecordStore {
+    const store = recordStores.get(this._options.store ?? RECORD_DEFAULT_NAME);
     if (store !== this._checkedStore) {
       // The repository uses the store (`usedBy` of /infra/ready).
       connections.find('entity-store', store.name)?.use(this._userName());
       if (!store.capabilities.hasTransactions) {
         throw new DeveloperError(
           'leyyo.entity.no-transactions',
-          `The entity store ${store.name} (${store.tech}) of ${this.definition.fqn} has no transactions`,
+          `The record store ${store.name} (${store.tech}) of ${this.definition.fqn} has no transactions`,
           {
             entity: this.definition.fqn,
             store: store.name,
             driver: store.tech,
             hint: 'A write keeps the record, its unique keys, trash records and outbox events together in one transaction.',
-            fix: 'Point the repository (its store option) at an entity store whose driver has transactions; the README of the driver says which have them.',
+            fix: 'Point the repository (its store option) at a record store whose driver has transactions; the README of the driver says which have them.',
           },
         );
       }

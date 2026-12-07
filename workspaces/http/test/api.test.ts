@@ -15,7 +15,8 @@ import {
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { HttpApi, routesOf } from '@leyyo/common-http';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Clonable,
   Entity,
@@ -30,8 +31,8 @@ import {
   Sortable,
   Unique,
   entitySchema,
-  entityStores,
 } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
 import { EntityApi, EntityController, EntityControllerHost } from '@leyyo/entity-http';
 import { Authenticate, PlainSecurityProvider } from '@leyyo/security';
 import { Remote } from '@leyyo/http';
@@ -172,7 +173,7 @@ beforeAll(async () => {
       },
     })
     .attach();
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ user: () => 'u1' });
   const countries = new CountryRepo();
   new ProductRepo();
@@ -190,7 +191,7 @@ afterAll(() => {
   provider.$testClear('security');
   httpServer.$testReset();
   provider.$testClear('http-server');
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });

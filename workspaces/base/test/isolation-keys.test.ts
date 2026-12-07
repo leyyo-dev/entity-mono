@@ -9,7 +9,6 @@ import {
   Entity,
   entityContext,
   entityNames,
-  entityStores,
   IsolationMissingError,
   OutboxRelay,
   Relation,
@@ -18,7 +17,9 @@ import {
   type OutboxEvent,
   type OutboxHandler,
 } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 
 @Entity('test.keys.Country', { mode: 'current' })
 class Country {
@@ -52,7 +53,7 @@ class Holder {
 
 let tenant = 't1';
 let region = 'eu';
-let store: MemoryEntityStore;
+let store: MemoryRecordStore;
 let countries: Repo;
 let items: Repo;
 // The keys of the id counters, as `collection/key`.
@@ -63,7 +64,7 @@ const keysOf = (collection: string): string[] => [...store.docs(collection).keys
 
 beforeAll(async () => {
   // A store without unique indexes, so the unique keys are documents too.
-  store = MemoryEntityStore.create().uniqueIndexes(false).isolationKeys(true).attach();
+  store = MemoryRecordStore.create().uniqueIndexes(false).isolationKeys(true).attach();
   await store.connect();
   const increment = store.increment.bind(store);
   store.increment = (key, delta, initial) => {
@@ -82,7 +83,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await store.close();
   cache.$testReset();
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
 });
@@ -90,7 +91,7 @@ afterAll(async () => {
 describe('keys that start with the isolation (hasIsolationKeys)', () => {
   test('[entity-t179] the store reports it; others keep the old layout', () => {
     assert.equal(store.hasIsolationKeys, true);
-    assert.equal(MemoryEntityStore.create('plain').attach().hasIsolationKeys, false);
+    assert.equal(MemoryRecordStore.create('plain').attach().hasIsolationKeys, false);
   });
 
   test('[entity-t180] a record, its unique key and its id counter start with the isolation', async () => {

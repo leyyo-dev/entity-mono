@@ -10,14 +10,15 @@ import {
   Entity,
   entityContext,
   entityMeta,
-  EntityStoreHost,
-  entityStores,
+  EntityRepoHost,
   Filterable,
   repositories,
   Unique,
   type Repo,
 } from '@leyyo/entity';
-import { MemoryEntityStore, repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   dataProtection,
   keyRing,
@@ -51,7 +52,7 @@ const LONG_ISOLATION = 'organizationUnitOfTheAccountHolderOfTheCustomerGroup';
 
 let tenant = 't1';
 let unit = 'u1';
-let store: MemoryEntityStore;
+let store: MemoryRecordStore;
 let customers: Repo;
 let memory: CacheMemory;
 
@@ -67,7 +68,7 @@ beforeAll(async () => {
   });
   dataProtection.configure({ store: new MemoryKeyStore() });
   await keyRing.refresh();
-  store = MemoryEntityStore.create().attach();
+  store = MemoryRecordStore.create().attach();
   await store.connect();
   memory = CacheMemory.create('main').configure({ prefix: 'encrypted' }).attach();
   await memory.connect();
@@ -85,7 +86,7 @@ afterEach(() => {
 afterAll(async () => {
   await store.close();
   cache.$testReset();
-  entityStores.$testReset();
+  recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
   dataProtection.$testReset();
@@ -202,7 +203,9 @@ describe('encrypted fields', () => {
     dataProtection.$testReset();
     try {
       assert.equal(
-        await testTool.rejectionCodeOf(new EntityStoreHost().connect()),
+        testTool.codeOf(() => {
+          new EntityRepoHost().check();
+        }),
         'leyyo.entity.encrypted-without-protection',
       );
       assert.equal(
