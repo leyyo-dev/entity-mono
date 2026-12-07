@@ -157,6 +157,8 @@ const DEFAULT_CLOCK_REFRESH_MS = 10_000;
 const INSERT_TRIES = 3;
 /** How often a write the database stopped as a deadlock runs, and `ensure` in all. */
 const RACE_TRIES = 3;
+/** How often `modify` reads and writes again after another writer won the race. */
+const MODIFY_TRIES = 10;
 
 /**
  * A collection of system records (jobs, deliveries, leases, idempotency keys) on an entity store,
@@ -436,6 +438,73 @@ export class RecordCollection<T extends StoreValue = StoreValue> {
     await this._conflicts(key, () =>
       collection.remove(key, revision === undefined ? {} : { cas: revision }),
     );
+  }
+
+  /**
+   * Writes the record whether or not one of the key is there; returns it with its new revision.
+   * A write that loses a race to another reads again and writes again, as `modify` does.
+   * @throws {RecordConflictError} When other writers won 10 races in a row.
+   * @throws {StoreExistsError} When a unique index of the value is taken by another record.
+   */
+  async upsert(key: string, value: T): Promise<SystemRecord<T>> {
+    return this.modify(key, () => value);
+  }
+
+  /**
+   * Reads the record, hands its value (`undefined` when it is missing or expired) to `change` and
+   * writes what comes back under the revision it read: inserts it when the record was missing,
+   * removes the record when `change` returns `undefined`. When another writer got there first,
+   * it reads again and calls `change` again, so `change` is a pure function of the value it gets.
+   * Counters, sets and other read-change-write steps go through it:
+   * `modify(key, (v) => ({ count: (v?.count ?? 0) + 1 }))`. Returns the record written, or
+   * `undefined` when nothing is there afterwards.
+   * @throws {RecordConflictError} When other writers won 10 races in a row.
+   * @throws {StoreExistsError} When a unique index of the value is taken by another record.
+   */
+  async modify(key: string, change: (current: T | undefined) => T): Promise<SystemRecord<T>>;
+  async modify(
+    key: string,
+    change: (current: T | undefined) => T | undefined,
+  ): Promise<SystemRecord<T> | undefined>;
+  async modify(
+    key: string,
+    change: (current: T | undefined) => T | undefined,
+  ): Promise<SystemRecord<T> | undefined> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this._modifyOnce(key, change);
+      } catch (e) {
+        if (!(e instanceof RecordConflictError) || attempt >= MODIFY_TRIES) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  /**
+   * One read and one write of `modify`; a write that lost its race is a `RecordConflictError`.
+   */
+  private async _modifyOnce(
+    key: string,
+    change: (current: T | undefined) => T | undefined,
+  ): Promise<SystemRecord<T> | undefined> {
+    const found = await this.get(key);
+    const next = change(found?.value);
+    if (found === undefined) {
+      if (next === undefined) {
+        return undefined;
+      }
+      const inserted = await this.insertIfAbsent(key, next);
+      if (!inserted.isInserted) {
+        throw new RecordConflictError({ key, collection: this.table });
+      }
+      return inserted.record;
+    }
+    if (next === undefined) {
+      await this.remove(key, found.revision);
+      return undefined;
+    }
+    return this.update(key, next, found.revision);
   }
 
   /**

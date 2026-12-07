@@ -144,6 +144,8 @@ config.get(DelayedSchemaConfig).onStart`; its `false` keeps the start from makin
 | `insertIfAbsent(key, value)`                         | `{ isInserted, record }`: inserts, or returns the record there; an expired one is removed first, under its revision                          |
 | `update(key, value, revision)`                       | replaces at the revision read; `RecordConflictError` (409) when it moved on or is gone                                                       |
 | `remove(key, revision?)`                             | removes at the revision read, or as it is without one; `RecordConflictError` the same way                                                    |
+| `upsert(key, value)`                                 | writes the record whether or not one is there; a lost race reads and writes again                                                            |
+| `modify(key, change)`                                | reads, hands the value to `change`, writes what comes back at that revision (inserts, replaces, or removes on `undefined`); again on a race  |
 | `find({ where, orderBy, limit, offset?, select? })`  | the live records; conditions and orders only on indexed fields (`leyyo.entity.records.not-indexed`), `limit` 1 to 1000, a page with `offset` |
 | `count(where?)`                                      | how many live records match, on indexed fields: the total of a paged list                                                                    |
 | `claimDue({ limit, leaseMs, token?, where?, now? })` | claims the due records atomically (below), at the store's clock or at `now`                                                                  |
@@ -166,6 +168,13 @@ A record comes as `{ key, value, revision }`; the revision is the store's CAS.
   `insertIfAbsent` reads again, `update` and `remove` write again, up to 3 times in all; a stale
   revision stays a `RecordConflictError` (entity-t744). A feature store needs no retry of its own
   for them.
+
+- **Read, change, write.** `modify(key, (v) => ({ count: (v?.count ?? 0) + 1 }))` is a counter,
+  a set, any step that changes a record from its last value: it writes under the revision it
+  read, and when another writer got there first it reads again and calls `change` again, up to
+  10 times in all, then throws the `RecordConflictError`; so `change` is a pure function of the
+  value it gets. `upsert` is `modify` with a value that does not depend on the last one. Both run
+  on every store, by compare-and-set; writers at once lose no change (entity-t801, entity-t802).
 
 - **TTL.** The TTL field holds the time the record expires (milliseconds since the epoch). An
   expired record reads as missing at once (`get`, `find`, `insertIfAbsent`, `claimDue`), whether

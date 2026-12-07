@@ -112,6 +112,39 @@ export function recordStoreSuite(create: RecordStoreSuiteFactory): void {
       );
     });
 
+    test('[entity-t801] upserts a missing and a present record, and modify inserts, changes and removes', async () => {
+      const records = await define('upserts');
+      const first = await records.upsert('a', { state: 'new', n: 1 });
+      const second = await records.upsert('a', { state: 'done', n: 2 });
+      assert.notEqual(second.revision, first.revision);
+      assert.equal((await records.get('a'))?.value.n, 2);
+      assert.equal(await records.modify('b', () => undefined), undefined);
+      const made = await records.modify('b', (v) => ({ state: 'new', n: (v?.n ?? 0) + 1 }));
+      assert.equal(made.value.n, 1);
+      await records.modify('b', (v) => ({ state: 'new', n: (v?.n ?? 0) + 1 }));
+      assert.equal((await records.get('b'))?.value.n, 2);
+      assert.equal(await records.modify('b', () => undefined), undefined);
+      assert.equal(await records.get('b'), undefined);
+    });
+
+    test(
+      '[entity-t802] modifies at once from many writers without losing a change',
+      async () => {
+        const records = await define('counter');
+        const writers = 5;
+        const rounds = 4;
+        await Promise.all(
+          Array.from({ length: writers }, async () => {
+            for (let round = 0; round < rounds; round++) {
+              await records.modify('c', (v) => ({ state: 'count', n: (v?.n ?? 0) + 1 }));
+            }
+          }),
+        );
+        assert.equal((await records.get('c'))?.value.n, writers * rounds);
+      },
+      SETUP_MS,
+    );
+
     test('[entity-t697] finds by indexed fields within a limit', async () => {
       const records = await define('queries');
       for (let n = 1; n <= 5; n++) {
