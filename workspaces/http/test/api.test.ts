@@ -649,8 +649,10 @@ describe('lists and lookups', () => {
       [{ or: [{ name: 'name', op: 'eq', values: ['Bike'] }] }],
       [{ or: [{ name: 'name', op: 'eq', values: ['Bike'] }, { or: [] }] }],
     ]) {
+      // The shape of a group is the body's, refused as a wrong `op` is: 422 (the repository's own
+      // checks of names and operators answer 400).
       const refused = await call('POST', '/filter', { where });
-      assert.ok(refused.status >= 400 && refused.status < 500, JSON.stringify(where));
+      assert.equal(refused.status, 422, JSON.stringify(where));
     }
   });
 

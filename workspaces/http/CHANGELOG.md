@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.50 (2026-12-10)
+
+entity-http: an OR group needs two conditions (minItems: 2, a 422 as other shape errors)
+
 ## 2.0.49 (2026-12-10)
 
 entity: OR groups in the where of a list filter

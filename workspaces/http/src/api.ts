@@ -114,6 +114,14 @@ const MaxItems = defineValidator<number>({
   properties: { 'json-schema': (max) => ({ maxItems: max }) },
 });
 
+/** A list has at least this many items; fewer is a `ValidationError` (4xx) of the input. */
+const MinItems = defineValidator<number>({
+  fqn: 'leyyo.entity.http.MinItems',
+  message: 'Must have at least {{min}} items',
+  check: (value, min) => (Array.isArray(value) && value.length < min ? { min } : undefined),
+  properties: { 'json-schema': (min) => ({ minItems: min }) },
+});
+
 /** A condition of `POST .../filter` and `.../report`; the repository checks the rest (`pag.2.8`). */
 class FilterConditionDto {
   @Field('leyyo.core.PlainText')
@@ -127,7 +135,9 @@ setFqn(FilterConditionDto, 'leyyo.entity.http.FilterConditionDto');
 
 /** Conditions of `POST .../filter` joined with OR: one of them holds (two at least). */
 class FilterGroupDto {
+  // A group of one condition is that condition: refused as the shape of a group is (pag.6.2).
   @Field(arrayType(toNode(FilterConditionDto)))
+  @MinItems(2)
   or!: FilterCondition[];
 }
 setFqn(FilterGroupDto, 'leyyo.entity.http.FilterGroupDto');
