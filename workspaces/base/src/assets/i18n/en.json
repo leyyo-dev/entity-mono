@@ -35,6 +35,7 @@
     "RecordNotFoundError": "{{entity}} {{id}} was not found",
     "RecordOutOfReachError": "{{entity}} {{id}} would be out of your reach",
     "RecordActionDeniedError": "{{entity}} {{id}} does not allow {{action}} now",
+    "StateTransitionDeniedError": "{{entity}} {{id}} cannot move {{field}} from {{from}} to {{to}}",
     "RawDeniedError": "Reading {{entity}} as stored needs the permission {{permission}}",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",

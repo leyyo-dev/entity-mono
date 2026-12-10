@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.83 (2026-12-10)
+
+entity: an update moves a field only along its @Transitions (doc-203)
+
 ## 2.0.82 (2026-12-10)
 
 entity: the list-info rule itself (left out of the last commit)

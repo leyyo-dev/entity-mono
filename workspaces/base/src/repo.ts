@@ -26,6 +26,7 @@ import {
   type AnyClass,
   type DtoClass,
   type ErrorParams,
+  type TransitionMap,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
 import { cache, type CacheBase } from '@leyyo/cache';
@@ -85,6 +86,7 @@ import { IsolationMissingError } from './errors/isolation-missing.error.ts';
 import { FieldNotWritableError } from './errors/field-not-writable.error.ts';
 import { RecordNotFoundError } from './errors/record-not-found.error.ts';
 import { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
+import { StateTransitionDeniedError } from './errors/state-transition-denied.error.ts';
 import { RecordActionDeniedError } from './errors/record-action-denied.error.ts';
 import { RawDeniedError } from './errors/raw-denied.error.ts';
 import { RelationNotFoundError } from './errors/relation-not-found.error.ts';
@@ -579,6 +581,8 @@ export abstract class Repo<
   private _lostDropped = 0;
   private _replayedAt = 0;
   private _replaying: Promise<void> | undefined;
+  /** The fields with `@Transitions` and their maps (`_transitions`). */
+  private _transitionMaps: ReadonlyMap<string, TransitionMap> | undefined;
   // The reads waiting for the end of the tick, by isolation.
   private readonly _batches = new Map<string, ReadBatch>();
   private _isVerified = false;
@@ -1713,6 +1717,7 @@ export abstract class Repo<
     // drops (system fields) are checked as given, so they are refused, not dropped.
     this._guard(id, current, { ...changes, ...patch }, options.unset ?? []);
     const unset = (options.unset ?? []).filter((n) => !this._isProtected(n));
+    this._checkTransitions(id, current, patch, unset);
     // The field rules of the caller: a field set, changed or cleared (`unset`) by this write.
     fieldGuard.authorizeWrite(this.cls, current, {
       ...patch,
@@ -5605,6 +5610,55 @@ export abstract class Repo<
    * Refuses an action the state of the record does not allow (`actionsOf`).
    * @throws {RecordActionDeniedError}
    */
+  /**
+   * Refuses a change that moves a field with `@Transitions` of `@leyyo/core` along a transition
+   * its map does not have, from the stored state to the new one; clearing a stored state is no
+   * transition. A field without a stored state takes any state (doc-203).
+   * @throws {StateTransitionDeniedError}
+   */
+  private _checkTransitions(
+    id: string | number,
+    current: EntityDocument,
+    patch: EntityDocument,
+    unset: readonly string[],
+  ): void {
+    for (const [field, map] of this._transitions()) {
+      const from = current[field];
+      const isCleared = unset.includes(field);
+      if (typeof from !== 'string' || (!isCleared && !Object.hasOwn(patch, field))) {
+        continue;
+      }
+      const to = isCleared ? undefined : patch[field];
+      if (to === from) {
+        continue;
+      }
+      if (typeof to !== 'string' || !(map[from] ?? []).includes(to)) {
+        throw new StateTransitionDeniedError({
+          entity: this.definition.fqn,
+          id,
+          field,
+          from,
+          to: typeof to === 'string' ? to : '(none)',
+        });
+      }
+    }
+  }
+
+  /** The fields with `@Transitions` and their maps, read once. */
+  private _transitions(): ReadonlyMap<string, TransitionMap> {
+    if (this._transitionMaps === undefined) {
+      const maps = new Map<string, TransitionMap>();
+      for (const spec of fieldsOf(this.cls)) {
+        const rule = spec.validators.find((v) => v.spec.fqn === 'leyyo.core.Transitions');
+        if (rule !== undefined) {
+          maps.set(spec.name, rule.options as TransitionMap);
+        }
+      }
+      this._transitionMaps = maps;
+    }
+    return this._transitionMaps;
+  }
+
   private _checkState(action: string, doc: T): void {
     if (this.actionsOf !== undefined && !this.actionsOf(doc, [action]).includes(action)) {
       throw new RecordActionDeniedError({ entity: this.definition.fqn, id: doc['id'], action });

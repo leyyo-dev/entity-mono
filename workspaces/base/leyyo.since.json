@@ -72,6 +72,7 @@
   "leyyo.entity.RevisionSettings.maxRetryDelayMs": "2.0.0",
   "leyyo.entity.RevisionSettings.retryDelayMs": "2.0.0",
   "leyyo.entity.SearchLevel": "2.0.0",
+  "leyyo.entity.StateTransitionDeniedError": "2.0.0",
   "leyyo.entity.SysUserDto": "2.0.0",
   "leyyo.entity.SysUserDto.actor": "2.0.0",
   "leyyo.entity.SysUserDto.client": "2.0.0",

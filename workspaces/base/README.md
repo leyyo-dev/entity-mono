@@ -240,6 +240,11 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   `repo.actionRules(candidates)` with `repo.actionsFor(doc, rules)` the `_actions` of each record;
   `actionsOf(doc, allowed)` of a repository narrows them by the record's state and refuses the same
   writes with `RecordActionDeniedError` (design sections 7.3 and 7.4).
+- A field with `@Transitions` of `@leyyo/core` (`{ draft: ['sent'], sent: ['done', 'draft'], done:
+[] }`) moves only along its map: `update` refuses a move from the stored state to one the map
+  does not list, and clearing a stored state, with `StateTransitionDeniedError` (409; entity-t813).
+  A record without a stored state takes any state of the map. The map is data only, so the UI
+  descriptor gives it to the front end as it is (doc-203).
 
 ## Lifecycle events
 
