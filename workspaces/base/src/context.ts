@@ -182,7 +182,7 @@ class EntityContextImpl implements EntityContext {
         'Tell entityContext.use({ exchange }) where currencies and rates come from',
         {
           hint: '@Exchange fields store each amount in every exchange currency, at the rates of a day, from one ExchangeSource.',
-          fix: "At startup: entityContext.use({ exchange: { currencies: ['try', 'usd'], rates: (day, from) => rateService.of(day, from) } }).",
+          fix: "At startup: entityContext.use({ exchange: { currencies: ['TRY', 'USD'], rates: (day, from) => rateService.of(day, from) } }).",
         },
       );
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.78 (2026-12-10)
+
+entity: exchange currencies in upper case in the docs and the setup hint
+
 ## 2.0.77 (2026-12-10)
 
 entity: relation written into x-leyyo

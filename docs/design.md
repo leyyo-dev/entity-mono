@@ -536,7 +536,7 @@ total!: MoneyDimension<ExchangeCurrency>;
 //           values: { try: 3450, usd: 100, eur: 86.25, inr: 8625 } }
 ```
 
-- `MoneyDimension` is in `@leyyo/entity-types`, generic over the currency so it needs no dependency; the currencies are `ExchangeCurrency` of `@leyyo/caller-geo` (`try`, `usd`, `eur`, `inr`, lower case like every literal). The list may grow, never shrink; a test of caller-geo fails when a published value is gone.
+- `MoneyDimension` is in `@leyyo/entity-types`, generic over the currency so it needs no dependency; the currencies are `ExchangeCurrency` of `@leyyo/caller-geo` (`TRY`, `USD`, `EUR`, `INR`, upper case like the ISO 4217 codes of `CurrencyCode` they are a part of). The list may grow, never shrink; a test of caller-geo fails when a published value is gone.
 - The application gives the currencies and the rates once: `entityContext.use({ exchange: { currencies: ExchangeCurrencyItems, rates: (day, from) => ... } })`; `rates` says what one unit of `from` is worth in each currency on a day. Where the rates come from (a central bank, a service) is the application's business.
 - Clients write `currency` (`{ id }`, an enum value is an object) and `amount`; the repository writes `values` and `rateAt`, input for them is ignored. The day is the UTC day of the `at` field, else of the write.
 - Historical: the values stay while the amount, the currency and the day stay, also when rates change later. A changed one computes them again.
