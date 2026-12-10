@@ -24,6 +24,7 @@ import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
 import { listInfo } from './list-info.ts';
+import { fileInfo } from './file-info.ts';
 import { relationInfo } from './relation-info.ts';
 import { RelationRoleItems, type RelationRole } from '@leyyo/entity-types';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
@@ -167,6 +168,12 @@ export interface FileRelationOptions {
    * (`FileRefWrap`); reads give `{ lookup: FileLookup, custom }` (`FileWrap`).
    */
   readonly isWrapped?: boolean;
+  /**
+   * The DTO of the values of the file's use (`custom`) of a wrapped file: `custom: () => Caption`.
+   * The UI descriptor gives its FQN as `fileFields` and describes it, so a form shows its fields
+   * (doc-209); needs `isWrapped`.
+   */
+  readonly custom?: () => AnyClass;
 }
 
 /** Options of `@Exchange`. */
@@ -714,6 +721,16 @@ export const Polymorphic = polymorphicDef.factory((options: PolymorphicOptions =
 );
 
 const fileRelationDef = fieldDef<FileRelationOptions>('FileRelation', (o) => {
+  if (o.custom !== undefined && (typeof o.custom !== 'function' || o.isWrapped !== true)) {
+    throw new DeveloperError(
+      'leyyo.entity.invalid-file-relation',
+      'The custom values of a file relation are of a wrapped file, given as a function of their DTO',
+      {
+        hint: 'Only a wrapped file ({ lookup, custom }) has values of its use; custom names their DTO lazily, like the target of @Relation.',
+        fix: '@FileRelation({ isWrapped: true, custom: () => Caption }).',
+      },
+    );
+  }
   if (o.hook !== undefined && !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(o.hook)) {
     throw new DeveloperError(
       'leyyo.entity.invalid-file-relation',
@@ -736,8 +753,21 @@ const fileRelationDef = fieldDef<FileRelationOptions>('FileRelation', (o) => {
  * entity's service needs the hook attached at its start.
  * @throws {DeveloperError} `leyyo.entity.invalid-file-relation`.
  */
-export const FileRelation = fileRelationDef.factory((options: FileRelationOptions = {}) =>
-  fileRelationDef.decorate(options),
+export const FileRelation = fileRelationDef.factory(
+  (options: FileRelationOptions = {}): UniversalDecorator => {
+    // Made at once, so wrong options fail when the factory is called.
+    const decorate = fileRelationDef.decorate(options);
+    return (value, context) => {
+      decorate(value, context);
+      if (context.kind === 'field' || context.kind === 'accessor') {
+        fileInfo.decorate(context, {
+          isMany: options.isMany === true,
+          isWrapped: options.isWrapped === true,
+          ...(options.custom === undefined ? {} : { custom: options.custom }),
+        });
+      }
+    };
+  },
 );
 
 const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {

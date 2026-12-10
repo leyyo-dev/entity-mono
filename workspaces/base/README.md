@@ -75,13 +75,17 @@ stripeCustomerId!: string;
   field. `@Polymorphic()` stores a record of any entity as `{ entity, id }`.
 - Going out, views name every relation with the lookup of its source; a missing or unreadable source
   is `{ id: '55', name: '?55' }`.
-- `@FileRelation()` (`{ hook, isMany, isWrapped }`) keeps a file of the file service behind a file
+- `@FileRelation()` (`{ hook, isMany, isWrapped, custom }`) keeps a file of the file service behind a file
   hook of `@leyyo/file`: `{ id }`, a list, or `{ lookup: { id }, custom }`. A write checks the files
   it gains and leaves one `entity.files-changed` in its transaction (the files to claim and to
   release per hook), which `EntityWorker` hands to the hook after the write; a removed record
   releases all its files, a trashed one keeps them. Views give the `FileLookup` of each file (a wrap
   its lookup and `custom`). The hook must be attached at the start; `@leyyo/entity` finds it on
   `globalThis` and never imports `@leyyo/file` (entity-t749).
+  Its JSON Schema names the widget, `file` or `multi-file` (`x-leyyo.widgets`), and
+  `x-leyyo.file` (`isMany`, `isWrapped`); a wrapped file may name the DTO of its `custom` values,
+  `custom: () => Caption`, which the UI descriptor of `@leyyo/doc` gives as `fileFields` and
+  describes (entity-t814). The DTO describes the values for a form; a write does not check them.
 - Each target is read once per write, view list or report (`getMany` in parts of 500, reads of a
   tick joined, the call's `asl.memo`, a local lookup cache of 5 minutes: `RelationSettings`; entity-t272, entity-t273).
 - Lookups can be shared by the pods of a service through a cache connection of `@leyyo/cache`, each

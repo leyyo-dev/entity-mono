@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.84 (2026-12-10)
+
+entity: a file relation writes its widget and its custom DTO into its schema (doc-209)
+
 ## 2.0.83 (2026-12-10)
 
 entity: an update moves a field only along its @Transitions (doc-203)

@@ -1,8 +1,16 @@
 import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, fieldsOf, PartialType, type AnyClass } from '@leyyo/core';
+import { Dto, Field, fieldsOf, Fqn, PartialType, type AnyClass } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { Entity, entityMeta, Filterable, Inverse, Relation, Unique } from '@leyyo/entity';
+import {
+  Entity,
+  entityMeta,
+  FileRelation,
+  Filterable,
+  Inverse,
+  Relation,
+  Unique,
+} from '@leyyo/entity';
 
 @Entity('test.kinds.Company', { mode: 'current' })
 class Company {
@@ -257,5 +265,41 @@ describe('relation schema', () => {
     testMatch.same(schemaOf(PartialType(Line), 'order'), {
       'x-leyyo': { relation: { target: 'test.kinds.Order', kind: 'many-to-one', role: 'parent' } },
     });
+  });
+});
+
+describe('file relation schema', () => {
+  test('[entity-t814] a file relation gives its widget and, wrapped, the DTO of its custom values', () => {
+    @Fqn('test.kinds.Caption')
+    @Dto()
+    class Caption {
+      @Field('string')
+      text!: string;
+    }
+    @Entity('test.kinds.Album', { mode: 'current' })
+    class Album {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('object | undefined')
+      @FileRelation()
+      cover?: unknown;
+      @Field('object[] | undefined')
+      @FileRelation({ isMany: true })
+      photos?: unknown;
+      @Field('object | undefined')
+      @FileRelation({ isWrapped: true, custom: () => Caption })
+      manual?: unknown;
+    }
+    testMatch.same(schemaOf(Album, 'cover'), { 'x-leyyo': { widgets: ['file'], file: {} } });
+    testMatch.same(schemaOf(Album, 'photos'), {
+      'x-leyyo': { widgets: ['multi-file'], file: { isMany: true } },
+    });
+    testMatch.same(schemaOf(Album, 'manual'), {
+      'x-leyyo': { widgets: ['file'], file: { isWrapped: true, custom: 'test.kinds.Caption' } },
+    });
+    assert.equal(
+      testTool.codeOf(() => FileRelation({ custom: () => Caption })),
+      'leyyo.entity.invalid-file-relation',
+    );
   });
 });
