@@ -11,7 +11,8 @@
   "leyyo.entity.DerivedWhen": {
     "insert": "On insert",
     "always": "Always",
-    "if-empty": "When empty"
+    "if-empty": "When empty",
+    "read": "On read, never stored"
   },
   "leyyo.entity.OnDelete": {
     "keep": "Keep",

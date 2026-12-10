@@ -188,7 +188,7 @@ export interface ExchangeOptions {
 export interface DerivedOptions {
   /** The fields the value is computed from; a write of one of them computes it again. */
   readonly from: readonly string[];
-  /** When it is computed; `always` by default. */
+  /** When it is computed; `always` by default; `read` is never stored. */
   readonly when?: DerivedWhen;
 }
 
@@ -796,6 +796,10 @@ const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
 
 /**
  * A value computed from other fields: `@Derived((d) => slug(d.name), { from: ['name'], when: 'insert' })`.
+ * With `when: 'read'` it is never stored: it is computed while an answer is made, only when the
+ * answer holds it (the whole record, or `fields` naming it; its `from` fields are read for it), a
+ * value in a write body is ignored, and it can be neither filtered nor sorted by
+ * (`@Derived((d) => yearsSince(d.birthDate), { from: ['birthDate'], when: 'read' })` for `age`).
  * @throws {DeveloperError} `leyyo.entity.invalid-derived`.
  */
 export const Derived = derivedDef.factory(

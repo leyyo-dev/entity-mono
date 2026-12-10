@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.86 (2026-12-11)
+
+base: @Derived with when 'read', computed on answer and never stored (entity-828)
+
 ## 2.0.85 (2026-12-10)
 
 entity: OR groups in the where of a list filter

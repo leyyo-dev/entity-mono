@@ -9,6 +9,7 @@
   "leyyo.entity.DerivedWhen#always": "2.0.0",
   "leyyo.entity.DerivedWhen#if-empty": "2.0.0",
   "leyyo.entity.DerivedWhen#insert": "2.0.0",
+  "leyyo.entity.DerivedWhen#read": "2.0.0",
   "leyyo.entity.EntityCacheSettings": "2.0.0",
   "leyyo.entity.EntityCacheSettings.canClearFromHub": "2.0.0",
   "leyyo.entity.EntityCacheSettings.lostMax": "2.0.0",

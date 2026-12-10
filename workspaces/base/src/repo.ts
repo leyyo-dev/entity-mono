@@ -572,6 +572,8 @@ export abstract class Repo<
   /** The entity's `@Field`s, each optional: what `_typed` checks a write against; made once. */
   private _inputDto: DtoClass | undefined;
   private readonly _flights = new Map<string, Promise<T | undefined>>();
+  /** The records `pick` cut: their fields computed on read are those they asked for. */
+  private readonly _picked = new WeakSet<object>();
   /**
    * The clears of the cache that failed while it was unavailable, by record key, oldest first; done
    * again once the cache answers (`_replay`).
@@ -1120,10 +1122,12 @@ export abstract class Repo<
     // `_schema` comes too, so `_read` sees which records need an upgrade.
     // Across isolations a record's isolation comes too: its encrypted fields are opened with it.
     const isolationPaths = iso === undefined ? this.definition.isolation : [];
+    // A field computed on read is no stored path: its sources are read in its place (entity-828).
+    const readPaths = this._withSources(window.select);
     const select =
-      window.select === undefined
+      readPaths === undefined
         ? {}
-        : { select: [...new Set(['id', '_schema', ...isolationPaths, ...window.select])] };
+        : { select: [...new Set(['id', '_schema', ...isolationPaths, ...readPaths])] };
     const filter = await this._filter('list');
     if (filter === 'none') {
       return { items: [], pagination: { limit, offset, total: 0 } };
@@ -1147,7 +1151,7 @@ export abstract class Repo<
           return record === undefined ? [] : [record];
         });
         return {
-          items: await this._readFound(ordered.slice(offset, offset + limit), window.select),
+          items: await this._readFound(ordered.slice(offset, offset + limit), readPaths),
           pagination: { limit, offset, total: ordered.length },
         };
       }
@@ -1159,7 +1163,7 @@ export abstract class Repo<
       ]),
     );
     return {
-      items: await this._readFound(records, window.select),
+      items: await this._readFound(records, readPaths),
       pagination: { limit, offset, total },
     };
   }
@@ -1311,11 +1315,63 @@ export abstract class Repo<
     return problems;
   }
 
-  /** The record cut to the paths of `select` (`selectOf`) and `id`; the whole record without it. */
+  /**
+   * The record cut to the paths of `select` (`selectOf`) and `id`; the whole record without it.
+   * A field computed on read (`@Derived` with `when: 'read'`) that `select` names is computed
+   * before the cut, from sources the cut may leave out (entity-828).
+   */
   pick(doc: T, select: readonly string[] | undefined): T {
-    return select === undefined
-      ? doc
-      : (storeMatcher.project(doc, [...new Set(['id', ...select])]) as T);
+    if (select === undefined) {
+      return doc;
+    }
+    const onRead = this._onRead().filter((f) => select.includes(f.name));
+    const source = onRead.length === 0 ? doc : { ...doc };
+    for (const field of onRead) {
+      (source as EntityDocument)[field.name] = this._computeOnRead(field, source);
+    }
+    const picked = storeMatcher.project(source, [...new Set(['id', ...select])]) as T;
+    this._picked.add(picked);
+    return picked;
+  }
+
+  /** The fields computed on read (`@Derived` with `when: 'read'`), never stored. */
+  private _onRead(): readonly EntityField[] {
+    return [...this.definition.fields.values()].filter((f) => f.derived?.when === 'read');
+  }
+
+  /** The value of a field computed on read; a compute that throws leaves it out. */
+  private _computeOnRead(field: EntityField, doc: EntityDocument): unknown {
+    try {
+      return field.derived?.compute(doc);
+    } catch (e) {
+      log.warn('a field computed on read failed; it is left out of the answer', {
+        entity: this.definition.fqn,
+        field: field.name,
+        error: e,
+      });
+      return undefined;
+    }
+  }
+
+  /**
+   * The paths a store read takes for `select`: those of a field computed on read replaced by its
+   * sources (entity-828); `undefined` stays the whole record.
+   */
+  private _withSources(select: readonly string[] | undefined): readonly string[] | undefined {
+    if (select === undefined) {
+      return undefined;
+    }
+    const onRead = this._onRead().filter((f) => select.includes(f.name));
+    if (onRead.length === 0) {
+      return select;
+    }
+    const names = new Set(onRead.map((f) => f.name));
+    return [
+      ...new Set([
+        ...select.filter((p) => !names.has(p)),
+        ...onRead.flatMap((f) => f.derived?.from ?? []),
+      ]),
+    ];
   }
 
   /**
@@ -2616,6 +2672,16 @@ export abstract class Repo<
       // Of the repository's own fields only the revision is sent (the leyyo rule `pag.3`).
       if (!k.startsWith('_') || k === '_revision') {
         out[k] = this.definition.fields.get(k)?.flags.isI18n === true ? this._text(v) : v;
+      }
+    }
+    // A whole record answers its fields computed on read; a cut one (`pick`) has those it asked
+    // for already (entity-828).
+    if (!this._picked.has(doc)) {
+      for (const field of this._onRead()) {
+        const value = this._computeOnRead(field, doc);
+        if (value !== undefined) {
+          out[field.name] = value;
+        }
       }
     }
     return out;
@@ -5061,6 +5127,11 @@ export abstract class Repo<
       }
       const isNew = current === undefined;
       const sourceChanged = derived.from.some((n) => changed.includes(n));
+      if (derived.when === 'read') {
+        // Computed while an answer is made, never stored; a value in a write body is ignored.
+        Reflect.deleteProperty(doc, field.name);
+        continue;
+      }
       const run =
         (derived.when === 'insert' && isNew) ||
         (derived.when === 'always' && (isNew || sourceChanged)) ||

@@ -489,6 +489,17 @@ class EntityMetaImpl implements EntityMeta {
           },
         );
       }
+      if (field.derived?.when === 'read' && (field.flags.isFilterable || field.flags.isSortable)) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-derived',
+          `${def.fqn}.${field.name}: a field computed on read can be neither filtered nor sorted by`,
+          {
+            ...params,
+            hint: "@Derived with when: 'read' is computed while an answer is made and never stored, so the store has no value to filter or sort by.",
+            fix: `Remove @Filterable/@Sortable from ${field.name}, or store it (when: 'always') to filter or sort by it.`,
+          },
+        );
+      }
       for (const name of field.derived?.from ?? []) {
         if (!declared.has(name) || name === field.name) {
           throw new DeveloperError(

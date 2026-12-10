@@ -339,6 +339,23 @@ dataProtection.configure({ store: new EntityKeyStore() }); // @leyyo/protect, @l
   refuses to start and the repository its first use: `leyyo.entity.encrypted-without-protection`.
 - `null` and missing values are stored as they are.
 
+## Fields computed on read
+
+`@Derived(compute, { from, when })` computes a field from others. `insert`, `always` (the
+default) and `if-empty` store the value; `read` never does: the field is computed while an answer
+is made, only when the answer holds it (the whole record, or `fields` naming it), from its `from`
+fields, which a list reads for it even when `fields` names the computed field alone.
+
+```ts
+@Field('number | undefined')
+@Derived((d) => yearsSince(d.birthDate), { from: ['birthDate'], when: 'read' })
+age?: number;
+```
+
+A value of it in a write body is ignored; with `@Filterable` or `@Sortable` the entity fails its
+check (`leyyo.entity.invalid-derived`), as the store has no value to filter or sort by; a compute
+that throws leaves the field out of that answer, with a warning (entity-828, entity-t832).
+
 ## Internal fields
 
 `repo.setInternal(id, '_auth', value)` writes a field of another package on a live record (the
