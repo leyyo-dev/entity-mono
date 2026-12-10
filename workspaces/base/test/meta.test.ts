@@ -95,6 +95,7 @@ describe('definitions', () => {
     testMatch.same(fields.get('name')?.flags, {
       isFilterable: true,
       isRegexFilterable: false,
+      isFavoriteFilter: false,
       isSortable: true,
       isInHistory: true,
       isInList: false,

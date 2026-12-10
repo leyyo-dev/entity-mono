@@ -23,6 +23,7 @@ import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
+import { filterInfo } from './filter-info.ts';
 import { relationInfo } from './relation-info.ts';
 import { RelationRoleItems, type RelationRole } from './relation-role.ts';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
@@ -441,6 +442,11 @@ export interface FilterableOptions {
    * (`isRegexAllowed`).
    */
   readonly isRegex?: boolean;
+  /**
+   * The field is in the filter row of its list by default; the others are offered to add. Only
+   * for the front end: it is written into the JSON Schema (`x-leyyo.filter.isFavorite`).
+   */
+  readonly isFavorite?: boolean;
 }
 
 const filterableDef = fieldDef<FilterableOptions | undefined>('Filterable');
@@ -485,10 +491,20 @@ const inLookupDef = fieldDef<{ readonly key: LookupKey }>('InLookup', (o) => {
  * `includes` or `intersects`, an object `exists`; others are `InvalidFilterError`. A field of
  * `unknown` or of a union of several types has its values checked only. `matches` takes a `*` `?`
  * pattern of at most 100 characters; a regular expression (`/.../`) only with
- * `@Filterable({ isRegex: true })`.
+ * `@Filterable({ isRegex: true })`. The JSON Schema of the field says so, for the filter row of a
+ * front end: `x-leyyo: { filter: { ops, isFavorite?, isRegex? } }`, `ops` the operators of its
+ * type (left out when its type does not say them).
  */
-export const Filterable = filterableDef.factory((options?: FilterableOptions) =>
-  filterableDef.decorate(options),
+export const Filterable = filterableDef.factory(
+  (options?: FilterableOptions): UniversalDecorator => {
+    const decorate = filterableDef.decorate(options);
+    return (value, context) => {
+      decorate(value, context);
+      if (context.kind === 'field' || context.kind === 'accessor') {
+        filterInfo.decorate(context);
+      }
+    };
+  },
 );
 /** The field may be used to sort a list. */
 export const Sortable = sortableDef.factory(() => sortableDef.decorate());

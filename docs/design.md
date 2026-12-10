@@ -386,6 +386,7 @@ Folder, 'parent') children`. Trashing a folder cascades to its children level by
   from the resolved definition, so `@Unique` counts whatever the order of the decorators; a DTO
   mapped from the entity (`PartialType(Line)`) finds the entity through the metadata of the class
   that declared the field. Only a field with `@Field` is in a schema, as before.
+- **Filters in JSON Schema** (2026-12-10, asked by a front end): `@Filterable` puts the same kind of rule on its field, `x-leyyo.filter: { ops, isFavorite?, isRegex? }`, read from the resolved definition and from `filterCheck.typeOf`, so the operators in the schema are the ones the repository takes (`FIELD_TYPE_OPS`) and only the fields it allows to filter (`pag.2.8`) carry it; nothing is written by hand a second time. `isFavorite` (`@Filterable({ isFavorite: true })`) is for the front end only: the field is in the filter row by default. A field the caller may not see (`viewer`) is still in the schema, which is the same for every caller; the repository refuses it with the same error as a field that is not filterable.
 - **Manifest.** The manifest of `leyyo gen` (`ManifestRelation` of leyyo/cli-mono) reads the
   decorators from the source and derives `kind` and `role` by the same rules, with the `@Inverse`
   sides and their `inverseOf` (2026-12-02); cli-mono cannot load this package, so its tests mirror

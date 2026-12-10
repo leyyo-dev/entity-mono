@@ -22,6 +22,7 @@ import {
   storeCheck,
   type FilterFieldType,
 } from '@leyyo/record';
+import { filterInfo } from './filter-info.ts';
 import { entityMeta, type RefNode } from './meta.ts';
 
 /**
@@ -524,3 +525,21 @@ class FilterCheck {
 
 /** Checks the filters and reports of callers. */
 export const filterCheck: FilterCheck = new FilterCheck();
+
+// The JSON Schema of a filterable field reads how it is filtered here (`x-leyyo.filter`): of the
+// entity itself, or of the entity whose class declared the field (a DTO mapped from it); the
+// operators are the ones `condition` takes for its type.
+filterInfo.use((owner, metadata, field) => {
+  const cls = entityMeta.entityOf(owner, metadata);
+  const flags = cls === undefined ? undefined : entityMeta.of(cls).fields.get(field)?.flags;
+  if (cls === undefined || flags?.isFilterable !== true) {
+    return undefined;
+  }
+  const type = filterCheck.typeOf(cls, field);
+  const ops = type === undefined ? undefined : FIELD_TYPE_OPS[type];
+  return {
+    ...(ops === undefined ? {} : { ops: FilterOpItems.filter((op) => ops.has(op)) }),
+    ...(flags.isFavoriteFilter ? { isFavorite: true } : {}),
+    ...(flags.isRegexFilterable ? { isRegex: true } : {}),
+  };
+});

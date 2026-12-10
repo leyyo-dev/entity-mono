@@ -34,6 +34,8 @@ export interface FieldFlags {
   readonly isFilterable: boolean;
   /** `matches` takes a regular expression on it (`@Filterable({ isRegex: true })`). */
   readonly isRegexFilterable: boolean;
+  /** In the filter row of its list by default (`@Filterable({ isFavorite: true })`). */
+  readonly isFavoriteFilter: boolean;
   readonly isSortable: boolean;
   readonly isInHistory: boolean;
   /** Sent by a list that names no fields (`@InList`). */
@@ -223,6 +225,11 @@ export interface EntityMeta {
   /** Whether the class carries `@Entity`. */
   isEntity(cls: AnyClass): boolean;
   /**
+   * The entity a field of `owner` belongs to: `owner` when it is an entity, else the entity class
+   * whose decorator metadata is `metadata` (a DTO mapped from it, `PartialType(Brand)`).
+   */
+  entityOf(owner: AnyClass, metadata: DecoratorMetadataObject): AnyClass | undefined;
+  /**
    * The definition of an entity class.
    * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.missing-mode`.
    */
@@ -261,6 +268,18 @@ class EntityMetaImpl implements EntityMeta {
 
   isEntity(cls: AnyClass): boolean {
     return registry.has(cls, defs.entity);
+  }
+
+  entityOf(owner: AnyClass, metadata: DecoratorMetadataObject): AnyClass | undefined {
+    if (this.isEntity(owner)) {
+      return owner;
+    }
+    return registry.classesBy(defs.entity).find((c) => {
+      const own = (c as { [Symbol.metadata]?: DecoratorMetadataObject | null })[Symbol.metadata];
+      return (
+        own === metadata || (own != null && Object.prototype.isPrototypeOf.call(metadata, own))
+      );
+    });
   }
 
   of(cls: AnyClass): EntityDefinition {
@@ -665,6 +684,7 @@ class EntityMetaImpl implements EntityMeta {
     const flags = {
       ...Object.fromEntries(Object.entries(FLAG_DEFS).map(([flag, def]) => [flag, has(def)])),
       isRegexFilterable: options(defs.filterable)?.isRegex === true,
+      isFavoriteFilter: options(defs.filterable)?.isFavorite === true,
     } as unknown as FieldFlags;
     const mode = (given: RefMode | undefined): RefMode => {
       const resolved = given ?? entityMode;
@@ -972,14 +992,7 @@ export const entityMeta: EntityMeta = new EntityMetaImpl();
 // The JSON Schema of a relation field reads its definition here (`x-leyyo.relation`): of the
 // entity itself, or of the entity whose class declared the field (a DTO mapped from it).
 relationInfo.use((owner, metadata, field) => {
-  const cls = entityMeta.isEntity(owner)
-    ? owner
-    : registry.classesBy(defs.entity).find((c) => {
-        const own = (c as { [Symbol.metadata]?: DecoratorMetadataObject | null })[Symbol.metadata];
-        return (
-          own === metadata || (own != null && Object.prototype.isPrototypeOf.call(metadata, own))
-        );
-      });
+  const cls = entityMeta.entityOf(owner, metadata);
   const relation = cls === undefined ? undefined : entityMeta.of(cls).fields.get(field)?.relation;
   return relation === undefined
     ? undefined

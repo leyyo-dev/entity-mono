@@ -422,6 +422,12 @@ field's `@Field` type:
   and `$` last. No groups, alternatives (`in` lists values), backreferences, lookarounds, lazy
   or possessive repeats; one of `*`, `+`, `{n,}` at most, and only after a leading `^`; `?` and
   `{n,m}` vary in at most 16 ways together; at most 100 characters per match besides the `*`.
+- The JSON Schema of a `@Filterable` field says how a list filters it, so a front end builds the
+  filter row of a list from the schema: `x-leyyo.filter: { ops, isFavorite?, isRegex? }`, `ops`
+  the operators of its type above (left out when its type does not say them),
+  `@Filterable({ isFavorite: true })` puts it in the filter row by default, `isRegex` says
+  `matches` takes a regular expression. A field without `@Filterable` has no `filter`: it is not
+  filterable. A DTO mapped from the entity says the same (entity-t810).
   `/^AB-\d{1,4}$/`, `/^al.*$/` and `/err/` pass; `/(a+)+b/`, `/a*a*a*b/`, `/^(al|ga)/` and
   `/a+b/` are `InvalidFilterError` (`*a*b*` is the pattern for the last). In the process such an
   expression runs as a state machine, never on the engine of JavaScript (entity-t721). The subset is
