@@ -119,8 +119,12 @@ export {
 } from './outbox.ts';
 export { OutboxSettings } from './outbox.settings.ts';
 export { RefModeItems, type RefMode } from './ref-mode.ts';
-export { RelationKindItems, type RelationKind } from './relation-kind.ts';
-export { RelationRoleItems, type RelationRole } from './relation-role.ts';
+export {
+  RelationKindItems,
+  RelationRoleItems,
+  type RelationKind,
+  type RelationRole,
+} from '@leyyo/entity-types';
 export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
 export type { FieldIssues } from './field-issues.ts';
 export {

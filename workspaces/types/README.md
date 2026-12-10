@@ -53,3 +53,14 @@ of its literals only: no other runtime code and no dependencies.
 | `RecordRef`        | a polymorphic relation as stored: `{ entity, id }`                                                   |
 | `LookupWrap<T, E>` | a lookup with the values of its use in one record: `{ lookup: T, custom?: E }`                       |
 | `TrashItem<T>`     | a record in the trash (`GET .../trash`): `{ trashId, deletedAt, deletedBy?, isCascaded, record: T }` |
+
+## The `x-leyyo` object of a field
+
+`@leyyo/entity` writes two properties into the `x-leyyo` object of a field's JSON Schema (next to
+`widget` of `@leyyo/doc-types`), typed here as `EntityKeywordObject` (entity-t811):
+
+- `relation: SchemaRelation` on a relation field: `{ target, kind, role }`, the target's FQN, its
+  `RelationKind` and its `RelationRole`.
+- `filter: SchemaFilter` on a field a list may filter (`@Filterable`):
+  `{ ops?, isFavorite?, isRegex? }`, the `FilterOp`s of its type; a field without it is not
+  filterable.

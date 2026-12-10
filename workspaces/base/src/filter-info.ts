@@ -1,4 +1,5 @@
 import { defineValidator, type AnyClass } from '@leyyo/core';
+import type { SchemaFilter } from '@leyyo/entity-types';
 
 /** The one custom keyword of leyyo in JSON Schema (`LEYYO_KEYWORD` of `@leyyo/doc`). */
 const LEYYO_KEYWORD = 'x-leyyo';
@@ -17,7 +18,7 @@ type FilterReader = (
   owner: AnyClass,
   metadata: DecoratorMetadataObject,
   field: string,
-) => Readonly<Record<string, unknown>> | undefined;
+) => SchemaFilter | undefined;
 
 /**
  * Writes how a list may filter a field into the JSON Schema of the field, so a front end builds

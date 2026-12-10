@@ -1,4 +1,5 @@
 import { defineValidator, type AnyClass } from '@leyyo/core';
+import type { SchemaRelation } from '@leyyo/entity-types';
 
 /**
  * The one custom keyword of leyyo in JSON Schema (`LEYYO_KEYWORD` of `@leyyo/doc`, which this
@@ -23,7 +24,7 @@ type RelationReader = (
   owner: AnyClass,
   metadata: DecoratorMetadataObject,
   field: string,
-) => Readonly<Record<string, unknown>> | undefined;
+) => SchemaRelation | undefined;
 
 /**
  * Writes the kind and the role of a relation into the JSON Schema of its field. `@Relation` puts a

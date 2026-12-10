@@ -8,6 +8,12 @@ import type {
   RecordIdentity,
   SysUser,
   SysUserView,
+  SchemaFilter,
+  SchemaRelation,
+  EntityKeywordObject,
+  FilterOp,
+  RelationKind,
+  RelationRole,
 } from '@leyyo/entity-types';
 
 describe('ref and lookup', () => {
@@ -73,5 +79,14 @@ describe('record identity', () => {
     }>().toExtend<RecordIdentity>();
     expectTypeOf<{ entity: 'a.B'; id: '1' }>().toExtend<RecordRef>();
     expectTypeOf<{ id: '1' }>().not.toExtend<RecordRef>();
+  });
+});
+
+describe('x-leyyo of an entity field', () => {
+  test('[entity-t811] the relation and filter shapes of the schema are typed by their literals', () => {
+    expectTypeOf<SchemaRelation['kind']>().toEqualTypeOf<RelationKind>();
+    expectTypeOf<SchemaRelation['role']>().toEqualTypeOf<RelationRole>();
+    expectTypeOf<SchemaFilter['ops']>().toEqualTypeOf<readonly FilterOp[] | undefined>();
+    expectTypeOf<EntityKeywordObject['filter']>().toEqualTypeOf<SchemaFilter | undefined>();
   });
 });

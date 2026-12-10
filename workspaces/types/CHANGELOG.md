@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.27 (2026-12-10)
+
+entity-types: RelationKind, RelationRole and the x-leyyo shapes of relation and filter
+
 ## 2.0.26 (2026-12-04)
 
 entity: list the trash, retry unconditional writes on a revision conflict, requireRevision

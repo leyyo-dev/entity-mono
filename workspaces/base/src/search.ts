@@ -9,8 +9,8 @@ import {
   type HookTransport,
 } from '@leyyo/core';
 import { entityMeta } from './meta.ts';
-import type { RelationKind } from './relation-kind.ts';
-import type { RelationRole } from './relation-role.ts';
+import type { RelationKind } from '@leyyo/entity-types';
+import type { RelationRole } from '@leyyo/entity-types';
 
 /** Names a record in search: its entity, its id and its isolation values. */
 export interface EntityDocumentKey {

@@ -4,6 +4,8 @@ import { defineLiteral } from '@leyyo/core';
 import {
   FilterOpItems,
   LookupKeyItems,
+  RelationKindItems,
+  RelationRoleItems,
   ReportFnItems,
   SearchLevelItems,
 } from '@leyyo/entity-types';
@@ -12,8 +14,6 @@ import { DerivedWhenItems } from './derived-when.ts';
 import { EntityEventItems } from './entity-event.ts';
 import { OnDeleteItems } from './on-delete.ts';
 import { RefModeItems } from './ref-mode.ts';
-import { RelationKindItems } from './relation-kind.ts';
-import { RelationRoleItems } from './relation-role.ts';
 import { UnknownFieldPolicyItems } from './unknown-field-policy.ts';
 
 defineLiteral(RefModeItems, 'leyyo.entity.RefMode');

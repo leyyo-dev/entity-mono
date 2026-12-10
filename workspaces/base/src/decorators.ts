@@ -25,7 +25,7 @@ import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
 import { filterInfo } from './filter-info.ts';
 import { relationInfo } from './relation-info.ts';
-import { RelationRoleItems, type RelationRole } from './relation-role.ts';
+import { RelationRoleItems, type RelationRole } from '@leyyo/entity-types';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
 
 registry.defineCategory('entity');

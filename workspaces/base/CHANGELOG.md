@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.80 (2026-12-10)
+
+entity-types: RelationKind, RelationRole and the x-leyyo shapes of relation and filter
+
 ## 2.0.79 (2026-12-10)
 
 entity: x-leyyo.filter in the JSON Schema of @Filterable fields (ops, isFavorite, isRegex)

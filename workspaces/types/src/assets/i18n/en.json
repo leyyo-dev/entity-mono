@@ -50,5 +50,15 @@
   "leyyo.entity.SearchLevel": {
     "high": "High",
     "middle": "Middle"
+  },
+  "leyyo.entity.RelationKind": {
+    "many-to-one": "Many to one",
+    "one-to-one": "One to one",
+    "many-to-many": "Many to many",
+    "one-to-many": "One to many"
+  },
+  "leyyo.entity.RelationRole": {
+    "peer": "Peer",
+    "parent": "Parent"
   }
 }

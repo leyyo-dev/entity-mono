@@ -2,8 +2,8 @@ import type { AnyClass } from '@leyyo/core';
 import type { EntityMeta, RefShape, RelationField } from './meta.ts';
 import type { OnDelete } from './on-delete.ts';
 import type { RefMode } from './ref-mode.ts';
-import type { RelationKind } from './relation-kind.ts';
-import type { RelationRole } from './relation-role.ts';
+import type { RelationKind } from '@leyyo/entity-types';
+import type { RelationRole } from '@leyyo/entity-types';
 
 /** A relation: the owner's field that stores a ref of the target. */
 export interface GraphEdge {

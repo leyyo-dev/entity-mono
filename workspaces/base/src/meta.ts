@@ -25,8 +25,8 @@ import { EntityGraph } from './graph.ts';
 import type { OnDelete } from './on-delete.ts';
 import type { RefMode } from './ref-mode.ts';
 import { relationInfo } from './relation-info.ts';
-import type { RelationKind } from './relation-kind.ts';
-import type { RelationRole } from './relation-role.ts';
+import type { RelationKind } from '@leyyo/entity-types';
+import type { RelationRole } from '@leyyo/entity-types';
 import type { UnknownFieldPolicy } from './unknown-field-policy.ts';
 
 /** The flags of a field. */
