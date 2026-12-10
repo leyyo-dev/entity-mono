@@ -144,6 +144,46 @@ describe('lookup nodes', () => {
     testMatch.same(ids(await get('/units/lookups')), ['kg']);
   });
 
+  test('[entity-t831] a self reference is a tree only as a parent, one and filterable', () => {
+    @Entity('test.nodes.Version', { mode: 'current' })
+    class Version {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('object | undefined')
+      @Relation(() => Version)
+      replacedBy?: { id: string };
+    }
+    // A peer relation to itself makes no tree, and no error.
+    assert.ok(
+      !routesOf(EntityApi(Version), '/versions').some((r) => r.path.includes('lookup-nodes')),
+    );
+
+    @Entity('test.nodes.Twice', { mode: 'current' })
+    class Twice {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('object | undefined')
+      @Filterable()
+      @Relation(() => Twice, { role: 'parent' })
+      parent?: { id: string };
+      @Field('object | undefined')
+      @Filterable()
+      @Relation(() => Twice, { role: 'parent' })
+      owner?: { id: string };
+    }
+    assert.throws(() => EntityApi(Twice), DeveloperError);
+
+    @Entity('test.nodes.Loose', { mode: 'current' })
+    class Loose {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('object | undefined')
+      @Relation(() => Loose, { role: 'parent' })
+      parent?: { id: string };
+    }
+    assert.throws(() => EntityApi(Loose), DeveloperError);
+  });
+
   test('[entity-t823] lookupOptions extends LookupQuery and names filterable fields', () => {
     class Loose {
       @Query()

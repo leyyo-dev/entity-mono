@@ -169,12 +169,14 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   export class CityApi extends EntityApi(City, { lookupOptions: CityLookupOptions }) {}
   ```
 
-- An entity whose `@Filterable` `parent` relation points to itself (`@Relation(() => Category,
+- An entity whose `parent` relation points to itself (`@Relation(() => Category,
 { role: 'parent' })`) loads as a tree: `GET /lookup-nodes` answers one level, the roots without
   `parentId` (or with an empty one), the children of a node with `?parentId=<id>`, each a
   `LookupNode` of `@leyyo/entity-types` (its lookup, `parentId`, `hasChildren`); one report per
   page counts the children. Every other entity has no such route, and naming it in `routes` fails
-  (`leyyo.entity.http.invalid-routes`).
+  (`leyyo.entity.http.invalid-routes`). A `peer` relation to itself (`replacedBy`) makes no tree;
+  two `parent` relations to itself, or one that is not `@Filterable`, fail `EntityApi`
+  (`leyyo.entity.http.unclear-tree`).
 - `POST /lookups` and `POST /refs` answer `{ items, pagination: {} }`, in the order of the ids,
   without the missing ones and the ones the query filter hides (`getMany`). They and
   `POST /refs/find` take at most 1000 ids or codes; more is a `ValidationError` of the input.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.53 (2026-12-11)
+
+http: an unclear tree is a developer error (entity-826)
+
 ## 2.0.52 (2026-12-11)
 
 entity-http: entity-types ^2.0.30 for LookupNode

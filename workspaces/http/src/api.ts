@@ -330,22 +330,45 @@ const LOOKUP_QUERY_FIELDS: ReadonlySet<string> = new Set(fieldsOf(LookupQuery).m
 
 /**
  * The parent field of an entity that loads as a tree: its relation to itself with the role
- * `parent`, `@Filterable` (the children of a node are found by it); `undefined` for every other
+ * `parent` (a `peer` relation to itself, `replacedBy`, makes none); `undefined` for every other
  * entity.
+ * @throws {DeveloperError} `leyyo.entity.http.unclear-tree` for two `parent` relations to itself,
+ * or one that is not `@Filterable` (the children of a node are found by it).
  */
 export function treeParentOf(entity: AnyClass): string | undefined {
-  for (const field of entityMeta.of(entity).fields.values()) {
-    const { relation } = field;
-    if (
-      relation?.role === 'parent' &&
-      !relation.isMany &&
-      relation.target === entity &&
-      field.flags.isFilterable
-    ) {
-      return field.name;
-    }
+  const parents = [...entityMeta.of(entity).fields.values()].filter(
+    (f) => f.relation?.role === 'parent' && !f.relation.isMany && f.relation.target === entity,
+  );
+  const [parent] = parents;
+  if (parent === undefined) {
+    return undefined;
   }
-  return undefined;
+  const fqn = getFqn(entity) ?? entity.name;
+  if (parents.length > 1) {
+    throw new DeveloperError(
+      'leyyo.entity.http.unclear-tree',
+      `${fqn}: ${parents.map((f) => f.name).join(', ')} are parent relations to the entity itself; a tree has one`,
+      {
+        entity: fqn,
+        fields: parents.map((f) => f.name),
+        hint: 'A parent relation of an entity to itself makes it a tree, served level by level (GET .../lookup-nodes); with two, which one makes the tree is unclear.',
+        fix: "Keep one of them role: 'parent' and make the others role: 'peer'.",
+      },
+    );
+  }
+  if (!parent.flags.isFilterable) {
+    throw new DeveloperError(
+      'leyyo.entity.http.unclear-tree',
+      `${fqn}.${parent.name}: the parent relation of a tree is @Filterable`,
+      {
+        entity: fqn,
+        field: parent.name,
+        hint: 'A parent relation of an entity to itself makes it a tree, served level by level (GET .../lookup-nodes); the children of a node are found by filtering on it.',
+        fix: `Add @Filterable() to ${parent.name}, or make it role: 'peer' when it is no hierarchy.`,
+      },
+    );
+  }
+  return parent.name;
 }
 
 /** The ids of `POST .../lookups` and `.../refs`. Shared by every entity, so a document has it once. */
@@ -563,7 +586,7 @@ function routesOn(
       {
         entity: fqn,
         routes: ['lookupNodes'],
-        hint: 'GET .../lookup-nodes loads a tree level by level: it needs a parent relation of the entity to itself, @Filterable, by which the children of a node are found.',
+        hint: 'GET .../lookup-nodes loads a tree level by level: it needs a parent relation of the entity to itself, by which the children of a node are found.',
         fix: "Leave lookupNodes out of routes, or give the entity its parent: @Field('object | undefined') @Filterable() @Relation(() => Category, { role: 'parent' }) parent?: { id: string };",
       },
     );
