@@ -183,6 +183,12 @@ stripeCustomerId!: string;
   (`RecordOutboxEvent`): `repo.update(id, changes, { revision, events: [{ topic:
 'velo.sales.place-order.completed', data }] })`, the same for `insert`. A topic a broker
   refuses (not dotted kebab-case, `leyyo.`, `.dlq`) is `leyyo.entity.invalid-event-topic`.
+- An area writes its own records with the record, all or none, through `alongside`: work of
+  the caller run in the write's transaction, after the record and its events. It joins with a
+  `RecordCollection` of the same record store: `orders.insert(order, { alongside: (tx) =>
+jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and `upsert`. It runs
+  again with each try of an unconditional `update`, and also when the change leaves the record as
+  it is (then in a transaction that still finds the record at the revision read) (entity-t809).
 - An entity of another service is read through its `@Remote`:
   `lookupSources.remote(Bike, inject(BikeRemote))` (its `lookupsOf` and `refsOf` routes, and
   `refsByCode` for codes: what the owner did not find as an id is asked for as a code).

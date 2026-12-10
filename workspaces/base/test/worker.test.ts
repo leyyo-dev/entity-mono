@@ -23,9 +23,58 @@ import {
   TrashSettings,
   WorkerStoppedError,
 } from '@leyyo/entity';
-import { recordStores, StoreChangedError, StoreCollection } from '@leyyo/record';
+import {
+  RecordStore,
+  recordStores,
+  StoreChangedError,
+  StoreCollection,
+  type StoreTransaction,
+} from '@leyyo/record';
 import { applySchema, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+
+/**
+ * Makes the replaces of the records the test picks fail as if another write came first, on both
+ * paths a repository writes by: the collection's own `replace` (a store without transactions) and
+ * `tx.replace` in a transaction (a store with them, as PostgreSQL). Returns the restore.
+ */
+function conflictOn(isConflicted: (collection: StoreCollection) => boolean): () => void {
+  const changed = (c: StoreCollection): Promise<never> =>
+    Promise.reject(new StoreChangedError({ key: 'k', collection: c.name }));
+  const { value: replace } = Object.getOwnPropertyDescriptor(
+    StoreCollection.prototype,
+    'replace',
+  ) as {
+    value: StoreCollection['replace'];
+  };
+  const own = vi.spyOn(StoreCollection.prototype, 'replace').mockImplementation(function (
+    this: StoreCollection,
+    ...args
+  ) {
+    return isConflicted(this) ? changed(this) : replace.apply(this, args);
+  });
+  const { value: transaction } = Object.getOwnPropertyDescriptor(
+    RecordStore.prototype,
+    'transaction',
+  ) as {
+    value: RecordStore['transaction'];
+  };
+  const inTx = vi.spyOn(RecordStore.prototype, 'transaction').mockImplementation(function <T>(
+    this: RecordStore,
+    work: (tx: StoreTransaction) => Promise<T>,
+  ) {
+    return transaction.call(this, (tx: StoreTransaction) => {
+      const txReplace = tx.replace.bind(tx);
+      (tx as { replace: StoreTransaction['replace'] }).replace = (c, record, value) =>
+        isConflicted(c) ? changed(c) : txReplace(c, record, value);
+      return work(tx);
+    });
+  });
+  return () => {
+    own.mockRestore();
+    inTx.mockRestore();
+  };
+}
 
 // leyyo-define:literal
 const RegionItems = ['europe', 'asia'] as const;
@@ -348,28 +397,19 @@ describe('lists', () => {
     tenant = 't1';
     const shop = await shops.insert({ countries: [{ id: 'FR' }] });
     const mall = await malls.insert({ shops: [{ id: shop['id'] }] });
-    // A concurrent write of the mall: its first write (a replace in a transaction with its
-    // record-updated) finds another CAS. Only the mall's: the shop's own update replaces too.
-    const { value: replace } = Object.getOwnPropertyDescriptor(
-      StoreCollection.prototype,
-      'replace',
-    ) as {
-      value: StoreCollection['replace'];
-    };
+    // A concurrent write of the mall: its first write (a replace, in a transaction with its
+    // record-updated where the store has them) finds another CAS. Only the mall's.
     let isConflicted = false;
-    const spy = vi.spyOn(StoreCollection.prototype, 'replace').mockImplementation(function (
-      this: StoreCollection,
-      ...args
-    ) {
-      if (!isConflicted && this.name === 'malls') {
-        isConflicted = true;
-        return Promise.reject(new StoreChangedError({ key: 'k', collection: 'malls' }));
+    const restore = conflictOn((c) => {
+      if (isConflicted || c.name !== 'malls') {
+        return false;
       }
-      return replace.apply(this, args);
+      isConflicted = true;
+      return true;
     });
     await shops.update(shop['id'] as string, { countries: [{ id: 'FR' }, { id: 'DE' }] });
     await settle(broker);
-    spy.mockRestore();
+    restore();
     assert.equal(isConflicted, true);
     const [first] = (await malls.get(mall['id'] as string))['shops'] as EntityDocument[];
     testMatch.same(
@@ -452,14 +492,13 @@ describe('stale events, stalls and stops', () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
-    vi.spyOn(StoreCollection.prototype, 'replace').mockRejectedValue(
-      new StoreChangedError({ key: 'k', collection: 'products' }),
-    );
+    const restore = conflictOn(() => true);
     const error = await testTool.rejectionOf(
       products.markOwners('brand', brand['id'] as string, { tenant: 't1' }, 'trash-x', true, {
         batchSize: 1,
       }),
     );
+    restore();
     assert.ok(error instanceof BulkStalledError);
     const params = JSON.stringify(error.params);
     assert.ok(params.includes('test.worker.Product'));

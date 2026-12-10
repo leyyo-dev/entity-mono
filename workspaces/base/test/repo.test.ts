@@ -8,6 +8,7 @@ import {
   definePipe,
   DeveloperError,
   Dto,
+  config,
   Field,
   fieldGuard,
   ForbiddenError,
@@ -53,7 +54,7 @@ import {
   EntityCacheSettings,
   lookupSources,
 } from '@leyyo/entity';
-import { recordStores, StoreCollection } from '@leyyo/record';
+import { RecordCollection, recordStores, StoreCollection } from '@leyyo/record';
 import type { Stored } from '@leyyo/entity-types';
 import { retryTool } from '@leyyo/util-retry';
 import { applySchema, openStores } from './stores.ts';
@@ -246,6 +247,7 @@ beforeAll(async () => {
       'bike_models',
       'saddles',
       'gauges',
+      'cycles',
     ],
     'test',
   );
@@ -2014,17 +2016,90 @@ describe('trash list', () => {
   });
 });
 
+describe('work of the caller in the transaction of a write', () => {
+  test("[entity-t809] alongside writes an area's records with the record, all or none, also when nothing changed", async () => {
+    // The table prefix of a record collection is read from the config.
+    if (!config.isLoaded) {
+      config.load({ sources: [testTool.source({})] });
+    }
+    const jobs = RecordCollection.define<{ id: string; n: number }>({
+      namespace: 'test',
+      name: 'alongside_jobs',
+    });
+    await jobs.ensure();
+    await jobs.start();
+    const item = await products.insert(
+      { name: 'Along', code: 'ALG' },
+      {
+        alongside: (tx) =>
+          jobs
+            .join(tx)
+            .upsert('created', { id: 'x', n: 1 })
+            .then(() => undefined),
+      },
+    );
+    const id = item['id'] as string;
+    assert.equal((await jobs.get('created'))?.value.n, 1);
+    const failure = new Error('the area failed');
+    await assert.rejects(
+      products.insert(
+        { name: 'Lost', code: 'LST' },
+        {
+          alongside: async (tx) => {
+            await jobs.join(tx).upsert('lost', { id: 'y', n: 2 });
+            throw failure;
+          },
+        },
+      ),
+      (e: unknown) => e === failure,
+    );
+    assert.equal(await jobs.get('lost'), undefined);
+    await products.update(
+      id,
+      { label: 'changed' },
+      {
+        alongside: (tx) =>
+          jobs
+            .join(tx)
+            .upsert('updated', { id, n: 3 })
+            .then(() => undefined),
+      },
+    );
+    assert.equal((await jobs.get('updated'))?.value.n, 3);
+    const revision = (await products.get(id))._revision;
+    await products.update(
+      id,
+      { label: 'changed' },
+      {
+        alongside: (tx) =>
+          jobs
+            .join(tx)
+            .upsert('same', { id, n: 4 })
+            .then(() => undefined),
+      },
+    );
+    assert.equal((await jobs.get('same'))?.value.n, 4);
+    assert.equal((await products.get(id))._revision, revision);
+  });
+});
+
 describe('unconditional writes', () => {
   test('[entity-t785] concurrent updates without a revision all land, each one read again after a conflict', async () => {
     const item = await products.insert({ name: 'Counter', code: 'CNT' });
     const id = item['id'] as string;
-    const results = await Promise.allSettled(
-      Array.from({ length: 20 }, (_, i) => products.update(id, { label: `v${String(i)}` })),
-    );
-    testMatch.same(
-      results.filter((r) => r.status === 'rejected'),
-      [],
-    );
+    // Five tries (the default) settle a few writers; 20 at once on a real server need more.
+    settings.$testSet(RevisionSettings, { conflictRetries: 50 });
+    try {
+      const results = await Promise.allSettled(
+        Array.from({ length: 20 }, (_, i) => products.update(id, { label: `v${String(i)}` })),
+      );
+      testMatch.same(
+        results.filter((r) => r.status === 'rejected'),
+        [],
+      );
+    } finally {
+      settings.$testReset();
+    }
     assert.equal((await products.get(id))._revision, (item._revision ?? 0) + 20);
   });
 

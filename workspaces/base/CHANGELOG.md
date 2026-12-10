@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.76 (2026-12-10)
+
+Entity: alongside work in the transaction of a write; the Postgres runs of the base tests pass
+
 ## 2.0.75 (2026-12-07)
 
 Move the record stores and their drivers to leyyo/record-mono; repositories run on @leyyo/record, EntityRepoHost checks them before RecordStoreHost

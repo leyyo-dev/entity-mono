@@ -348,6 +348,15 @@ export interface InsertOptions {
    * @throws {DeveloperError} `leyyo.entity.invalid-event-topic` for a topic a broker refuses.
    */
   readonly events?: readonly RecordOutboxEvent[];
+  /**
+   * Work of the caller in the transaction of the write, after the record and its events: an area
+   * writes its own records with the record, all or none, by joining the transaction
+   * (`(tx) => jobs.join(tx).insertIfAbsent(key, job)` of a `RecordCollection` on the same record
+   * store). It runs again with each try of an unconditional `update`, in a new transaction, and
+   * also when the change leaves every stored value as it is. A collection of another store is a
+   * `DeveloperError` (`leyyo.record.foreign-transaction`).
+   */
+  readonly alongside?: (tx: StoreTransaction) => Promise<void>;
 }
 
 /** Options of `update` and `replace`. */
@@ -1586,6 +1595,7 @@ export abstract class Repo<
       for (const e of own) {
         await emit(e);
       }
+      await options.alongside?.(tx);
     });
     this._forget(iso, id);
     // Retired, not deleted: a read that found nothing before the insert writes its "not found"
@@ -1723,6 +1733,9 @@ export abstract class Repo<
     // `updatedBy`, no event with empty `fields`, no `afterUpdate` (nvl-t659). Events the caller
     // asked for still write.
     if (this._changedFields(current, next).length === 0 && (options.events ?? []).length === 0) {
+      if (options.alongside !== undefined) {
+        await this._alongsideOnly(key, current, options.alongside);
+      }
       return this._stored(current as T);
     }
     Object.assign(next, {
@@ -1790,6 +1803,7 @@ export abstract class Repo<
         for (const e of own) {
           await emit(e);
         }
+        await options.alongside?.(tx);
       }),
     );
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
@@ -1919,7 +1933,10 @@ export abstract class Repo<
     try {
       return await this.insert(
         { ...input, id },
-        options.events === undefined ? {} : { events: options.events },
+        {
+          ...(options.events === undefined ? {} : { events: options.events }),
+          ...(options.alongside === undefined ? {} : { alongside: options.alongside }),
+        },
       );
     } catch (e) {
       // Another call inserted it meanwhile: it is an update now.
@@ -5438,6 +5455,26 @@ export abstract class Repo<
         await tx.remove(col, read);
       }
     }
+  }
+
+  /**
+   * The caller's work of a write that changes nothing: run in a transaction that still finds the
+   * record at the revision it was read at, so it never goes with a record changed meanwhile.
+   * @throws {RevisionConflictError} When another write came between.
+   */
+  private async _alongsideOnly(
+    key: string,
+    current: EntityDocument,
+    alongside: (tx: StoreTransaction) => Promise<void>,
+  ): Promise<void> {
+    const col = this._collection();
+    await this._transaction(async (tx) => {
+      const read = await tx.get(col, key);
+      if (read === undefined || read.value['_revision'] !== current['_revision']) {
+        throw new RevisionConflictError({ entity: this.definition.fqn, id: String(current['id']) });
+      }
+      await alongside(tx);
+    });
   }
 
   /**
