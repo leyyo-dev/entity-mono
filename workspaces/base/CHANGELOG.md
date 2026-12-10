@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.82 (2026-12-10)
+
+entity: the list-info rule itself (left out of the last commit)
+
 ## 2.0.81 (2026-12-10)
 
 entity: x-leyyo.list from @InList and @Sortable (entity-types: SchemaList)
