@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.29 (2026-12-10)
+
+entity: OR groups in the where of a list filter
+
 ## 2.0.28 (2026-12-10)
 
 entity: x-leyyo.list from @InList and @Sortable (entity-types: SchemaList)

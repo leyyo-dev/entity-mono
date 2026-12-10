@@ -571,6 +571,38 @@ describe('lists', () => {
     );
     await assert.rejects(products.list({ query: 'lamp' }), FilterFieldError);
   });
+
+  test('[entity-t817] a group of where joins its conditions with OR, beside the others with AND', async () => {
+    const lamp = { name: 'name', op: 'eq' as const, values: ['Lamp'] };
+    const either = {
+      or: [
+        { name: 'name', op: 'eq' as const, values: ['Lamp'] },
+        { name: 'name', op: 'eq' as const, values: ['Bike'] },
+      ],
+    };
+    const both = await products.list(
+      { where: [either], orderBy: [{ name: 'name', direction: 'asc' }] },
+      { isConsistent: true },
+    );
+    testMatch.same(
+      both.items.map((d) => d['name']),
+      ['Bike', 'Lamp'],
+    );
+    const one = await products.list(
+      { where: [either, { name: 'name', op: 'starts', values: ['L'] }] },
+      { isConsistent: true },
+    );
+    testMatch.same(
+      one.items.map((d) => d['name']),
+      ['Lamp'],
+    );
+    await assert.rejects(
+      products.list({
+        where: [{ or: [lamp, { name: 'code', op: 'eq', values: ['L1'] }] }],
+      }),
+      FilterFieldError,
+    );
+  });
 });
 
 describe('projections', () => {
@@ -1238,6 +1270,25 @@ describe('filters from callers', () => {
     await refused({ where: Array.from({ length: 51 }, () => ({ name: 'title', op: 'null' })) });
     await refused({ where: [{ name: 'title', op: 'in', values: Array(1001).fill('x') }] });
     await refused({ orderBy: [{ name: 'title', direction: 'sideways' }] });
+  });
+
+  test('[entity-t818] a group of where has two conditions at least, conditions only, within the limit', async () => {
+    const refused = async (request: unknown): Promise<void> => {
+      await assert.rejects(
+        snippets().list(request as never),
+        InvalidFilterError,
+        JSON.stringify(request),
+      );
+    };
+    const title = { name: 'title', op: 'null' };
+    await refused({ where: [{ or: [title] }] });
+    await refused({ where: [{ or: 'title' }] });
+    await refused({ where: [{ or: [title, title], name: 'title' }] });
+    await refused({ where: [{ or: [title, { or: [title, title] }] }] });
+    await refused({ where: [{ or: [title, { name: 'title', op: 'like', values: ['a'] }] }] });
+    await refused({
+      where: [title, { or: Array.from({ length: 50 }, () => title) }],
+    });
     await refused({ orderBy: [{ direction: 'asc' }] });
     await refused({ query: 7 });
     await refused('title');

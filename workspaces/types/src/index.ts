@@ -25,8 +25,10 @@ export { SearchLevelItems, type SearchLevel } from './search-level.ts';
 export type { ReportRequest, ReportRow, ReportValue } from './report.ts';
 export type {
   FilterCondition,
+  FilterGroup,
   FilterOrder,
   FilterRequest,
+  FilterWhere,
   ListResponse,
   Pagination,
   TrashItem,

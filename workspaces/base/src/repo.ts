@@ -1066,7 +1066,7 @@ export abstract class Repo<
     this._acrossAllowed('list', scope, {
       fields: [
         ...new Set([
-          ...(request.where ?? []).map((c) => c.name),
+          ...(request.where ?? []).flatMap((c) => ('or' in c ? c.or : [c]).map((i) => i.name)),
           ...(request.orderBy ?? []).map((o) => o.name),
         ]),
       ],
@@ -1098,8 +1098,17 @@ export abstract class Repo<
     const query = (request.query ?? '').trim();
     const viewer = this._viewer();
     for (const c of request.where ?? []) {
-      this._checkListField(c.name, 'filter', viewer);
-      where.push(this._conditionOf(c.name, c.op, c.values));
+      if ('or' in c) {
+        where.push({
+          or: c.or.map((i) => {
+            this._checkListField(i.name, 'filter', viewer);
+            return [this._conditionOf(i.name, i.op, i.values)];
+          }),
+        });
+      } else {
+        this._checkListField(c.name, 'filter', viewer);
+        where.push(this._conditionOf(c.name, c.op, c.values));
+      }
     }
     const asked: StoreOrder[] = (request.orderBy ?? []).map((o) => {
       this._checkListField(o.name, 'sort', viewer);

@@ -411,6 +411,10 @@ field's `@Field` type:
 | array (`string[]`, a list of DTOs)                   | `includes`, `intersects`, `empty-array`                                            | texts, numbers, booleans |
 | object (`object`, a DTO)                             | `exists`                                                                           | the keys, as texts       |
 
+- A part of `where` may be a group, `{ or: [condition, condition, ...] }`: the parts are joined
+  with AND, the conditions of a group with OR; two conditions at least, no group in a group, its
+  conditions counted against the limit of 50 (entity-t817, entity-t818). `report` takes
+  conditions only.
 - The type is read from the `@Field` types of the entity and of the DTOs on the path
   (`address.city`, `parts[].qty`); a date is text (ISO 8601), and the `null` and `undefined` of a
   nullable field are left out (`leyyo.core.Integer | null` is a number).

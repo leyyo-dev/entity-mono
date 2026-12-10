@@ -1,7 +1,12 @@
 import type { SysUserView } from './entity.ts';
 import type { FilterOp } from './filter-op.ts';
 
-/** One condition of a list filter: a field (dotted for nested ones), an operator and its values. */
+/**
+ * One condition of a list filter: a field, an operator and its values. The field is a path:
+ * property names joined with `.` (`address.city`), and `[]` after a list to reach the fields of
+ * its elements (`lines[].price`, `tags[].id`); a condition through `[]` matches a record when one
+ * element matches.
+ */
 export interface FilterCondition {
   name: string;
   op: FilterOp;
@@ -14,10 +19,25 @@ export interface FilterOrder {
   direction: 'asc' | 'desc';
 }
 
-/** The body of `POST .../filter`: the search, the conditions (joined with AND) and the sort. */
+/**
+ * Conditions joined with OR in a list filter: one of them holds (`{ or: [{ name: 'status', op:
+ * 'eq', values: ['open'] }, { name: 'owner', op: 'eq', values: ['u1'] }] }`). Two conditions at
+ * least; a group holds conditions only, never another group.
+ */
+export interface FilterGroup {
+  or: FilterCondition[];
+}
+
+/** A part of the `where` of a list filter: a condition, or a group of conditions joined with OR. */
+export type FilterWhere = FilterCondition | FilterGroup;
+
+/**
+ * The body of `POST .../filter`: the search, the conditions and the sort. The parts of `where` are
+ * joined with AND; a `FilterGroup` among them joins its own conditions with OR.
+ */
 export interface FilterRequest {
   query?: string;
-  where?: FilterCondition[];
+  where?: FilterWhere[];
   orderBy?: FilterOrder[];
 }
 

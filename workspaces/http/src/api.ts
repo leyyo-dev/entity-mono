@@ -36,6 +36,7 @@ import type {
   FilterCondition,
   FilterOp,
   FilterOrder,
+  FilterWhere,
   DisplayLookup,
   ReportFn,
   ReportRequest,
@@ -123,6 +124,13 @@ class FilterConditionDto {
   values?: (string | number | boolean)[];
 }
 setFqn(FilterConditionDto, 'leyyo.entity.http.FilterConditionDto');
+
+/** Conditions of `POST .../filter` joined with OR: one of them holds (two at least). */
+class FilterGroupDto {
+  @Field(arrayType(toNode(FilterConditionDto)))
+  or!: FilterCondition[];
+}
+setFqn(FilterGroupDto, 'leyyo.entity.http.FilterGroupDto');
 
 /** A sort key of `POST .../filter` and `.../report`: a field and `asc` or `desc`. */
 class FilterOrderDto {
@@ -281,8 +289,13 @@ setFqn(CodesDto, 'leyyo.entity.http.CodesDto');
 class FilterDto extends ViewQueryDto {
   @Field('leyyo.core.PlainText | undefined')
   query?: string;
-  @Field(listOf(FilterConditionDto))
-  where?: FilterCondition[];
+  @Field(
+    unionType(
+      arrayType(unionType(toNode(FilterConditionDto), toNode(FilterGroupDto))),
+      refType('undefined'),
+    ),
+  )
+  where?: FilterWhere[];
   @Field(listOf(FilterOrderDto))
   orderBy?: FilterOrder[];
 }

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "2.0.84",
+  "version": "2.0.85",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, refs, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -72,7 +72,7 @@
     "@leyyo/common-i18n": "^2.0.0",
     "@leyyo/core": "^2.0.174",
     "@leyyo/document": "^2.0.34",
-    "@leyyo/entity-types": "^2.0.28",
+    "@leyyo/entity-types": "^2.0.29",
     "@leyyo/protect": "^2.0.0",
     "@leyyo/record": "^0.1.1",
     "@leyyo/search": "^2.0.0",

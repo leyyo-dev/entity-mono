@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.85 (2026-12-10)
+
+entity: OR groups in the where of a list filter
+
 ## 2.0.84 (2026-12-10)
 
 entity: a file relation writes its widget and its custom DTO into its schema (doc-209)

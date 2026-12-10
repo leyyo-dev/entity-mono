@@ -3,6 +3,7 @@ import {
   FilterOpItems,
   ReportFnItems,
   type FilterCondition,
+  type FilterWhere,
   type FilterOp,
   type FilterOrder,
   type FilterRequest,
@@ -96,8 +97,45 @@ class FilterCheck {
     if (query !== undefined && typeof query !== 'string') {
       fail('query is a text');
     }
-    this.conditions(entity, request['where'], 'where', fields);
+    this.where(entity, request['where'], fields);
     this.orders(entity, request['orderBy']);
+  }
+
+  /**
+   * Checks the `where` of a filter: conditions, and groups of conditions joined with OR
+   * (`{ or: [...] }`, two conditions at least, no group in a group). The conditions of the groups
+   * count against the limit of conditions too.
+   * @throws {InvalidFilterError}
+   */
+  where(
+    entity: string,
+    list: unknown,
+    fields: FilterFieldPolicy,
+  ): asserts list is FilterWhere[] | undefined {
+    const fail: (problem: string) => never = this._fail(entity);
+    let count = 0;
+    for (const item of this._list(entity, list, 'where', FILTER_LIMITS.conditions)) {
+      if (this._isRecord(item) && 'or' in item) {
+        const keys = Object.keys(item);
+        const group = item['or'];
+        if (keys.length !== 1 || !Array.isArray(group) || group.length < 2) {
+          fail('a group is { or: [...] } with two conditions at least');
+        }
+        for (const condition of group) {
+          if (this._isRecord(condition) && 'or' in condition) {
+            fail('a group holds conditions, never another group');
+          }
+          this.condition(entity, condition, fields);
+        }
+        count += group.length;
+      } else {
+        this.condition(entity, item, fields);
+        count += 1;
+      }
+      if (count > FILTER_LIMITS.conditions) {
+        fail(`where has at most ${String(FILTER_LIMITS.conditions)} conditions`);
+      }
+    }
   }
 
   /**

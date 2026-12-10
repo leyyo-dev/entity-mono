@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.49 (2026-12-10)
+
+entity: OR groups in the where of a list filter
+
 ## 2.0.48 (2026-12-07)
 
 Move the record stores and their drivers to leyyo/record-mono; repositories run on @leyyo/record, EntityRepoHost checks them before RecordStoreHost

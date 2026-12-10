@@ -153,6 +153,7 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   without the missing ones and the ones the query filter hides (`getMany`). They and
   `POST /refs/find` take at most 1000 ids or codes; more is a `ValidationError` of the input.
 - The bodies of `POST /filter` and `POST /report` are typed (`where`, `having`: `{ name, op, values }`,
+  the `where` of a filter also `{ or: [...] }`, entity-t819;
   `op` one of `FilterOpItems`; `orderBy`: `{ name, direction }`, `asc` or `desc`; `values`:
   `{ as, fn, name }`); the repository checks the rest, each condition against the `@Field` type
   of its field (a number takes no `starts`, a text no number values; see "List filters" of

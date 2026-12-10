@@ -632,6 +632,28 @@ describe('lists and lookups', () => {
     testMatch.like(refused, { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 
+  test('[entity-t819] a group in the body joins its conditions with OR', async () => {
+    const reply = await call('POST', '/filter?limit=10', {
+      where: [
+        {
+          or: [
+            { name: 'name', op: 'eq', values: ['Bike'] },
+            { name: 'name', op: 'eq', values: ['None'] },
+          ],
+        },
+      ],
+    });
+    assert.equal(reply.status, 200);
+    assert.equal((reply.body['items'] as unknown[]).length, 2);
+    for (const where of [
+      [{ or: [{ name: 'name', op: 'eq', values: ['Bike'] }] }],
+      [{ or: [{ name: 'name', op: 'eq', values: ['Bike'] }, { or: [] }] }],
+    ]) {
+      const refused = await call('POST', '/filter', { where });
+      assert.ok(refused.status >= 400 && refused.status < 500, JSON.stringify(where));
+    }
+  });
+
   test('[entity-t466] answers lookups: a page, by ids and one', async () => {
     const page = await call('GET', '/lookups');
     testMatch.same(
