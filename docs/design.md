@@ -380,7 +380,7 @@ Folder, 'parent') children`. Trashing a folder cascades to its children level by
   parent unless `inRef` and `cycleDepth` say more; a list of ancestors (4.2) stays the way to query
   a whole subtree.
 - **JSON Schema.** `@Relation` puts a rule on its field that never fails and gives only its part
-  of the schema: `x-leyyo-relation: { target, kind, role }` (`RELATION_KEYWORD`, an annotation in
+  of the schema: `x-leyyo.relation: { target, kind, role }` (an annotation in
   JSON Schema 2020-12, an `x-` extension in OpenAPI 3.1), so OpenAPI, AsyncAPI and `schemaOf` of
   `@leyyo/doc` carry it with no change in leyyo/doc-mono. The part is read when a schema is built,
   from the resolved definition, so `@Unique` counts whatever the order of the decorators; a DTO

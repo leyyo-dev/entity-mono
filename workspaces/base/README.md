@@ -66,7 +66,7 @@ stripeCustomerId!: string;
   tree: `@Relation(() => Folder, { role: 'parent' }) parent` with
   `@Inverse(() => Folder, 'parent') children`.
 - The JSON Schema of a relation field (OpenAPI, AsyncAPI, `schemaOf` of `@leyyo/doc`) carries
-  `x-leyyo-relation: { target, kind, role }` (`RELATION_KEYWORD`), also in a DTO mapped from the
+  `x-leyyo.relation: { target, kind, role }`, also in a DTO mapped from the
   entity.
 - A record is named by `repo.identity(doc)`: `{ entity, id }`, plus `isolation` for an isolated entity;
   `repo.urn(doc)` is only a derived key for event keys and logs.

@@ -2,15 +2,7 @@ import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field, fieldsOf, PartialType, type AnyClass } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import {
-  Entity,
-  entityMeta,
-  Filterable,
-  Inverse,
-  Relation,
-  RELATION_KEYWORD,
-  Unique,
-} from '@leyyo/entity';
+import { Entity, entityMeta, Filterable, Inverse, Relation, Unique } from '@leyyo/entity';
 
 @Entity('test.kinds.Company', { mode: 'current' })
 class Company {
@@ -250,21 +242,20 @@ describe('relation roles', () => {
 describe('relation schema', () => {
   test('[entity-t666] the JSON Schema of a relation field gives its target, kind and role', () => {
     testMatch.same(schemaOf(Order, 'company'), {
-      [RELATION_KEYWORD]: { target: 'test.kinds.Company', kind: 'many-to-one', role: 'peer' },
+      'x-leyyo': { relation: { target: 'test.kinds.Company', kind: 'many-to-one', role: 'peer' } },
     });
     testMatch.same(schemaOf(Profile, 'company'), {
-      [RELATION_KEYWORD]: { target: 'test.kinds.Company', kind: 'one-to-one', role: 'peer' },
+      'x-leyyo': { relation: { target: 'test.kinds.Company', kind: 'one-to-one', role: 'peer' } },
     });
     testMatch.same(schemaOf(Order, 'tags'), {
-      [RELATION_KEYWORD]: { target: 'test.kinds.Tag', kind: 'many-to-many', role: 'peer' },
+      'x-leyyo': { relation: { target: 'test.kinds.Tag', kind: 'many-to-many', role: 'peer' } },
     });
     testMatch.same(schemaOf(Line, 'order'), {
-      [RELATION_KEYWORD]: { target: 'test.kinds.Order', kind: 'many-to-one', role: 'parent' },
+      'x-leyyo': { relation: { target: 'test.kinds.Order', kind: 'many-to-one', role: 'parent' } },
     });
     // A DTO mapped from the entity (the body of an update) says the same.
     testMatch.same(schemaOf(PartialType(Line), 'order'), {
-      [RELATION_KEYWORD]: { target: 'test.kinds.Order', kind: 'many-to-one', role: 'parent' },
+      'x-leyyo': { relation: { target: 'test.kinds.Order', kind: 'many-to-one', role: 'parent' } },
     });
-    assert.equal(RELATION_KEYWORD, 'x-leyyo-relation');
   });
 });

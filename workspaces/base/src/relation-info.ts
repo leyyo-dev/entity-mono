@@ -1,13 +1,13 @@
 import { defineValidator, type AnyClass } from '@leyyo/core';
 
 /**
- * The keyword of a relation field in its JSON Schema (OpenAPI, AsyncAPI, `schemaOf` of
- * `@leyyo/doc`): `x-leyyo-relation: { target, kind, role }`, the target's FQN, the kind derived
- * from the options and the role. An annotation in JSON Schema 2020-12, an `x-` extension in
- * OpenAPI 3.1 and AsyncAPI 3.0.
+ * The one custom keyword of leyyo in JSON Schema (`LEYYO_KEYWORD` of `@leyyo/doc`, which this
+ * package does not depend on): a relation field adds `relation: { target, kind, role }` to it, the
+ * target's FQN, the kind derived from the options and the role; `@leyyo/doc` merges it with the
+ * other properties of the field's `x-leyyo`.
  * @see JSON Schema 2020-12
  */
-export const RELATION_KEYWORD = 'x-leyyo-relation';
+const LEYYO_KEYWORD = 'x-leyyo';
 
 /** Where a relation was declared: the metadata of its class and the field. */
 interface RelationInfoOptions {
@@ -51,7 +51,7 @@ class RelationInfoImpl implements RelationInfo {
     properties: {
       'json-schema': (options, ctx) => {
         const info = this._reader?.(ctx.owner, options.metadata, options.field);
-        return info === undefined ? {} : { [RELATION_KEYWORD]: info };
+        return info === undefined ? {} : { [LEYYO_KEYWORD]: { relation: info } };
       },
     },
   });

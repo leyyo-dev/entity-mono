@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.77 (2026-12-10)
+
+entity: relation written into x-leyyo
+
 ## 2.0.76 (2026-12-10)
 
 Entity: alongside work in the transaction of a write; the Postgres runs of the base tests pass

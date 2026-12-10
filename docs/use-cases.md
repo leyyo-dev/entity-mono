@@ -1343,7 +1343,7 @@ index that may not match it; Mongoose has no kind at all, only `ref`.
 is not stored is named with `@Inverse(() => Order, 'company') orders` on `Company`, read as
 `one-to-many`. The kind is in the definition (`relation.kind`), the graph's edges, the models
 announced to the entity hooks and the JSON Schema of the field
-(`x-leyyo-relation: { target, kind, role }`), so OpenAPI shows it with no extra work. An inverse
+(`x-leyyo.relation: { target, kind, role }`), so OpenAPI shows it with no extra work. An inverse
 that names a field that is no relation back to its entity stops the start
 (`leyyo.entity.invalid-inverse`).
 

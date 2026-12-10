@@ -969,7 +969,7 @@ class EntityMetaImpl implements EntityMeta {
 /** Reads entity definitions and the shapes of their refs. */
 export const entityMeta: EntityMeta = new EntityMetaImpl();
 
-// The JSON Schema of a relation field reads its definition here (`x-leyyo-relation`): of the
+// The JSON Schema of a relation field reads its definition here (`x-leyyo.relation`): of the
 // entity itself, or of the entity whose class declared the field (a DTO mapped from it).
 relationInfo.use((owner, metadata, field) => {
   const cls = entityMeta.isEntity(owner)

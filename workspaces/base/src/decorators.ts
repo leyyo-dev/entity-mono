@@ -583,7 +583,7 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
  * A relation to another entity, stored as its ref: `@Relation(() => Brand, { mode: 'current' })`.
  * Its kind follows from the options, never given: alone `many-to-one`, with `@Unique()` (without
  * `with`) `one-to-one`, with `isMany` `many-to-many`. The JSON Schema of the field says so:
- * `x-leyyo-relation: { target, kind, role }`.
+ * `x-leyyo: { relation: { target, kind, role } }`.
  * @throws {DeveloperError} `leyyo.entity.invalid-mode`, `invalid-relation`, `invalid-cycle-depth`,
  * `invalid-role`.
  */
