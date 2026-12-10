@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.81 (2026-12-10)
+
+entity: x-leyyo.list from @InList and @Sortable (entity-types: SchemaList)
+
 ## 2.0.80 (2026-12-10)
 
 entity-types: RelationKind, RelationRole and the x-leyyo shapes of relation and filter

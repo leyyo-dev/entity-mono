@@ -25,6 +25,14 @@ export interface SchemaFilter {
   readonly isRegex?: true;
 }
 
+/** `x-leyyo.list` of a field a list shows or sorts by. */
+export interface SchemaList {
+  /** A column of the list when the caller names no fields (`@InList`). */
+  readonly isDefault?: true;
+  /** The list may be sorted by it (`@Sortable`). */
+  readonly isSortable?: true;
+}
+
 /**
  * The properties `@leyyo/entity` writes into the `x-leyyo` object of a field's schema (next to
  * `widget` of `@leyyo/doc-types`).
@@ -34,4 +42,6 @@ export interface EntityKeywordObject {
   readonly relation?: SchemaRelation;
   /** On a filterable field. */
   readonly filter?: SchemaFilter;
+  /** On a field of `@InList` or `@Sortable`. */
+  readonly list?: SchemaList;
 }

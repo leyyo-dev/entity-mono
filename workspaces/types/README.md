@@ -64,3 +64,4 @@ of its literals only: no other runtime code and no dependencies.
 - `filter: SchemaFilter` on a field a list may filter (`@Filterable`):
   `{ ops?, isFavorite?, isRegex? }`, the `FilterOp`s of its type; a field without it is not
   filterable.
+- `list: SchemaList` on a field of `@InList` or `@Sortable`: `{ isDefault?, isSortable? }`.

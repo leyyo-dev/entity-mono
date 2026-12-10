@@ -428,6 +428,8 @@ field's `@Field` type:
   `@Filterable({ isFavorite: true })` puts it in the filter row by default, `isRegex` says
   `matches` takes a regular expression. A field without `@Filterable` has no `filter`: it is not
   filterable. A DTO mapped from the entity says the same (entity-t810).
+- `@InList` and `@Sortable` write `x-leyyo.list: { isDefault?, isSortable? }` the same way, so a
+  front end knows the default columns and the sortable fields of a list (entity-t812).
   `/^AB-\d{1,4}$/`, `/^al.*$/` and `/err/` pass; `/(a+)+b/`, `/a*a*a*b/`, `/^(al|ga)/` and
   `/a+b/` are `InvalidFilterError` (`*a*b*` is the pattern for the last). In the process such an
   expression runs as a state machine, never on the engine of JavaScript (entity-t721). The subset is

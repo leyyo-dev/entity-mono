@@ -23,7 +23,7 @@ import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
-import { filterInfo } from './filter-info.ts';
+import { listInfo } from './list-info.ts';
 import { relationInfo } from './relation-info.ts';
 import { RelationRoleItems, type RelationRole } from '@leyyo/entity-types';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
@@ -501,20 +501,37 @@ export const Filterable = filterableDef.factory(
     return (value, context) => {
       decorate(value, context);
       if (context.kind === 'field' || context.kind === 'accessor') {
-        filterInfo.decorate(context);
+        listInfo.decorate(context);
       }
     };
   },
 );
-/** The field may be used to sort a list. */
-export const Sortable = sortableDef.factory(() => sortableDef.decorate());
+/** The field may be used to sort a list; its JSON Schema says so (`x-leyyo.list.isSortable`). */
+export const Sortable = sortableDef.factory((): UniversalDecorator => {
+  const decorate = sortableDef.decorate();
+  return (value, context) => {
+    decorate(value, context);
+    if (context.kind === 'field' || context.kind === 'accessor') {
+      listInfo.decorate(context);
+    }
+  };
+});
 /** Changes of the field are recorded in the history. */
 export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
 /**
  * The field is sent by a list that names no fields (`fields` of the leyyo rule `pag.2.3`): the
- * columns of the entity's list, with `id`. An entity without any sends whole records.
+ * columns of the entity's list, with `id`. An entity without any sends whole records. Its JSON
+ * Schema says so (`x-leyyo.list.isDefault`).
  */
-export const InList = inListDef.factory(() => inListDef.decorate());
+export const InList = inListDef.factory((): UniversalDecorator => {
+  const decorate = inListDef.decorate();
+  return (value, context) => {
+    decorate(value, context);
+    if (context.kind === 'field' || context.kind === 'accessor') {
+      listInfo.decorate(context);
+    }
+  };
+});
 /**
  * The field is an id of something that is no entity of this service (a payment provider's
  * customer id, a write of a journal, an id of another product): a plain text on purpose, so the

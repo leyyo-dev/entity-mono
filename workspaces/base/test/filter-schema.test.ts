@@ -2,7 +2,7 @@ import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field, fieldsOf, PartialType, type AnyClass } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
-import { Entity, Filterable } from '@leyyo/entity';
+import { Entity, Filterable, InList, Sortable } from '@leyyo/entity';
 
 @Entity('test.filters.Product', { mode: 'current' })
 class Product {
@@ -28,6 +28,14 @@ class Product {
   extra?: unknown;
   @Field('leyyo.core.PlainText')
   note?: string;
+  @Field('leyyo.core.PlainText')
+  @InList()
+  @Sortable()
+  title!: string;
+  @Field('number')
+  @Sortable()
+  @Filterable()
+  rank!: number;
 }
 
 /** The JSON Schema parts the rules of a field give. */
@@ -101,5 +109,23 @@ describe('filter schema', () => {
     assert.equal(filterOf(Product, 'id'), undefined);
     // A DTO mapped from the entity says the same.
     testMatch.same(filterOf(PartialType(Product), 'price'), filterOf(Product, 'price'));
+  });
+});
+
+/** `x-leyyo.list` of a field, `undefined` without one. */
+const listOf = (cls: AnyClass, field: string): unknown =>
+  (schemaOf(cls, field)['x-leyyo'] as { list?: unknown } | undefined)?.list;
+
+describe('list schema', () => {
+  test('[entity-t812] @InList and @Sortable give x-leyyo.list, once per field, next to filter', () => {
+    testMatch.same(listOf(Product, 'title'), { isDefault: true, isSortable: true });
+    testMatch.same(listOf(Product, 'rank'), { isSortable: true });
+    assert.ok(filterOf(Product, 'rank') !== undefined);
+    assert.equal(listOf(Product, 'name'), undefined);
+    assert.equal(filterOf(Product, 'title'), undefined);
+    // One rule per field, whichever decorators put it.
+    const spec = fieldsOf(Product).find((f) => f.name === 'title');
+    assert.equal(spec?.validators.filter((v) => v.spec.fqn === 'leyyo.entity.ListInfo').length, 1);
+    testMatch.same(listOf(PartialType(Product), 'title'), listOf(Product, 'title'));
   });
 });

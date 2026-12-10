@@ -22,7 +22,7 @@ import {
   storeCheck,
   type FilterFieldType,
 } from '@leyyo/record';
-import { filterInfo } from './filter-info.ts';
+import { listInfo } from './list-info.ts';
 import { entityMeta, type RefNode } from './meta.ts';
 
 /**
@@ -526,20 +526,30 @@ class FilterCheck {
 /** Checks the filters and reports of callers. */
 export const filterCheck: FilterCheck = new FilterCheck();
 
-// The JSON Schema of a filterable field reads how it is filtered here (`x-leyyo.filter`): of the
-// entity itself, or of the entity whose class declared the field (a DTO mapped from it); the
-// operators are the ones `condition` takes for its type.
-filterInfo.use((owner, metadata, field) => {
+// The JSON Schema of a field of a list reads how it is filtered and listed here (`x-leyyo.filter`,
+// `x-leyyo.list`): of the entity itself, or of the entity whose class declared the field (a DTO
+// mapped from it); the operators are the ones `condition` takes for its type.
+listInfo.use((owner, metadata, field) => {
   const cls = entityMeta.entityOf(owner, metadata);
   const flags = cls === undefined ? undefined : entityMeta.of(cls).fields.get(field)?.flags;
-  if (cls === undefined || flags?.isFilterable !== true) {
+  if (cls === undefined || flags === undefined) {
     return undefined;
   }
-  const type = filterCheck.typeOf(cls, field);
+  const type = flags.isFilterable ? filterCheck.typeOf(cls, field) : undefined;
   const ops = type === undefined ? undefined : FIELD_TYPE_OPS[type];
+  const filter = flags.isFilterable
+    ? {
+        ...(ops === undefined ? {} : { ops: FilterOpItems.filter((op) => ops.has(op)) }),
+        ...(flags.isFavoriteFilter ? { isFavorite: true as const } : {}),
+        ...(flags.isRegexFilterable ? { isRegex: true as const } : {}),
+      }
+    : undefined;
+  const list = {
+    ...(flags.isInList ? { isDefault: true as const } : {}),
+    ...(flags.isSortable ? { isSortable: true as const } : {}),
+  };
   return {
-    ...(ops === undefined ? {} : { ops: FilterOpItems.filter((op) => ops.has(op)) }),
-    ...(flags.isFavoriteFilter ? { isFavorite: true } : {}),
-    ...(flags.isRegexFilterable ? { isRegex: true } : {}),
+    ...(filter === undefined ? {} : { filter }),
+    ...(Object.keys(list).length === 0 ? {} : { list }),
   };
 });
