@@ -572,8 +572,8 @@ export abstract class Repo<
   /** The entity's `@Field`s, each optional: what `_typed` checks a write against; made once. */
   private _inputDto: DtoClass | undefined;
   private readonly _flights = new Map<string, Promise<T | undefined>>();
-  /** The records `pick` cut: their fields computed on read are those they asked for. */
-  private readonly _picked = new WeakSet<object>();
+  /** The records `pick` cut, with their `select`: they answer only the computed fields asked for. */
+  private readonly _picked = new WeakMap<object, readonly string[]>();
   /**
    * The clears of the cache that failed while it was unavailable, by record key, oldest first; done
    * again once the cache answers (`_replay`).
@@ -1330,8 +1330,88 @@ export abstract class Repo<
       (source as EntityDocument)[field.name] = this._computeOnRead(field, source);
     }
     const picked = storeMatcher.project(source, [...new Set(['id', ...select])]) as T;
-    this._picked.add(picked);
+    this._picked.set(picked, select);
     return picked;
+  }
+
+  /** The rollup fields (`@Rollup`), computed while an answer is made. */
+  private _rollups(): readonly EntityField[] {
+    return [...this.definition.fields.values()].filter((f) => f.rollup !== undefined);
+  }
+
+  /**
+   * Fills the rollups of the views: per rollup field one report of the counted entity, grouped by
+   * its `via` over the ids of the records that answer it (entity-829). A cut record (`pick`)
+   * answers those its `select` names; a whole one `rollups`, every rollup without it. A record
+   * no counted record points to gets `0` for `count`, `null` otherwise.
+   */
+  private async _fillRollups(
+    views: readonly EntityDocument[],
+    docs: readonly T[],
+    rollups: readonly string[] | undefined,
+  ): Promise<void> {
+    const fields = this._rollups();
+    if (fields.length === 0) {
+      return;
+    }
+    const asked = new Map<string, number[]>();
+    docs.forEach((d, index) => {
+      const select = this._picked.get(d);
+      for (const field of fields) {
+        const isAsked =
+          select === undefined
+            ? (rollups?.includes(field.name) ?? true)
+            : select.includes(field.name);
+        if (isAsked) {
+          asked.set(field.name, [...(asked.get(field.name) ?? []), index]);
+        }
+      }
+    });
+    await Promise.all(
+      [...asked].map(async ([name, indexes]) => {
+        const rollup = this.definition.fields.get(name)?.rollup;
+        if (rollup === undefined) {
+          return;
+        }
+        const counted = repositories.of(rollup.target);
+        const ids = [...new Set(indexes.map((i) => String(docs[i]?.['id'])))];
+        const values = new Map<string, unknown>();
+        for (let start = 0; start < ids.length; start += LIMIT.max) {
+          const part = ids.slice(start, start + LIMIT.max);
+          const page = await counted.report(
+            {
+              groupBy: [rollup.via],
+              values: [
+                {
+                  as: 'value',
+                  fn: rollup.fn,
+                  ...(rollup.name === undefined ? {} : { name: rollup.name }),
+                },
+              ],
+              where: [
+                ...rollup.where.map((w) => ({ ...w })),
+                { name: `${rollup.via}.id`, op: 'in', values: part },
+              ],
+            },
+            { limit: part.length, offset: 0 },
+          );
+          for (const row of page.items) {
+            const group = row[rollup.via];
+            const id = isObject(group) ? group['id'] : undefined;
+            if (typeof id === 'string' || typeof id === 'number') {
+              values.set(String(id), row['value']);
+            }
+          }
+        }
+        for (const index of indexes) {
+          const view = views[index];
+          if (view !== undefined) {
+            view[name] =
+              values.get(String(docs[index]?.['id'])) ?? (rollup.fn === 'count' ? 0 : null);
+          }
+        }
+      }),
+    );
   }
 
   /** The fields computed on read (`@Derived` with `when: 'read'`), never stored. */
@@ -1355,17 +1435,18 @@ export abstract class Repo<
 
   /**
    * The paths a store read takes for `select`: those of a field computed on read replaced by its
-   * sources (entity-828); `undefined` stays the whole record.
+   * sources (entity-828), a rollup left out (entity-829); `undefined` stays the whole record.
    */
   private _withSources(select: readonly string[] | undefined): readonly string[] | undefined {
     if (select === undefined) {
       return undefined;
     }
     const onRead = this._onRead().filter((f) => select.includes(f.name));
-    if (onRead.length === 0) {
+    const rollups = new Set(this._rollups().map((f) => f.name));
+    if (onRead.length === 0 && !select.some((p) => rollups.has(p))) {
       return select;
     }
-    const names = new Set(onRead.map((f) => f.name));
+    const names = new Set([...onRead.map((f) => f.name), ...rollups]);
     return [
       ...new Set([
         ...select.filter((p) => !names.has(p)),
@@ -2696,7 +2777,10 @@ export abstract class Repo<
    * (`{ id: '55', name: '?55' }`), the same in every case: whether a related record never existed
    * or was deleted is not told outside. The stored ref stays as it is.
    */
-  async views(docs: readonly T[]): Promise<EntityDocument[]> {
+  async views(
+    docs: readonly T[],
+    options: { readonly rollups?: readonly string[] } = {},
+  ): Promise<EntityDocument[]> {
     const views = docs.map((d) => structuredClone(this.view(d)));
     const slots: Slot[] = [];
     const enums: EnumSlot[] = [];
@@ -2715,7 +2799,12 @@ export abstract class Repo<
         }
       }
     }
-    await Promise.all([this._fill(slots, enums), this._fillFiles(views), this._nameWriters(views)]);
+    await Promise.all([
+      this._fill(slots, enums),
+      this._fillFiles(views),
+      this._nameWriters(views),
+      this._fillRollups(views, docs, options.rollups),
+    ]);
     return views;
   }
 

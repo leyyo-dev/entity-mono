@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.87 (2026-12-11)
+
+base, http: @Rollup fields computed on answer, one report per field and page (entity-829)
+
 ## 2.0.86 (2026-12-11)
 
 base: @Derived with when 'read', computed on answer and never stored (entity-828)

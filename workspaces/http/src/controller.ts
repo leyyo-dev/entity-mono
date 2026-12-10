@@ -266,16 +266,21 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
   };
   /**
    * The views of records an answer sends: cut to `select` (`fields`), with `_actions` when asked
-   * (computed on the records as read, before the cut).
+   * (computed on the records as read, before the cut). A list answers its rollups only when
+   * `fields` or a view names them; a read by id answers every one (entity-829).
    */
   const viewsOf = async (
     r: Repo,
     docs: readonly EntityDocument[],
     select: readonly string[] | undefined,
     rules: ActionRules | undefined,
+    use: 'list' | 'one' = 'list',
   ): Promise<EntityDocument[]> => {
     const actions = rules === undefined ? undefined : docs.map((d) => r.actionsFor(d, rules));
-    const views = await r.views(docs.map((d) => r.pick(d, select)));
+    const views = await r.views(
+      docs.map((d) => r.pick(d, select)),
+      use === 'list' ? { rollups: [] } : {},
+    );
     return actions === undefined
       ? views
       : views.map((v, i) => ({ ...v, _actions: actions[i] ?? [] }));
@@ -531,7 +536,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         response.setStatus(304);
         return undefined as unknown as EntityDocument;
       }
-      const [view] = await viewsOf(r, [record], select, rules);
+      const [view] = await viewsOf(r, [record], select, rules, 'one');
       return view ?? {};
     }
 

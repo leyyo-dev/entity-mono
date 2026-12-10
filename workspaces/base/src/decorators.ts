@@ -21,6 +21,7 @@ import './stereotypes.ts';
 import { SysUserDto } from './sys-user.dto.ts';
 import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
+import { ReportFnItems, type FilterCondition, type ReportFn } from '@leyyo/entity-types';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
 import { listInfo } from './list-info.ts';
@@ -784,11 +785,11 @@ const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
   if (o.when !== undefined && !(DerivedWhenItems as readonly string[]).includes(o.when)) {
     throw new DeveloperError(
       'leyyo.entity.invalid-derived',
-      `when is insert, always or if-empty, not ${o.when}`,
+      `when is insert, always, if-empty or read, not ${o.when}`,
       {
         when: o.when,
-        hint: 'when says on which writes the value is computed; only three choices exist.',
-        fix: "Set when: 'insert', 'always' or 'if-empty', or leave it out ('always').",
+        hint: 'when says on which writes the value is computed and stored, or read for one computed while an answer is made; only four choices exist.',
+        fix: "Set when: 'insert', 'always', 'if-empty' or 'read', or leave it out ('always').",
       },
     );
   }
@@ -848,6 +849,69 @@ export const Exchange = exchangeDef.factory((options: ExchangeOptions = {}) =>
   exchangeDef.decorate(options),
 );
 
+/** Options of `@Rollup`. */
+export interface RollupOptions {
+  /**
+   * The relation field of the counted entity that points to this one (`catalog` of `Product`);
+   * `@Filterable`, as the records of a page are found by it.
+   */
+  readonly via: string;
+  /** Which records count, as a filter's conditions (no sort); every record of `via` without it. */
+  readonly where?: readonly FilterCondition[];
+  /** How the records become one value, as a report's (`count`, `sum`, `avg`, `min`, `max`). */
+  readonly fn: ReportFn;
+  /** The `@Filterable` field of the counted entity `fn` works on; none for `count`. */
+  readonly name?: string;
+  /**
+   * When it is computed: `read`, while an answer is made, never stored (the default and, for
+   * now, the only one; a stored rollup is entity-830).
+   */
+  readonly when?: 'read';
+}
+
+/** The stored options of `@Rollup`. */
+export interface RollupDefinition extends RollupOptions {
+  /** The counted entity, lazily (it may be defined after this one). */
+  readonly target: () => AnyClass;
+}
+
+const rollupDef = fieldDef<RollupDefinition>('Rollup', (o) => {
+  const problem = !(ReportFnItems as readonly string[]).includes(o.fn)
+    ? `fn is one of ${ReportFnItems.join(', ')}, not ${o.fn as string}`
+    : o.fn !== 'count' && (o.name === undefined || o.name === '')
+      ? `${o.fn} works on a field: name is required`
+      : o.fn === 'count' && o.name !== undefined
+        ? 'count counts records: it takes no name'
+        : o.via === ''
+          ? 'via names the relation of the counted entity'
+          : !['read', undefined].includes(o.when)
+            ? `when is read, not ${String(o.when)}`
+            : undefined;
+  if (problem !== undefined) {
+    throw new DeveloperError('leyyo.entity.invalid-rollup', problem, {
+      fn: o.fn,
+      ...(o.name === undefined ? {} : { name: o.name }),
+      via: o.via,
+      hint: 'A rollup is one value of the records of another entity that point to this one: how many, or the sum, average, least or most of one of their fields.',
+      fix: "@Rollup(() => Product, { via: 'catalog', where: [{ name: 'isActive', op: 'true' }], fn: 'avg', name: 'price' }), or { via: 'catalog', fn: 'count' }.",
+    });
+  }
+});
+
+/**
+ * One value of the records of another entity that point to this one, computed while an answer is
+ * made and never stored (entity-829; Airtable's rollup and count fields):
+ * `@Rollup(() => Product, { via: 'catalog', where: [{ name: 'isActive', op: 'true' }], fn: 'avg', name: 'price' })`
+ * gives a catalog the average price of its active products. A page of records is computed with one
+ * report per rollup field (grouped by `via`, over the page's ids), through the counted entity's
+ * repository, so its field and record rules hold. A list computes it only when asked (`fields`,
+ * a view); a read by id and a whole record answer it. It can be neither filtered nor sorted by.
+ * @throws {DeveloperError} `leyyo.entity.invalid-rollup`.
+ */
+export const Rollup = rollupDef.factory((target: () => AnyClass, options: RollupOptions) =>
+  rollupDef.decorate({ ...options, target }),
+);
+
 /** The definitions, for reading the metadata back; not exported from the package. */
 export const defs = {
   entity: entityDef,
@@ -867,6 +931,7 @@ export const defs = {
   polymorphic: polymorphicDef,
   fileRelation: fileRelationDef,
   derived: derivedDef,
+  rollup: rollupDef,
   dateParts: datePartsDef,
   exchange: exchangeDef,
   encrypted: encryptedDef,

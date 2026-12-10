@@ -21,6 +21,7 @@ export {
   FileRelation,
   Inverse,
   Relation,
+  Rollup,
   Search,
   Sortable,
   systemFieldsOf,
@@ -38,6 +39,8 @@ export {
   type InverseDefinition,
   type RelationDefinition,
   type RelationOptions,
+  type RollupDefinition,
+  type RollupOptions,
   type UniqueOptions,
 } from './decorators.ts';
 export { SysUserDto } from './sys-user.dto.ts';
@@ -88,6 +91,7 @@ export {
   type FileField,
   entityMeta,
   type DerivedField,
+  type RollupField,
   type EntityDefinition,
   type EntityField,
   type EntityTexts,

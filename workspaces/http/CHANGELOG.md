@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.54 (2026-12-11)
+
+base, http: @Rollup fields computed on answer, one report per field and page (entity-829)
+
 ## 2.0.53 (2026-12-11)
 
 http: an unclear tree is a developer error (entity-826)

@@ -20,6 +20,7 @@ import {
 } from './decorators.ts';
 import { LookupKeyItems, type LookupKey } from '@leyyo/entity-types';
 import type { DerivedWhen } from './derived-when.ts';
+import type { FilterCondition, ReportFn } from '@leyyo/entity-types';
 import type { SearchLevel } from '@leyyo/entity-types';
 import { EntityGraph } from './graph.ts';
 import type { OnDelete } from './on-delete.ts';
@@ -104,6 +105,17 @@ export interface DerivedField {
   readonly compute: DerivedDefinition['compute'];
 }
 
+/** A rollup field (`@Rollup`): one value of the records of another entity that point here. */
+export interface RollupField {
+  /** The counted entity. */
+  readonly target: AnyClass;
+  readonly via: string;
+  readonly where: readonly FilterCondition[];
+  readonly fn: ReportFn;
+  readonly name?: string;
+  readonly when: 'read';
+}
+
 /** A field of an entity with everything its decorators say. */
 export interface EntityField {
   readonly name: string;
@@ -118,6 +130,8 @@ export interface EntityField {
   readonly file?: FileField;
   readonly enum?: EnumField;
   readonly derived?: DerivedField;
+  /** One value of the records of another entity (`@Rollup`). */
+  readonly rollup?: RollupField;
   /** The lookup key the field fills (`@InLookup`). */
   readonly lookupKey?: LookupKey;
   /** Its level in the search document (`@Search`). */
@@ -265,6 +279,55 @@ export interface EntityMeta {
 
 class EntityMetaImpl implements EntityMeta {
   private readonly _cache = new WeakMap<AnyClass, EntityDefinition>();
+
+  /**
+   * Checks a rollup: its target is an entity whose `via` is a `@Filterable` relation to `cls`, and
+   * its `name` a `@Filterable` field of the target (a report works only on those); it is neither
+   * filterable nor sortable.
+   * @throws {DeveloperError} `leyyo.entity.invalid-rollup`.
+   */
+  private _verifyRollup(
+    fqn: string,
+    cls: AnyClass,
+    name: string,
+    rollup: RollupField,
+    flags: FieldFlags,
+  ): void {
+    const fail = (problem: string, fix: string): never => {
+      throw new DeveloperError('leyyo.entity.invalid-rollup', `${fqn}.${name}: ${problem}`, {
+        entity: fqn,
+        field: name,
+        hint: 'A rollup is one value of the records of another entity that point to this one through a relation; it is computed while an answer is made, never stored.',
+        fix,
+      });
+    };
+    if (flags.isFilterable || flags.isSortable) {
+      fail(
+        'a rollup can be neither filtered nor sorted by',
+        `Remove @Filterable/@Sortable from ${name}: the store has no value of it.`,
+      );
+    }
+    if (!this.isEntity(rollup.target)) {
+      fail(
+        `a rollup counts the records of an entity, not of ${rollup.target.name}`,
+        `Decorate ${rollup.target.name} with @Entity(fqn), or point the rollup at an entity.`,
+      );
+    }
+    const target = this.of(rollup.target);
+    const via = target.fields.get(rollup.via);
+    if (via?.relation?.target !== cls || via.relation.isMany || !via.flags.isFilterable) {
+      fail(
+        `${target.fqn}.${rollup.via} is no @Filterable relation of one ${fqn}`,
+        `Give ${target.fqn} a relation to this entity, @Filterable() @Relation(() => ${cls.name}) ${rollup.via}, or name that relation in via.`,
+      );
+    }
+    if (rollup.name !== undefined && target.fields.get(rollup.name)?.flags.isFilterable !== true) {
+      fail(
+        `${target.fqn}.${rollup.name} is no @Filterable field`,
+        `Add @Filterable() to ${rollup.name} of ${target.fqn} (a report reads only the fields a caller may filter by), or count the records (fn: 'count').`,
+      );
+    }
+  }
 
   isEntity(cls: AnyClass): boolean {
     return registry.has(cls, defs.entity);
@@ -500,6 +563,9 @@ class EntityMetaImpl implements EntityMeta {
           },
         );
       }
+      if (field.rollup !== undefined) {
+        this._verifyRollup(def.fqn, cls, field.name, field.rollup, field.flags);
+      }
       for (const name of field.derived?.from ?? []) {
         if (!declared.has(name) || name === field.name) {
           throw new DeveloperError(
@@ -720,6 +786,7 @@ class EntityMetaImpl implements EntityMeta {
     const polymorphic = options(defs.polymorphic);
     const file = options(defs.fileRelation);
     const derived = options(defs.derived);
+    const rollup = options(defs.rollup);
     const inLookup = options(defs.inLookup);
     const search = options(defs.search);
     const exchange = options(defs.exchange);
@@ -798,6 +865,18 @@ class EntityMetaImpl implements EntityMeta {
               mode: mode(enumDef.mode),
               isInRef: enumDef.inRef ?? false,
               isMany: enumDef.isMany ?? false,
+            },
+          }),
+      ...(rollup === undefined
+        ? {}
+        : {
+            rollup: {
+              target: rollup.target(),
+              via: rollup.via,
+              where: rollup.where ?? [],
+              fn: rollup.fn,
+              ...(rollup.name === undefined ? {} : { name: rollup.name }),
+              when: rollup.when ?? 'read',
             },
           }),
       ...(derived === undefined

@@ -356,6 +356,40 @@ A value of it in a write body is ignored; with `@Filterable` or `@Sortable` the 
 check (`leyyo.entity.invalid-derived`), as the store has no value to filter or sort by; a compute
 that throws leaves the field out of that answer, with a warning (entity-828, entity-t832).
 
+## Rollup fields
+
+`@Rollup(() => Target, { via, where, fn, name })` is one value of the records of another entity
+that point to this one (Airtable's rollup and count fields): how many (`count`), or the `sum`,
+`avg`, `min` or `max` of one of their fields. It is computed while an answer is made and never
+stored.
+
+```ts
+@Entity('velo.catalog.Catalog')
+class Catalog {
+  @Field('number | null | undefined')
+  @Rollup(() => Product, {
+    via: 'catalog',
+    where: [{ name: 'isActive', op: 'true' }],
+    fn: 'avg',
+    name: 'price',
+  })
+  activePriceAvg?: number | null;
+}
+```
+
+- `via` is a `@Filterable` relation of the counted entity to this one (one record, not a list),
+  `name` a `@Filterable` field of it; `where` is a filter's conditions, without a sort. Anything
+  else fails the entity's check (`leyyo.entity.invalid-rollup`).
+- A page is computed with one report of the counted entity per rollup field, grouped by `via`
+  over the page's ids, never a read per record; the report runs through the counted entity's
+  repository, so its field and record rules hold.
+- `views(docs)` answers every rollup of a whole record and those a cut record (`pick`) names;
+  `views(docs, { rollups: [] })` answers none for whole records, which the list routes of
+  `@leyyo/entity-http` pass, so a list computes a rollup only when `fields` or a view names it,
+  and a read by id answers all of them.
+- A record no counted record points to gets `0` for `count` and `null` otherwise. A rollup can be
+  neither filtered nor sorted by (entity-829, entity-t834 to t836).
+
 ## Internal fields
 
 `repo.setInternal(id, '_auth', value)` writes a field of another package on a live record (the
