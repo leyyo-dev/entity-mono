@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.52 (2026-12-11)
+
+entity-http: entity-types ^2.0.30 for LookupNode
+
 ## 2.0.51 (2026-12-11)
 
 Lookup options per entity and the lookup-nodes route of trees (entity-815)
