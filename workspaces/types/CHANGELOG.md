@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.30 (2026-12-11)
+
+Lookup options per entity and the lookup-nodes route of trees (entity-815)
+
 ## 2.0.29 (2026-12-10)
 
 entity: OR groups in the where of a list filter

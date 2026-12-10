@@ -3,6 +3,7 @@
     "lookups": "Search lookups",
     "lookupsOf": "Lookups by id",
     "lookup": "One lookup",
+    "lookupNodes": "Lookup tree nodes",
     "refsOf": "Refs by id",
     "refsByCode": "Refs by code",
     "ref": "One ref",

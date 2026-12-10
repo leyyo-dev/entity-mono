@@ -3,6 +3,7 @@ const ITEMS = [
   'lookups',
   'lookupsOf',
   'lookup',
+  'lookupNodes',
   'refsOf',
   'refsByCode',
   'ref',

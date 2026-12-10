@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.51 (2026-12-11)
+
+Lookup options per entity and the lookup-nodes route of trees (entity-815)
+
 ## 2.0.50 (2026-12-10)
 
 entity-http: an OR group needs two conditions (minItems: 2, a 422 as other shape errors)

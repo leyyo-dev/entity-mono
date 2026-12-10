@@ -57,25 +57,26 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
 export class BikeRemote extends BikeApi {}
 ```
 
-| Route                                      | Method       | Does                                                                                  |
-| ------------------------------------------ | ------------ | ------------------------------------------------------------------------------------- |
-| `GET /lookups?limit&offset`                | `lookups`    | a page of lookups                                                                     |
-| `POST /lookups`                            | `lookupsOf`  | the lookups of the ids in the body                                                    |
-| `GET /lookups/:id`                         | `lookup`     | one lookup                                                                            |
-| `POST /refs`                               | `refsOf`     | the refs of the ids in the body; for services                                         |
-| `POST /refs/find`                          | `refsByCode` | the refs of the codes in the body; for services                                       |
-| `GET /refs/:id`                            | `ref`        | one ref; for services                                                                 |
-| `POST /filter?limit&offset&fields&actions` | `filter`     | a page of views that match the filter in the body                                     |
-| `GET /trash?limit&offset&fields`           | `trash`      | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; with a trash |
-| `GET ?limit&offset&fields&actions`         | `list`       | a page of views                                                                       |
-| `POST`                                     | `create`     | inserts; 201                                                                          |
-| `GET /:id?fields&actions`                  | `one`        | one view with its `ETag`; 304 for an `If-None-Match` that names it                    |
-| `PUT /:id?revision`                        | `replace`    | replaces the declared fields; `If-Match`                                              |
-| `PATCH /:id?revision`                      | `patch`      | changes the given fields; `If-Match`                                                  |
-| `DELETE /:id?revision`                     | `remove`     | to the trash, or for good without one; 204; `If-Match`                                |
-| `POST /:id/recover`                        | `recover`    | back from the trash with what its delete moved; 204; only with a trash                |
-| `POST /:id/clone`                          | `clone`      | the clonable fields plus the body; 201                                                |
-| `GET /:id/raw`                             | `raw`        | the record as stored, personal and secret values included; needs `<entity FQN>:raw`   |
+| Route                                      | Method        | Does                                                                                   |
+| ------------------------------------------ | ------------- | -------------------------------------------------------------------------------------- |
+| `GET /lookups?limit&offset`                | `lookups`     | a page of lookups                                                                      |
+| `POST /lookups`                            | `lookupsOf`   | the lookups of the ids in the body                                                     |
+| `GET /lookups/:id`                         | `lookup`      | one lookup                                                                             |
+| `GET /lookup-nodes?parentId&limit&offset`  | `lookupNodes` | one level of a tree: the children of `parentId`, the roots without it; only for a tree |
+| `POST /refs`                               | `refsOf`      | the refs of the ids in the body; for services                                          |
+| `POST /refs/find`                          | `refsByCode`  | the refs of the codes in the body; for services                                        |
+| `GET /refs/:id`                            | `ref`         | one ref; for services                                                                  |
+| `POST /filter?limit&offset&fields&actions` | `filter`      | a page of views that match the filter in the body                                      |
+| `GET /trash?limit&offset&fields`           | `trash`       | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; with a trash  |
+| `GET ?limit&offset&fields&actions`         | `list`        | a page of views                                                                        |
+| `POST`                                     | `create`      | inserts; 201                                                                           |
+| `GET /:id?fields&actions`                  | `one`         | one view with its `ETag`; 304 for an `If-None-Match` that names it                     |
+| `PUT /:id?revision`                        | `replace`     | replaces the declared fields; `If-Match`                                               |
+| `PATCH /:id?revision`                      | `patch`       | changes the given fields; `If-Match`                                                   |
+| `DELETE /:id?revision`                     | `remove`      | to the trash, or for good without one; 204; `If-Match`                                 |
+| `POST /:id/recover`                        | `recover`     | back from the trash with what its delete moved; 204; only with a trash                 |
+| `POST /:id/clone`                          | `clone`       | the clonable fields plus the body; 201                                                 |
+| `GET /:id/raw`                             | `raw`         | the record as stored, personal and secret values included; needs `<entity FQN>:raw`    |
 
 Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy` with
 `user`, `client` and `actor` as lookups, `_revision`). The system parameters (the leyyo rule `pag`):
@@ -149,6 +150,31 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   methods stay on the class without a route, so the server answers 404 and a remote calling one
   fails. Another service that embeds the entity needs `lookupsOf`, `refsOf` and
   `refsByCode`.
+- The lookups take options of the entity's own (`lookupOptions`): a class extending `LookupQuery`
+  (the paging and `query`) whose own `@Query()` fields narrow `GET /lookups` and
+  `GET /lookup-nodes`. Each option given is an `eq` on the `@Filterable` field of the entity with
+  its name (a relation by its id), an empty one (`?kind=`) asks for the records without a value
+  there (`null` or missing), an absent one for no condition; an option that names no filterable
+  field fails at the definition (`leyyo.entity.http.invalid-lookup-options`). Another condition
+  is an override of `lookups` on the controller.
+
+  ```ts
+  class CityLookupOptions extends LookupQuery {
+    @Query()
+    @Field('leyyo.core.PlainText | undefined')
+    country?: string; // GET /cities/lookups?country=TR
+  }
+
+  @HttpApi('/cities')
+  export class CityApi extends EntityApi(City, { lookupOptions: CityLookupOptions }) {}
+  ```
+
+- An entity whose `@Filterable` `parent` relation points to itself (`@Relation(() => Category,
+{ role: 'parent' })`) loads as a tree: `GET /lookup-nodes` answers one level, the roots without
+  `parentId` (or with an empty one), the children of a node with `?parentId=<id>`, each a
+  `LookupNode` of `@leyyo/entity-types` (its lookup, `parentId`, `hasChildren`); one report per
+  page counts the children. Every other entity has no such route, and naming it in `routes` fails
+  (`leyyo.entity.http.invalid-routes`).
 - `POST /lookups` and `POST /refs` answer `{ items, pagination: {} }`, in the order of the ids,
   without the missing ones and the ones the query filter hides (`getMany`). They and
   `POST /refs/find` take at most 1000 ids or codes; more is a `ValidationError` of the input.

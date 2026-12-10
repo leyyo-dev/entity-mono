@@ -3,6 +3,7 @@ import './literals.ts';
 
 export {
   EntityApi,
+  LookupQuery,
   type EntityApiClass,
   type EntityApiOptions,
   type EntityApiShape,
@@ -14,6 +15,7 @@ export {
   type PageInput,
   type ViewInput,
   type LookupSearchInput,
+  type LookupNodesInput,
   type RevisionInput,
   type IfMatchInput,
   type IfNoneMatchInput,

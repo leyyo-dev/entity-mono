@@ -51,6 +51,31 @@ export interface DisplayLookup<I extends EntityId = string> extends BaseLookup<I
 }
 
 /**
+ * A node of a lookup tree (`GET .../lookup-nodes` of an entity with a `parent` relation to
+ * itself): its lookup, its parent's id (none for a root) and whether it has children, so a tree
+ * loads one level at a time.
+ */
+export interface LookupNode<I extends EntityId = string> extends DisplayLookup<I> {
+  // `id` and `name` repeated: `leyyo gen` does not record a parent with type arguments yet.
+  /** The id of the entity. */
+  id: I;
+  /** The display name. */
+  name: string;
+  /** An icon name or URL. */
+  icon?: string;
+  /** The text color, e.g. `#d32f2f`. */
+  color?: string;
+  /** The background color. */
+  bgColor?: string;
+  /** A link to the record, e.g. its page. */
+  url?: string;
+  /** The id of the parent node; none for a root. */
+  parentId?: I;
+  /** Whether a node lists this one as its parent. */
+  hasChildren: boolean;
+}
+
+/**
  * A lookup wrapped with what belongs to its use in one record, not to its source: `lookup` is the
  * related record's lookup as reads give it, `custom` the record's own values about it (a caption,
  * an order, a role). A field of the related thing itself extends the lookup type instead

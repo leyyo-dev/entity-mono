@@ -6,7 +6,7 @@ import {
   type HandlerContext,
   type UniversalDecorator,
 } from '@leyyo/core';
-import { HTTP_RESPONSE, HttpList, httpPrefer } from '@leyyo/common-http';
+import { HTTP_REQUEST, HTTP_RESPONSE, HttpList, httpPrefer } from '@leyyo/common-http';
 import {
   entityMeta,
   entityViews,
@@ -22,6 +22,8 @@ import {
 import { AllowM2m, Authenticate, AuthorizeRecord, RequireM2m } from '@leyyo/security';
 import type {
   DisplayLookup,
+  FilterWhere,
+  LookupNode,
   ReportRequest,
   ReportRow,
   SysUserView,
@@ -36,12 +38,13 @@ import type {
   IdsInput,
   IfNoneMatchInput,
   PageInput,
+  LookupNodesInput,
   LookupSearchInput,
   RevisionInput,
   TrashInput,
   ViewInput,
 } from './api.ts';
-import { revisionRoutes, servedRoutes } from './api.ts';
+import { lookupOptionNames, revisionRoutes, servedRoutes, treeParentOf } from './api.ts';
 import type { EntityRoute } from './entity-route.ts';
 import { entityTag } from './entity-tag.ts';
 import { RevisionPreconditionError } from './revision-precondition.error.ts';
@@ -104,6 +107,52 @@ function viewOf(
   return view;
 }
 
+/**
+ * The records without a value at `name`: `null` or missing (a root of a tree, an option asked
+ * empty).
+ */
+function emptyAt(name: string): FilterWhere {
+  return {
+    or: [
+      { name, op: 'null' },
+      { name, op: 'undefined' },
+    ],
+  };
+}
+
+/**
+ * The conditions of the options of a lookup search (`lookupOptions`, by `names`): each given
+ * option an `eq` on the entity's field of the same name (a relation by its id), an empty one the
+ * records without it. An empty query value (`?kind=`) is read from the request, since the input
+ * of an optional text takes it as missing.
+ */
+function optionsWhere(
+  entity: AnyClass,
+  input: LookupSearchInput,
+  names: readonly string[],
+  ctx: HandlerContext | undefined,
+): FilterWhere[] {
+  const fields = entityMeta.of(entity).fields;
+  const query = ctx?.find(HTTP_REQUEST)?.query ?? {};
+  return names.flatMap((name): FilterWhere[] => {
+    const value = input[name];
+    if (value === '' || value === null || (value === undefined && query[name] === '')) {
+      return [emptyAt(name)];
+    }
+    if (value === undefined) {
+      return [];
+    }
+    const path = fields.get(name)?.relation === undefined ? name : `${name}.id`;
+    return [{ name: path, op: 'eq', values: [value as string | number | boolean] }];
+  });
+}
+
+/** The id of a relation's value (`{ id }`) as text; `undefined` without one. */
+function relationIdOf(value: unknown): string | undefined {
+  const id = (value as { readonly id?: unknown } | null | undefined)?.id;
+  return typeof id === 'string' || typeof id === 'number' ? String(id) : undefined;
+}
+
 /** Sets the `ETag` of a record's revision on the answer of an HTTP call; other calls have none. */
 function tagAnswer(ctx: HandlerContext | undefined, record: EntityDocument): string | undefined {
   const tag = entityTag.of(record['_revision']);
@@ -156,6 +205,16 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     return new Set();
   };
   const servedAtDefine = servedOf();
+  /** The options of the lookups the contract takes (`EntityApi(..., { lookupOptions })`). */
+  const optionNames = ((): readonly string[] => {
+    for (let c: unknown = api; typeof c === 'function'; c = Object.getPrototypeOf(c)) {
+      const found = lookupOptionNames.get(c as AnyClass);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+    return [];
+  })();
   /** Whether the contract asks writes to name a revision (`EntityApi(..., { requireRevision })`). */
   const isRevisionRoute = (): boolean => {
     for (let c: unknown = api; typeof c === 'function'; c = Object.getPrototypeOf(c)) {
@@ -232,19 +291,91 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>> {
+    override async lookups(
+      input: LookupSearchInput,
+      ctx?: HandlerContext,
+    ): Promise<HttpList<DisplayLookup>> {
       const r = repo();
       // A lookup search looks at the high and middle fields only.
       // Only the fields of a lookup are read (all of them when a lookup key is computed).
       const select = r.lookupSelect();
-      const page = await r.list(input.query === undefined ? {} : { query: input.query }, {
-        limit: input.limit,
-        offset: input.offset,
-        scope: 'suggest',
-        ...(select === undefined ? {} : { select }),
-      });
+      const where = optionsWhere(entity, input, optionNames, ctx);
+      const page = await r.list(
+        {
+          ...(input.query === undefined ? {} : { query: input.query }),
+          ...(where.length === 0 ? {} : { where }),
+        },
+        {
+          limit: input.limit,
+          offset: input.offset,
+          scope: 'suggest',
+          ...(select === undefined ? {} : { select }),
+        },
+      );
       return HttpList.of(
         page.items.map((d) => r.lookup(d)),
+        page.pagination,
+      );
+    }
+
+    /**
+     * One level of the tree: the records under `parentId` (the roots without it), read like
+     * `lookups`, then one report counts the children of the page's nodes for `hasChildren`.
+     */
+    override async lookupNodes(
+      input: LookupNodesInput,
+      ctx?: HandlerContext,
+    ): Promise<HttpList<LookupNode>> {
+      const r = repo();
+      const parent = treeParentOf(entity);
+      if (parent === undefined) {
+        // Never served then (`routesOn`); a subclass calling it reaches here.
+        return HttpList.of([], {});
+      }
+      const select = r.lookupSelect();
+      const level =
+        input.parentId === undefined || input.parentId === ''
+          ? emptyAt(parent)
+          : { name: `${parent}.id`, op: 'eq' as const, values: [input.parentId] };
+      const page = await r.list(
+        {
+          ...(input.query === undefined ? {} : { query: input.query }),
+          where: [level, ...optionsWhere(entity, input, optionNames, ctx)],
+        },
+        {
+          limit: input.limit,
+          offset: input.offset,
+          scope: 'suggest',
+          ...(select === undefined ? {} : { select: [...select, parent] }),
+        },
+      );
+      const ids = page.items.map((d) => String(d['id']));
+      const parents = new Set<string>();
+      if (ids.length > 0) {
+        const counted = await r.report(
+          {
+            groupBy: [parent],
+            values: [{ as: 'children', fn: 'count' }],
+            where: [{ name: `${parent}.id`, op: 'in', values: ids }],
+          },
+          { limit: ids.length, offset: 0 },
+        );
+        for (const row of counted.items) {
+          const id = relationIdOf(row[parent]);
+          if (id !== undefined) {
+            parents.add(id);
+          }
+        }
+      }
+      return HttpList.of(
+        page.items.map((d): LookupNode => {
+          const parentId = relationIdOf(d[parent]);
+          return {
+            ...r.lookup(d),
+            ...(parentId === undefined ? {} : { parentId }),
+            hasChildren: parents.has(String(d['id'])),
+          };
+        }),
         page.pagination,
       );
     }

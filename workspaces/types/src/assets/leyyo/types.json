@@ -1,8 +1,7 @@
 {
   "version": 1,
   "package": {
-    "name": "@leyyo/entity-types",
-    "version": "2.0.23"
+    "name": "@leyyo/entity-types"
   },
   "packages": {},
   "versions": {},
@@ -88,6 +87,19 @@
         }
       }
     },
+    "leyyo.entity.EntityKeywordObject": {
+      "fields": {
+        "relation": {
+          "type": "leyyo.entity.SchemaRelation | undefined"
+        },
+        "filter": {
+          "type": "leyyo.entity.SchemaFilter | undefined"
+        },
+        "list": {
+          "type": "leyyo.entity.SchemaList | undefined"
+        }
+      }
+    },
     "leyyo.entity.FilterCondition": {
       "fields": {
         "name": {
@@ -98,6 +110,13 @@
         },
         "values": {
           "type": "(string | number | boolean)[] | undefined"
+        }
+      }
+    },
+    "leyyo.entity.FilterGroup": {
+      "fields": {
+        "or": {
+          "type": "leyyo.entity.FilterCondition[]"
         }
       }
     },
@@ -117,12 +136,15 @@
           "type": "string | undefined"
         },
         "where": {
-          "type": "leyyo.entity.FilterCondition[] | undefined"
+          "type": "leyyo.entity.FilterWhere[] | undefined"
         },
         "orderBy": {
           "type": "leyyo.entity.FilterOrder[] | undefined"
         }
       }
+    },
+    "leyyo.entity.FilterWhere": {
+      "alias": "leyyo.entity.FilterCondition | leyyo.entity.FilterGroup"
     },
     "leyyo.entity.ListResponse": {
       "params": [
@@ -134,6 +156,37 @@
         },
         "pagination": {
           "type": "leyyo.entity.Pagination"
+        }
+      }
+    },
+    "leyyo.entity.LookupNode": {
+      "params": [
+        "I"
+      ],
+      "fields": {
+        "id": {
+          "type": "I"
+        },
+        "name": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string | undefined"
+        },
+        "color": {
+          "type": "string | undefined"
+        },
+        "bgColor": {
+          "type": "string | undefined"
+        },
+        "url": {
+          "type": "string | undefined"
+        },
+        "parentId": {
+          "type": "I | undefined"
+        },
+        "hasChildren": {
+          "type": "boolean"
         }
       }
     },
@@ -256,15 +309,48 @@
         }
       }
     },
+    "leyyo.entity.SchemaFilter": {
+      "fields": {
+        "ops": {
+          "type": "('undefined' | 'null' | 'not-null' | 'not-undefined' | 'true' | 'false' | 'empty-array' | 'not-empty-array' | 'eq' | 'not-eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'starts' | 'not-starts' | 'ends' | 'not-ends' | 'matches' | 'not-matches' | 'contains' | 'not-contains' | 'between' | 'not-between' | 'in' | 'not-in' | 'includes' | 'not-includes' | 'intersects' | 'not-intersects' | 'exists' | 'not-exists')[] | undefined"
+        },
+        "isFavorite": {
+          "type": "true | undefined"
+        },
+        "isRegex": {
+          "type": "true | undefined"
+        }
+      }
+    },
+    "leyyo.entity.SchemaList": {
+      "fields": {
+        "isDefault": {
+          "type": "true | undefined"
+        },
+        "isSortable": {
+          "type": "true | undefined"
+        }
+      }
+    },
+    "leyyo.entity.SchemaRelation": {
+      "fields": {
+        "target": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "'many-to-one' | 'one-to-one' | 'many-to-many' | 'one-to-many'"
+        },
+        "role": {
+          "type": "'peer' | 'parent'"
+        }
+      }
+    },
     "leyyo.entity.Stored": {
       "example": "`const bike: Stored<Bike> = await bikes.get(id);`",
       "params": [
         "T"
       ],
-      "extends": [
-        "leyyo.entity.StoredFields"
-      ],
-      "fields": {}
+      "alias": "T & leyyo.entity.StoredFields"
     },
     "leyyo.entity.StoredFields": {
       "fields": {
@@ -335,13 +421,13 @@
     "leyyo.entity.SysUserView": {
       "fields": {
         "user": {
-          "type": "leyyo.entity.DisplayLookup | undefined"
+          "type": "leyyo.entity.DisplayLookup<string> | undefined"
         },
         "client": {
-          "type": "leyyo.entity.DisplayLookup | undefined"
+          "type": "leyyo.entity.DisplayLookup<string> | undefined"
         },
         "actor": {
-          "type": "leyyo.entity.DisplayLookup | undefined"
+          "type": "leyyo.entity.DisplayLookup<string> | undefined"
         },
         "kind": {
           "type": "string | undefined"

@@ -38,6 +38,7 @@ import type {
   FilterOrder,
   FilterWhere,
   DisplayLookup,
+  LookupNode,
   ReportFn,
   ReportRequest,
   ReportRow,
@@ -98,9 +99,21 @@ export interface TrashInput extends PageInput {
   fields?: string;
 }
 
-/** A page of lookups; `query` searches the high and middle fields (needs `entities.hook(...)`). */
+/**
+ * A page of lookups; `query` searches the high and middle fields (needs `entities.hook(...)`).
+ * The options of the entity (`lookupOptions`) come with it, each as a field of its own.
+ */
 export interface LookupSearchInput extends PageInput {
   query?: string;
+  [option: string]: unknown;
+}
+
+/**
+ * A page of the nodes of a lookup tree: the children of `parentId`, the roots without it (or with
+ * an empty one); the search and the options of `lookups` too.
+ */
+export interface LookupNodesInput extends LookupSearchInput {
+  parentId?: string;
 }
 
 /** The most ids (or codes) of one `POST .../lookups`, `.../refs` or `.../refs/find`. */
@@ -187,6 +200,24 @@ class DisplayLookupDto extends LookupDto {
 }
 setFqn(DisplayLookupDto, 'leyyo.entity.http.DisplayLookupDto');
 
+/** A node of a lookup tree (`LookupNode` of `@leyyo/entity-types`), of an entity without display keys. */
+class LookupNodeDto extends LookupDto {
+  @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined')
+  parentId?: string | number;
+  @Field('boolean')
+  hasChildren!: boolean;
+}
+setFqn(LookupNodeDto, 'leyyo.entity.http.LookupNodeDto');
+
+/** A node of a lookup tree with the display keys. */
+class DisplayLookupNodeDto extends DisplayLookupDto {
+  @Field('leyyo.core.PlainText | leyyo.core.Integer | undefined')
+  parentId?: string | number;
+  @Field('boolean')
+  hasChildren!: boolean;
+}
+setFqn(DisplayLookupNodeDto, 'leyyo.entity.http.DisplayLookupNodeDto');
+
 /** Who wrote, as the routes send it (`SysUserView` of `@leyyo/entity-types`). */
 class SysUserViewDto {
   @Field('leyyo.entity.http.DisplayLookupDto | undefined')
@@ -204,6 +235,9 @@ setFqn(SysUserViewDto, 'leyyo.entity.http.SysUserViewDto');
 
 /** The routes each `EntityApi` class serves, read by `EntityController` for `_actions`. */
 export const servedRoutes = new WeakMap<AnyClass, ReadonlySet<EntityRoute>>();
+
+/** The options of the lookups each `EntityApi` class takes (`lookupOptions`), by their names. */
+export const lookupOptionNames = new WeakMap<AnyClass, readonly string[]>();
 
 /** The `EntityApi` classes whose writes must name a revision (`requireRevision`). */
 export const revisionRoutes = new WeakSet<AnyClass>();
@@ -271,13 +305,48 @@ class TrashQueryDto extends PageQuery {
 }
 setFqn(TrashQueryDto, 'leyyo.entity.http.TrashQueryDto');
 
-/** A page of lookups and the text searched. Shared by every entity, so a document has it once. */
-class LookupSearchDto extends PageQuery {
+/**
+ * A page of lookups and the text searched: the input of `GET .../lookups` of every entity without
+ * options of its own, and the base of the options of one (`lookupOptions`), whose own fields are
+ * query parameters too:
+ *
+ * ```ts
+ * class CityLookupOptions extends LookupQuery {
+ *   @Query()
+ *   @Field('leyyo.core.PlainText | undefined')
+ *   country?: string;
+ * }
+ * ```
+ */
+export class LookupQuery extends PageQuery {
   @Query()
   @Field('leyyo.core.PlainText | undefined')
   query?: string;
 }
-setFqn(LookupSearchDto, 'leyyo.entity.http.LookupSearchDto');
+setFqn(LookupQuery, 'leyyo.entity.http.LookupQuery');
+
+/** The fields of `LookupQuery` and its base: the paging and the search, no option of an entity. */
+const LOOKUP_QUERY_FIELDS: ReadonlySet<string> = new Set(fieldsOf(LookupQuery).map((f) => f.name));
+
+/**
+ * The parent field of an entity that loads as a tree: its relation to itself with the role
+ * `parent`, `@Filterable` (the children of a node are found by it); `undefined` for every other
+ * entity.
+ */
+export function treeParentOf(entity: AnyClass): string | undefined {
+  for (const field of entityMeta.of(entity).fields.values()) {
+    const { relation } = field;
+    if (
+      relation?.role === 'parent' &&
+      !relation.isMany &&
+      relation.target === entity &&
+      field.flags.isFilterable
+    ) {
+      return field.name;
+    }
+  }
+  return undefined;
+}
 
 /** The ids of `POST .../lookups` and `.../refs`. Shared by every entity, so a document has it once. */
 class IdsDto {
@@ -359,6 +428,7 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `lookups` | `GET /lookups?limit&offset` | a page of lookups |
  * | `lookupsOf` | `POST /lookups` | the lookups of the ids in the body |
  * | `lookup` | `GET /lookups/:id` | one lookup |
+ * | `lookupNodes` | `GET /lookup-nodes?parentId&limit&offset` | the children of a node, the roots without `parentId`; only for a tree |
  * | `refsOf` | `POST /refs` | the refs of the ids in the body; services only |
  * | `refsByCode` | `POST /refs/find` | the refs of the codes in the body; services only |
  * | `ref` | `GET /refs/:id` | one ref; services only |
@@ -380,6 +450,11 @@ export interface EntityApiShape {
   /** `POST /lookups` with `{ ids }`: the display lookups of the ids, in one call. */
   lookupsOf(input: IdsInput): Promise<HttpList<DisplayLookup>>;
   lookup(input: IdInput): Promise<DisplayLookup>;
+  /**
+   * `GET /lookup-nodes?parentId`: the children of a node, the roots without `parentId`; only for
+   * an entity with a `@Filterable` `parent` relation to itself.
+   */
+  lookupNodes(input: LookupNodesInput): Promise<HttpList<LookupNode>>;
   /** `POST /refs` with `{ ids }`: the refs of the ids; services only (a machine token). */
   refsOf(input: IdsInput): Promise<HttpList<EntityDocument>>;
   refsByCode(input: CodesInput): Promise<HttpList<EntityDocument>>;
@@ -416,6 +491,15 @@ export interface EntityApiOptions {
    * repository tries it again on a revision conflict.
    */
   readonly requireRevision?: boolean;
+  /**
+   * The input of `GET .../lookups` (and `.../lookup-nodes`): a class extending `LookupQuery`,
+   * whose own fields (`@Query()`) narrow the lookups. Each option given is a condition on the
+   * entity's `@Filterable` field of the same name (`eq`, a relation by its id); an empty value (`?country=`)
+   * asks for the records without it (`null` or missing), an absent one for no condition. Without
+   * it the lookups take the paging and the search only. For any other condition override
+   * `lookups` on the controller.
+   */
+  readonly lookupOptions?: DtoClass;
 }
 
 /** A class with the routes of an entity. */
@@ -429,6 +513,7 @@ function routesOn(
   fqn: string,
   options: EntityApiOptions,
   hasTrash: boolean,
+  isTree: boolean,
 ): ReadonlySet<EntityRoute> {
   const { routes, except } = options;
   if (routes !== undefined && except !== undefined) {
@@ -471,9 +556,69 @@ function routesOn(
       },
     );
   }
+  if (!isTree && routes?.includes('lookupNodes') === true) {
+    throw new DeveloperError(
+      'leyyo.entity.http.invalid-routes',
+      `${fqn}: lookupNodes needs a tree, and the entity is none`,
+      {
+        entity: fqn,
+        routes: ['lookupNodes'],
+        hint: 'GET .../lookup-nodes loads a tree level by level: it needs a parent relation of the entity to itself, @Filterable, by which the children of a node are found.',
+        fix: "Leave lookupNodes out of routes, or give the entity its parent: @Field('object | undefined') @Filterable() @Relation(() => Category, { role: 'parent' }) parent?: { id: string };",
+      },
+    );
+  }
   const served = routes ?? EntityRouteItems.filter((r) => !named.includes(r));
-  // Without a trash there is nothing to list or bring back.
-  return new Set(hasTrash ? served : served.filter((r) => r !== 'recover' && r !== 'trash'));
+  // Without a trash there is nothing to list or bring back; without a tree no nodes.
+  return new Set(
+    served.filter(
+      (r) => (hasTrash || (r !== 'recover' && r !== 'trash')) && (isTree || r !== 'lookupNodes'),
+    ),
+  );
+}
+
+/**
+ * The input of the lookups of an entity: `lookupOptions`, which must extend `LookupQuery` and name
+ * `@Filterable` fields of the entity only, or `LookupQuery` itself.
+ * @throws {DeveloperError} `leyyo.entity.http.invalid-lookup-options`.
+ */
+function lookupInputOf(entity: AnyClass, fqn: string, options: EntityApiOptions): DtoClass {
+  const given = options.lookupOptions;
+  if (given === undefined) {
+    return LookupQuery;
+  }
+  if (!(given.prototype instanceof LookupQuery)) {
+    throw new DeveloperError(
+      'leyyo.entity.http.invalid-lookup-options',
+      `${fqn}: lookupOptions extends LookupQuery`,
+      {
+        entity: fqn,
+        options: given.name,
+        hint: 'The options of the lookups come with their paging and search, which LookupQuery declares with their query sources.',
+        fix: `Declare it as class ${given.name} extends LookupQuery { @Query() @Field('leyyo.core.PlainText | undefined') country?: string; }`,
+      },
+    );
+  }
+  const fields = entityMeta.of(entity).fields;
+  const loose = fieldsOf(given)
+    .map((f) => f.name)
+    .filter(
+      (name) => !LOOKUP_QUERY_FIELDS.has(name) && fields.get(name)?.flags.isFilterable !== true,
+    );
+  if (loose.length > 0) {
+    throw new DeveloperError(
+      'leyyo.entity.http.invalid-lookup-options',
+      `${fqn}: ${loose.join(', ')} of lookupOptions is no @Filterable field of the entity`,
+      {
+        entity: fqn,
+        options: given.name,
+        fields: loose,
+        hint: 'Each option is a condition on the field of the entity with its name, and an entity is filtered only by the fields it marks @Filterable.',
+        fix: `Mark ${loose.join(', ')} @Filterable() on the entity, or rename the option after a filterable field; override lookups on the controller for another condition.`,
+      },
+    );
+  }
+  return given;
 }
 
 /**
@@ -586,8 +731,20 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   entityNames.nameType(View, entity, 'View', 'EntityApi');
   const view = View;
   // The entity's lookup: with the display keys only when one of them has a source.
-  const lookup = entityMeta.of(entity).lookup.isDisplay ? DisplayLookupDto : LookupDto;
+  const isDisplay = entityMeta.of(entity).lookup.isDisplay;
+  const lookup = isDisplay ? DisplayLookupDto : LookupDto;
   const lookups = HttpList.type(lookup);
+  const nodes = HttpList.type(isDisplay ? DisplayLookupNodeDto : LookupNodeDto);
+  const fqn = getFqn(entity) ?? entity.name;
+  const lookupInput = lookupInputOf(entity, fqn, options);
+  // The options of the lookups and the parent whose children are wanted.
+  class LookupNodesQuery extends (lookupInput as typeof LookupQuery) {
+    @Query()
+    @Field('leyyo.core.PlainText | undefined')
+    parentId?: string;
+  }
+  // Its component is `velo.catalog.CategoryLookupNodesQuery`.
+  entityNames.nameType(LookupNodesQuery, entity, 'LookupNodesQuery', 'EntityApi');
   const views = HttpList.type(view);
   // A record of the trash: who deleted it, when, and the record as it was.
   class TrashView {
@@ -606,9 +763,10 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   entityNames.nameType(TrashView, entity, 'TrashItem', 'EntityApi');
   const trashItems = HttpList.type(TrashView);
   const served = routesOn(
-    getFqn(entity) ?? entity.name,
+    fqn,
     options,
     entityMeta.of(entity).hasSoftDelete,
+    treeParentOf(entity) !== undefined,
   );
   /** The decorators of a route, applied only when the entity serves it. */
   const On =
@@ -626,7 +784,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('lookups', Get('/lookups'), Input(LookupSearchDto), Output(lookups))
+    @On('lookups', Get('/lookups'), Input(lookupInput), Output(lookups))
     lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>> {
       return contract(input);
     }
@@ -644,6 +802,16 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      */
     @On('lookup', Get('/lookups/:id'), Input(IdOnlyDto), Output(lookup))
     lookup(input: IdInput): Promise<DisplayLookup> {
+      return contract(input);
+    }
+
+    /**
+     * The nodes of one level of the tree: the children of `parentId`, the roots without it (or
+     * with an empty one), each with its parent's id and whether it has children; the search and
+     * the options of `lookups` narrow them. Only for an entity with a `parent` relation to itself.
+     */
+    @On('lookupNodes', Get('/lookup-nodes'), Input(LookupNodesQuery), Output(nodes))
+    lookupNodes(input: LookupNodesInput): Promise<HttpList<LookupNode>> {
       return contract(input);
     }
 
@@ -797,6 +965,12 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   }
 
   servedRoutes.set(Api, served);
+  lookupOptionNames.set(
+    Api,
+    fieldsOf(lookupInput)
+      .map((f) => f.name)
+      .filter((name) => !LOOKUP_QUERY_FIELDS.has(name)),
+  );
   if (options.requireRevision === true) {
     revisionRoutes.add(Api);
   }

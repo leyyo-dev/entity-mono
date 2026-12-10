@@ -4,6 +4,7 @@ export type {
   MoneyDimension,
   BaseLookup,
   DisplayLookup,
+  LookupNode,
   LookupWrap,
   BaseRef,
   RecordRef,
