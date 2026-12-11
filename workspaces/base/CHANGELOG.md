@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.97 (2026-12-11)
+
+entity: the source of a queue or delayed job is its destination too (common-1760)
+
 ## 2.0.96 (2026-12-11)
 
 entity: the writer of a task comes from callHandler.source of core 2.0.203; its own task detection is gone (common-1512)

@@ -131,7 +131,9 @@ class EntityContextImpl implements EntityContext {
     return (
       this._options.source?.() ??
       callHandler.source ??
-      (asl.is('event') || asl.is('mqtt') ? messaging.destination : undefined)
+      (['event', 'queue', 'delayed', 'mqtt'].some((k) => asl.is(k))
+        ? messaging.destination
+        : undefined)
     );
   }
 
