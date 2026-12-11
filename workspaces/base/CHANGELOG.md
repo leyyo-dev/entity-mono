@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.94 (2026-12-11)
+
+README promises name their tests (placeholder ids resolved)
+
 ## 2.0.93 (2026-12-11)
 
 entity: the EntityOutbox name is main by default in the docs

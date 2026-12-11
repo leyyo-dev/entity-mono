@@ -179,7 +179,7 @@ stripeCustomerId!: string;
   event, the repository's other events, then the caller's events in the order given), so the
   events of one write go out in the order they were written, also within one millisecond, and two
   pods with skewed clocks never send the revisions of one record reversed (entity-t231,
-  entity-tNEW1). A claim takes the due events of a record in that order, up to its batch, so the
+  entity-t859). A claim takes the due events of a record in that order, up to its batch, so the
   events of one write go in the same round (entity-t213, entity-t218). An
   unavailable broker or handler stops the round; any other failure counts an attempt and waits
   (`OutboxSettings` of `@leyyo/outbox`: `retryMs` doubling up to 5 minutes, `maxAttempts` 10)
@@ -511,13 +511,13 @@ In `development` and `test` the start runs it too, after the stores opened (`Ent
 - Every entity with a repository is planned, also when nothing has asked for its repository yet:
   `plan` first makes every `@Injectable` subclass of `Repo` the container has not made
   (`repositories.makeDeclared()`), so a lazy repository needs no `@Injectable({ eager: true })` to
-  get its collection (entity-tNEW3). A repository made with `new` counts once it is made, at
+  get its collection (entity-t858). A repository made with `new` counts once it is made, at
   import (`export const bikeRepo = new BikeRepo()`); an entity without any repository (one read
   through `lookupSources.remote`) has no collection here.
 - In a run of `leyyo run entity.schema` or `leyyo run core.schema` (with its step `entity`) that
   changes the schema, `EntitySchemaHost` applies the plan at bootstrap, right after the stores
   opened (`entitySchema.applyEarly()`), and the task then prints what was ensured without making it
-  again (entity-tNEW1, entity-tNEW2). A package whose bootstrap hook reads its own collection
+  again (entity-t856, entity-t857). A package whose bootstrap hook reads its own collection
   orders that hook after the host (`@OnBootstrap({ after: [EntitySchemaHost] })`), so the deploy
   step finds the collection made on an empty schema: the key ring of `@leyyo/protect-entity` reads
   `protection_keys` this way. `--dry-run` makes nothing, so such a hook still finds an empty schema.
