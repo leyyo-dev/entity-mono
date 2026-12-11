@@ -595,9 +595,9 @@ entityLoops.add(relay); // started at @OnReady, stopped at @OnDrain
 
 **entity-u58** entity-t209, entity-t211, entity-t213, entity-t217, entity-t223
 
-**entity-e520** entity-t210, entity-t212, entity-t218, entity-t220, entity-t221, entity-t222, entity-t224, entity-t225, entity-t216, entity-t182
+**entity-e520** entity-t210, entity-t212, entity-t218, entity-t220, entity-t221, entity-t224, entity-t225, entity-t182
 
-**entity-d521** entity-t219
+**entity-d521** (the relay is tested in leyyo/outbox-mono since it moved there)
 
 ## Events of the caller in the record's transaction (2026-11-18)
 
@@ -1300,7 +1300,7 @@ await scheduledRounds.run({ at: new Date(controller.scheduledTime), cron: contro
 - A failed tick is logged and the other loops still run; the purge keeps its interval even when
   the cron ticks every minute.
 
-**entity-u649** entity-t645, entity-t646, entity-t647
+**entity-u649** entity-t646, entity-t647
 
 ## A client per request is never kept by a record store (2026-11-28)
 
