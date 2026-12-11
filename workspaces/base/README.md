@@ -514,6 +514,10 @@ In `development` and `test` the start runs it too, after the stores opened (`Ent
   get its collection (entity-t858). A repository made with `new` counts once it is made, at
   import (`export const bikeRepo = new BikeRepo()`); an entity without any repository (one read
   through `lookupSources.remote`) has no collection here.
+- Every start makes them too, in every environment, at bootstrap after the stores opened
+  (`EntitySchemaHost`), also in `staging` and `production` where the start plans no schema: the
+  check of `EntityControllerHost` and the routes find a lazy repository as on a developer machine
+  (entity-t865).
 - In a run of `leyyo run entity.schema` or `leyyo run core.schema` (with its step `entity`) that
   changes the schema, `EntitySchemaHost` applies the plan at bootstrap, right after the stores
   opened (`entitySchema.applyEarly()`), and the task then prints what was ensured without making it

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.95 (2026-12-11)
+
+entity: every start makes the declared @Injectable repositories, not only the schema plan, so a lazy repository starts in production too
+
 ## 2.0.94 (2026-12-11)
 
 README promises name their tests (placeholder ids resolved)

@@ -1,5 +1,6 @@
 import { Config, config, Field, Injectable, OnBootstrap, schemaSteps } from '@leyyo/core';
 import { entitySchema } from './entity-schema.ts';
+import { repositories } from './repositories.ts';
 import { RecordStoreHost } from '@leyyo/record';
 
 /** How long the schema may take at bootstrap: 10 minutes. */
@@ -20,7 +21,8 @@ export class EntitySchemaConfig {
 }
 
 /**
- * Makes the entity schema at bootstrap when `ENTITY_SCHEMA_ON_START` says so (by default outside
+ * Makes the repositories declared `@Injectable()` but not asked for yet, in every environment, and
+ * the entity schema at bootstrap when `ENTITY_SCHEMA_ON_START` says so (by default outside
  * `staging` and `production`): after the stores opened, before the ready stage, where servers
  * start to listen. In a run of `leyyo run entity.schema` or `leyyo run core.schema` it applies the
  * task's plan here (`entitySchema.applyEarly`), so a package whose bootstrap hook reads its own
@@ -35,6 +37,9 @@ export class EntitySchemaHost {
   // 3-4 s each), so a real schema outlasts the lifecycle's hookTimeoutMs (10 s) by far.
   @OnBootstrap({ after: [RecordStoreHost], timeoutMs: SCHEMA_TIMEOUT_MS })
   async apply(): Promise<void> {
+    // The lazy `@Injectable()` repositories, in every environment: their constructors register
+    // them, and the checks of the start (`EntityControllerHost`) and the routes look them up.
+    repositories.makeDeclared();
     // `ENTITY_SCHEMA_ON_START` for the entities alone, else `SCHEMA_ON_START` of every step.
     if (schemaSteps.isOnStart(config.get(EntitySchemaConfig).onStart)) {
       await entitySchema.apply();
