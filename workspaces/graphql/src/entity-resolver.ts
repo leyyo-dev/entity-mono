@@ -19,6 +19,7 @@ import {
   type AnyClass,
   type DtoClass,
   type HandlerContext,
+  type UniversalDecorator,
 } from '@leyyo/core';
 import { HttpList, PageQuery } from '@leyyo/common-http';
 import {
@@ -347,6 +348,19 @@ export function EntityResolver(
   const name = options.name ?? entity.name.charAt(0).toLowerCase() + entity.name.slice(1);
   const plural = options.plural ?? pluralOf(name);
   const pascal = name.charAt(0).toUpperCase() + name.slice(1);
+  // An immutable entity takes no mutation that changes or deletes a record (entity-825).
+  const isImmutable = entityMeta.of(entity).isImmutable;
+  /** The decorators of a mutation that changes or deletes a record, left out when immutable. */
+  const Writes =
+    (...decorators: readonly UniversalDecorator[]): UniversalDecorator =>
+    (value, context) => {
+      if (!isImmutable) {
+        // Applied bottom-up, as written above a method.
+        for (const decorator of [...decorators].reverse()) {
+          decorator(value, context);
+        }
+      }
+    };
   const repo = (): Repo => repositories.of(entity);
   const lookup = lookupTypes.of(entity);
 
@@ -498,9 +512,7 @@ export function EntityResolver(
     /**
      *
      */
-    @GraphqlMutation(`replace${pascal}`)
-    @Input(inputs.replace)
-    @Output(entity)
+    @Writes(GraphqlMutation(`replace${pascal}`), Input(inputs.replace), Output(entity))
     async replace(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       const r = repo();
       return r.viewOf(
@@ -511,9 +523,7 @@ export function EntityResolver(
     /**
      *
      */
-    @GraphqlMutation(`patch${pascal}`)
-    @Input(inputs.patch)
-    @Output(entity)
+    @Writes(GraphqlMutation(`patch${pascal}`), Input(inputs.patch), Output(entity))
     async patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       const r = repo();
       return r.viewOf(
@@ -524,9 +534,7 @@ export function EntityResolver(
     /**
      *
      */
-    @GraphqlMutation(`remove${pascal}`)
-    @Input(IdRevision)
-    @Output('boolean')
+    @Writes(GraphqlMutation(`remove${pascal}`), Input(IdRevision), Output('boolean'))
     async remove(input: RevisionInput): Promise<boolean> {
       const r = repo();
       const options = revisionOf(input);

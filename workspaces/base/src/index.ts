@@ -61,6 +61,7 @@ export {
   type QueryUse,
 } from './query-filter.ts';
 export { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
+export { EntityTraitItems, type EntityTrait } from './entity-trait.ts';
 export { ExchangeRateMissingError } from './errors/exchange-rate-missing.error.ts';
 export { FilterFieldError } from './errors/filter-field.error.ts';
 export { InvalidCodeError } from './errors/invalid-code.error.ts';

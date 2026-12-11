@@ -121,6 +121,9 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   does. An entity without a trash (`softDelete: false`) serves no `recover`, and naming it in
   `routes` is `leyyo.entity.http.invalid-routes`. An application that lists its routes with
   `except` serves `recover` too unless it adds it there.
+- An immutable entity (`@Entity({ traits: ['immutable'] })`, entity-825) serves no `PUT`,
+  `PATCH`, `DELETE`, trash or recover route, and naming one in `routes` is
+  `leyyo.entity.http.invalid-routes`; its records are inserted and read only.
 - `GET /trash?limit&offset&fields` lists the trash (`repo.listTrash`), the last deleted first, as
   `{ items, pagination }` of `TrashItem` (`@leyyo/entity-types`): `trashId`, `deletedAt`,
   `deletedBy` (a `SysUserView`, like `updatedBy` of a view), `isCascaded` (it went with another

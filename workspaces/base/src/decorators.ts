@@ -21,6 +21,7 @@ import './stereotypes.ts';
 import { SysUserDto } from './sys-user.dto.ts';
 import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
+import type { EntityTrait } from './entity-trait.ts';
 import { ReportFnItems, type FilterCondition, type ReportFn } from '@leyyo/entity-types';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
@@ -84,6 +85,13 @@ export interface EntityOptions {
    * it; jobs and listeners write without a revision.
    */
   readonly requireRevision?: boolean;
+  /**
+   * The traits that change what runs (entity-824); the others are derived from the fields and
+   * shown by `entityMeta`. `immutable` (entity-825): records are never changed or deleted, so the
+   * repository refuses `update`, `replace`, `upsert`, `trash` and `remove`, the entity has no trash
+   * and `@leyyo/entity-http` serves no `PUT`, `PATCH`, `DELETE` or trash routes.
+   */
+  readonly traits?: readonly Extract<EntityTrait, 'immutable'>[];
 }
 
 /** Options of `@Relation`. */
@@ -231,6 +239,21 @@ function checkOnDelete(onDelete: string | undefined): void {
 
 function checkEntity(options: EntityOptions): void {
   checkOnDelete(options.onDelete);
+  const traits = options.traits ?? [];
+  const problem = traits.some((t) => (t as string) !== 'immutable')
+    ? `traits holds only immutable; ${traits.join(', ')} given (tree is derived from a parent relation)`
+    : new Set(traits).size !== traits.length
+      ? 'a trait is named once'
+      : traits.includes('immutable') && options.softDelete === true
+        ? 'an immutable entity has no trash: softDelete cannot be true'
+        : undefined;
+  if (problem !== undefined) {
+    throw new DeveloperError('leyyo.entity.invalid-traits', problem, {
+      traits,
+      hint: 'Only a trait that changes what runs is written in @Entity; the others are derived from the fields. An immutable record is never deleted, so it has no trash.',
+      fix: "@Entity(FQN, { traits: ['immutable'] }), without softDelete.",
+    });
+  }
   for (const [key, compute] of Object.entries(options.lookup ?? {})) {
     if (!(LookupKeyItems as readonly string[]).includes(key) || typeof compute !== 'function') {
       throw new DeveloperError(

@@ -606,6 +606,29 @@ describe('records', () => {
     assert.ok(!paths.includes('POST /burnt/:id/recover'));
     assert.throws(() => EntityApi(Burnt, { routes: ['one', 'recover'] }), DeveloperError);
   });
+
+  test('[entity-t841] an immutable entity serves no PUT, PATCH, DELETE or trash, and refuses them in routes', () => {
+    @Entity('test.http.Ledger', { traits: ['immutable'] })
+    class Ledger {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+    }
+    const paths = routesOf(EntityApi(Ledger), '/ledger').map((r) => `${r.method} ${r.path}`);
+    assert.ok(paths.includes('POST /ledger'));
+    assert.ok(paths.includes('GET /ledger/:id'));
+    for (const write of [
+      'PUT /ledger/:id',
+      'PATCH /ledger/:id',
+      'DELETE /ledger/:id',
+      'GET /ledger/trash',
+    ]) {
+      assert.ok(!paths.includes(write), write);
+    }
+    assert.equal(
+      testTool.codeOf(() => EntityApi(Ledger, { routes: ['one', 'patch'] })),
+      'leyyo.entity.http.invalid-routes',
+    );
+  });
 });
 
 describe('lists and lookups', () => {

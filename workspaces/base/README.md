@@ -356,6 +356,26 @@ A value of it in a write body is ignored; with `@Filterable` or `@Sortable` the 
 check (`leyyo.entity.invalid-derived`), as the store has no value to filter or sort by; a compute
 that throws leaves the field out of that answer, with a warning (entity-828, entity-t832).
 
+## Traits
+
+What kind of model an entity is (entity-824): `entityMeta.of(cls).traits` lists the traits written
+in `@Entity({ traits })` and those derived from its fields; a plain entity has none. Only a trait
+that changes what runs is written:
+
+- `immutable` (entity-825): records that are never changed or deleted, such as a ledger or an
+  audit log. The repository refuses `update`, `replace`, `upsert`, `trash` and `remove`
+  (`leyyo.entity.immutable`), the entity has no trash, and `@leyyo/entity-http` and
+  `@leyyo/entity-graphql` serve no route or mutation that changes or deletes a record. Its
+  relations keep their refs as written (`mode: 'historical'`, `onDelete: 'keep'`); a `current`
+  ref or a `cascade` would change the record (`leyyo.entity.invalid-traits`).
+
+Derived:
+
+- `tree`: the entity has a `parent` relation to itself.
+
+`traits` takes only the written ones, each once, and an immutable entity cannot ask for
+`softDelete: true` (`leyyo.entity.invalid-traits`).
+
 ## Rollup fields
 
 `@Rollup(() => Target, { via, where, fn, name })` is one value of the records of another entity

@@ -29,6 +29,7 @@ import { relationInfo } from './relation-info.ts';
 import type { RelationKind } from '@leyyo/entity-types';
 import type { RelationRole } from '@leyyo/entity-types';
 import type { UnknownFieldPolicy } from './unknown-field-policy.ts';
+import type { EntityTrait } from './entity-trait.ts';
 
 /** The flags of a field. */
 export interface FieldFlags {
@@ -182,6 +183,13 @@ export interface EntityDefinition {
   readonly trashRetentionDays: number | undefined;
   /** The writes of callers must name the revision they read (`@Entity({ requireRevision })`). */
   readonly isRevisionRequired: boolean;
+  /**
+   * What kind of model it is (entity-824): the traits written in `@Entity` and those derived from
+   * the fields (`tree` for a `parent` relation to itself); empty for a plain entity.
+   */
+  readonly traits: readonly EntityTrait[];
+  /** Records are never changed or deleted (`traits: ['immutable']`, entity-825). */
+  readonly isImmutable: boolean;
   /**
    * The paths of the search document by level (`name`, `brand.name` for a relation); both empty for
    * an entity that is not searched.
@@ -376,11 +384,22 @@ class EntityMetaImpl implements EntityMeta {
         ),
       );
     }
+    const isImmutable = options.traits?.includes('immutable') === true;
+    const isTree = [...fields.values()].some(
+      (f) => f.relation?.role === 'parent' && f.relation.target === cls,
+    );
+    const traits: EntityTrait[] = [
+      ...(isImmutable ? (['immutable'] as const) : []),
+      ...(isTree ? (['tree'] as const) : []),
+    ];
     const definition: EntityDefinition = {
       cls,
       fqn: getFqn(cls) ?? cls.name,
       isolation: options.isolation ?? [],
-      hasSoftDelete: options.softDelete ?? true,
+      // An immutable record is never deleted, so it has no trash.
+      hasSoftDelete: !isImmutable && (options.softDelete ?? true),
+      traits,
+      isImmutable,
       actions: [...(options.actions ?? [])],
       mode: options.mode,
       onDelete: options.onDelete ?? 'keep',
@@ -565,6 +584,24 @@ class EntityMetaImpl implements EntityMeta {
       }
       if (field.rollup !== undefined) {
         this._verifyRollup(def.fqn, cls, field.name, field.rollup, field.flags);
+      }
+      const relation = field.relation;
+      if (
+        def.isImmutable &&
+        relation !== undefined &&
+        (relation.mode === 'current' || relation.onDelete !== 'keep')
+      ) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-traits',
+          `${def.fqn}.${field.name}: a relation of an immutable entity keeps its ref as written (historical) and its record when the target goes (keep)`,
+          {
+            ...params,
+            mode: relation.mode,
+            onDelete: relation.onDelete,
+            hint: 'A current ref is rewritten when its source changes, and cascade or mark change or delete the record when the target is deleted; an immutable record is never changed or deleted.',
+            fix: `@Relation(() => Target, { mode: 'historical', onDelete: 'keep' }) on ${field.name}, or remove immutable from the traits.`,
+          },
+        );
       }
       for (const name of field.derived?.from ?? []) {
         if (!declared.has(name) || name === field.name) {

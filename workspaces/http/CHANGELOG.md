@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.55 (2026-12-11)
+
+entity: traits of an entity, and the immutable trait (no changes, deletes or trash; no write routes or mutations)
+
 ## 2.0.54 (2026-12-11)
 
 base, http: @Rollup fields computed on answer, one report per field and page (entity-829)

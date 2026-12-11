@@ -528,6 +528,15 @@ export interface EntityApiOptions {
 /** A class with the routes of an entity. */
 export type EntityApiClass = new () => EntityApiShape;
 
+/** The routes an immutable entity never serves: they change or delete a record (entity-825). */
+const IMMUTABLE_DROPS: ReadonlySet<EntityRoute> = new Set([
+  'replace',
+  'patch',
+  'remove',
+  'trash',
+  'recover',
+]);
+
 /**
  * The routes an entity serves, from `EntityApiOptions`.
  * @throws {DeveloperError} `leyyo.entity.http.invalid-routes`.
@@ -537,6 +546,7 @@ function routesOn(
   options: EntityApiOptions,
   hasTrash: boolean,
   isTree: boolean,
+  isImmutable: boolean,
 ): ReadonlySet<EntityRoute> {
   const { routes, except } = options;
   if (routes !== undefined && except !== undefined) {
@@ -579,6 +589,19 @@ function routesOn(
       },
     );
   }
+  const writes = named.filter((r) => IMMUTABLE_DROPS.has(r));
+  if (isImmutable && routes !== undefined && writes.length > 0) {
+    throw new DeveloperError(
+      'leyyo.entity.http.invalid-routes',
+      `${fqn}: ${writes.join(', ')} changes or deletes a record, and the entity is immutable`,
+      {
+        entity: fqn,
+        routes: writes,
+        hint: "An entity with traits: ['immutable'] keeps every record as it was inserted: no PUT, PATCH, DELETE and no trash (entity-825).",
+        fix: `Leave ${writes.join(', ')} out of routes, or remove immutable from the traits of its @Entity.`,
+      },
+    );
+  }
   if (!isTree && routes?.includes('lookupNodes') === true) {
     throw new DeveloperError(
       'leyyo.entity.http.invalid-routes',
@@ -595,7 +618,10 @@ function routesOn(
   // Without a trash there is nothing to list or bring back; without a tree no nodes.
   return new Set(
     served.filter(
-      (r) => (hasTrash || (r !== 'recover' && r !== 'trash')) && (isTree || r !== 'lookupNodes'),
+      (r) =>
+        (hasTrash || (r !== 'recover' && r !== 'trash')) &&
+        (isTree || r !== 'lookupNodes') &&
+        !(isImmutable && IMMUTABLE_DROPS.has(r)),
     ),
   );
 }
@@ -790,6 +816,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     options,
     entityMeta.of(entity).hasSoftDelete,
     treeParentOf(entity) !== undefined,
+    entityMeta.of(entity).isImmutable,
   );
   /** The decorators of a route, applied only when the entity serves it. */
   const On =

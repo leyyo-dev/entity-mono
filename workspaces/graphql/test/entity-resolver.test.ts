@@ -79,6 +79,18 @@ class MemoRepo extends Repo {
 @GraphqlResolver(Memo)
 class MemoResolver extends EntityResolver(Memo) {}
 
+/** A ledger: its records are never changed or deleted (entity-825). */
+@Entity('test.graphql.Ledger', { traits: ['immutable'] })
+class Ledger {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('number')
+  amount!: number;
+}
+
+@GraphqlResolver(Ledger)
+class LedgerResolver extends EntityResolver(Ledger) {}
+
 let runtime: GraphqlRuntime;
 let countryLoads = 0;
 
@@ -108,8 +120,8 @@ beforeAll(async () => {
   await countries.insert({ id: 'TR', name: 'Türkiye' });
   await countries.insert({ id: 'DE', name: 'Germany' });
   runtime = graphqlEngine.create({
-    resolvers: [ProductResolver, MemoResolver],
-    container: new Container({ classes: [ProductResolver, MemoResolver] }),
+    resolvers: [ProductResolver, MemoResolver, LedgerResolver],
+    container: new Container({ classes: [ProductResolver, MemoResolver, LedgerResolver] }),
     pipeline: new PipelineSettings(),
   });
 });
@@ -122,6 +134,14 @@ afterAll(() => {
 });
 
 describe('schema', () => {
+  test('[entity-t842] an immutable entity takes no replace, patch or remove mutation', () => {
+    const sdl = printSchema(runtime.schema);
+    assert.ok(sdl.includes('  createLedger('));
+    for (const mutation of ['replaceLedger', 'patchLedger', 'removeLedger']) {
+      assert.ok(!sdl.includes(`  ${mutation}(`), mutation);
+    }
+  });
+
   test('[entity-t439] has the standard fields of the entity under its names', () => {
     const sdl = printSchema(runtime.schema);
     assert.ok(sdl.includes('  product(id: String!): Product\n'));

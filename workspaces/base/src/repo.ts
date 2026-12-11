@@ -1793,6 +1793,7 @@ export abstract class Repo<
     changes: Partial<T>,
     options: UpdateOptions = {},
   ): Promise<StoredRecord<E, T>> {
+    this._refuseImmutable('update');
     if (options.revision !== undefined) {
       return this._updateOnce(id, changes, options);
     }
@@ -2045,6 +2046,7 @@ export abstract class Repo<
     input: Partial<T>,
     options: Omit<UpdateOptions, 'unset'> = {},
   ): Promise<StoredRecord<E, T>> {
+    this._refuseImmutable('replace');
     const given = Object.keys(input);
     // An immutable field left out keeps its value: a replace is not meant to clear it.
     const unset = this._declared().filter(
@@ -2066,6 +2068,7 @@ export abstract class Repo<
     input: Partial<T>,
     options: UpdateOptions = {},
   ): Promise<StoredRecord<E, T>> {
+    this._refuseImmutable('upsert');
     if ((this._options.ids ?? 'uuid') !== 'given') {
       throw new DeveloperError(
         'leyyo.entity.upsert-without-given-ids',
@@ -2107,6 +2110,7 @@ export abstract class Repo<
    * {DeveloperError} `leyyo.entity.no-soft-delete`.
    */
   async trash(id: string | number, options: DeleteOptions = {}): Promise<string> {
+    this._refuseImmutable('trash');
     if (!this.definition.hasSoftDelete) {
       throw new DeveloperError(
         'leyyo.entity.no-soft-delete',
@@ -2267,6 +2271,7 @@ export abstract class Repo<
    * (`actionsOf`); {RevisionConflictError} when `options.revision` is not the record's.
    */
   async remove(id: string | number, options: DeleteOptions = {}): Promise<void> {
+    this._refuseImmutable('remove');
     this._checkId(id);
     const filter = await this._filter('write');
     if (
@@ -2583,6 +2588,26 @@ export abstract class Repo<
       count += await this._bulk(where, options, (r) => this._fillOne(r));
     }
     return count;
+  }
+
+  /**
+   * Refuses a change or a deletion of an immutable entity's record (entity-825): a mistake of the
+   * code, since no route of the entity takes one.
+   * @throws {DeveloperError} `leyyo.entity.immutable`.
+   */
+  private _refuseImmutable(verb: string): void {
+    if (this.definition.isImmutable) {
+      throw new DeveloperError(
+        'leyyo.entity.immutable',
+        `${this.definition.fqn} is immutable: its records are never changed or deleted (${verb})`,
+        {
+          entity: this.definition.fqn,
+          verb,
+          hint: "An entity with traits: ['immutable'] (a ledger, an audit log) keeps every record as it was inserted; a correction is a new record.",
+          fix: `Insert a new record of ${this.definition.fqn} instead, or remove immutable from its traits.`,
+        },
+      );
+    }
   }
 
   /**
