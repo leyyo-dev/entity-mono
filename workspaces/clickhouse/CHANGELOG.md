@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-11)
+
+entity: the outbox relay on @leyyo/outbox, applyEarly, makeDeclared
+
 ## 2.0.36 (2026-12-07)
 
 Move the record stores and their drivers to leyyo/record-mono; repositories run on @leyyo/record, EntityRepoHost checks them before RecordStoreHost

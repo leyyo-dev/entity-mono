@@ -39,7 +39,7 @@ const log = logger.named('leyyo.entity.EntitySearchFeeder');
  * await feeder.stop(); // e.g. in @OnDrain
  *
  * // Without a broker: the outbox relay hands the events to the feeder in the process.
- * const relay = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+ * EntityOutbox.create().configure({ handlers: [new EntitySearchFeeder()] }).attach();
  * ```
  */
 export class EntitySearchFeeder implements OutboxHandler {

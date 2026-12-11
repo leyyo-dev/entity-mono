@@ -14,7 +14,6 @@ import {
   EntitySearchFeeder,
   FilterFieldError,
   InLookup,
-  OutboxRelay,
   RecordBehindError,
   Relation,
   repositories,
@@ -29,6 +28,8 @@ import { SearchMemory, searches, type SearchBase } from '@leyyo/search';
 import { SearchMeili } from '@leyyo/search-meili';
 import { openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+import { EntityOutbox } from '@leyyo/entity/outbox';
+import type { Outbox } from '@leyyo/outbox';
 
 @Entity('test.search.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
@@ -222,7 +223,7 @@ let brands: Repo;
 let products: Repo;
 let tags: Repo;
 let broker: BrokerMemory;
-let relay: OutboxRelay;
+let relay: Outbox;
 let feeder: EntitySearchFeeder;
 let closeStores: () => Promise<void>;
 
@@ -254,7 +255,7 @@ beforeAll(async () => {
   brands = repo(Brand, 'brands');
   products = repo(Product, 'products');
   tags = repo(Tag, 'tags');
-  relay = new OutboxRelay({ broker });
+  relay = EntityOutbox.create('relay-1').configure({ broker }).attach();
   hub.useTopics(brokerHubTopics(broker));
   await hub.start();
   feeder = new EntitySearchFeeder();
@@ -622,7 +623,9 @@ describe('without a broker', () => {
   test('[entity-t380] the relay hands the events to a feeder of the process', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine, { index: 'entity_search_local' }));
-    const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+    const local = EntityOutbox.create('relay-2')
+      .configure({ handlers: [new EntitySearchFeeder()] })
+      .attach();
     const product = await products.insert({ name: 'Local lamp' });
     await drainOutbox(local);
     testMatch.same(await found('lamp'), [product['id']]);
@@ -655,7 +658,9 @@ describe('field rules of the caller', () => {
   test('[entity-t723] a search text finds a record only by the fields the caller may see', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine, { index: 'entity_search_rules' }));
-    const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+    const local = EntityOutbox.create('relay-3')
+      .configure({ handlers: [new EntitySearchFeeder()] })
+      .attach();
     const employees = repositories.find(Employee) ?? repo(Employee, 'products');
     const zenith = await brands.insert({ name: 'Zenith' });
     const ada = await employees.insert({
@@ -708,7 +713,9 @@ describe('field rules of the caller', () => {
   test('[entity-t724] a record indexed before the field rules is found by such a caller after a reindex', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine, { index: 'entity_search_before' }));
-    const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+    const local = EntityOutbox.create('relay-4')
+      .configure({ handlers: [new EntitySearchFeeder()] })
+      .attach();
     const employees = repositories.find(Employee) ?? repo(Employee, 'products');
     const viewer = { viewerOf: () => () => true, mayHide: () => true };
     fieldGuard.$testReset();

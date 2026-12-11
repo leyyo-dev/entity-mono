@@ -113,6 +113,7 @@ import { entitySchema } from './entity-schema.ts';
 import { entityNames } from './entity-names.ts';
 import { encryptedFields } from './encrypted-fields.ts';
 import { entityFiles } from './file-relations.ts';
+import { polymorphicParents } from './polymorphic-parents.ts';
 import type { EntityEvent } from './entity-event.ts';
 import {
   ENTITY_TOPICS,
@@ -172,7 +173,7 @@ export interface RepoOptions {
   readonly collection: string;
   /** The collection of the trash records; `trashes` when missing. */
   readonly trashCollection?: string;
-  /** The collection of outbox events; `outbox` when missing (see `OutboxRelay`). */
+  /** The collection of outbox events; `outbox` when missing (`EntityOutbox` of `@leyyo/entity/outbox` reads it). */
   readonly outboxCollection?: string;
   /** The cache connection, by name; no cache when missing. */
   readonly cache?: string;
@@ -2892,7 +2893,9 @@ export abstract class Repo<
    * `field` is the source go to the trash with the source's trash id, come back with it, or are
    * deleted for good with it. Each owner writes its own events, so a cascade goes on down the
    * graph. An owner that cannot come back (a unique value taken meanwhile) stays in the trash and
-   * is logged. Returns how many owners changed.
+   * is logged. For a polymorphic parent (entity-827) `sourceId` is the URN of the source
+   * (`polymorphicParents.urnOf`) and the owners are those whose `field` equals it. Returns how many
+   * owners changed.
    */
   async cascadeOwners(
     field: string,
@@ -2902,8 +2905,9 @@ export abstract class Repo<
     trashId: string | undefined,
     options: BulkOptions = {},
   ): Promise<number> {
+    const isParent = this.definition.fields.get(field)?.polymorphic?.role === 'parent';
     const where: StoreCondition[] = [
-      { path: `${field}.id`, op: 'eq', values: [sourceId] },
+      { path: isParent ? field : `${field}.id`, op: 'eq', values: [sourceId] },
       ...this._isoConditions(isolation),
     ];
     if (action === 'remove') {
@@ -5576,7 +5580,14 @@ export abstract class Repo<
         }
         continue;
       }
-      if (isMany ? !Array.isArray(value) : !isObject(value)) {
+      // A polymorphic parent is the URN of its parent, a text (entity-827).
+      const isParent = field.polymorphic?.role === 'parent';
+      const isShaped = isParent
+        ? typeof value === 'string'
+        : isMany
+          ? Array.isArray(value)
+          : isObject(value);
+      if (!isShaped) {
         throw new InvalidRefError({ entity: def.fqn, field: field.name });
       }
       const list = (isMany ? value : [value]) as unknown[];
@@ -5590,6 +5601,10 @@ export abstract class Repo<
         items.set(related.entity, [...(items.get(related.entity) ?? []), related]);
       }
       const before = previous?.[field.name];
+      const parent = isParent ? polymorphicParents.parse(field, before) : undefined;
+      if (parent !== undefined) {
+        kept.add(`${parent.entity}\u0000${parent.id}`);
+      }
       for (const item of (Array.isArray(before) ? before : [before]) as unknown[]) {
         if (isObject(item) && item['id'] !== undefined && item['id'] !== null) {
           const entity =
@@ -5612,9 +5627,9 @@ export abstract class Repo<
     );
     for (const field of fields) {
       const isMany = field.relation?.isMany ?? field.polymorphic?.isMany ?? false;
-      const list = (isMany ? doc[field.name] : [doc[field.name]]) as EntityDocument[];
+      const list = (isMany ? doc[field.name] : [doc[field.name]]) as unknown[];
       const seen = new Set<string>();
-      const out: EntityDocument[] = [];
+      const out: unknown[] = [];
       for (const item of list) {
         const related = this._related(field, item);
         const ref = resolved.get(related.entity)?.get(String(related.value));
@@ -5630,7 +5645,14 @@ export abstract class Repo<
           continue;
         }
         seen.add(key);
-        out.push(field.polymorphic === undefined ? ref : { entity: related.entity, id: ref['id'] });
+        if (field.polymorphic === undefined) {
+          out.push(ref);
+        } else if (field.polymorphic.role === 'parent') {
+          // Stored with the id, also when the URN named a code.
+          out.push(polymorphicParents.urnOf(related.entity, scalar(ref['id'])));
+        } else {
+          out.push({ entity: related.entity, id: ref['id'] });
+        }
       }
       doc[field.name] = isMany ? out : out[0];
     }
@@ -5735,14 +5757,19 @@ export abstract class Repo<
   }
 
   /**
-   * A related value going in: its entity (the relation's target, or the `entity` of a polymorphic
-   * value) and its id or code.
+   * A related value going in: its entity (the relation's target, the `entity` of a polymorphic
+   * value, or the entity a parent's URN names) and its id or code. A polymorphic value names an
+   * entity of its targets (`polymorphicParents.targetsOf`).
    * @throws {InvalidRefError}.
    */
   private _related(field: EntityField, item: unknown): RelatedItem {
     const bad = (): never => {
       throw new InvalidRefError({ entity: this.definition.fqn, field: field.name });
     };
+    if (field.polymorphic?.role === 'parent') {
+      const parent = polymorphicParents.parse(field, item);
+      return parent === undefined ? bad() : { field, entity: parent.entity, value: parent.id };
+    }
     if (!isObject(item)) {
       return bad();
     }
@@ -5758,6 +5785,12 @@ export abstract class Repo<
     }
     const entity = item['entity'];
     if (typeof entity !== 'string' || entity === '') {
+      return bad();
+    }
+    if (
+      field.polymorphic?.targets !== undefined &&
+      !polymorphicParents.targetsOf(field).includes(entity)
+    ) {
       return bad();
     }
     return { field, entity, value };
@@ -6792,3 +6825,6 @@ export abstract class Repo<
 
   // endregion
 }
+
+// The registry finds the repositories declared but not made yet by this base (`makeDeclared`).
+registry.useBase(Repo.prototype);

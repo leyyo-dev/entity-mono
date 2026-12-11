@@ -119,7 +119,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
           entity: def.fqn,
           fields: names,
           hint: 'An @Encrypted field is stored as a payload of @leyyo/protect; without its key ring nothing can be written or read.',
-          fix: 'Install @leyyo/protect (and @leyyo/protect-entity), import it and set its key store where the stores are set up: dataProtection.configure({ store: new EntityKeyStore() }), with PROTECT_MASTER_KEYS in the environment.',
+          fix: "Install @leyyo/protect (and @leyyo/protect-entity), import it and set its key store where the stores are set up: ProtectEntity.create().configure({ store: 'main' }).attach() of @leyyo/protect-entity (dataProtection.attachMemory() in a test), with PROTECT_MASTER_KEYS in the environment.",
         },
       );
     }
@@ -185,7 +185,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
           entity: def.fqn,
           fields: names,
           hint: 'The lifecycle events carry the values of @InHistory fields; a @Pii or @Encrypted value goes out only as a payload of @leyyo/protect.',
-          fix: 'Install @leyyo/protect, import it and set its key store where the stores are set up: dataProtection.configure({ store: new EntityKeyStore() }), with PROTECT_MASTER_KEYS in the environment; or drop @InHistory from these fields.',
+          fix: "Install @leyyo/protect, import it and set its key store where the stores are set up: ProtectEntity.create().configure({ store: 'main' }).attach() of @leyyo/protect-entity (dataProtection.attachMemory() in a test), with PROTECT_MASTER_KEYS in the environment; or drop @InHistory from these fields.",
         },
       );
     }
@@ -307,7 +307,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
             entity: def.fqn,
             fields: [field],
             hint: 'An @Encrypted field, and a @Pii or @Encrypted field in the history, is written as a payload of @leyyo/protect; without its key ring nothing can be written or read.',
-            fix: 'Install @leyyo/protect, import it and set its key store where the stores are set up: dataProtection.configure({ store: new EntityKeyStore() }), with PROTECT_MASTER_KEYS in the environment.',
+            fix: "Install @leyyo/protect, import it and set its key store where the stores are set up: ProtectEntity.create().configure({ store: 'main' }).attach() of @leyyo/protect-entity (dataProtection.attachMemory() in a test), with PROTECT_MASTER_KEYS in the environment.",
           },
         );
       }

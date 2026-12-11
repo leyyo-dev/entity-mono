@@ -22,7 +22,6 @@ import { recordStores } from '@leyyo/record';
 import { repoOf } from '@leyyo/entity/testing';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import { dataProtection, keyRing } from '@leyyo/protect';
-import { MemoryKeyStore } from '@leyyo/protect/testing';
 import { veloBranches, veloFactories, veloFqns, veloPeople } from '@leyyo/test-velo';
 
 // The workshop of Velo: a repair ticket of a branch, about a bike of the catalog.
@@ -124,7 +123,7 @@ beforeAll(async () => {
   config.load({
     sources: [testTool.source({ PROTECT_MASTER_KEYS: randomBytes(32).toString('base64') })],
   });
-  dataProtection.configure({ store: new MemoryKeyStore() });
+  dataProtection.attachMemory();
   await keyRing.refresh();
   await MemoryRecordStore.create().attach().connect();
   entityContext.use({
@@ -297,7 +296,7 @@ describe('protection', () => {
       assert.equal((error as DeveloperError).code, 'leyyo.entity.history-without-protection');
       testMatch.like((error as DeveloperError).params, { fields: ['phone'] });
     } finally {
-      dataProtection.configure({ store: new MemoryKeyStore() });
+      dataProtection.attachMemory();
       await keyRing.refresh();
     }
   });

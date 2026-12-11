@@ -118,6 +118,17 @@ export interface RollupField {
   readonly when: 'read' | 'always';
 }
 
+/** A polymorphic field (`@Polymorphic`), resolved. */
+export interface PolymorphicField {
+  readonly isMany: boolean;
+  /** `parent`: the field stores the URN of its owner as a text; `peer`: `{ entity, id }`. */
+  readonly role: RelationRole;
+  /** The closed list of the entities a record may be of; open (every known entity) when missing. */
+  readonly targets?: () => readonly (AnyClass | string)[];
+  /** What the deletion of a parent does here: `cascade` or `keep`; `keep` for a peer. */
+  readonly onDelete: OnDelete;
+}
+
 /** A field of an entity with everything its decorators say. */
 export interface EntityField {
   readonly name: string;
@@ -126,8 +137,8 @@ export interface EntityField {
   readonly relation?: RelationField;
   /** The side of a relation of another entity that is not stored (`@Inverse`). */
   readonly inverse?: InverseField;
-  /** A relation to a record of any entity, `{ entity, id }` (`@Polymorphic`). */
-  readonly polymorphic?: { readonly isMany: boolean };
+  /** A relation to a record of any entity: `{ entity, id }`, or a parent's URN (`@Polymorphic`). */
+  readonly polymorphic?: PolymorphicField;
   /** A file of the file service (`@FileRelation`). */
   readonly file?: FileField;
   readonly enum?: EnumField;
@@ -592,6 +603,9 @@ class EntityMetaImpl implements EntityMeta {
       if (field.rollup !== undefined) {
         this._verifyRollup(def.fqn, cls, field.name, field.rollup, field.flags);
       }
+      if (field.polymorphic !== undefined) {
+        this._verifyPolymorphic(def, cls, field.name, field.polymorphic);
+      }
       const relation = field.relation;
       if (
         def.isImmutable &&
@@ -780,6 +794,84 @@ class EntityMetaImpl implements EntityMeta {
     }
   }
 
+  /**
+   * A polymorphic field (entity-827): its closed targets are entities of its isolation or global
+   * ones (an FQN of a remote is taken as it is); a parent is a text field (its URN), and on an
+   * immutable entity it keeps its record when the parent goes.
+   * @throws {DeveloperError} `leyyo.entity.invalid-polymorphic`, `isolation-mismatch`,
+   * `invalid-traits`.
+   */
+  private _verifyPolymorphic(
+    def: EntityDefinition,
+    cls: AnyClass,
+    name: string,
+    polymorphic: PolymorphicField,
+  ): void {
+    const params = { entity: def.fqn, field: name };
+    for (const target of polymorphic.targets?.() ?? []) {
+      if (typeof target === 'string') {
+        continue;
+      }
+      if (!this.isEntity(target)) {
+        throw new DeveloperError(
+          'leyyo.entity.invalid-polymorphic',
+          `${def.fqn}.${name}: the targets of a polymorphic relation are entities, not ${target.name}`,
+          {
+            ...params,
+            target: target.name,
+            hint: 'A polymorphic value names a record of an entity, which only an @Entity class (or the FQN of a remote entity) defines.',
+            fix: `Decorate ${target.name} with @Entity(fqn), or list entities only: targets: () => [Order, Product].`,
+          },
+        );
+      }
+      const isolation = this.of(target).isolation;
+      const fits =
+        isolation.length === 0 ||
+        (isolation.length === def.isolation.length &&
+          isolation.every((n) => def.isolation.includes(n)));
+      if (!fits) {
+        throw new DeveloperError(
+          'leyyo.entity.isolation-mismatch',
+          `${def.fqn}.${name}: a polymorphic relation names only global entities or entities of its own isolation`,
+          {
+            ...params,
+            isolation: def.isolation,
+            targetIsolation: isolation,
+            hint: 'The value carries no isolation: the record is read in the isolation of the record that holds it, or is global.',
+            fix: `Remove ${this.of(target).fqn} from the targets, or give both entities the same isolation.`,
+          },
+        );
+      }
+    }
+    if (polymorphic.role !== 'parent') {
+      return;
+    }
+    const node = fieldsOf(cls).find((f) => f.name === name)?.node;
+    if (node === undefined || !this._isText(node)) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-polymorphic',
+        `${def.fqn}.${name}: a polymorphic parent is stored as the URN of its parent, a text`,
+        {
+          ...params,
+          hint: 'A parent is one text (velo:shop:Order:42), so the children of a parent are found by one equality on one indexed field.',
+          fix: `Declare ${name} as a text: @Field('leyyo.core.PlainText') (or 'leyyo.core.PlainText | undefined').`,
+        },
+      );
+    }
+    if (def.isImmutable && polymorphic.onDelete !== 'keep') {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-traits',
+        `${def.fqn}.${name}: a polymorphic parent of an immutable entity keeps its record when the parent goes (keep)`,
+        {
+          ...params,
+          onDelete: polymorphic.onDelete,
+          hint: 'A cascade trashes and removes the children of a deleted parent; an immutable record is never changed or deleted.',
+          fix: `@Polymorphic({ role: 'parent', onDelete: 'keep' }) on ${name}, or remove immutable from the traits.`,
+        },
+      );
+    }
+  }
+
   /** The search paths by level: a relation is searched by its target's name. */
   private _search(fields: ReadonlyMap<string, EntityField>): EntityDefinition['search'] {
     const paths = { high: [] as string[], middle: [] as string[] };
@@ -871,7 +963,29 @@ class EntityMetaImpl implements EntityMeta {
         : { unique: { with: unique.with ?? [], isCode: unique.isCode === true } }),
       ...(polymorphic === undefined
         ? {}
-        : { polymorphic: { isMany: polymorphic.isMany === true } }),
+        : {
+            polymorphic: {
+              isMany: polymorphic.isMany === true,
+              role: polymorphic.role ?? 'peer',
+              ...(polymorphic.targets === undefined ? {} : { targets: polymorphic.targets }),
+              // A parent is cascaded by default, as a parent relation is; a peer follows nothing.
+              onDelete:
+                polymorphic.role === 'parent'
+                  ? this._onDelete(
+                      cls,
+                      name,
+                      {
+                        ...(polymorphic.onDelete === undefined
+                          ? {}
+                          : { onDelete: polymorphic.onDelete }),
+                        mode: 'current',
+                        role: 'parent',
+                      },
+                      entityOptions,
+                    )
+                  : 'keep',
+            },
+          }),
       ...(file === undefined
         ? {}
         : {

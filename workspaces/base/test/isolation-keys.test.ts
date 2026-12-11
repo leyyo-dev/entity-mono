@@ -10,7 +10,6 @@ import {
   entityContext,
   entityNames,
   IsolationMissingError,
-  OutboxRelay,
   Relation,
   repositories,
   Unique,
@@ -18,8 +17,9 @@ import {
   type OutboxHandler,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
-import { repoOf } from '@leyyo/entity/testing';
+import { drainOutbox, repoOf } from '@leyyo/entity/testing';
 import { MemoryRecordStore } from '@leyyo/record/testing';
+import { EntityOutbox } from '@leyyo/entity/outbox';
 
 @Entity('test.keys.Country', { mode: 'current' })
 class Country {
@@ -136,8 +136,13 @@ describe('keys that start with the isolation (hasIsolationKeys)', () => {
         return Promise.resolve();
       },
     };
-    const relay = new OutboxRelay({ handlers: [handler] });
+    const relay = EntityOutbox.create('relay-1')
+      .configure({ handlers: [handler] })
+      .attach();
+    // One round takes the due events of each record in order: the three of the item, the one of
+    // the country.
     assert.equal(await relay.runOnce(), 4);
+    await drainOutbox(relay);
     assert.equal(seen.length, 4);
     testMatch.same(keysOf('outbox'), []);
   });

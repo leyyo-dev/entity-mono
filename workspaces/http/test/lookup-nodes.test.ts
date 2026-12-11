@@ -116,6 +116,23 @@ describe('lookup nodes', () => {
     assert.throws(() => EntityApi(Unit, { routes: ['lookupNodes'] }), DeveloperError);
   });
 
+  test('[entity-t854] the lookup routes carry their doc: lookup-nodes marks the tree, each option says what an empty value asks for', () => {
+    const byMember = (api: Parameters<typeof routesOf>[0], base: string) =>
+      new Map(routesOf(api, base).map((r) => [r.member, r]));
+    const categories = byMember(CategoryApi, '/categories');
+    const nodes = categories.get('lookupNodes')?.doc;
+    testMatch.same(nodes?.leyyo, { lookupTree: 'test.nodes.Category' });
+    assert.ok(nodes?.params?.['parentId']?.includes('the roots'));
+    assert.ok(nodes?.params?.['kind']?.includes('An empty value (`?kind=`)'));
+    // Only the options of the entity get a text: no paging, no search.
+    testMatch.same(Object.keys(categories.get('lookups')?.doc?.params ?? {}), ['kind']);
+    assert.equal(categories.get('lookups')?.doc?.leyyo, undefined);
+    // An entity without options or a tree: a summary only.
+    const units = byMember(UnitApi, '/units');
+    testMatch.same(units.get('lookups')?.doc, { summary: 'A page of the lookups' });
+    assert.equal(units.get('lookupNodes'), undefined);
+  });
+
   test('[entity-t821] loads a tree level by level, with the parent and whether a node has children', async () => {
     const roots = await get('/categories/lookup-nodes');
     assert.equal(roots.status, 200);

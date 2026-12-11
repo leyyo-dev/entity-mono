@@ -1,6 +1,7 @@
 import {
   Injectable,
   OnVerify,
+  permissionCheck,
   registry,
   type AnyClass,
   type HandlerContext,
@@ -285,6 +286,18 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       ? views
       : views.map((v, i) => ({ ...v, _actions: actions[i] ?? [] }));
   };
+  /**
+   * The actions on the list itself when the call asks for them (`actions=true`, entity-816):
+   * `create` when the contract serves it and the caller holds `create` on the entity type, the
+   * source `_actions` takes the type permissions from; clone follows create on the front end. No
+   * record rule applies: there is no record yet. `undefined` when not asked.
+   */
+  const listActionsOf = (r: Repo, input: ViewInput): readonly string[] | undefined =>
+    input.actions !== true
+      ? undefined
+      : servedOf().has('create') && permissionCheck.has('create', r.definition.fqn)
+        ? ['create']
+        : [];
   /** What a list reads: the paths of `fields` and those the rules of the actions need. */
   const readSelect = (
     select: readonly string[] | undefined,
@@ -453,7 +466,11 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         },
         { limit: input.limit, offset: input.offset, ...readSelect(select, rules) },
       );
-      return HttpList.of(await viewsOf(r, page.items, select, rules), page.pagination);
+      return HttpList.of(
+        await viewsOf(r, page.items, select, rules),
+        page.pagination,
+        listActionsOf(r, input),
+      );
     }
 
     /**
@@ -501,7 +518,11 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         offset: input.offset,
         ...readSelect(select, rules),
       });
-      return HttpList.of(await viewsOf(r, page.items, select, rules), page.pagination);
+      return HttpList.of(
+        await viewsOf(r, page.items, select, rules),
+        page.pagination,
+        listActionsOf(r, input),
+      );
     }
 
     /**

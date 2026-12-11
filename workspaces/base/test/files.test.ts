@@ -13,12 +13,13 @@ import {
   EntityRepoHost,
   EntityWorker,
   FileRelation,
-  OutboxRelay,
   Repo,
   repositories,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { applySchema, openStores } from './stores.ts';
+import { EntityOutbox } from '@leyyo/entity/outbox';
+import type { Outbox } from '@leyyo/outbox';
 
 /** A bike of the shop: a cover photo, a gallery, and a manual with the caption of its use here. */
 @Entity('test.files.Bike', { isolation: ['tenant'] })
@@ -46,7 +47,7 @@ class BikeRepo extends Repo {
 
 let bikes: BikeRepo;
 let hook: FileHookMemory;
-let relay: OutboxRelay;
+let relay: Outbox;
 let close: () => Promise<void> = () => Promise.resolve();
 
 /** The upload of a file, as a chunked upload with a file hook does it: a `newly` file. */
@@ -63,7 +64,9 @@ beforeAll(async () => {
   bikes = new BikeRepo();
   await applySchema();
   // Without a broker: the worker of this process takes the events of the outbox.
-  relay = new OutboxRelay({ handlers: [new EntityWorker({ purgesTrash: false })] });
+  relay = EntityOutbox.create('relay-1')
+    .configure({ handlers: [new EntityWorker({ purgesTrash: false })] })
+    .attach();
 }, 120_000);
 
 afterAll(async () => {

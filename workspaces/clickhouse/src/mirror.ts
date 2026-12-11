@@ -72,7 +72,7 @@ export interface ClickhouseCopyOptions {
  * await mirror.stop(); // e.g. in @OnDrain
  *
  * // Without a broker: the outbox relay hands the events to the mirror in the process.
- * const relay = new OutboxRelay({ handlers: [mirror] });
+ * EntityOutbox.create().configure({ handlers: [mirror] }).attach(); // @leyyo/entity/outbox
  * ```
  */
 export class ClickhouseEntityMirror implements OutboxHandler {

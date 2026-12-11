@@ -3,9 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   asl,
-  backgroundWork,
   Field,
-  isolateBackgroundWorkHost,
   Logger,
   logger,
   scheduledRounds,
@@ -17,7 +15,9 @@ import { brokers, type BrokerMessage } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
-import { repoOf } from '@leyyo/entity/testing';
+import { drainOutbox, repoOf } from '@leyyo/entity/testing';
+import { EntityOutbox, type EntityOutboxOptions } from '@leyyo/entity/outbox';
+import { outboxes, outboxTargets, type Outbox } from '@leyyo/outbox';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
@@ -26,8 +26,6 @@ import {
   entityNames,
   Enum,
   EVENT_ID_HEADER,
-  OutboxRelay,
-  OutboxSettings,
   Relation,
   Repo,
   WorkerSettings,
@@ -109,6 +107,18 @@ async function waiting(): Promise<OutboxEvent[]> {
   return records.map((r) => r.value as unknown as OutboxEvent);
 }
 
+let relays = 0;
+
+/**
+ * An outbox of `@leyyo/outbox` on the outbox collection of the repositories, with a name of its
+ * own, so the relays of one test claim from the same collection as before.
+ */
+function relayOf(options: EntityOutboxOptions): Outbox {
+  return EntityOutbox.create(`test-${String(++relays)}`)
+    .configure(options)
+    .attach();
+}
+
 async function clear(): Promise<void> {
   const col = recordStores.get().collection('outbox');
   for (const e of await waiting()) {
@@ -129,6 +139,8 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  outboxes.$testReset();
+  outboxTargets.$testReset();
   recordStores.$testReset();
   cache.$testReset();
   brokers.$testReset();
@@ -146,7 +158,6 @@ describe('writes', () => {
     }
     const invoices = repoOf(Invoice, { collection: 'invoices', ids: 'given' });
     await clear();
-    entityLoops.$testReset();
     const received: BrokerMessage<EntityEventData>[] = [];
     await broker.subscribe<EntityEventData>({
       topics: ['velo.orders.invoice.record-created'],
@@ -162,9 +173,7 @@ describe('writes', () => {
       await invoices.insert({ id: 'invoice-1' });
     });
     const [event] = await waiting();
-    entityLoops.add(new OutboxRelay({ broker: brokers.get('main') }));
-    const [relay] = entityLoops.loops;
-    assert.ok(relay instanceof OutboxRelay);
+    const relay = relayOf({ broker: 'main' });
     assert.equal(await relay.runOnce(), 1);
     await broker.drain();
     testMatch.like(received[0]?.headers, {
@@ -271,15 +280,22 @@ describe('relay', () => {
     await brands.recover(trashId);
     await countries.update('TR', { region: { id: 'europe' } });
 
-    const relay = new OutboxRelay({ broker, batchSize: 3 });
+    // A round takes the due events of a record in order, up to its batch: the brand's two and the
+    // country's first, then the country's second.
+    const relay = relayOf({ broker, batchSize: 3 });
     assert.equal(await relay.runOnce(), 3);
     assert.equal(await relay.runOnce(), 1);
     assert.equal(await relay.runOnce(), 0);
     await broker.drain();
 
     testMatch.same(
-      received.map((m) => m.data.id),
-      [brand['id'], brand['id'], 'TR', 'TR'],
+      received.map((m) => [m.data.id, m.topic]),
+      [
+        [brand['id'], 'test.outbox.brand.record-trashed'],
+        [brand['id'], 'test.outbox.brand.record-recovered'],
+        ['TR', 'test.outbox.country.record-updated'],
+        ['TR', 'test.outbox.country.ref-changed'],
+      ],
     );
     assert.equal(received[0]?.key, brands.urn(brand));
     testMatch.same(await waiting(), []);
@@ -296,7 +312,6 @@ describe('relay', () => {
     const orders = repoOf(Order, { collection: 'orders', ids: 'given' });
     const order = { id: 'order-000001', status: 'placed' };
     await clear();
-    entityLoops.$testReset();
     const received: BrokerMessage<EntityEventData>[] = [];
     await broker.subscribe<EntityEventData>({
       topics: ['velo.orders.order.record-created'],
@@ -320,38 +335,21 @@ describe('relay', () => {
     ]);
     testMatch.same(received, []);
     // leyyo-sample-start: entity#6
-    entityLoops.add(new OutboxRelay({ broker: brokers.get('main') }));
+    EntityOutbox.create().configure({ broker: 'main' }).attach(); // OutboxHost starts its relay
     // leyyo-sample-end
-    const [relay] = entityLoops.loops;
-    assert.ok(relay instanceof OutboxRelay);
-    assert.equal(await relay.runOnce(), 1);
+    assert.equal(await outboxes.get('main').runOnce(), 1);
     await broker.drain();
     testMatch.same(
       received.map((m) => [m.topic, m.key, m.data.id]),
       [['velo.orders.order.record-created', orders.urn(order), 'order-000001']],
     );
     testMatch.same(await waiting(), []);
-    entityLoops.$testReset();
   });
 });
 
 describe('settings', () => {
-  test('[entity-t215] the worker and the relay have their batch settings in code', () => {
+  test('[entity-t215] the worker has its batch settings in code', () => {
     testMatch.like(settings.get(WorkerSettings), { batchSize: 500, pauseMs: 0 });
-    testMatch.like(settings.get(OutboxSettings), { batchSize: 100, intervalMs: 1000 });
-  });
-
-  test('[entity-t216] a relay without a batch size reads it from the settings at every round', async () => {
-    await clear();
-    await countries.update('TR', { region: { id: 'asia' } });
-    await countries.update('TR', { region: { id: 'europe' } });
-    // Each update writes its record-updated and its ref-changed.
-    settings.$testSet(OutboxSettings, { batchSize: 1 });
-    const relay = new OutboxRelay({ broker });
-    assert.equal(await relay.runOnce(), 1);
-    settings.$testSet(OutboxSettings, { batchSize: 10 });
-    assert.equal(await relay.runOnce(), 3);
-    assert.equal(await relay.runOnce(), 0);
   });
 });
 
@@ -368,7 +366,7 @@ describe('relay without a broker', () => {
     const brand = await brands.insert({ name: 'Bolt', country: { id: 'TR' } });
     await clear();
     await brands.trash(brand['id'] as string);
-    const relay = new OutboxRelay({ handlers: [handler('a'), handler('b')] });
+    const relay = relayOf({ handlers: [handler('a'), handler('b')] });
     assert.equal(await relay.runOnce(), 1);
     testMatch.same(got, [
       'a test.outbox.brand.record-trashed',
@@ -380,7 +378,7 @@ describe('relay without a broker', () => {
   test('[entity-t218] an event a handler rejects stays in the outbox for the next round', async () => {
     await clear();
     let isDown = true;
-    const relay = new OutboxRelay({
+    const relay = relayOf({
       handlers: [
         {
           handle: () =>
@@ -395,18 +393,9 @@ describe('relay without a broker', () => {
     // Its record-updated and its ref-changed.
     assert.equal((await waiting()).length, 2);
     isDown = false;
+    // Both in one round, in order: the record-updated, then the ref-changed of the same record.
     assert.equal(await relay.runOnce(), 2);
     testMatch.same(await waiting(), []);
-  });
-
-  test('[entity-t219] a relay sends to a broker or to handlers, one of them', () => {
-    let code: string | undefined;
-    try {
-      new OutboxRelay({ broker, handlers: [] });
-    } catch (e) {
-      code = (e as { code?: string }).code;
-    }
-    assert.equal(code, 'leyyo.entity.outbox.invalid-target');
   });
 
   test('[entity-t220] an event that fails waits and counts; the others flow, the later ones of its record wait', async () => {
@@ -420,7 +409,7 @@ describe('relay without a broker', () => {
     // A second event of the failing record, after it.
     await brands.recover(poisonTrash);
     const got: string[] = [];
-    const relay = new OutboxRelay({
+    const relay = relayOf({
       handlers: [
         {
           handle: (topic, data) => {
@@ -451,7 +440,7 @@ describe('relay without a broker', () => {
     assert.equal(got.length, 1);
   });
 
-  test('[entity-t221] after maxAttempts the event is parked and logged, and its record goes on', async () => {
+  test('[entity-t221] after maxAttempts the event is parked and logged, and holds the later ones of its record', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Doomed', country: { id: 'TR' } });
     const id = brand['id'] as string;
@@ -459,7 +448,7 @@ describe('relay without a broker', () => {
     const trashId = await brands.trash(id);
     await brands.recover(trashId);
     const got: string[] = [];
-    const relay = new OutboxRelay({
+    const relay = relayOf({
       handlers: [
         {
           handle: (topic) => {
@@ -484,63 +473,17 @@ describe('relay without a broker', () => {
       errors.push(message);
     });
     assert.equal(await relay.runOnce(), 0);
-    assert.equal(await relay.runOnce(), 1);
-    testMatch.same(got, ['test.outbox.brand.record-recovered']);
+    assert.equal(await relay.runOnce(), 0);
+    // Parked (the rule of @leyyo/outbox): its record waits until an operator sends it again.
+    testMatch.same(got, []);
     const [parked] = await waiting();
     testMatch.like(parked, { attempts: 2, failure: 'TypeError' });
     assert.equal(typeof parked?.parkedAt, 'string');
-    testMatch.same(errors, ['an outbox event failed too often and is parked']);
+    testMatch.same(errors, ['an outbox message failed too often and is parked']);
     // Parked: never sent again.
     assert.equal(await relay.runOnce(), 0);
-    assert.equal((await waiting()).length, 1);
+    assert.equal((await waiting()).length, 2);
   });
-
-  test('[entity-t222] with more failed records than it holds, a round sends no event that may pass a failed one', async () => {
-    await clear();
-    const col = recordStores.get().collection('outbox');
-    const now = Date.now();
-    const later = new Date(now + 600_000).toISOString();
-    const event = (id: string, key: string, at: number, failed: boolean): OutboxEvent => ({
-      id,
-      topic: 'test.outbox.brand.record-trashed',
-      key,
-      data: { entity: 'test.outbox.Brand', id: key, revision: failed ? 1 : 2 },
-      dataVersion: 1,
-      createdAt: new Date(at).toISOString(),
-      revision: failed ? 1 : 2,
-      seq: 0,
-      ...(failed ? { attempts: 1, failure: 'TypeError', retryAt: later } : {}),
-    });
-    // 1001 records, each with a failed event that waits and a later one behind it.
-    for (let i = 0; i <= 1000; i++) {
-      const key = `urn:held:${String(i)}`;
-      const failed = event(`held-${String(i)}`, key, now - 2000, true);
-      const next = event(`next-${String(i)}`, key, now - 1000, false);
-      await col.insert(failed.id, failed as unknown as Record<string, unknown>);
-      await col.insert(next.id, next as unknown as Record<string, unknown>);
-    }
-    const got: string[] = [];
-    const relay = new OutboxRelay({
-      handlers: [
-        {
-          handle: (_topic, data) => {
-            got.push((data as EntityEventData).id);
-            return Promise.resolve();
-          },
-        },
-      ],
-    });
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    assert.equal(await relay.runOnce(), 0);
-    testMatch.same(got, []);
-    assert.ok(
-      warned.mock.calls
-        .map((c) => String(c[0]))
-        .join('')
-        .includes('held'),
-    );
-    await clear();
-  }, 60_000);
 
   test('[entity-t223] two relays in the same round send each event once, the events of a record in order', async () => {
     await clear();
@@ -561,10 +504,7 @@ describe('relay without a broker', () => {
         got.push(`${(data as EntityEventData).id} ${topic}`);
       },
     };
-    const relays = [
-      new OutboxRelay({ handlers: [handler] }),
-      new OutboxRelay({ handlers: [handler] }),
-    ];
+    const relays = [relayOf({ handlers: [handler] }), relayOf({ handlers: [handler] })];
     await Promise.all(relays.map((r) => r.runOnce()));
     // A record held for the other relay goes in a later round.
     for (let round = 0; round < 5 && (await waiting()).length > 0; round++) {
@@ -606,7 +546,7 @@ describe('relay without a broker', () => {
     const next = event('claimed-2', now - 1000, 2);
     await col.insert(next.id, next as unknown as Record<string, unknown>);
     const got: number[] = [];
-    const relay = new OutboxRelay({
+    const relay = relayOf({
       handlers: [
         {
           handle: (_topic, data) => {
@@ -620,7 +560,7 @@ describe('relay without a broker', () => {
     testMatch.same(got, []);
     // The other relay died: its claim ends, and this relay sends both, in order.
     await col.patch(claimed.id, { set: { claimedUntil: new Date(now - 1).toISOString() } });
-    assert.equal(await relay.runOnce(), 2);
+    await drainOutbox(relay);
     testMatch.same(got, [1, 2]);
     testMatch.same(await waiting(), []);
   });
@@ -630,7 +570,7 @@ describe('relay without a broker', () => {
     const brand = await brands.insert({ name: 'Released', country: { id: 'TR' } });
     await clear();
     await brands.trash(brand['id'] as string);
-    const failing = new OutboxRelay({
+    const failing = relayOf({
       handlers: [{ handle: () => Promise.reject(new TypeError('poison')) }],
       retryMs: 0,
     });
@@ -639,83 +579,9 @@ describe('relay without a broker', () => {
     testMatch.like(left, { attempts: 1, failure: 'TypeError' });
     assert.equal(left?.claimedBy, undefined);
     assert.equal(left?.claimedUntil, undefined);
-    const other = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
+    const other = relayOf({ handlers: [{ handle: () => Promise.resolve() }] });
     assert.equal(await other.runOnce(), 1);
     testMatch.same(await waiting(), []);
-  });
-});
-
-describe('order across pods', () => {
-  /** An event of `key` at `revision`, written at `at` by the clock of its pod. */
-  const skewed = (id: string, key: string, revision: number, at: number): OutboxEvent => ({
-    id,
-    topic: 'test.outbox.brand.record-updated',
-    key,
-    data: { entity: 'test.outbox.Brand', id, revision },
-    dataVersion: 1,
-    createdAt: new Date(at).toISOString(),
-    revision,
-    seq: 0,
-  });
-  const collect = (got: string[], batchSize: number): OutboxRelay =>
-    new OutboxRelay({
-      batchSize,
-      handlers: [
-        {
-          handle: (_topic, data) => {
-            got.push((data as EntityEventData).id);
-            return Promise.resolve();
-          },
-        },
-      ],
-    });
-
-  test('[entity-t592] the revisions of a record go out in order when the pod of the first had a clock ahead', async () => {
-    await clear();
-    const col = recordStores.get().collection('outbox');
-    const now = Date.now();
-    // Revision 1 came from a pod 2 seconds ahead: its `createdAt` is after revision 2 and after
-    // an event of another record.
-    for (const e of [
-      skewed('a-1', 'urn:skew:a', 1, now - 1000),
-      skewed('a-2', 'urn:skew:a', 2, now - 3000),
-      skewed('b-1', 'urn:skew:b', 1, now - 2000),
-    ]) {
-      await col.insert(e.id, e as unknown as Record<string, unknown>);
-    }
-    const got: string[] = [];
-    const relay = collect(got, 1);
-    for (let round = 0; round < 5 && (await waiting()).length > 0; round++) {
-      await relay.runOnce();
-    }
-    testMatch.same(got, ['a-1', 'a-2', 'b-1']);
-    testMatch.same(await waiting(), []);
-  });
-
-  test('[entity-t593] a lower revision another relay holds keeps the later ones of its record back, not other records', async () => {
-    await clear();
-    const col = recordStores.get().collection('outbox');
-    const now = Date.now();
-    const first = {
-      ...skewed('c-1', 'urn:skew:c', 1, now - 1000),
-      claimedBy: 'another-relay',
-      claimedUntil: new Date(now + 600_000).toISOString(),
-    };
-    for (const e of [
-      first,
-      skewed('c-2', 'urn:skew:c', 2, now - 3000),
-      skewed('d-1', 'urn:skew:d', 1, now - 2000),
-    ]) {
-      await col.insert(e.id, e as unknown as Record<string, unknown>);
-    }
-    const got: string[] = [];
-    assert.equal(await collect(got, 10).runOnce(), 1);
-    testMatch.same(got, ['d-1']);
-    testMatch.same(
-      (await waiting()).map((e) => e.id),
-      ['c-2', 'c-1'],
-    );
-    await clear();
   });
 });
 
@@ -735,141 +601,23 @@ describe('lifecycle', () => {
     });
     const worker = entityLoops.add(loop('worker'));
     entityLoops.add(worker);
-    const brand = await brands.insert({ name: 'Hosted', country: { id: 'TR' } });
-    await clear();
-    await brands.trash(brand['id'] as string);
-    const got: string[] = [];
-    const relay = entityLoops.add(
-      new OutboxRelay({
-        handlers: [
-          {
-            handle: (topic: string) => {
-              got.push(topic);
-              return Promise.resolve();
-            },
-          },
-        ],
-        intervalMs: 60_000,
-      }),
-    );
     const host = new EntityLoopHost();
     await host.start();
     assert.equal(entityLoops.isStarted, true);
-    await vi.waitFor(() => {
-      assert.equal(got.length, 1);
-    });
     // Added after the start: started at once.
     entityLoops.add(loop('late'));
     await vi.waitFor(() => {
       assert.ok(events.includes('start late'));
     });
-    // The relay waits a minute between rounds; the drain ends the wait at once.
-    const started = performance.now();
     await host.stop();
-    assert.ok(performance.now() - started < 1_000);
     testMatch.same(events, ['start worker', 'start late', 'stop late', 'stop worker']);
     assert.equal(entityLoops.isStarted, false);
-    testMatch.same(entityLoops.loops.length, 3);
-    assert.ok(entityLoops.loops.includes(relay));
+    testMatch.same(entityLoops.loops.length, 2);
     entityLoops.$testReset();
-  });
-
-  test('[entity-t645] a relay sends at a tick without a loop of its own: batches until one is short, none after the deadline, nothing while its loop runs', async () => {
-    await clear();
-    entityLoops.$testReset();
-    const col = recordStores.get().collection('outbox');
-    const now = Date.now();
-    const ids = ['k-1', 'k-2', 'k-3', 'k-4', 'k-5'];
-    for (const [index, id] of ids.entries()) {
-      const event: OutboxEvent = {
-        id,
-        topic: 'test.outbox.brand.record-updated',
-        key: `urn:tick:${id}`,
-        data: { entity: 'test.outbox.Brand', id, revision: 1 },
-        dataVersion: 1,
-        createdAt: new Date(now - 10_000 + index).toISOString(),
-        revision: 1,
-        seq: 0,
-      };
-      await col.insert(id, event as unknown as Record<string, unknown>);
-    }
-    const got: string[] = [];
-    const relay = new OutboxRelay({
-      batchSize: 2,
-      intervalMs: 60_000,
-      handlers: [
-        {
-          handle: (_topic, data) => {
-            got.push((data as EntityEventData).id);
-            return Promise.resolve();
-          },
-        },
-      ],
-    });
-    assert.equal(await relay.tick(new Date(Date.now() - 1)), 0);
-    testMatch.same(got, []);
-    assert.equal(await relay.tick(new Date(Date.now() + 60_000)), 5);
-    testMatch.same(got, ids);
-    testMatch.same(await waiting(), []);
-    relay.start();
-    assert.equal(await relay.tick(), 0);
-    await relay.stop();
-  });
-
-  test('[entity-t751] the wait between two rounds runs on backgroundWork: on an isolate the next round is due at runDue', async () => {
-    await clear();
-    entityLoops.$testReset();
-    backgroundWork.use(isolateBackgroundWorkHost);
-    const got: string[] = [];
-    const relay = new OutboxRelay({
-      intervalMs: 60_000,
-      handlers: [
-        {
-          handle: (_topic, data) => {
-            got.push((data as EntityEventData).id);
-            return Promise.resolve();
-          },
-        },
-      ],
-    });
-    try {
-      relay.start();
-      // The first round found nothing; the relay waits now.
-      await testTool.settle(5);
-      const event: OutboxEvent = {
-        id: 'w-1',
-        topic: 'test.outbox.brand.record-updated',
-        key: 'urn:wait:w-1',
-        data: { entity: 'test.outbox.Brand', id: 'w-1', revision: 1 },
-        dataVersion: 1,
-        createdAt: new Date(Date.now() - 1_000).toISOString(),
-        revision: 1,
-        seq: 0,
-      };
-      await recordStores
-        .get()
-        .collection('outbox')
-        .insert(event.id, event as unknown as Record<string, unknown>);
-      await testTool.settle(5);
-      // No timer of Node.js runs the wait: only the host of backgroundWork does.
-      testMatch.same(got, []);
-      await backgroundWork.runDue(new Date(Date.now() + 61_000));
-      await testTool.settle(5);
-      testMatch.same(got, ['w-1']);
-    } finally {
-      await relay.stop();
-      backgroundWork.$testReset();
-      await clear();
-    }
   });
 
   test('[entity-t647] the host adds the round of the loops to the scheduled entry point of core; a tick runs every loop with a tick, a failed one is logged', async () => {
-    await clear();
     entityLoops.$testReset();
-    const brand = await brands.insert({ name: 'Ticked', country: { id: 'TR' } });
-    await clear();
-    await brands.trash(brand['id'] as string);
-    const got: string[] = [];
     const deadlines: (Date | undefined)[] = [];
     const idle = { start: () => undefined, stop: () => Promise.resolve() };
     entityLoops.add({ ...idle });
@@ -877,18 +625,6 @@ describe('lifecycle', () => {
       ...idle,
       tick: () => Promise.reject(new ServiceUnavailableError('broker down')),
     });
-    entityLoops.add(
-      new OutboxRelay({
-        handlers: [
-          {
-            handle: (topic: string) => {
-              got.push(topic);
-              return Promise.resolve();
-            },
-          },
-        ],
-      }),
-    );
     entityLoops.add({
       ...idle,
       tick: (deadline: Date | undefined) => {
@@ -905,7 +641,6 @@ describe('lifecycle', () => {
       const deadline = new Date(Date.now() + 60_000);
       const report = await scheduledRounds.run({ deadline });
       assert.equal(report.isOk, true);
-      testMatch.same(got, ['test.outbox.brand.record-trashed']);
       testMatch.same(deadlines, [deadline]);
       assert.ok(lines.some((l) => l.message === 'an entity loop failed its tick'));
       // After the deadline no loop is ticked.
@@ -990,9 +725,9 @@ describe('events of the caller', () => {
         ['velo.geo.country-renamed', countries.urn(country), 1, { id: 'TR', name: 'Türkiye' }],
       ],
     );
-    // The relay publishes them like the record's own events.
-    const relay = new OutboxRelay({ broker });
-    assert.equal(await relay.runOnce(), 5);
+    // The relay publishes them like the record's own events, in the order of each record.
+    const relay = relayOf({ broker });
+    await drainOutbox(relay);
     testMatch.same(await waiting(), []);
     await countries.remove('NO');
   });
@@ -1029,7 +764,7 @@ describe('events of the caller', () => {
   test('[entity-t231] the events of writes in one millisecond go out in the order they were written', async () => {
     await clear();
     const got: [string, unknown][] = [];
-    const relay = new OutboxRelay({
+    const relay = relayOf({
       batchSize: 100,
       handlers: [
         {
@@ -1066,7 +801,7 @@ describe('events of the caller', () => {
     } finally {
       vi.useRealTimers();
     }
-    assert.equal(await relay.runOnce(), 25);
+    await drainOutbox(relay);
     testMatch.same(got, expected);
     testMatch.same(await waiting(), []);
   });

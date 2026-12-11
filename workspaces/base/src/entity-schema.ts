@@ -3,6 +3,7 @@ import { DeveloperError, logger, schemaSteps, tasks } from '@leyyo/core';
 import { retryTool } from '@leyyo/util-retry';
 import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
+import { polymorphicParents } from './polymorphic-parents.ts';
 import { repositories } from './repositories.ts';
 import type { StoreIndex } from '@leyyo/record';
 import { StoreChangedError } from '@leyyo/record';
@@ -78,8 +79,10 @@ export interface EntitySchemaOptions {
  */
 export interface EntitySchema {
   /**
-   * What the repositories made so far need, per store and collection, in the order of the
-   * repositories.
+   * What the repositories need, per store and collection, in the order of the repositories: those
+   * made so far and those declared but not made yet (`repositories.makeDeclared` makes every lazy
+   * `@Injectable` repository first), so an entity whose repository nothing asked for still gets
+   * its collection.
    * @throws {DeveloperError} `leyyo.record.store.not-found` for a store that is not attached,
    * `leyyo.entity.schema.index-name-clash` for two different indexes of one name.
    */
@@ -95,6 +98,16 @@ export interface EntitySchema {
    * the repository maps a broken one to `UniqueConflictError` of its field.
    */
   uniques(repo: Repo): readonly EntityUniqueIndex[];
+  /**
+   * Applies the plan at bootstrap in a run of `leyyo run entity.schema` or `leyyo run core.schema`
+   * (with its step `entity`) that changes the schema, with the stores of `--store`: before the
+   * bootstrap hooks of other packages read their collections (the key ring of `@leyyo/protect`
+   * reads `protection_keys` in `ProtectionHost.load`), so on an empty schema the deploy step makes
+   * what they need. The task then prints what was ensured without applying it again. Does nothing
+   * in any other process and with `--dry-run`. `EntitySchemaHost` calls it; never call it yourself.
+   * @throws {DeveloperError} `leyyo.entity.schema.invalid-argument`, and the errors of `apply`.
+   */
+  applyEarly(): Promise<void>;
   /** The plan as lines of text: per store, its collections, per collection its indexes. */
   format(plan: readonly EntitySchemaCollection[]): string;
   /**
@@ -117,12 +130,17 @@ export interface EntitySchema {
    * `leyyo.record.store.invalid-path` for a path that is not a record path.
    */
   useInternalPaths(owner: string, paths: readonly (string | InternalPathIndex)[]): void;
-  /** Forgets the paths of `useListPaths` and `useInternalPaths`. Only for tests. */
+  /**
+   * Forgets the paths of `useListPaths` and `useInternalPaths` and what `applyEarly` applied. Only
+   * for tests.
+   */
   $testReset(): void;
 }
 
 /** The task of `leyyo run`. */
 const TASK = 'entity.schema';
+/** The task of every schema step, `entity` among them (`schemaSteps` of `@leyyo/core`). */
+const CORE_TASK = 'core.schema';
 /** The longest index name every store takes (PostgreSQL: 63). */
 const MAX_NAME = 63;
 /** "Not trashed": the condition of every unique index. */
@@ -153,6 +171,8 @@ class EntitySchemaImpl implements EntitySchema {
   private readonly _lists = new Map<string, readonly string[]>();
   // The internal paths of `useInternalPaths`, by owner.
   private readonly _internals = new Map<string, readonly InternalPathIndex[]>();
+  // What `applyEarly` applied, by the stores of the task, until the task takes it.
+  private _early: { readonly key: string; readonly applied: EntitySchemaCollection[] } | undefined;
 
   useInternalPaths(owner: string, paths: readonly (string | InternalPathIndex)[]): void {
     if (this._internals.has(owner)) {
@@ -204,9 +224,11 @@ class EntitySchemaImpl implements EntitySchema {
   $testReset(): void {
     this._lists.clear();
     this._internals.clear();
+    this._early = undefined;
   }
 
   plan(options: EntitySchemaOptions = {}): EntitySchemaCollection[] {
+    repositories.makeDeclared();
     const planned = new Map<string, Planned>();
     for (const repo of repositories.list()) {
       const storage = repo.storage;
@@ -252,7 +274,7 @@ class EntitySchemaImpl implements EntitySchema {
         at(storage.outboxCollection),
         this._index(storage.outboxCollection, ['createdAt', 'revision', 'seq']),
       );
-      // The relay reads the unsent events of the records it takes by key (`OutboxRelay`).
+      // The relay reads the unsent events of the records it takes by key (`EntityOutboxStore` of `@leyyo/entity/outbox`).
       this._add(
         at(storage.outboxCollection),
         this._index(storage.outboxCollection, ['key', 'revision', 'seq']),
@@ -288,6 +310,49 @@ class EntitySchemaImpl implements EntitySchema {
       });
     }
     return plan;
+  }
+
+  async applyEarly(): Promise<void> {
+    const request = tasks.requested;
+    let options: EntitySchemaOptions;
+    if (request?.name === TASK) {
+      const given = this._args(request.args);
+      if (given.isDryRun) {
+        return;
+      }
+      options = given.options;
+    } else if (request?.name === CORE_TASK) {
+      // core.schema checks its own arguments when it runs; here only whether it applies `entity`.
+      const steps = request.args.flatMap((arg, at) =>
+        arg === '--step'
+          ? [request.args[at + 1] ?? '']
+          : arg.startsWith('--step=')
+            ? [arg.slice('--step='.length)]
+            : [],
+      );
+      if (request.args.includes('--dry-run') || (steps.length > 0 && !steps.includes('entity'))) {
+        return;
+      }
+      options = {};
+    } else {
+      return;
+    }
+    const applied = await this.apply(options);
+    this._early = { key: this._key(options), applied };
+  }
+
+  /** What `applyEarly` applied for these options, once; `undefined` when it applied nothing. */
+  takeEarly(options: EntitySchemaOptions): EntitySchemaCollection[] | undefined {
+    const early = this._early;
+    if (early?.key !== this._key(options)) {
+      return undefined;
+    }
+    this._early = undefined;
+    return early.applied;
+  }
+
+  private _key(options: EntitySchemaOptions): string {
+    return JSON.stringify([...(options.stores ?? [])].sort());
   }
 
   /**
@@ -346,7 +411,7 @@ class EntitySchemaImpl implements EntitySchema {
 
   format(plan: readonly EntitySchemaCollection[]): string {
     if (plan.length === 0) {
-      return 'No collections: no repository was made.\n';
+      return 'No collections: no repository is declared.\n';
     }
     const lines: string[] = [];
     let store: string | undefined;
@@ -377,6 +442,26 @@ class EntitySchemaImpl implements EntitySchema {
    * @throws {DeveloperError} `leyyo.entity.schema.invalid-argument`.
    */
   async run(args: readonly string[]): Promise<void> {
+    const { isDryRun, options } = this._args(args);
+    if (isDryRun) {
+      process.stdout.write(
+        `entity.schema --dry-run: nothing changed\n${this.format(this.plan(options))}`,
+      );
+      return;
+    }
+    // Applied at bootstrap already (`applyEarly`), before other packages read their collections.
+    const applied = this.takeEarly(options) ?? (await this.apply(options));
+    process.stdout.write(`entity.schema: ensured\n${this.format(applied)}`);
+  }
+
+  /**
+   * The arguments of the task.
+   * @throws {DeveloperError} `leyyo.entity.schema.invalid-argument`.
+   */
+  private _args(args: readonly string[]): {
+    readonly isDryRun: boolean;
+    readonly options: EntitySchemaOptions;
+  } {
     let isDryRun = false;
     const stores: string[] = [];
     for (let at = 0; at < args.length; at++) {
@@ -400,15 +485,7 @@ class EntitySchemaImpl implements EntitySchema {
         );
       }
     }
-    const options = stores.length === 0 ? {} : { stores };
-    if (isDryRun) {
-      process.stdout.write(
-        `entity.schema --dry-run: nothing changed\n${this.format(this.plan(options))}`,
-      );
-      return;
-    }
-    const applied = await this.apply(options);
-    process.stdout.write(`entity.schema: ensured\n${this.format(applied)}`);
+    return { isDryRun, options: stores.length === 0 ? {} : { stores } };
   }
 
   /**
@@ -437,6 +514,11 @@ class EntitySchemaImpl implements EntitySchema {
         out.push(this._index(collection, [`${p.path}.id`]));
       }
     }
+    // The children of a polymorphic parent, by its URN: a list of them and the cascade, across
+    // isolations (a global parent has children in every isolation).
+    for (const field of polymorphicParents.fieldsOf(def)) {
+      out.push(this._index(collection, [field.name]));
+    }
     if (def.hasSoftDelete) {
       out.push(this._index(collection, ['_trashId']));
     }
@@ -459,10 +541,12 @@ class EntitySchemaImpl implements EntitySchema {
     return def.isolation.map((name) => `${name}.id`);
   }
 
-  /** Where a field's value is compared: the id of a ref, else the field. */
+  /** Where a field's value is compared: the id of a ref, else the field (a parent's URN too). */
   private _path(field: EntityField): string {
     const isRef =
-      field.relation !== undefined || field.enum !== undefined || field.polymorphic !== undefined;
+      field.relation !== undefined ||
+      field.enum !== undefined ||
+      (field.polymorphic !== undefined && field.polymorphic.role !== 'parent');
     return isRef && !this._isMany(field) ? `${field.name}.id` : field.name;
   }
 
@@ -537,7 +621,10 @@ schemaSteps.add({
       .split('\n')
       .filter((line) => line !== ''),
   apply: async () => {
-    await impl.apply();
+    // Applied at bootstrap already in a run of core.schema (`applyEarly`).
+    if (impl.takeEarly({}) === undefined) {
+      await impl.apply();
+    }
   },
 });
 

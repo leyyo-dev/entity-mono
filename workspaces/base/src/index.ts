@@ -101,8 +101,15 @@ export {
   type RefNode,
   type RefShape,
   type InverseField,
+  type PolymorphicField,
   type RelationField,
 } from './meta.ts';
+export {
+  polymorphicParents,
+  type ParentOwner,
+  type ParentRef,
+  type PolymorphicParents,
+} from './polymorphic-parents.ts';
 export { OnDeleteItems, type OnDelete } from './on-delete.ts';
 export { entityNames, LOOKUP_CHANGED_SUFFIX } from './entity-names.ts';
 export { entityEventCheck, type EntityEventCheck } from './entity-event-check.ts';
@@ -110,7 +117,6 @@ export { EntityEventItems, type EntityEvent } from './entity-event.ts';
 export {
   EVENT_ID_HEADER,
   ENTITY_TOPICS,
-  OutboxRelay,
   type EntityEventData,
   type HistoryValue,
   type ExchangeEventData,
@@ -119,11 +125,9 @@ export {
   type FilesEventData,
   type OutboxEvent,
   type OutboxHandler,
-  type OutboxRelayOptions,
   type RecordOutboxEvent,
   type SchemaEventData,
 } from './outbox.ts';
-export { OutboxSettings } from './outbox.settings.ts';
 export { RefModeItems, type RefMode } from './ref-mode.ts';
 export {
   RelationKindItems,

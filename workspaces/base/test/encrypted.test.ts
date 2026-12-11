@@ -66,7 +66,7 @@ beforeAll(async () => {
   config.load({
     sources: [testTool.source({ PROTECT_MASTER_KEYS: randomBytes(32).toString('base64') })],
   });
-  dataProtection.configure({ store: new MemoryKeyStore() });
+  dataProtection.attachMemory();
   await keyRing.refresh();
   store = MemoryRecordStore.create().attach();
   await store.connect();
@@ -213,7 +213,7 @@ describe('encrypted fields', () => {
         'leyyo.entity.encrypted-without-protection',
       );
     } finally {
-      dataProtection.configure({ store: keys });
+      dataProtection.attach('main', keys);
       await keyRing.refresh();
     }
   });

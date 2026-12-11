@@ -9,7 +9,6 @@ import {
   Entity,
   entityContext,
   EntityWorker,
-  OutboxRelay,
   Repo,
   repositories,
   sysUserUpgrade,
@@ -20,6 +19,8 @@ import {
 import { recordStores, type StoreCollection } from '@leyyo/record';
 import { openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+import { EntityOutbox } from '@leyyo/entity/outbox';
+import type { Outbox } from '@leyyo/outbox';
 
 // Version 1 had `title`; 2 renamed it to `label`; 3 writes codes in capitals.
 @Entity('test.upgrade.Item', {
@@ -73,7 +74,7 @@ class ItemRepo extends Repo {
 let items: ItemRepo;
 let col: StoreCollection;
 let broker: BrokerMemory;
-let relay: OutboxRelay;
+let relay: Outbox;
 let closeStores: () => Promise<void>;
 
 /** A record as an old deploy stored it, with its unique key. */
@@ -104,7 +105,7 @@ beforeAll(async () => {
   col = recordStores.get().collection('items');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
-  relay = new OutboxRelay({ broker });
+  relay = EntityOutbox.create('relay-1').configure({ broker }).attach();
   hub.useTopics(brokerHubTopics(broker));
   await hub.start();
   entityContext.use({ isolation: { tenant: () => 't1' } });

@@ -240,7 +240,7 @@ describe('the plan', () => {
     );
     assert.match(text, /\n {4}ix_brands_trash_id +\(_trashId\)\n/);
     assert.ok(!text.includes('archive'));
-    assert.equal(entitySchema.format([]), 'No collections: no repository was made.\n');
+    assert.equal(entitySchema.format([]), 'No collections: no repository is declared.\n');
   });
 });
 

@@ -18,7 +18,6 @@ import {
   InvalidCodeError,
   InvalidFilterError,
   InvalidRefError,
-  OutboxRelay,
   lookupSources,
   Polymorphic,
   Relation,
@@ -37,6 +36,7 @@ import {
 import { recordStores, StoreCollection } from '@leyyo/record';
 import { openCache, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+import { EntityOutbox } from '@leyyo/entity/outbox';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 // The read of records without the query filter, which every read of targets goes through.
@@ -790,17 +790,19 @@ describe('the shared lookup cache and lookup events', () => {
 
   test('[entity-t279] with lookupEvents, a change of a lookup field, a trash and a remove leave {entity}.lookup-changed', async () => {
     const handled: [string, OutboxEvent['data']][] = [];
-    const relay = new OutboxRelay({
-      handlers: [
-        {
-          handle: (topic, data) => {
-            handled.push([topic, data]);
-            return Promise.resolve();
+    const relay = EntityOutbox.create('relay-1')
+      .configure({
+        handlers: [
+          {
+            handle: (topic, data) => {
+              handled.push([topic, data]);
+              return Promise.resolve();
+            },
           },
-        },
-        listener,
-      ],
-    });
+          listener,
+        ],
+      })
+      .attach();
     await drainOutbox(relay);
     handled.length = 0;
     settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups', lookupEvents: true });
@@ -893,7 +895,9 @@ describe('the shared lookup cache and lookup events', () => {
     assert.equal(new RelationSettings().lookupEvents, false);
     settings.$testSet(RelationSettings, { sharedLookupCache: '', lookupEvents: true });
     const handled: OutboxEvent[] = [];
-    const relay = new OutboxRelay({ handlers: [{ handle: () => Promise.resolve() }] });
+    const relay = EntityOutbox.create('relay-2')
+      .configure({ handlers: [{ handle: () => Promise.resolve() }] })
+      .attach();
     await drainOutbox(relay);
     const outbox = recordStores.get('main').collection('outbox');
     const lookupEvents = async (): Promise<OutboxEvent[]> => {

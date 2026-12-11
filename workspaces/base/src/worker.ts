@@ -18,6 +18,8 @@ import {
 } from './outbox.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 import type { BulkOptions, Repo } from './repo.ts';
+import { polymorphicParents } from './polymorphic-parents.ts';
+import { lookupSources } from './relations.ts';
 import { repositories } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
 import { WorkerSettings } from './worker.settings.ts';
@@ -40,6 +42,15 @@ const DELETE_EVENTS: readonly EntityEvent[] = [
   'record-removed',
 ];
 
+/** The cascade action of each delete event. */
+const DELETE_ACTIONS: Readonly<
+  Record<'record-trashed' | 'record-recovered' | 'record-removed', CascadeAction>
+> = {
+  'record-trashed': 'trash',
+  'record-recovered': 'recover',
+  'record-removed': 'remove',
+};
+
 /**
  * Runs the bulk jobs that entity events start: propagation of changed refs to the owners that
  * follow them, and the `mark` and `cascade` of deleted sources. Every job reads the current state of
@@ -52,7 +63,9 @@ const DELETE_EVENTS: readonly EntityEvent[] = [
  * heard (`hub.useTopics(brokerHubTopics(broker))`). The topics are the shared ones of
  * `ENTITY_TOPICS`, the `{entity}.ref-changed` of every entity another one follows through a
  * `current` ref path, and the `{entity}.record-trashed`, `.record-recovered` and
- * `.record-removed` of every entity a relation with an `onDelete` other than `keep` points to.
+ * `.record-removed` of every entity a relation with an `onDelete` other than `keep` points to,
+ * and of every entity a polymorphic parent that cascades may name (its closed targets, else every
+ * entity the service knows: its repositories and its remotes, also those added after `start`).
  *
  * ```ts
  * const worker = new EntityWorker();
@@ -61,7 +74,7 @@ const DELETE_EVENTS: readonly EntityEvent[] = [
  * // the trash purge without a loop of its own, at a platform cron: await worker.tick(deadline)
  * ```
  *
- * Without a broker it is a handler of the outbox relay (`new OutboxRelay({ handlers: [worker] })`).
+ * Without a broker it is a handler of the outbox relay (`EntityOutbox.create().configure({ handlers: [worker] })` of `@leyyo/entity/outbox`).
  * Owners are updated only through repositories of this service; an owner entity without one is
  * left to the service that has it.
  */
@@ -101,8 +114,9 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       return;
     }
     this._isStarted = true;
-    this._stopAdded = repositories.onAdded(() => {
-      // A repository made later may come with entities defined later: the graph is read again.
+    // A repository or a remote added later: a repository may come with entities defined later
+    // (the graph is read again), and either is a target of an open polymorphic parent.
+    this._stopAdded = lookupSources.onAdded(() => {
       this._graphCache = undefined;
       this._follow();
     });
@@ -319,6 +333,10 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
         topics.push(...DELETE_EVENTS.map((event) => entityNames.eventTopic(fqn, event)));
       }
     }
+    // The parents a polymorphic parent cascades with, also of entities known only by a remote.
+    for (const fqn of polymorphicParents.deleteSources()) {
+      topics.push(...DELETE_EVENTS.map((event) => entityNames.eventTopic(fqn, event)));
+    }
     // Every write of a counted entity may change a stored rollup (entity-830).
     for (const target of new Set(this._rollupOwners().flatMap((o) => o.targets))) {
       const fqn = entityMeta.of(target).fqn;
@@ -347,6 +365,9 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       return;
     }
     const source = this._graph().nodes.find((c) => entityMeta.of(c).fqn === data.entity);
+    if (event === 'record-trashed' || event === 'record-recovered' || event === 'record-removed') {
+      await this._parentDeleted(source, data, DELETE_ACTIONS[event]);
+    }
     if (source === undefined) {
       log.debug('event of an unknown entity', { entity: data.entity, topic });
       return;
@@ -533,14 +554,67 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
   }
 
   /**
+   * Cascades the deletion of a record to the children that name it as their polymorphic parent
+   * (entity-827), in the repositories of this service: by the record's URN, in its isolation (none
+   * for a global parent: its children in every isolation). The source may be known by its FQN
+   * only (a remote without a class); its isolation names come from its lookup source then.
+   */
+  private async _parentDeleted(
+    source: AnyClass | undefined,
+    data: EntityEventData,
+    action: CascadeAction,
+  ): Promise<void> {
+    const owners = polymorphicParents.ownersOf(data.entity);
+    if (owners.length === 0) {
+      return;
+    }
+    const names =
+      source === undefined
+        ? (lookupSources.find(data.entity)?.isolation ?? [])
+        : entityMeta.of(source).isolation;
+    if (this._isMissingIn(names, data, action)) {
+      return;
+    }
+    if (source !== undefined && (await this._isStale(source, data, action))) {
+      return;
+    }
+    const urn = polymorphicParents.urnOf(data.entity, data.id);
+    for (const { owner, field } of owners) {
+      const repo = repositories.list().find((r) => r.definition.fqn === owner);
+      const count =
+        (await repo?.cascadeOwners(
+          field,
+          urn,
+          data.isolation ?? {},
+          action,
+          data.trashId,
+          this._bulk(),
+        )) ?? 0;
+      if (count > 0) {
+        log.info('children of a polymorphic parent changed', {
+          entity: data.entity,
+          id: data.id,
+          owner,
+          field,
+          action,
+          count,
+        });
+      }
+    }
+  }
+
+  /**
    * Whether an event misses a value of its entity's isolation, and is skipped with a warning. The
    * isolation of a job comes from the source's definition: an event without one of its values
    * would reach the owners of every tenant.
    */
   private _isIsolationMissing(source: AnyClass, data: EntityEventData, job: string): boolean {
-    const missing = entityMeta
-      .of(source)
-      .isolation.filter((name) => data.isolation?.[name] === undefined);
+    return this._isMissingIn(entityMeta.of(source).isolation, data, job);
+  }
+
+  /** `_isIsolationMissing` for the isolation names of an entity. */
+  private _isMissingIn(names: readonly string[], data: EntityEventData, job: string): boolean {
+    const missing = names.filter((name) => data.isolation?.[name] === undefined);
     if (missing.length === 0) {
       return false;
     }

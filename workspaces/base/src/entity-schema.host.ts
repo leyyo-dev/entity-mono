@@ -22,8 +22,11 @@ export class EntitySchemaConfig {
 /**
  * Makes the entity schema at bootstrap when `ENTITY_SCHEMA_ON_START` says so (by default outside
  * `staging` and `production`): after the stores opened, before the ready stage, where servers
- * start to listen. A run of `leyyo run` skips it. Joins the application when the package is
- * imported; never call it yourself.
+ * start to listen. In a run of `leyyo run entity.schema` or `leyyo run core.schema` it applies the
+ * task's plan here (`entitySchema.applyEarly`), so a package whose bootstrap hook reads its own
+ * collection orders itself after this host (`after: [EntitySchemaHost]`, the key ring of
+ * `@leyyo/protect-entity`) and finds it made on an empty schema. Joins the application when the
+ * package is imported; never call it yourself.
  */
 @Injectable()
 export class EntitySchemaHost {
@@ -35,6 +38,9 @@ export class EntitySchemaHost {
     // `ENTITY_SCHEMA_ON_START` for the entities alone, else `SCHEMA_ON_START` of every step.
     if (schemaSteps.isOnStart(config.get(EntitySchemaConfig).onStart)) {
       await entitySchema.apply();
+    } else {
+      // A schema task (a deploy step) makes the schema before other bootstrap hooks read it.
+      await entitySchema.applyEarly();
     }
   }
 }

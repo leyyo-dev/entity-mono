@@ -37,8 +37,15 @@ nothing a CI runs needs it.
   and `@leyyo/entity` (linked with `"*"`), all peer dependencies.
 - `@leyyo/common-i18n` (from the registry) is a peer dependency of `@leyyo/entity`: enum labels
   come from its texts.
-- `@leyyo/util-retry` (from the registry) is a peer dependency of `@leyyo/entity`: the outbox relay
-  computes the wait of a failed event with it; no own retry ladder (`prd.5.4`).
+- `@leyyo/util-retry` (from the registry) is a peer dependency of `@leyyo/entity`: the schema
+  step and the updates retry with it; no own retry ladder (`prd.5.4`).
+- `@leyyo/outbox` (leyyo/outbox-mono, from the registry) is an optional peer dependency of
+  `@leyyo/entity` since entity-800 (2026-12-11): the outbox relay is its engine, set up through
+  `EntityOutbox` and `EntityOutboxStore` of the subpath `@leyyo/entity/outbox`. Only that subpath
+  imports it (`outboxes`, `outboxTargets` at run time), so an application that sends no events
+  loads nothing of it; a peer, not a dependency, so the application and `@leyyo/entity` share one
+  copy of `outboxes` and its relays. `@leyyo/outbox-testing` runs `outboxStoreSuite` on the store
+  (a dev dependency).
 - `@leyyo/document` (leyyo/document-mono, from the registry) is a peer dependency of
   `@leyyo/entity` since document-220 (2026-12-02): `filterCheck` and `storeCheck.test` take the
   linear subset of regular expressions (`linearPattern`) from it, one copy for both repositories.
@@ -115,8 +122,8 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `expect`; ESLint asks for `test` and for an assertion in every test.
 - Test runs are quiet: console output shows only for failing tests.
 - `@leyyo/entity/testing` has `repoOf(cls, options)` for a repository without methods of its own
-  and `drainOutbox(relay, between?)`; the memory record store is `MemoryRecordStore` of
-  `@leyyo/record/testing`.
+  and `drainOutbox(outbox, between?)` (an outbox of `EntityOutbox`, round by round until it is
+  empty); the memory record store is `MemoryRecordStore` of `@leyyo/record/testing`.
 - The shared test helpers come from the registry: `testTool` of `@leyyo/core/testing` (config
   sources, `codeOf` / `rejectionOf`, `settle`, `lifecycle`, `envOf` for the server keys),
   `guardSuite` of `@leyyo/test/vitest` for every `guard.test.ts` and `testKit.tempFolder` of

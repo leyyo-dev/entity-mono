@@ -13,7 +13,6 @@ import {
   EntityWorker,
   Enum,
   Exchange,
-  OutboxRelay,
   recordFeeds,
   Relation,
   repositories,
@@ -27,6 +26,8 @@ import { recordStores, type StoreCollection } from '@leyyo/record';
 import { SearchMemory, searches } from '@leyyo/search';
 import { applySchema, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+import { EntityOutbox } from '@leyyo/entity/outbox';
+import type { Outbox } from '@leyyo/outbox';
 
 // leyyo-define:literal
 const RegionItems = ['europe', 'asia'] as const;
@@ -104,7 +105,7 @@ let brands: Repo;
 let products: Repo;
 let items: Repo;
 let itemCol: StoreCollection;
-let relay: OutboxRelay;
+let relay: Outbox;
 let closeStores: () => Promise<void>;
 let unfollow: (() => void)[] = [];
 
@@ -167,7 +168,9 @@ beforeAll(async () => {
   items = repo(Item, 'items');
   itemCol = recordStores.get().collection('items');
   await applySchema();
-  relay = new OutboxRelay({ handlers: [new EntityWorker({ batchSize: 2 }), recorder] });
+  relay = EntityOutbox.create('relay-1')
+    .configure({ handlers: [new EntityWorker({ batchSize: 2 }), recorder] })
+    .attach();
   await countries.insert({ id: 'TR', region: { id: 'europe' } });
   await brands.insert({ id: 'b1', country: { id: 'TR' } });
   await brands.insert({ id: 'b2', country: { id: 'TR' } });
@@ -272,7 +275,9 @@ describe('the bulk writes of the workers, for search', () => {
     const engine = SearchMemory.create().configure({}).attach();
     await engine.connect();
     entities.hook(searchIndexHook(engine, { index: 'entity_feeds' }));
-    const local = new OutboxRelay({ handlers: [new EntitySearchFeeder()] });
+    const local = EntityOutbox.create('relay-2')
+      .configure({ handlers: [new EntitySearchFeeder()] })
+      .attach();
     await stored('t1', 'i4', { title: 'Copper kettle' });
     assert.equal(await items.upgradeStored(), 1);
     await drainOutbox(local);

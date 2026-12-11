@@ -17,7 +17,7 @@ const ROUND = 'leyyo.entity.loops';
 const DEFAULT_STOP_MS = 10_000;
 
 /**
- * A loop of the package the lifecycle can start and stop: `OutboxRelay`, `EntityWorker`,
+ * A loop of the package the lifecycle can start and stop: `EntityWorker`,
  * `EntitySearchFeeder`, `EntityLookupListener`, or one of the application with the same shape.
  */
 export interface EntityLoop {
@@ -38,7 +38,8 @@ export interface EntityLoop {
 /**
  * The loops the lifecycle starts when the application is ready and stops when it drains
  * (`EntityLoopHost`), so an application does not write its own `@OnReady` and `@OnDrain` for them:
- * `entityLoops.add(new OutboxRelay({ broker }))`. Opt-in: a loop not added here is started and
+ * `entityLoops.add(new EntityWorker())`. The outbox relay runs on `@leyyo/outbox` (`EntityOutbox`
+ * of `@leyyo/entity/outbox`, started by its `OutboxHost`). Opt-in: a loop not added here is started and
  * stopped by the application, as before.
  */
 export interface EntityLoops {

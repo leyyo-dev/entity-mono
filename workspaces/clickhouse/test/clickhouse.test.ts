@@ -12,12 +12,11 @@ import {
   entityContext,
   entityMeta,
   Exchange,
-  OutboxRelay,
   recordFeeds,
   repositories,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
-import { repoOf } from '@leyyo/entity/testing';
+import { drainOutbox, repoOf } from '@leyyo/entity/testing';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   recordStoreSuite,
@@ -29,6 +28,8 @@ import {
   ClickhouseRecordStore,
   clickhouseColumns,
 } from '@leyyo/entity-clickhouse';
+import { EntityOutbox } from '@leyyo/entity/outbox';
+import type { Outbox } from '@leyyo/outbox';
 
 // Runs against a real server when COLUMNAR_CLICKHOUSE_URL is set, with the other
 // COLUMNAR_CLICKHOUSE_* keys of @leyyo/columnar-clickhouse's config (ly-clickhouse); skipped
@@ -157,7 +158,7 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
   let database: ColumnarClickhouse;
   let sales: Repo;
   let mirror: ClickhouseEntityMirror;
-  let relay: OutboxRelay;
+  let relay: Outbox;
 
   const rows = async (): Promise<Record<string, unknown>[]> =>
     (
@@ -183,7 +184,9 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
     });
     sales = repoOf(Sale, { collection: table, ids: 'given' });
     mirror = new ClickhouseEntityMirror({ store: 'analytics' });
-    relay = new OutboxRelay({ handlers: [mirror] });
+    relay = EntityOutbox.create('relay-1')
+      .configure({ handlers: [mirror] })
+      .attach();
   }, 120_000);
 
   afterAll(async () => {
@@ -223,7 +226,7 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
       total: { currency: { id: 'usd' }, amount: 100 },
       note: 'first',
     });
-    assert.equal(await relay.runOnce(), 1);
+    await drainOutbox(relay);
     testMatch.like(await rows(), [
       {
         key: 't1::s1',
@@ -242,13 +245,13 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
 
   test('[entity-t431] an update is copied again, a trash removes the copy, a recover brings it back', async () => {
     await sales.update('s1', { note: 'second' });
-    await relay.runOnce();
+    await drainOutbox(relay);
     assert.equal((await rows())[0]?.['note'], 'second');
     const trashId = await sales.trash('s1');
-    await relay.runOnce();
+    await drainOutbox(relay);
     testMatch.same(await rows(), []);
     await sales.recover(trashId);
-    await relay.runOnce();
+    await drainOutbox(relay);
     testMatch.same(
       (await rows()).map((r) => r['key']),
       ['t1::s1'],

@@ -1,4 +1,11 @@
-import { DeveloperError, getFqn, type AnyClass, testResets } from '@leyyo/core';
+import {
+  container,
+  DeveloperError,
+  getFqn,
+  registry,
+  type AnyClass,
+  testResets,
+} from '@leyyo/core';
 import type { Repo } from './repo.ts';
 
 /** The repository of each entity class; relations find their targets here. */
@@ -19,6 +26,13 @@ export interface Repositories {
    * it, so the lookup listener hears a repository made after its start.
    */
   onAdded(callback: (repo: Repo) => void): () => void;
+  /**
+   * Makes the repositories that are declared but not made yet: every `@Injectable` subclass of
+   * `Repo` the container sees and nothing has asked it for (a lazy one), so `entitySchema` plans
+   * the collections of every entity, not only of the repositories made so far. A class with an
+   * instance already (made with `new`) and a call-scoped one are left as they are.
+   */
+  makeDeclared(): void;
   /** Only for tests: forgets every repository. */
   $testReset(): void;
 }
@@ -27,6 +41,8 @@ export interface Repositories {
 export class RepositoriesImpl implements Repositories {
   private readonly _repos = new Map<AnyClass, Repo>();
   private readonly _callbacks = new Set<(repo: Repo) => void>();
+  // The prototype of `Repo`, given by `repo.ts` (which imports this file).
+  private _base: object | undefined;
 
   of(cls: AnyClass): Repo {
     const found = this._repos.get(cls);
@@ -65,8 +81,30 @@ export class RepositoriesImpl implements Repositories {
     };
   }
 
+  makeDeclared(): void {
+    const base = this._base;
+    const injectable = registry.findDefinition('leyyo.core.Injectable');
+    if (base === undefined || injectable === undefined) {
+      return;
+    }
+    const made = new Set(this.list().map((r) => r.constructor));
+    for (const cls of container.classesBy(injectable)) {
+      const isRepo = Object.prototype.isPrototypeOf.call(base, cls.prototype as object);
+      if (!isRepo || made.has(cls) || container.$leyyo.isCallScoped(cls)) {
+        continue;
+      }
+      // The container makes it once and keeps it; its constructor registers it here.
+      container.get(cls);
+    }
+  }
+
   $testReset(): void {
     this._repos.clear();
+  }
+
+  /** Takes the prototype of `Repo`; `repo.ts` calls it once, when it loads. */
+  useBase(base: object): void {
+    this._base = base;
   }
 
   /**

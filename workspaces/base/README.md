@@ -72,7 +72,8 @@ stripeCustomerId!: string;
   `repo.urn(doc)` is only a derived key for event keys and logs.
 - Going in, a related value is `{ id }` (a list `{ id }[]`, never mixed up; entity-t263); an id has the form of
   the target's ids, anything else is a code read through the target's `@Unique({ isCode: true })`
-  field. `@Polymorphic()` stores a record of any entity as `{ entity, id }`.
+  field. `@Polymorphic()` stores a record of any entity as `{ entity, id }`; a polymorphic parent
+  stores its URN (see "Polymorphic parents").
 - Going out, views name every relation with the lookup of its source; a missing or unreadable source
   is `{ id: '55', name: '?55' }`.
 - `@FileRelation()` (`{ hook, isMany, isWrapped, custom }`) keeps a file of the file service behind a file
@@ -118,35 +119,36 @@ stripeCustomerId!: string;
   `entity.exchange-outdated` upgrade stored records. It needs these topics from the hub of
   `@leyyo/core` in its `shared` mode (one pod of the service takes each event; a failed job is
   tried again by the broker), only for the entities its graph needs them for; `EntitySearchFeeder`
-  does the same for the searched entities. Without a broker both are handlers of the outbox relay
-  (`new OutboxRelay({ handlers: [feeder, worker] })`). Both read the source from the store, never
+  does the same for the searched entities. Without a broker both are handlers of the outbox
+  (`EntityOutbox.create().configure({ handlers: [feeder, worker] }).attach()`). Both read the source from the store, never
   from the cache (`repo.readIn`), and skip an event a later write made stale (a trash that comes
   after the recover); a store behind the event fails it with `RecordBehindError`, so it comes
   again (entity-t421, entity-t418). `stop()` ends
   a running job between two records with `WorkerStoppedError`, so its event is tried again; a job
   that cannot go on fails with `BulkStalledError`.
-- `entityLoops.add(loop)` hands the relay, the worker, the feeder or the lookup listener to the
-  lifecycle (`EntityLoopHost`): started when the application is ready, in the order added, and
-  stopped when it drains, the last added first (add the relay last). Opt-in; a loop not added is
-  started and stopped by the application:
+- `entityLoops.add(loop)` hands the worker, the feeder or the lookup listener to the lifecycle
+  (`EntityLoopHost`): started when the application is ready, in the order added, and stopped when
+  it drains, the last added first. Opt-in; a loop not added is started and stopped by the
+  application. The outbox relay is the one of `@leyyo/outbox` (entity-800, 2026-12-11), set up
+  from the subpath `@leyyo/entity/outbox` and started by `OutboxHost` of `@leyyo/outbox`:
   ```ts
+  import { EntityOutbox } from '@leyyo/entity/outbox';
+
   entityLoops.add(new EntityWorker());
-  entityLoops.add(new OutboxRelay({ broker: brokers.get('main') }));
+  EntityOutbox.create().configure({ broker: 'main' }).attach(); // the outbox `entity`
   ```
-- The waits of the loops (the relay's between two rounds, the worker's between two trash purges)
+- The waits of the loops (the worker's between two trash purges)
   run on `backgroundWork` of `@leyyo/core`: timers that never keep a Node.js process alive, and
   on an edge runtime waits that are due at the next call or tick (`backgroundWork.runDue`; entity-t751).
-- Without a loop of its own, a platform cron runs the relay and the trash purge: `EntityLoopHost`
+- Without a loop of its own, a platform cron runs the trash purge (and the relay through
+  `outboxes.get('main').tick(deadline)` of `@leyyo/outbox`): `EntityLoopHost`
   adds the round `leyyo.entity.loops` to `scheduledRounds` of `@leyyo/core` at bootstrap (and
   removes it at shutdown), so every `scheduledRounds.run({ at, cron, deadline, waitUntil })` (a
   Workers `scheduled` handler, a Kubernetes CronJob) calls `entityLoops.tick(deadline)`. It runs
   `tick(deadline)` of every loop added that has one, in the order added, each after the one
   before; no loop is ticked once `deadline` passed, and a failed tick is logged
   (`an entity loop failed its tick`) while the others still run. A loop that runs its own loop
-  (started) does nothing at a tick, so one process never does the work twice (entity-t645):
-  - `relay.tick(deadline)` sends batches (`runOnce`) until one sends fewer than the batch size and
-    returns how many events went; no batch starts after the deadline. An unavailable broker or
-    handler stops it and is thrown, as by `runOnce`.
+  (started) does nothing at a tick, so one process never does the work twice:
   - `worker.tick(deadline)` purges expired trash (`purgeTrash`) when `TrashSettings.intervalMs`
     passed since the last tick that purged, starting no repository after the deadline; it does
     nothing with `purgesTrash: false`. The bulk jobs of the events still come from the hub
@@ -170,19 +172,26 @@ stripeCustomerId!: string;
   request that made the change, and with its own id as the `event-id` header (`EVENT_ID_HEADER`).
   A delete or ref event that misses a value of its entity's isolation is skipped with a
   warning: its jobs would reach the owners of every tenant.
-- The outbox relay takes the records whose events are due, oldest first by `createdAt`, and sends
-  the events of each record by the record's `revision` of the write, then `seq`, the event's place
-  in its write (the lifecycle event, the repository's other events, then the caller's events in
-  the order given), so the events of one write go out in the order they were written, also within
-  one millisecond, and two pods with skewed clocks never send the revisions of one record
-  reversed: an event never goes while one of its record with a lower revision is unsent (entity-t231, entity-t592). An unavailable broker or handler stops the
-  round; any other failure of an event counts an attempt and waits (`OutboxSettings.retryMs`,
-  doubling up to 5 minutes, through `retryTool` of `@leyyo/util-retry`) while the others flow, the later events of its record behind it; after
-  `OutboxSettings.maxAttempts` (10) it is parked (`parkedAt`) and logged as an error. Every pod
-  may run a relay: each claims an event under its CAS before sending it (`OutboxSettings.leaseMs`,
-  60 s), so two relays never send one event at once and the events of a record keep their order (entity-t223, entity-t224).
-  No leader is elected: a claim needs only the CAS of the store, and a relay that dies holds only
-  the events it claimed until their claims end, while the other relays go on.
+- The events are sent by the relay of `@leyyo/outbox` through `EntityOutboxStore`, an
+  `OutboxStore` on the outbox collection (it passes `outboxStoreSuite`). A claim reads the due
+  events oldest first by `createdAt`, and each record sends its first unsent event by the
+  record's `revision` of the write, then `seq`, the event's place in its write (the lifecycle
+  event, the repository's other events, then the caller's events in the order given), so the
+  events of one write go out in the order they were written, also within one millisecond, and two
+  pods with skewed clocks never send the revisions of one record reversed (entity-t231,
+  entity-tNEW1). A claim takes the due events of a record in that order, up to its batch, so the
+  events of one write go in the same round (entity-t213, entity-t218). An
+  unavailable broker or handler stops the round; any other failure counts an attempt and waits
+  (`OutboxSettings` of `@leyyo/outbox`: `retryMs` doubling up to 5 minutes, `maxAttempts` 10)
+  while the others flow; the later events of its record claimed in that round are given back
+  unsent and wait behind it (entity-t220); then it is parked
+  (`parkedAt`), logged as an error, and holds its record until an operator removes `parkedAt`
+  (entity-t221). Every pod may run a relay: each claims an event under its CAS, by the record
+  store's clock, before sending it (`leaseMs`, 60 s), so two relays never send one event at once
+  (entity-t223, entity-t224). The broker is named (`broker: 'main'`, loaded with the first event)
+  or given; without one, `handlers` take the events in the process. A message written through the
+  outbox itself (`outboxes.get('main').in(tx)`, `tx` of the record store) goes into the same
+  collection.
 - A caller adds events of its own to a write, in the same transaction, keyed by the record's URN
   (`RecordOutboxEvent`): `repo.update(id, changes, { revision, events: [{ topic:
 'velo.sales.place-order.completed', data }] })`, the same for `insert`. A topic a broker
@@ -249,6 +258,50 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   does not list, and clearing a stored state, with `StateTransitionDeniedError` (409; entity-t813).
   A record without a stored state takes any state of the map. The map is data only, so the UI
   descriptor gives it to the front end as it is (doc-203).
+
+## Polymorphic parents
+
+A record that is the child of records of several entities (the comments of orders, products and
+invoices) names its parent by its URN, `urnTool.of(fqn, id)` of `@leyyo/core`: the FQN's segments
+joined with `:`, then the id (`velo:shop:Order:42`; a `:` inside the id is `%3A`). It is one text
+field, so the children of a parent are one equality on one indexed field (entity-t848):
+
+```ts
+@Entity('velo.social.Comment', { isolation: ['tenant'] })
+class Comment {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Polymorphic({ role: 'parent' })
+  @Filterable()
+  parent!: string;
+}
+
+await comments.insert({ text: 'Late again', parent: urnTool.of('velo.shop.Order', order.id) });
+await comments.list({ where: [{ name: 'parent', op: 'eq', values: ['velo:shop:Order:42'] }] });
+```
+
+- `role: 'parent'` makes `@Polymorphic` store the URN instead of `{ entity, id }`; it is single,
+  declared as a text, and keeps its URN going out (no lookup is filled in). `polymorphicParents.parse(field, urn)`
+  gives `{ entity, id }` back.
+- The URN carries the id only, never the isolation values: the parent is in the child's isolation or
+  global (as for every polymorphic relation), so the child's own isolation names it.
+- Targets are open by default: every entity the service knows, its repositories and its remotes
+  (`lookupSources.remote(...)`), also those a unit loaded later brings. `targets: () => [Order, Product]`
+  (classes, or the FQNs of remote entities) closes the list; the start refuses a target that is no
+  entity or of another isolation (`leyyo.entity.invalid-polymorphic`, `isolation-mismatch`).
+- Going in, the URN names a target with exactly one part, its id or its code (read through the code
+  field, as a relation is); it is stored with the id. Any other text, a URN of an entity outside the
+  targets or of another isolation, is `InvalidRefError` (422); a missing record is
+  `RelationNotFoundError` (entity-t849).
+- `onDelete` is `cascade` by default (the owner entity needs `softDelete`): the trash, the recover and
+  the remove of the parent reach the children through `EntityWorker`, which needs the delete topics
+  of every target (entity-t850, entity-t851). `keep` leaves them; listen to the target's
+  `{entity}.record-trashed` and `.record-removed` for anything else. `mark` is refused: a URN text has
+  no place for the trash mark, and a view names a gone parent anyway. An immutable entity keeps.
+- The collection has an index on the field, across isolations (a global parent has children in every
+  isolation). The JSON Schema of the field carries `x-leyyo.polymorphic: { role, targets? }`, so the
+  OpenAPI document lists a closed list of targets.
 
 ## Lifecycle events
 
@@ -324,7 +377,7 @@ class Customer {
   iban!: string;
 }
 
-dataProtection.configure({ store: new EntityKeyStore() }); // @leyyo/protect, @leyyo/protect-entity
+ProtectEntity.create().configure({ store: 'main' }).attach(); // @leyyo/protect, @leyyo/protect-entity
 ```
 
 - A payload copied to another field, entity or tenant fails to read (`ProtectedPayloadInvalidError`
@@ -454,6 +507,20 @@ task of `@leyyo/core`; the application starts with its connections open, nothing
 stores for what every repository needs. Run it as a deploy step, before the new version writes.
 In `development` and `test` the start runs it too, after the stores opened (`EntitySchemaHost`;
 `ENTITY_SCHEMA_ON_START`, else `SCHEMA_ON_START` of `@leyyo/core`; entity-t559).
+
+- Every entity with a repository is planned, also when nothing has asked for its repository yet:
+  `plan` first makes every `@Injectable` subclass of `Repo` the container has not made
+  (`repositories.makeDeclared()`), so a lazy repository needs no `@Injectable({ eager: true })` to
+  get its collection (entity-tNEW3). A repository made with `new` counts once it is made, at
+  import (`export const bikeRepo = new BikeRepo()`); an entity without any repository (one read
+  through `lookupSources.remote`) has no collection here.
+- In a run of `leyyo run entity.schema` or `leyyo run core.schema` (with its step `entity`) that
+  changes the schema, `EntitySchemaHost` applies the plan at bootstrap, right after the stores
+  opened (`entitySchema.applyEarly()`), and the task then prints what was ensured without making it
+  again (entity-tNEW1, entity-tNEW2). A package whose bootstrap hook reads its own collection
+  orders that hook after the host (`@OnBootstrap({ after: [EntitySchemaHost] })`), so the deploy
+  step finds the collection made on an empty schema: the key ring of `@leyyo/protect-entity` reads
+  `protection_keys` this way. `--dry-run` makes nothing, so such a hook still finds an empty schema.
 
 ```bash
 leyyo run entity.schema --dry-run     # prints the plan, changes nothing

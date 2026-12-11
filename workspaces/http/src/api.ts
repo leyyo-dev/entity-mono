@@ -29,6 +29,7 @@ import {
   Post,
   Put,
   Query,
+  RouteDoc,
   Status,
 } from '@leyyo/common-http';
 import { entityMeta, entityNames, systemFieldsOf, type EntityDocument } from '@leyyo/entity';
@@ -627,6 +628,13 @@ function routesOn(
 }
 
 /**
+ * The text of a lookup option in the API document: what a value, an empty one and none ask for.
+ */
+function optionText(name: string): string {
+  return `A condition on \`${name}\` (equal; a relation by its id). An empty value (\`?${name}=\`) asks for the records without one; left out, no condition.`;
+}
+
+/**
  * The input of the lookups of an entity: `lookupOptions`, which must extend `LookupQuery` and name
  * `@Filterable` fields of the entity only, or `LookupQuery` itself.
  * @throws {DeveloperError} `leyyo.entity.http.invalid-lookup-options`.
@@ -795,6 +803,25 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   // Its component is `velo.catalog.CategoryLookupNodesQuery`.
   entityNames.nameType(LookupNodesQuery, entity, 'LookupNodesQuery', 'EntityApi');
   const views = HttpList.type(view);
+  const optionNames = fieldsOf(lookupInput)
+    .map((f) => f.name)
+    .filter((name) => !LOOKUP_QUERY_FIELDS.has(name));
+  // The API document says what each option asks for, and marks the tree (entity-815).
+  const optionTexts = Object.fromEntries(optionNames.map((name) => [name, optionText(name)]));
+  const lookupsDoc = RouteDoc({
+    summary: 'A page of the lookups',
+    ...(optionNames.length === 0 ? {} : { params: optionTexts }),
+  });
+  const lookupNodesDoc = RouteDoc({
+    summary: 'One level of the lookup tree',
+    description:
+      'The nodes under `parentId`, the roots without it (or with an empty one), each with its parent and whether it has children; the search and the options of the lookups narrow them.',
+    params: {
+      ...optionTexts,
+      parentId: 'The id of the node whose children are wanted; empty or left out, the roots.',
+    },
+    leyyo: { lookupTree: fqn },
+  });
   // A record of the trash: who deleted it, when, and the record as it was.
   class TrashView {
     @Field('leyyo.core.PlainText')
@@ -834,7 +861,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /**
      *
      */
-    @On('lookups', Get('/lookups'), Input(lookupInput), Output(lookups))
+    @On('lookups', Get('/lookups'), Input(lookupInput), Output(lookups), lookupsDoc)
     lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>> {
       return contract(input);
     }
@@ -860,7 +887,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * with an empty one), each with its parent's id and whether it has children; the search and
      * the options of `lookups` narrow them. Only for an entity with a `parent` relation to itself.
      */
-    @On('lookupNodes', Get('/lookup-nodes'), Input(LookupNodesQuery), Output(nodes))
+    @On('lookupNodes', Get('/lookup-nodes'), Input(LookupNodesQuery), Output(nodes), lookupNodesDoc)
     lookupNodes(input: LookupNodesInput): Promise<HttpList<LookupNode>> {
       return contract(input);
     }
@@ -1015,12 +1042,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
   }
 
   servedRoutes.set(Api, served);
-  lookupOptionNames.set(
-    Api,
-    fieldsOf(lookupInput)
-      .map((f) => f.name)
-      .filter((name) => !LOOKUP_QUERY_FIELDS.has(name)),
-  );
+  lookupOptionNames.set(Api, optionNames);
   if (options.requireRevision === true) {
     revisionRoutes.add(Api);
   }

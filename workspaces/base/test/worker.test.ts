@@ -13,7 +13,6 @@ import {
   entityNames,
   EntityWorker,
   Enum,
-  OutboxRelay,
   RecordBehindError,
   Relation,
   repositories,
@@ -32,6 +31,8 @@ import {
 } from '@leyyo/record';
 import { applySchema, openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+import { EntityOutbox } from '@leyyo/entity/outbox';
+import type { Outbox } from '@leyyo/outbox';
 
 /**
  * Makes the replaces of the records the test picks fail as if another write came first, on both
@@ -167,7 +168,7 @@ let brands: Repo;
 let products: Repo;
 let orders: Repo;
 let lines: Repo;
-let relay: OutboxRelay;
+let relay: Outbox;
 let shops: Repo;
 let malls: Repo;
 
@@ -206,7 +207,7 @@ beforeAll(async () => {
   shops = repo(Shop, 'shops');
   malls = repo(Mall, 'malls');
   await applySchema();
-  relay = new OutboxRelay({ broker });
+  relay = EntityOutbox.create('relay-1').configure({ broker }).attach();
   hub.useTopics(brokerHubTopics(broker));
   await hub.start();
   worker = new EntityWorker({ batchSize: 2 });

@@ -8,7 +8,6 @@ import {
   entityMeta,
   EntityWorker,
   Filterable,
-  OutboxRelay,
   Relation,
   Rollup,
   Sortable,
@@ -17,6 +16,8 @@ import {
 import { drainOutbox, repoOf } from '@leyyo/entity/testing';
 import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
+import { EntityOutbox } from '@leyyo/entity/outbox';
+import type { Outbox } from '@leyyo/outbox';
 
 @Entity('test.stored.Team', { mode: 'current' })
 class Team {
@@ -59,7 +60,7 @@ class Member {
 
 let teams: Repo;
 let members: Repo;
-let relay: OutboxRelay;
+let relay: Outbox;
 
 /** The stored rollups of a team, read from the store. */
 async function rollupsOf(id: string): Promise<[unknown, unknown]> {
@@ -72,7 +73,9 @@ beforeAll(async () => {
   entityContext.use({ client: () => 'test', user: () => 'test' });
   teams = repoOf(Team, { collection: 'teams' });
   members = repoOf(Member, { collection: 'members' });
-  relay = new OutboxRelay({ handlers: [new EntityWorker()] });
+  relay = EntityOutbox.create('relay-1')
+    .configure({ handlers: [new EntityWorker()] })
+    .attach();
 });
 
 afterEach(async () => {

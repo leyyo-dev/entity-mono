@@ -94,7 +94,11 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   `delete` (with `remove`), the actions of own routes with `@AuthorizeRecord(...)` and the verbs of
   `@Entity({ actions })`, as far as the caller holds them on the type, the record matches their
   record rules and `actionsOf` of the repository keeps them. `create` and `clone` are never in it:
-  they come from the type permissions (entity-t547).
+  they come from the type permissions (entity-t547). On `GET` and `POST /filter` it also adds
+  `actions` to the list itself, next to `pagination` (`actions` of `HttpList`, entity-816):
+  `['create']` when the contract serves `create` and the caller holds `create` on the type
+  (`permissionCheck`, the source `_actions` takes the type permissions from), `[]` otherwise;
+  clone follows create (entity-t852, entity-t853).
 
 - Conditional requests (RFC 9110): every single record a route answers (`GET /:id`, create,
   `PUT`, `PATCH`, clone) carries a strong `ETag` of the record's revision, `"rev-3"`. `GET /:id`
@@ -180,6 +184,12 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   (`leyyo.entity.http.invalid-routes`). A `peer` relation to itself (`replacedBy`) makes no tree;
   two `parent` relations to itself, or one that is not `@Filterable`, fail `EntityApi`
   (`leyyo.entity.http.unclear-tree`).
+- The API document says it (entity-815, entity-t854): the routes carry `@RouteDoc` of
+  `@leyyo/common-http`, which `@leyyo/doc-openapi` writes, so this package does not depend on
+  `@leyyo/doc`. `GET /lookup-nodes` has `x-leyyo.lookupTree` with the entity's FQN, by which a
+  `tree` widget (`@Widget({ type: 'tree', options: { lookup } })`) finds the lookup it names, and
+  each option of `GET /lookups` and `GET /lookup-nodes` says that an empty value asks for the
+  records without one. `@Summary` and `@Description` of `@leyyo/doc` on an override win.
 - `POST /lookups` and `POST /refs` answer `{ items, pagination: {} }`, in the order of the ids,
   without the missing ones and the ones the query filter hides (`getMany`). They and
   `POST /refs/find` take at most 1000 ids or codes; more is a `ValidationError` of the input.

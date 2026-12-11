@@ -59,7 +59,20 @@ class InvoiceApi extends EntityApi(Invoice) {}
 @Controller()
 class InvoiceController extends EntityController(InvoiceApi, Invoice) {}
 
-/** A security provider that grants every permission on the type, so the record rules decide. */
+/** The same invoices, read only: no create route. */
+@HttpApi('/invoice-reads')
+class InvoiceReadApi extends EntityApi(Invoice, { except: ['create', 'clone'] }) {}
+
+@Controller()
+class InvoiceReadController extends EntityController(InvoiceReadApi, Invoice) {}
+
+/** An action the security provider refuses on every type; none by default. */
+let deniedAction: string | undefined;
+
+/**
+ * A security provider that grants every permission on the type (but `deniedAction`), so the
+ * record rules decide.
+ */
 class GrantAllSecurityProvider extends SecurityProvider<undefined> {
   readonly native = undefined;
 
@@ -73,8 +86,8 @@ class GrantAllSecurityProvider extends SecurityProvider<undefined> {
     super('grant-all', name, options);
   }
 
-  override hasPermission(): boolean {
-    return true;
+  override hasPermission(action: string): boolean {
+    return action !== deniedAction;
   }
 }
 
@@ -122,7 +135,7 @@ beforeAll(async () => {
     customer: { name: 'Globex', city: 'Bursa' },
   });
   http = MemoryHttpProvider.create().http({ contextPath: 'shop' }).attach();
-  httpServer.mount({ controllers: [InvoiceController] });
+  httpServer.mount({ controllers: [InvoiceController, InvoiceReadController] });
 });
 
 afterAll(() => {
@@ -228,6 +241,41 @@ describe('actions', () => {
     testMatch.same([...asked].sort(), [undefined, 'delete', 'share', 'update'].sort());
     // `customer` was read for the rule, not sent.
     assert.equal(items(reply.body)[0]?.['customer'], undefined);
+  });
+});
+
+describe('list actions', () => {
+  afterEach(() => {
+    deniedAction = undefined;
+  });
+
+  test('[entity-t852] actions=true adds the list-level actions next to pagination: create for a caller holding it', async () => {
+    const plain = await call('?limit=10');
+    assert.equal(plain.body['actions'], undefined);
+    const reply = await call('?limit=10&actions=true');
+    testMatch.same(reply.body['actions'], ['create']);
+    // The records keep their own actions, never create or clone.
+    assert.ok(items(reply.body).every((i) => !(i['_actions'] as string[]).includes('create')));
+    const filtered = await http.inject({
+      method: 'POST',
+      path: '/shop/invoices/filter?limit=10&actions=true',
+      body: {},
+    });
+    testMatch.same((filtered.body as Record<string, unknown>)['actions'], ['create']);
+    const unasked = await http.inject({ method: 'POST', path: '/shop/invoices/filter', body: {} });
+    assert.equal((unasked.body as Record<string, unknown>)['actions'], undefined);
+  });
+
+  test('[entity-t853] no create without the type permission or without the create route', async () => {
+    deniedAction = 'create';
+    testMatch.same((await call('?limit=10&actions=true')).body['actions'], []);
+    deniedAction = undefined;
+    const reads = await http.inject({
+      method: 'GET',
+      path: '/shop/invoice-reads?limit=10&actions=true',
+    });
+    assert.equal(reads.status, 200);
+    testMatch.same((reads.body as Record<string, unknown>)['actions'], []);
   });
 });
 

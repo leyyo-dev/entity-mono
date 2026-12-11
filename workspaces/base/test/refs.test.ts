@@ -18,7 +18,6 @@ import {
   ExchangeRateMissingError,
   Filterable,
   InvalidExchangeError,
-  OutboxRelay,
   Relation,
   repositories,
   type EntityDocument,
@@ -26,6 +25,8 @@ import {
 import { recordStores, type StoreCollection } from '@leyyo/record';
 import { openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
+import { EntityOutbox } from '@leyyo/entity/outbox';
+import type { Outbox } from '@leyyo/outbox';
 
 @Entity('test.refs.Sale', { isolation: ['tenant'], dateParts: ['createdAt'] })
 class Sale {
@@ -74,7 +75,7 @@ let baskets: Repo;
 let basketItems: Repo;
 let col: StoreCollection;
 let broker: BrokerMemory;
-let relay: OutboxRelay;
+let relay: Outbox;
 let closeStores: () => Promise<void>;
 
 async function settle(): Promise<void> {
@@ -86,7 +87,7 @@ beforeAll(async () => {
   col = recordStores.get().collection('sales');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
-  relay = new OutboxRelay({ broker });
+  relay = EntityOutbox.create('relay-1').configure({ broker }).attach();
   hub.useTopics(brokerHubTopics(broker));
   await hub.start();
   entityContext.use({

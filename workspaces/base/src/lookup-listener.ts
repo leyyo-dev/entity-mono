@@ -25,7 +25,7 @@ import { lookupCache, lookupSources, sharedLookupCache } from './relations.ts';
  *
  * It needs topics only with `RelationSettings.lookupEvents` on (off by default), read at `start`.
  * A lookup source added after `start` (a repository made, a remote registered) is needed too. Without
- * a broker it is a handler of the outbox relay (`new OutboxRelay({ handlers: [listener] })`). A
+ * a broker it is a handler of the outbox relay (`EntityOutbox.create().configure({ handlers: [listener] })`). A
  * record whose isolation is unknown here (a remote given by its FQN only) is in neither lookup cache,
  * so its events are skipped.
  */

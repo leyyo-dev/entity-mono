@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.92 (2026-12-11)
+
+entity: the outbox relay on @leyyo/outbox, applyEarly, makeDeclared
+
 ## 2.0.91 (2026-12-11)
 
 entity: fields computed on read and rollups are @ServerSet (readOnly in documents)

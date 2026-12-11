@@ -28,6 +28,7 @@ import { RefModeItems, type RefMode } from './ref-mode.ts';
 import { listInfo } from './list-info.ts';
 import { fileInfo } from './file-info.ts';
 import { relationInfo } from './relation-info.ts';
+import { polymorphicInfo } from './polymorphic-info.ts';
 import { RelationRoleItems, type RelationRole } from '@leyyo/entity-types';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
 
@@ -162,8 +163,28 @@ export interface UniqueOptions {
 
 /** Options of `@Polymorphic`. */
 export interface PolymorphicOptions {
-  /** The field holds many records: `{ entity, id }[]`. */
+  /** The field holds many records: `{ entity, id }[]`; never on a `parent`. */
   readonly isMany?: boolean;
+  /**
+   * What the record is to this one, seen from it (the child), as on `@Relation`: `peer` (by
+   * default) stores `{ entity, id }`; `parent` owns it (the comments of 20 tables) and stores its
+   * URN as a text (`velo:shop:Order:42`, `urnTool.of` of `@leyyo/core`), single, so the children
+   * of a parent are one equality on one indexed field; its deletion follows `onDelete`.
+   */
+  readonly role?: RelationRole;
+  /**
+   * The entities a record may be of: their classes, or the FQNs of entities known only through a
+   * `@Remote`. Open when missing: every entity the service knows (its repositories and its
+   * remotes, `lookupSources.entities()`). A write naming another entity fails with
+   * `InvalidRefError`; the JSON Schema of the field lists them (`x-leyyo.polymorphic.targets`).
+   */
+  readonly targets?: () => readonly (AnyClass | string)[];
+  /**
+   * What the deletion of a `parent` does to this record: `cascade` (by default) trashes, recovers
+   * and removes it with its parent, `keep` leaves it. Only on a `parent`; `mark` is not taken: the
+   * URN is a text with no place for the trash mark, and a view names a gone parent anyway.
+   */
+  readonly onDelete?: OnDelete;
 }
 
 /** Options of `@FileRelation`. */
@@ -732,16 +753,85 @@ export const Unique = uniqueDef.factory((options: UniqueOptions = {}) =>
   uniqueDef.decorate(options),
 );
 
-const polymorphicDef = fieldDef<PolymorphicOptions>('Polymorphic');
+const polymorphicDef = fieldDef<PolymorphicOptions>('Polymorphic', (o) => {
+  const invalid = (message: string, hint: string, fix: string): never => {
+    throw new DeveloperError('leyyo.entity.invalid-polymorphic', message, {
+      role: o.role,
+      onDelete: o.onDelete,
+      hint,
+      fix,
+    });
+  };
+  if (o.role !== undefined && !(RelationRoleItems as readonly string[]).includes(o.role)) {
+    invalid(
+      `The role of a polymorphic relation is parent or peer, not ${o.role}`,
+      'The role says, seen from the record that holds the field, whether the record it names owns it (parent) or is only associated (peer).',
+      "Set role: 'parent' or role: 'peer', or leave it out (peer).",
+    );
+  }
+  checkOnDelete(o.onDelete);
+  if (o.role === 'parent' && o.isMany === true) {
+    invalid(
+      'A polymorphic parent holds one parent, not many',
+      'A record has at most one owner, stored as one URN text; a record of many owners would go with any one of them.',
+      "Drop isMany from the parent, or make it role: 'peer'.",
+    );
+  }
+  if (o.onDelete !== undefined && o.role !== 'parent') {
+    invalid(
+      'onDelete of a polymorphic relation is only for a parent',
+      'A peer polymorphic relation follows nothing and keeps its value when the record goes; only a parent is trashed with its parent.',
+      "Add role: 'parent', or drop onDelete.",
+    );
+  }
+  if (o.onDelete === 'mark') {
+    invalid(
+      'A polymorphic parent is kept or cascaded, never marked',
+      'A mark writes the trash id into the stored ref; a parent is stored as a URN text, which has no place for it, and a view names a gone parent ?{id} anyway.',
+      "Use onDelete: 'cascade' (the default) or onDelete: 'keep'.",
+    );
+  }
+  if (o.targets !== undefined && typeof o.targets !== 'function') {
+    invalid(
+      'The targets of a polymorphic relation are given as a function',
+      'The entities may be defined after the field, so the list is read when it is used, like the target of @Relation.',
+      "@Polymorphic({ role: 'parent', targets: () => [Order, Product] }).",
+    );
+  }
+});
 
 /**
- * A relation to a record of any entity, stored as `{ entity, id }` (`RecordRef`), e.g. what a
- * notification is about: `@Polymorphic()`. The record is in the owner's isolation or global; going
- * in it must exist, going out it gets the lookup of its record. It follows nothing (historical) and
- * a deleted record leaves it as it is.
+ * A relation to a record of any entity, e.g. what a notification is about: `@Polymorphic()`,
+ * stored as `{ entity, id }` (`RecordRef`); going out it gets the lookup of its record. It follows
+ * nothing (historical) and a deleted record leaves it as it is.
+ *
+ * With `role: 'parent'` the record is the owner of this one (a comment of an order, of a product,
+ * ...): a text field holding the URN of the parent (`urnTool.of(fqn, id)` of `@leyyo/core`,
+ * `velo:shop:Order:42`), so the children of a parent are found by one equality on one indexed
+ * field (`where: [{ name: 'parent', op: 'eq', values: [urn] }]`). A write takes the URN of a
+ * target entity (`targets`, else every entity the service knows) with exactly one part, its id or
+ * code, and stores it with the id; the deletion of the parent cascades to it unless
+ * `onDelete: 'keep'`. Going out it stays the URN.
+ *
+ * Either way the record is in the owner's isolation or global, so a URN carries the id only, never
+ * the isolation values: the child's own isolation names the parent's.
+ * @throws {DeveloperError} `leyyo.entity.invalid-polymorphic`, `invalid-on-delete`.
  */
-export const Polymorphic = polymorphicDef.factory((options: PolymorphicOptions = {}) =>
-  polymorphicDef.decorate(options),
+export const Polymorphic = polymorphicDef.factory(
+  (options: PolymorphicOptions = {}): UniversalDecorator => {
+    // Made at once, so wrong options fail when the factory is called.
+    const decorate = polymorphicDef.decorate(options);
+    return (value, context) => {
+      decorate(value, context);
+      const isShown = options.role === 'parent' || options.targets !== undefined;
+      if (isShown && (context.kind === 'field' || context.kind === 'accessor')) {
+        polymorphicInfo.decorate(context, {
+          role: options.role ?? 'peer',
+          ...(options.targets === undefined ? {} : { targets: options.targets }),
+        });
+      }
+    };
+  },
 );
 
 const fileRelationDef = fieldDef<FileRelationOptions>('FileRelation', (o) => {
@@ -844,9 +934,9 @@ const encryptedDef = fieldDef<undefined>('Encrypted');
 
 /**
  * The value is stored encrypted and authenticated by `@leyyo/protect` (an optional peer, set up
- * with `dataProtection.configure`): protected on every write with the nested purposes `entity`,
- * `record`, the entity FQN and the field and, for an isolated entity, one more per isolation value
- * (`tenant=t1`; a value too long for a purpose as its SHA-256, `tenant#sha256=...`), so a value
+ * with `ProtectEntity` of `@leyyo/protect-entity`): protected on every write with the nested
+ * purposes `entity`, `record`, the entity FQN and the field and, for an isolated entity, one more
+ * per isolation value (`tenant=t1`; a value too long for a purpose as its SHA-256, `tenant#sha256=...`), so a value
  * copied to another field, entity or tenant cannot be read; unprotected on every read. A payload
  * written before 2026-12-02 (one purpose, `entity.<entity FQN>.<field>`) is still read and gets
  * the nested purposes at the record's next write. A computed lookup key (`@Entity(fqn, { lookup })`)
