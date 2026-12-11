@@ -407,8 +407,32 @@ class Catalog {
   `views(docs, { rollups: [] })` answers none for whole records, which the list routes of
   `@leyyo/entity-http` pass, so a list computes a rollup only when `fields` or a view names it,
   and a read by id answers all of them.
-- A record no counted record points to gets `0` for `count` and `null` otherwise. A rollup can be
-  neither filtered nor sorted by (entity-829, entity-t834 to t836).
+- A record no counted record points to gets `0` for `count` and `null` otherwise. A rollup on
+  read can be neither filtered nor sorted by (entity-829, entity-t834 to t836).
+
+### Stored rollups
+
+`when: 'always'` stores the value in the record (entity-830), so a list filters and sorts by it
+without computing it:
+
+```ts
+@Field('number | undefined')
+@Filterable()
+@Rollup(() => Member, { via: 'team', where: [{ name: 'isActive', op: 'true' }], fn: 'count', when: 'always' })
+activeCount?: number;
+```
+
+- An insert writes `0` for `count` and `null` otherwise; a write body never sets the field.
+- Every lifecycle event of the counted entity carries `rollupOwners`, the ids its `via` points
+  to before and after the write. `EntityWorker` hears those topics and computes the rollups of
+  those records again, the whole aggregate from the store (`repo.rollupIn`), and writes the ones
+  that changed as a system write (`repo.refreshRollups`). A move writes both the old and the new
+  owner; an update that touches none of `via`, `name` and the `where` fields writes nothing; two
+  writes at once end with the last count.
+- The aggregate runs in the isolation of the counted record, without the filters of a call.
+- Both entities need repositories in the same service; an immutable entity stores no rollup, and
+  `insert` and `if-empty` of `@Derived` mean nothing for a rollup (`leyyo.entity.invalid-rollup`,
+  entity-t843 to t845).
 
 ## Internal fields
 

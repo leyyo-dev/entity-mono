@@ -114,7 +114,8 @@ export interface RollupField {
   readonly where: readonly FilterCondition[];
   readonly fn: ReportFn;
   readonly name?: string;
-  readonly when: 'read';
+  /** `read`: computed while an answer is made; `always`: stored, computed after the counted writes. */
+  readonly when: 'read' | 'always';
 }
 
 /** A field of an entity with everything its decorators say. */
@@ -290,8 +291,8 @@ class EntityMetaImpl implements EntityMeta {
 
   /**
    * Checks a rollup: its target is an entity whose `via` is a `@Filterable` relation to `cls`, and
-   * its `name` a `@Filterable` field of the target (a report works only on those); it is neither
-   * filterable nor sortable.
+   * its `name` a `@Filterable` field of the target (a report works only on those); one computed on
+   * read is neither filterable nor sortable, and an immutable entity stores none.
    * @throws {DeveloperError} `leyyo.entity.invalid-rollup`.
    */
   private _verifyRollup(
@@ -305,14 +306,20 @@ class EntityMetaImpl implements EntityMeta {
       throw new DeveloperError('leyyo.entity.invalid-rollup', `${fqn}.${name}: ${problem}`, {
         entity: fqn,
         field: name,
-        hint: 'A rollup is one value of the records of another entity that point to this one through a relation; it is computed while an answer is made, never stored.',
+        hint: "A rollup is one value of the records of another entity that point to this one through a relation; with when: 'read' it is computed while an answer is made, with 'always' it is stored.",
         fix,
       });
     };
-    if (flags.isFilterable || flags.isSortable) {
+    if (rollup.when === 'read' && (flags.isFilterable || flags.isSortable)) {
       fail(
         'a rollup can be neither filtered nor sorted by',
-        `Remove @Filterable/@Sortable from ${name}: the store has no value of it.`,
+        `Remove @Filterable/@Sortable from ${name}: the store has no value of it, or store it (when: 'always').`,
+      );
+    }
+    if (rollup.when === 'always' && this.of(cls).isImmutable) {
+      fail(
+        'an immutable record is never changed, so it cannot store a rollup',
+        `Compute ${name} on read (when: 'read'), or remove immutable from the traits.`,
       );
     }
     if (!this.isEntity(rollup.target)) {

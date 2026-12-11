@@ -106,6 +106,7 @@ import {
   type EntityField,
   type RefNode,
   type RefShape,
+  type RollupField,
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
 import { entitySchema } from './entity-schema.ts';
@@ -574,6 +575,8 @@ export abstract class Repo<
   private readonly _flights = new Map<string, Promise<T | undefined>>();
   /** The records `pick` cut, with their `select`: they answer only the computed fields asked for. */
   private readonly _picked = new WeakMap<object, readonly string[]>();
+  /** The relations stored rollups count by (`_rollupVias`), with the repositories they were read from. */
+  private _rollupViaCache: { readonly count: number; readonly vias: readonly string[] } | undefined;
   /**
    * The clears of the cache that failed while it was unavailable, by record key, oldest first; done
    * again once the cache answers (`_replay`).
@@ -1334,9 +1337,9 @@ export abstract class Repo<
     return picked;
   }
 
-  /** The rollup fields (`@Rollup`), computed while an answer is made. */
+  /** The rollup fields computed while an answer is made (`@Rollup`, `when: 'read'`). */
   private _rollups(): readonly EntityField[] {
-    return [...this.definition.fields.values()].filter((f) => f.rollup !== undefined);
+    return [...this.definition.fields.values()].filter((f) => f.rollup?.when === 'read');
   }
 
   /**
@@ -2475,6 +2478,114 @@ export abstract class Repo<
       options,
       write,
     );
+  }
+
+  /**
+   * A job of `EntityWorker` on the counted entity of a stored rollup (entity-830): the rollup's
+   * value per owner id, over the live records of this entity in `isolation` (its own names), from
+   * the store and without the filters of a call. An owner no record points to is missing.
+   */
+  async rollupIn(
+    isolation: EntityIsolation,
+    rollup: RollupField,
+    ownerIds: readonly string[],
+  ): Promise<Map<string, unknown>> {
+    const values = new Map<string, unknown>();
+    const own = Object.fromEntries(
+      this.definition.isolation.flatMap((n) =>
+        isolation[n] === undefined ? [] : [[n, isolation[n]]],
+      ),
+    ) as EntityIsolation;
+    for (let start = 0; start < ownerIds.length; start += LIMIT.max) {
+      const part = ownerIds.slice(start, start + LIMIT.max);
+      const result = await this._regexLimited(() =>
+        this._collection().aggregate({
+          where: [
+            ...this._isoConditions(own),
+            ...this._liveWhere(),
+            ...rollup.where.map((c) => this._conditionOf(c.name, c.op, c.values)),
+            this._conditionOf(`${rollup.via}.id`, 'in', part),
+          ],
+          groupBy: [`${rollup.via}.id`],
+          values: [
+            {
+              as: 'value',
+              fn: rollup.fn,
+              ...(rollup.name === undefined ? {} : { path: rollup.name }),
+            },
+          ],
+          having: [],
+          orderBy: [],
+          limit: part.length,
+          offset: 0,
+          isConsistent: true,
+        }),
+      );
+      for (const group of result.groups) {
+        const key = group.keys[0];
+        if (typeof key === 'string' || typeof key === 'number') {
+          values.set(String(key), group.values['value'] ?? null);
+        }
+      }
+    }
+    return values;
+  }
+
+  /**
+   * A job of `EntityWorker` (entity-830): computes the stored rollups of this entity that count
+   * `target` again for the records `ids` in `isolation`, and writes those that changed as a
+   * system write. A record that is gone is skipped; one written meanwhile is read again. Returns
+   * how many records changed.
+   */
+  async refreshRollups(
+    target: AnyClass,
+    isolation: EntityIsolation,
+    ids: readonly string[],
+    options: BulkOptions = {},
+  ): Promise<number> {
+    const fields = [...this.definition.fields.values()].filter(
+      (f) => f.rollup?.when === 'always' && f.rollup.target === target,
+    );
+    const counted = repositories.find(target);
+    if (fields.length === 0 || ids.length === 0 || counted === undefined) {
+      return 0;
+    }
+    const computed = new Map<string, Map<string, unknown>>();
+    for (const field of fields) {
+      if (field.rollup !== undefined) {
+        computed.set(field.name, await counted.rollupIn(isolation, field.rollup, ids));
+      }
+    }
+    const iso = this.definition.isolation.map((n) => isolation[n] ?? '');
+    let count = 0;
+    for (const id of ids) {
+      this._checkStop(options);
+      for (let attempt = 0; ; attempt++) {
+        const r = await this._collection().get(this._docKey(iso, id));
+        if (r?.value['_revision'] === undefined) {
+          break;
+        }
+        const set: Record<string, unknown> = {};
+        for (const field of fields) {
+          const value =
+            computed.get(field.name)?.get(id) ?? (field.rollup?.fn === 'count' ? 0 : null);
+          if (!isDeepStrictEqual(r.value[field.name], value)) {
+            set[field.name] = value;
+          }
+        }
+        if (Object.keys(set).length === 0) {
+          break;
+        }
+        const step = await this._patchOwner(r, set, []);
+        if (step === 'done') {
+          count++;
+        }
+        if (step !== 'retry' || attempt >= PAGE_RETRIES) {
+          break;
+        }
+      }
+    }
+    return count;
   }
 
   /**
@@ -4332,7 +4443,10 @@ export abstract class Repo<
     iso: readonly string[],
     doc: EntityDocument,
     extra: Partial<
-      Pick<EntityEventData, 'trashId' | 'fields' | 'at' | 'by' | 'isSystem' | 'values'>
+      Pick<
+        EntityEventData,
+        'trashId' | 'fields' | 'at' | 'by' | 'isSystem' | 'values' | 'rollupOwners'
+      >
     >,
   ): OutboxDraft {
     const def = this.definition;
@@ -4385,6 +4499,7 @@ export abstract class Repo<
         : event === 'record-updated' && before !== undefined
           ? this._historyValues(iso, before, doc, fields)
           : undefined;
+    const rollupOwners = this._rollupOwners(doc, before);
     return this._event(this._eventTopic(event), iso, doc, {
       ...(trashId === undefined ? {} : { trashId }),
       ...(fields === undefined ? {} : { fields }),
@@ -4392,7 +4507,47 @@ export abstract class Repo<
       by: this._user(),
       isSystem,
       ...(values === undefined || Object.keys(values).length === 0 ? {} : { values }),
+      ...(rollupOwners === undefined ? {} : { rollupOwners }),
     });
+  }
+
+  /**
+   * The ids each relation a stored rollup counts by points to in `doc` and `before`
+   * (`EntityEventData.rollupOwners`); `undefined` when no stored rollup counts this entity.
+   */
+  private _rollupOwners(
+    doc: EntityDocument,
+    before: EntityDocument | undefined,
+  ): Record<string, string[]> | undefined {
+    const vias = this._rollupVias();
+    if (vias.length === 0) {
+      return undefined;
+    }
+    const idOf = (value: unknown): string[] =>
+      isObject(value) && (typeof value['id'] === 'string' || typeof value['id'] === 'number')
+        ? [String(value['id'])]
+        : [];
+    return Object.fromEntries(
+      vias.map((via) => [via, [...new Set([...idOf(before?.[via]), ...idOf(doc[via])])]]),
+    );
+  }
+
+  /**
+   * The relations of this entity that a stored rollup of a repository of this service counts by,
+   * kept until a repository is added.
+   */
+  private _rollupVias(): readonly string[] {
+    const repos = repositories.list();
+    if (this._rollupViaCache?.count !== repos.length) {
+      const cls = this.definition.cls;
+      const vias = repos.flatMap((r) =>
+        [...r.definition.fields.values()].flatMap((f) =>
+          f.rollup?.when === 'always' && f.rollup.target === cls ? [f.rollup.via] : [],
+        ),
+      );
+      this._rollupViaCache = { count: repos.length, vias: [...new Set(vias)] };
+    }
+    return this._rollupViaCache.vias;
   }
 
   /**
@@ -5235,6 +5390,21 @@ export abstract class Repo<
     changed: readonly string[],
   ): void {
     for (const field of this.definition.fields.values()) {
+      const rollup = field.rollup;
+      if (rollup !== undefined) {
+        // A write body never sets a rollup: one on read is not stored, a stored one starts empty
+        // and only `refreshRollups` writes it.
+        if (
+          rollup.when === 'read' ||
+          (current !== undefined && current[field.name] === undefined)
+        ) {
+          Reflect.deleteProperty(doc, field.name);
+        } else {
+          doc[field.name] =
+            current === undefined ? (rollup.fn === 'count' ? 0 : null) : current[field.name];
+        }
+        continue;
+      }
       const derived = field.derived;
       if (derived === undefined) {
         continue;

@@ -1,0 +1,166 @@
+import { afterEach, beforeAll, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { Field } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
+import {
+  Entity,
+  entityContext,
+  entityMeta,
+  EntityWorker,
+  Filterable,
+  OutboxRelay,
+  Relation,
+  Rollup,
+  Sortable,
+  type Repo,
+} from '@leyyo/entity';
+import { drainOutbox, repoOf } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
+
+@Entity('test.stored.Team', { mode: 'current' })
+class Team {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('number | undefined')
+  @Filterable()
+  @Sortable()
+  @Rollup(() => Member, {
+    via: 'team',
+    where: [{ name: 'isActive', op: 'true' }],
+    fn: 'count',
+    when: 'always',
+  })
+  activeCount?: number;
+  @Field('number | null | undefined')
+  @Rollup(() => Member, { via: 'team', fn: 'sum', name: 'score', when: 'always' })
+  scoreSum?: number | null;
+}
+
+@Entity('test.stored.Member', { mode: 'current' })
+class Member {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Filterable()
+  @Relation(() => Team)
+  team!: { id: string };
+  @Field('boolean')
+  @Filterable()
+  isActive!: boolean;
+  @Field('number')
+  @Filterable()
+  score!: number;
+  @Field('leyyo.core.PlainText | undefined')
+  nick?: string;
+}
+
+let teams: Repo;
+let members: Repo;
+let relay: OutboxRelay;
+
+/** The stored rollups of a team, read from the store. */
+async function rollupsOf(id: string): Promise<[unknown, unknown]> {
+  const team = await teams.get(id);
+  return [team['activeCount'], team['scoreSum']];
+}
+
+beforeAll(async () => {
+  await MemoryRecordStore.create().attach().connect();
+  entityContext.use({ client: () => 'test', user: () => 'test' });
+  teams = repoOf(Team, { collection: 'teams' });
+  members = repoOf(Member, { collection: 'members' });
+  relay = new OutboxRelay({ handlers: [new EntityWorker()] });
+});
+
+afterEach(async () => {
+  await drainOutbox(relay);
+});
+
+describe('stored rollups', () => {
+  test('[entity-t843] an insert stores the empty value, a write body never sets it, a counted write computes it', async () => {
+    const red = await teams.insert({ name: 'red', activeCount: 99 });
+    const id = red['id'] as string;
+    assert.equal(red['activeCount'], 0);
+    assert.equal(red['scoreSum'], null);
+    await members.insert({ team: { id }, isActive: true, score: 5 });
+    await members.insert({ team: { id }, isActive: false, score: 7 });
+    await drainOutbox(relay);
+    assert.deepEqual(await rollupsOf(id), [1, 12]);
+    await teams.update(id, { activeCount: 50 });
+    assert.deepEqual(await rollupsOf(id), [1, 12]);
+    // Stored, so a list filters and sorts by it.
+    const found = await teams.list(
+      { where: [{ name: 'activeCount', op: 'gte', values: [1] }] },
+      { isConsistent: true },
+    );
+    assert.deepEqual(
+      found.items.map((t) => t['name']),
+      ['red'],
+    );
+  });
+
+  test('[entity-t844] a move, a change of where, a trash and a remove compute the old and the new owner again', async () => {
+    const blue = (await teams.insert({ name: 'blue' }))['id'] as string;
+    const green = (await teams.insert({ name: 'green' }))['id'] as string;
+    const a = (await members.insert({ team: { id: blue }, isActive: true, score: 1 }))[
+      'id'
+    ] as string;
+    const b = (await members.insert({ team: { id: blue }, isActive: true, score: 2 }))[
+      'id'
+    ] as string;
+    await drainOutbox(relay);
+    assert.deepEqual(await rollupsOf(blue), [2, 3]);
+    await members.update(a, { team: { id: green } });
+    await drainOutbox(relay);
+    assert.deepEqual(await rollupsOf(blue), [1, 2]);
+    assert.deepEqual(await rollupsOf(green), [1, 1]);
+    await members.update(b, { isActive: false });
+    await drainOutbox(relay);
+    assert.deepEqual(await rollupsOf(blue), [0, 2]);
+    // A field no rollup reads writes nothing to the team.
+    const before = (await teams.get(blue))._revision;
+    await members.update(b, { nick: 'bee' });
+    await drainOutbox(relay);
+    assert.equal((await teams.get(blue))._revision, before);
+    await members.trash(b);
+    await drainOutbox(relay);
+    assert.deepEqual(await rollupsOf(blue), [0, null]);
+    await members.remove(a);
+    await drainOutbox(relay);
+    assert.deepEqual(await rollupsOf(green), [0, null]);
+  });
+
+  test('[entity-t845] a stored rollup is always or read, and an immutable entity stores none', () => {
+    assert.equal(
+      testTool.codeOf(() =>
+        Rollup(() => Member, { via: 'team', fn: 'count', when: 'insert' as never }),
+      ),
+      'leyyo.entity.invalid-rollup',
+    );
+    @Entity('test.stored.Archive', { traits: ['immutable'] })
+    class Archive {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('number | undefined')
+      @Rollup(() => Entry, { via: 'archive', fn: 'count', when: 'always' })
+      entries?: number;
+    }
+    @Entity('test.stored.Entry')
+    class Entry {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('object')
+      @Filterable()
+      @Relation(() => Archive)
+      archive!: { id: string };
+    }
+    assert.equal(
+      testTool.codeOf(() => {
+        entityMeta.verify([Archive, Entry]);
+      }),
+      'leyyo.entity.invalid-rollup',
+    );
+  });
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.89 (2026-12-11)
+
+entity: stored rollups (when: 'always'), computed again by EntityWorker from the counted entity's events
+
 ## 2.0.88 (2026-12-11)
 
 entity: traits of an entity, and the immutable trait (no changes, deletes or trash; no write routes or mutations)

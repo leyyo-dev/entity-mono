@@ -17,7 +17,7 @@ import {
   type FilesEventData,
 } from './outbox.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
-import type { BulkOptions } from './repo.ts';
+import type { BulkOptions, Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
 import { WorkerSettings } from './worker.settings.ts';
@@ -191,7 +191,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
    * Runs the jobs of one event, routed by its topic (a shared topic, or the event of an entity's
    * topic); the hub calls it, the outbox relay (without a broker) and tests may too. Data of
    * another shape is logged and skipped (`entityEventCheck`); `record-created` and
-   * `record-updated` start no job.
+   * `record-updated` start only the stored rollups of the records they point to (entity-830).
    */
   async handle(topic: string, data: OutboxEvent['data']): Promise<void> {
     // The data comes from a broker or the outbox: its shape is checked before it is read.
@@ -214,13 +214,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       return;
     }
     const event = entityNames.eventOf(topic);
-    // `record-created` and `record-updated` are for history and other listeners, not for jobs.
-    if (
-      event === undefined ||
-      event === 'record-created' ||
-      event === 'record-updated' ||
-      !entityEventCheck.isRecord(topic, data)
-    ) {
+    if (event === undefined || !entityEventCheck.isRecord(topic, data)) {
       return;
     }
     await this._record(topic, event, data);
@@ -306,6 +300,15 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
         topics.push(...DELETE_EVENTS.map((event) => entityNames.eventTopic(fqn, event)));
       }
     }
+    // Every write of a counted entity may change a stored rollup (entity-830).
+    for (const target of new Set(this._rollupOwners().flatMap((o) => o.targets))) {
+      const fqn = entityMeta.of(target).fqn;
+      topics.push(
+        ...(['record-created', 'record-updated', ...DELETE_EVENTS] as const).map((event) =>
+          entityNames.eventTopic(fqn, event),
+        ),
+      );
+    }
     for (const topic of topics) {
       if (!this._needs.has(topic)) {
         this._needs.set(
@@ -328,6 +331,9 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     if (source === undefined) {
       log.debug('event of an unknown entity', { entity: data.entity, topic });
       return;
+    }
+    if (event !== 'ref-changed') {
+      await this._rollups(source, event, data);
     }
     switch (event) {
       case 'ref-changed':
@@ -378,6 +384,68 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
             count,
           });
         }
+      }
+    }
+  }
+
+  /**
+   * The repositories of this service whose entity stores a rollup (`when: 'always'`), with the
+   * entities they count.
+   */
+  private _rollupOwners(): { readonly repo: Repo; readonly targets: readonly AnyClass[] }[] {
+    return repositories.list().flatMap((repo) => {
+      const targets = [...repo.definition.fields.values()].flatMap((f) =>
+        f.rollup?.when === 'always' ? [f.rollup.target] : [],
+      );
+      return targets.length === 0 ? [] : [{ repo, targets }];
+    });
+  }
+
+  /**
+   * Computes again the stored rollups that count `source`, for the records the event names in
+   * `rollupOwners` (entity-830); an update that changed none of a rollup's `via`, `name` and
+   * `where` fields is skipped for it.
+   */
+  private async _rollups(
+    source: AnyClass,
+    event: Exclude<EntityEvent, 'ref-changed'>,
+    data: EntityEventData,
+  ): Promise<void> {
+    const owners = this._rollupOwners().filter((o) => o.targets.includes(source));
+    const given = data.rollupOwners;
+    if (owners.length === 0 || given === undefined) {
+      return;
+    }
+    if (this._isIsolationMissing(source, data, 'rollup')) {
+      return;
+    }
+    for (const { repo } of owners) {
+      const ids = new Set<string>();
+      for (const field of repo.definition.fields.values()) {
+        const rollup = field.rollup;
+        if (rollup?.when !== 'always' || rollup.target !== source) {
+          continue;
+        }
+        const used = [rollup.via, ...(rollup.name === undefined ? [] : [rollup.name])];
+        used.push(...rollup.where.map((w) => w.name.split('.')[0] ?? w.name));
+        if (event === 'record-updated' && !used.some((n) => data.fields?.includes(n) ?? true)) {
+          continue;
+        }
+        const listed = given[rollup.via];
+        for (const id of Array.isArray(listed) ? listed : []) {
+          if (typeof id === 'string') {
+            ids.add(id);
+          }
+        }
+      }
+      const count = await repo.refreshRollups(source, data.isolation ?? {}, [...ids], this._bulk());
+      if (count > 0) {
+        log.info('rollups computed again', {
+          entity: repo.definition.fqn,
+          counted: data.entity,
+          id: data.id,
+          count,
+        });
       }
     }
   }

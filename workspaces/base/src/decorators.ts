@@ -886,10 +886,12 @@ export interface RollupOptions {
   /** The `@Filterable` field of the counted entity `fn` works on; none for `count`. */
   readonly name?: string;
   /**
-   * When it is computed: `read`, while an answer is made, never stored (the default and, for
-   * now, the only one; a stored rollup is entity-830).
+   * When it is computed: `read` (the default), while an answer is made, never stored; `always`,
+   * stored in the record and computed again after every write of a counted record that moves its
+   * `via`, its `name` or a field of `where` (entity-830). `insert` and `if-empty` of `@Derived`
+   * mean nothing for a rollup.
    */
-  readonly when?: 'read';
+  readonly when?: 'read' | 'always';
 }
 
 /** The stored options of `@Rollup`. */
@@ -907,8 +909,8 @@ const rollupDef = fieldDef<RollupDefinition>('Rollup', (o) => {
         ? 'count counts records: it takes no name'
         : o.via === ''
           ? 'via names the relation of the counted entity'
-          : !['read', undefined].includes(o.when)
-            ? `when is read, not ${String(o.when)}`
+          : !['read', 'always', undefined].includes(o.when)
+            ? `when is read or always, not ${String(o.when)}`
             : undefined;
   if (problem !== undefined) {
     throw new DeveloperError('leyyo.entity.invalid-rollup', problem, {
@@ -929,6 +931,13 @@ const rollupDef = fieldDef<RollupDefinition>('Rollup', (o) => {
  * report per rollup field (grouped by `via`, over the page's ids), through the counted entity's
  * repository, so its field and record rules hold. A list computes it only when asked (`fields`,
  * a view); a read by id and a whole record answer it. It can be neither filtered nor sorted by.
+ *
+ * With `when: 'always'` the value is a field of the record (entity-830): an insert writes `0` for
+ * `count` and `null` otherwise, a write body never sets it, and after every insert, update and
+ * delete of a counted record `EntityWorker` computes the rollups of the records it points to again
+ * (the whole aggregate, of the old and the new `via`), through the counted entity's lifecycle
+ * events; two writes at once end with the last count. A stored rollup may be filtered and sorted
+ * by. Both entities need repositories in the same service.
  * @throws {DeveloperError} `leyyo.entity.invalid-rollup`.
  */
 export const Rollup = rollupDef.factory((target: () => AnyClass, options: RollupOptions) =>
