@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.93 (2026-12-11)
+
+entity: the EntityOutbox name is main by default in the docs
+
 ## 2.0.92 (2026-12-11)
 
 entity: the outbox relay on @leyyo/outbox, applyEarly, makeDeclared

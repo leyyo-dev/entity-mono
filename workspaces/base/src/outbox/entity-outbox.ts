@@ -47,7 +47,7 @@ export class EntityOutbox {
 
   private constructor(private readonly _name: string) {}
 
-  /** Starts the setup of the outbox of a name (`entity` by default). */
+  /** Starts the setup of the outbox of a name (`main` by default, `ENTITY_OUTBOX_NAME`). */
   static create(name = ENTITY_OUTBOX_NAME): EntityOutbox {
     return new EntityOutbox(name);
   }

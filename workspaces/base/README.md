@@ -135,7 +135,7 @@ stripeCustomerId!: string;
   import { EntityOutbox } from '@leyyo/entity/outbox';
 
   entityLoops.add(new EntityWorker());
-  EntityOutbox.create().configure({ broker: 'main' }).attach(); // the outbox `entity`
+  EntityOutbox.create().configure({ broker: 'main' }).attach(); // the outbox `main`
   ```
 - The waits of the loops (the worker's between two trash purges)
   run on `backgroundWork` of `@leyyo/core`: timers that never keep a Node.js process alive, and
