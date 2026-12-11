@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.90 (2026-12-11)
+
+entity: fill stored rollups that records lack when the worker starts (entity.rollup-outdated)
+
 ## 2.0.89 (2026-12-11)
 
 entity: stored rollups (when: 'always'), computed again by EntityWorker from the counted entity's events

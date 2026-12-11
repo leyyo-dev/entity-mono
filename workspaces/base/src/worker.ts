@@ -112,6 +112,9 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       if (await repo.requestUpgrade()) {
         log.info('stored records are older than the schema', { entity: repo.definition.fqn });
       }
+      if (await repo.requestRollups()) {
+        log.info('stored records lack a rollup', { entity: repo.definition.fqn });
+      }
       if (await repo.requestExchange()) {
         log.info('stored exchange amounts lack a currency', { entity: repo.definition.fqn });
       }
@@ -201,6 +204,13 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       }
       return;
     }
+    if (topic === ENTITY_TOPICS.rollupOutdated) {
+      // The same shape as an exchange event: the entity only.
+      if (entityEventCheck.isExchange(topic, data)) {
+        await this._fillRollups(data);
+      }
+      return;
+    }
     if (topic === ENTITY_TOPICS.exchangeOutdated) {
       if (entityEventCheck.isExchange(topic, data)) {
         await this._fillExchange(data);
@@ -237,6 +247,15 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
   private async _files(data: FilesEventData): Promise<void> {
     if (repositories.list().some((r) => r.definition.fqn === data.entity)) {
       await entityFiles.apply(data);
+    }
+  }
+
+  /** Fills the stored rollups the records of the entity lack, when this service has its repository. */
+  private async _fillRollups(data: ExchangeEventData): Promise<void> {
+    const repo = repositories.list().find((r) => r.definition.fqn === data.entity);
+    const count = (await repo?.fillRollups(this._bulk())) ?? 0;
+    if (count > 0) {
+      log.info('stored rollups filled', { entity: data.entity, count });
     }
   }
 

@@ -89,15 +89,17 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `.record-recovered`, `.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal
   `EntityEvent`; since 2026-11-18 every write leaves its lifecycle event, design 4.3.5);
   `ENTITY_TOPICS` keeps only the shared `entity.record-written`, `entity.schema-outdated`,
-  `entity.exchange-outdated` and `entity.files-changed`. `EntityWorker` and `EntitySearchFeeder` take no broker: they need
-  their topics from the hub (`hub.need('entity', ..., { mode: 'shared' })`, one pod of the
-  service per event, a failure retried by the broker), the worker only the ref topics of
-  sources of a `current` path and the delete topics of sources with an `onDelete` other than
-  `keep`, the feeder the delete topics of the entities with search fields. Both follow the
-  repositories made after `start`, and their `handle(topic, data)` routes by the event of the
-  topic, so the outbox relay without a broker calls them as they are. Every handler checks the
-  shape of an event's data first (`entityEventCheck`) and skips `record-created` and
-  `record-updated`, which no job of this repository acts on.
+  `entity.exchange-outdated`, `entity.rollup-outdated` and `entity.files-changed`. `EntityWorker`
+  and `EntitySearchFeeder` take no broker: they need their topics from the hub
+  (`hub.need('entity', ..., { mode: 'shared' })`, one pod of the service per event, a failure
+  retried by the broker), the worker only the ref topics of sources of a `current` path, the
+  delete topics of sources with an `onDelete` other than `keep` and every lifecycle topic of an
+  entity a stored rollup counts (entity-830), the feeder the delete topics of the entities with
+  search fields. Both follow the repositories made after `start`, and their
+  `handle(topic, data)` routes by the event of the topic, so the outbox relay without a broker
+  calls them as they are. Every handler checks the shape of an event's data first
+  (`entityEventCheck`); the worker acts on `record-created` and `record-updated` only for stored
+  rollups, the feeder skips them.
 - The ClickHouse replica applies a patch in memory with `storePatcher` of `@leyyo/record`, like the
   SQL drivers and the memory store there.
 - Repositories join the reads of a tick and keep the call's memo (`asl.memo`): a test that counts

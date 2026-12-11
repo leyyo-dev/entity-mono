@@ -430,6 +430,9 @@ activeCount?: number;
   owner; an update that touches none of `via`, `name` and the `where` fields writes nothing; two
   writes at once end with the last count.
 - The aggregate runs in the isolation of the counted record, without the filters of a call.
+- Records stored before a rollup was added get it when a worker starts: `repo.requestRollups()`
+  finds a live record without the value and writes `entity.rollup-outdated`, and one worker fills
+  them (`repo.fillRollups`).
 - Both entities need repositories in the same service; an immutable entity stores no rollup, and
   `insert` and `if-empty` of `@Derived` mean nothing for a rollup (`leyyo.entity.invalid-rollup`,
   entity-t843 to t845).

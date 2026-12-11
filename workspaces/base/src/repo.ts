@@ -2702,6 +2702,82 @@ export abstract class Repo<
   }
 
   /**
+   * Asks the workers to fill stored rollups (entity-830): when a live record lacks the value of a
+   * rollup with `when: 'always'` (one added to an entity that has records), across every
+   * isolation, writes an `entity.rollup-outdated` event to the outbox. Returns whether it did.
+   * `EntityWorker.start` calls it for every repository.
+   */
+  async requestRollups(): Promise<boolean> {
+    const { fqn } = this.definition;
+    const col = this._collection();
+    let isOutdated = false;
+    for (const where of this._rollupMissing()) {
+      if ((await col.count(where, { isConsistent: true })) > 0) {
+        isOutdated = true;
+        break;
+      }
+    }
+    if (!isOutdated) {
+      return false;
+    }
+    const event: OutboxEvent = {
+      id: randomUUID(),
+      topic: ENTITY_TOPICS.rollupOutdated,
+      key: fqn,
+      data: { entity: fqn },
+      dataVersion: 1,
+      createdAt: new Date().toISOString(),
+      // About the entity, not a record: no revision; the only event of its write.
+      revision: 0,
+      seq: 0,
+    };
+    await this._outboxCollection().insert(
+      this._eventKey([], event.id),
+      event as unknown as EntityDocument,
+    );
+    return true;
+  }
+
+  /**
+   * A bulk job of `EntityWorker` (entity-830): computes the stored rollups a live record lacks, in
+   * every isolation, as a system write. A rollup whose counted entity has no repository in this
+   * service is left. Returns how many records changed.
+   */
+  async fillRollups(options: BulkOptions = {}): Promise<number> {
+    let count = 0;
+    for (const where of this._rollupMissing()) {
+      count += await this._bulk(where, options, (r) => this._fillRollupsOf(r));
+    }
+    return count;
+  }
+
+  /** The conditions of the live records without a stored rollup's value, one per rollup. */
+  private _rollupMissing(): StoreWhere[][] {
+    return [...this.definition.fields.values()]
+      .filter((f) => f.rollup?.when === 'always')
+      .map((f) => [...this._liveWhere(), { path: f.name, op: 'undefined' }]);
+  }
+
+  /** Fills the stored rollups a record lacks (`fillRollups`); `skip` when none can be computed. */
+  private async _fillRollupsOf(r: StoreRecord): Promise<BulkStep> {
+    const id = scalar(r.value['id']);
+    const isolation = Object.fromEntries(
+      this.definition.isolation.map((n, i) => [n, this._isoOf(r.value)[i] ?? '']),
+    ) as EntityIsolation;
+    const set: Record<string, unknown> = {};
+    for (const field of this.definition.fields.values()) {
+      const rollup = field.rollup;
+      const counted = rollup === undefined ? undefined : repositories.find(rollup.target);
+      if (rollup?.when !== 'always' || counted === undefined || r.value[field.name] !== undefined) {
+        continue;
+      }
+      const values = await counted.rollupIn(isolation, rollup, [id]);
+      set[field.name] = values.get(id) ?? (rollup.fn === 'count' ? 0 : null);
+    }
+    return Object.keys(set).length === 0 ? 'skip' : this._patchOwner(r, set, []);
+  }
+
+  /**
    * Refuses a change or a deletion of an immutable entity's record (entity-825): a mistake of the
    * code, since no route of the entity takes one.
    * @throws {DeveloperError} `leyyo.entity.immutable`.

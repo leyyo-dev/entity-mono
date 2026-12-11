@@ -37,6 +37,11 @@ export const ENTITY_TOPICS = Object.freeze({
   /** Stored exchange amounts of an entity lack a currency; a worker fills it. */
   exchangeOutdated: 'entity.exchange-outdated',
   /**
+   * Live records of an entity lack the value of a stored rollup (one added later); a worker
+   * computes it (entity-830). Its data has the shape of `ExchangeEventData`.
+   */
+  rollupOutdated: 'entity.rollup-outdated',
+  /**
    * A write changed the files a record keeps (`@FileRelation`); a worker of the entity's service
    * claims and releases them through the file hooks (`FilesEventData`).
    */

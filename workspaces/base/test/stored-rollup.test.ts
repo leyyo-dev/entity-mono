@@ -15,6 +15,7 @@ import {
   type Repo,
 } from '@leyyo/entity';
 import { drainOutbox, repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 
 @Entity('test.stored.Team', { mode: 'current' })
@@ -130,6 +131,28 @@ describe('stored rollups', () => {
     await members.remove(a);
     await drainOutbox(relay);
     assert.deepEqual(await rollupsOf(green), [0, null]);
+  });
+
+  test('[entity-t846] a record stored without a rollup gets it when the worker starts', async () => {
+    const id = (await teams.insert({ name: 'old' }))['id'] as string;
+    await members.insert({ team: { id }, isActive: true, score: 4 });
+    await drainOutbox(relay);
+    // As stored before the rollups were added.
+    const col = recordStores.get().collection('teams');
+    const [stored] = await col.find({
+      where: [{ path: 'id', op: 'eq', values: [id] }],
+      limit: 1,
+      isConsistent: true,
+    });
+    assert.ok(stored !== undefined);
+    const rest = { ...stored.value };
+    Reflect.deleteProperty(rest, 'activeCount');
+    Reflect.deleteProperty(rest, 'scoreSum');
+    await col.upsert(stored.key, rest);
+    assert.equal(await teams.requestRollups(), true);
+    await drainOutbox(relay);
+    assert.deepEqual(await rollupsOf(id), [1, 4]);
+    assert.equal(await teams.requestRollups(), false);
   });
 
   test('[entity-t845] a stored rollup is always or read, and an immutable entity stores none', () => {
