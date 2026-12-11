@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.96 (2026-12-11)
+
+entity: the writer of a task comes from callHandler.source of core 2.0.203; its own task detection is gone (common-1512)
+
 ## 2.0.95 (2026-12-11)
 
 entity: every start makes the declared @Injectable repositories, not only the schema plan, so a lazy repository starts in production too
