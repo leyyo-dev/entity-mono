@@ -352,7 +352,9 @@ fields, which a list reads for it even when `fields` names the computed field al
 age?: number;
 ```
 
-A value of it in a write body is ignored; with `@Filterable` or `@Sortable` the entity fails its
+The field is `@ServerSet`: a value of it in a write body is ignored, and documents mark it
+`readOnly`, so a request schema leaves it out (entity-t847); every `@Rollup` field is too. With
+`@Filterable` or `@Sortable` the entity fails its
 check (`leyyo.entity.invalid-derived`), as the store has no value to filter or sort by; a compute
 that throws leaves the field out of that answer, with a warning (entity-828, entity-t832).
 

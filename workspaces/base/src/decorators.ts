@@ -827,8 +827,17 @@ const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
  * @throws {DeveloperError} `leyyo.entity.invalid-derived`.
  */
 export const Derived = derivedDef.factory(
-  (compute: (doc: EntityDocument) => unknown, options: DerivedOptions) =>
-    derivedDef.decorate({ ...options, compute }),
+  (compute: (doc: EntityDocument) => unknown, options: DerivedOptions): UniversalDecorator => {
+    // Checked when called, before it is applied.
+    const decorate = derivedDef.decorate({ ...options, compute });
+    return (value, context) => {
+      decorate(value, context);
+      // Never stored: a write body never sets it, and documents mark it read-only (entity-828).
+      if (options.when === 'read') {
+        ServerSet()(value, context);
+      }
+    };
+  },
 );
 
 const encryptedDef = fieldDef<undefined>('Encrypted');
@@ -940,8 +949,17 @@ const rollupDef = fieldDef<RollupDefinition>('Rollup', (o) => {
  * by. Both entities need repositories in the same service.
  * @throws {DeveloperError} `leyyo.entity.invalid-rollup`.
  */
-export const Rollup = rollupDef.factory((target: () => AnyClass, options: RollupOptions) =>
-  rollupDef.decorate({ ...options, target }),
+export const Rollup = rollupDef.factory(
+  (target: () => AnyClass, options: RollupOptions): UniversalDecorator => {
+    // Checked when called, before it is applied.
+    const decorate = rollupDef.decorate({ ...options, target });
+    return (value, context) => {
+      decorate(value, context);
+      // Only the repository writes it: a write body never sets it, and documents mark it
+      // read-only (entity-828).
+      ServerSet()(value, context);
+    };
+  },
 );
 
 /** The definitions, for reading the metadata back; not exported from the package. */

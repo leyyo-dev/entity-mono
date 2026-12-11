@@ -1,6 +1,6 @@
 import { beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field } from '@leyyo/core';
+import { Field, fieldsOf } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Derived, Entity, entityContext, entityMeta, Filterable, type Repo } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
@@ -100,5 +100,12 @@ describe('fields computed on read', () => {
       }),
       'leyyo.entity.invalid-derived',
     );
+  });
+
+  test('[entity-t847] a field computed on read and a rollup are set by the server: read-only in documents, ignored in input', () => {
+    const serverSet = (cls: Parameters<typeof fieldsOf>[0], name: string): boolean | undefined =>
+      fieldsOf(cls).find((f) => f.name === name)?.serverSet;
+    assert.equal(serverSet(Rider, 'age'), true);
+    assert.equal(serverSet(Rider, 'birthDate'), false);
   });
 });

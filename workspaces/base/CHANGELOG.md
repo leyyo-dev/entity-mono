@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.91 (2026-12-11)
+
+entity: fields computed on read and rollups are @ServerSet (readOnly in documents)
+
 ## 2.0.90 (2026-12-11)
 
 entity: fill stored rollups that records lack when the worker starts (entity.rollup-outdated)

@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field } from '@leyyo/core';
+import { Field, fieldsOf } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
   Entity,
@@ -84,6 +84,7 @@ describe('stored rollups', () => {
     const red = await teams.insert({ name: 'red', activeCount: 99 });
     const id = red['id'] as string;
     assert.equal(red['activeCount'], 0);
+    assert.equal(fieldsOf(Team).find((f) => f.name === 'activeCount')?.serverSet, true);
     assert.equal(red['scoreSum'], null);
     await members.insert({ team: { id }, isActive: true, score: 5 });
     await members.insert({ team: { id }, isActive: false, score: 7 });
