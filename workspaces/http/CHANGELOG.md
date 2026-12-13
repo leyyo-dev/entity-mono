@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.58 (2026-12-13)
+
+Raise the floor of @leyyo/entity in entity-http to the rollup types
+
 ## 2.0.57 (2026-12-13)
 
 Add repo.change, rollups of an entity of another service (POST .../rollups) and the check of @Derived from fields
