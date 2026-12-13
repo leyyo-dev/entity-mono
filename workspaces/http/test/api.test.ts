@@ -73,6 +73,7 @@ class Product {
   code!: string;
   @Field('object | undefined')
   @Relation(() => Country, { inRef: true })
+  @Filterable()
   country?: unknown;
 }
 
@@ -223,6 +224,7 @@ describe('contract', () => {
         'POST /products/refs',
         'POST /products/refs/find',
         'GET /products/refs/:id',
+        'POST /products/rollups',
         'POST /products/filter',
         'POST /products/report',
         'GET /products/trash',
@@ -815,11 +817,37 @@ describe('refs', () => {
     assert.equal((await call('POST', '/refs/find', { ids: [id] }, SERVICE)).status, 422);
   });
 
+  test('[entity-t867] answers the rollup values another service asks for, per owner id; a request a report refuses is 422', async () => {
+    const reply = await call(
+      'POST',
+      '/rollups',
+      { isolation: {}, via: 'country', fn: 'count', ids: ['TR', 'XX'] },
+      SERVICE,
+    );
+    assert.equal(reply.status, 200);
+    const items = reply.body['items'] as { id: string; value: unknown }[];
+    testMatch.same(
+      items.map((i) => i.id),
+      ['TR'],
+    );
+    assert.ok(typeof items[0]?.value === 'number' && items[0].value >= 1);
+    testMatch.same(reply.body['pagination'], {});
+    // Not a relation, and a field no report may use.
+    const refused = [
+      { isolation: {}, via: 'name', fn: 'count', ids: ['TR'] },
+      { isolation: {}, via: 'country', fn: 'sum', name: 'nope', ids: ['TR'] },
+    ];
+    for (const body of refused) {
+      assert.equal((await call('POST', '/rollups', body, SERVICE)).status, 422);
+    }
+  });
+
   test('[entity-t472] are for services only: no token is 401, a user token 403', async () => {
     const routes: readonly (readonly [string, string, unknown])[] = [
       ['POST', '/refs', { ids: [id] }],
       ['POST', '/refs/find', { codes: ['D1'] }],
       ['GET', `/refs/${id}`, undefined],
+      ['POST', '/rollups', { isolation: {}, via: 'country', fn: 'count', ids: ['TR'] }],
     ];
     for (const [method, path, body] of routes) {
       assert.equal((await call(method, path, body)).status, 401);
@@ -942,6 +970,7 @@ describe('route subsets', () => {
         'refsOf',
         'refsByCode',
         'ref',
+        'rollupsOf',
         'filter',
         'report',
         'trash',

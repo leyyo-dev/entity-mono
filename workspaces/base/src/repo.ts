@@ -106,6 +106,7 @@ import {
   type EntityField,
   type RefNode,
   type RefShape,
+  type DerivedField,
   type RollupField,
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
@@ -130,8 +131,10 @@ import {
   partsOf,
   sharedLookupCache,
   type LookupSource,
+  type RollupRequest,
   type SharedLookups,
 } from './relations.ts';
+import { derivedCheck } from './derived-check.ts';
 import { RelationSettings } from './relation.settings.ts';
 import { EntityCacheSettings } from './entity-cache.settings.ts';
 import { recordFeeds } from './record-feeds.ts';
@@ -528,6 +531,8 @@ const INTEGER = /^-?\d+$/;
 const MEMO = token<Map<string, EntityDocument | undefined>>('leyyo.entity.memo');
 
 const log = logger.named('leyyo.entity.Repo');
+/** The stored rollups warned about for having no source, once each per process. */
+const UNSOURCED_ROLLUPS = new Set<string>();
 const registry = repositories as RepositoriesImpl;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -576,8 +581,10 @@ export abstract class Repo<
   private readonly _flights = new Map<string, Promise<T | undefined>>();
   /** The records `pick` cut, with their `select`: they answer only the computed fields asked for. */
   private readonly _picked = new WeakMap<object, readonly string[]>();
-  /** The relations stored rollups count by (`_rollupVias`), with the repositories they were read from. */
-  private _rollupViaCache: { readonly count: number; readonly vias: readonly string[] } | undefined;
+  /** The relations stored rollups may count by (`_rollupVias`). */
+  private _rollupViaCache: readonly string[] | undefined;
+  /** The names of the entity's fields (`_fieldNames`). */
+  private _fieldNameSet: ReadonlySet<string> | undefined;
   /**
    * The clears of the cache that failed while it was unavailable, by record key, oldest first; done
    * again once the cache answers (`_replay`).
@@ -1377,10 +1384,13 @@ export abstract class Repo<
         if (rollup === undefined) {
           return;
         }
-        const counted = repositories.of(rollup.target);
+        const counted = repositories.find(rollup.target);
         const ids = [...new Set(indexes.map((i) => String(docs[i]?.['id'])))];
-        const values = new Map<string, unknown>();
-        for (let start = 0; start < ids.length; start += LIMIT.max) {
+        const values =
+          counted === undefined
+            ? await this._remoteRollupValues(rollup, ids)
+            : new Map<string, unknown>();
+        for (let start = 0; counted !== undefined && start < ids.length; start += LIMIT.max) {
           const part = ids.slice(start, start + LIMIT.max);
           const page = await counted.report(
             {
@@ -1423,11 +1433,42 @@ export abstract class Repo<
     return [...this.definition.fields.values()].filter((f) => f.derived?.when === 'read');
   }
 
+  /**
+   * Computes a `@Derived` value, checking on a developer machine and in tests that it reads only
+   * its `from` fields (`derivedCheck`, entity-870).
+   */
+  private _compute(name: string, derived: DerivedField, doc: EntityDocument): unknown {
+    return derivedCheck.run(
+      {
+        entity: this.definition.fqn,
+        field: name,
+        from: derived.from,
+        fields: this._fieldNames(),
+      },
+      doc,
+      derived.compute,
+    );
+  }
+
+  /** The names of the entity's fields, kept for `derivedCheck`. */
+  private _fieldNames(): ReadonlySet<string> {
+    this._fieldNameSet ??= new Set([
+      ...fieldsOf(this.cls).map((f) => f.name),
+      ...this.definition.fields.keys(),
+    ]);
+    return this._fieldNameSet;
+  }
+
   /** The value of a field computed on read; a compute that throws leaves it out. */
   private _computeOnRead(field: EntityField, doc: EntityDocument): unknown {
     try {
-      return field.derived?.compute(doc);
+      const derived = field.derived;
+      return derived === undefined ? undefined : this._compute(field.name, derived, doc);
     } catch (e) {
+      // A mistake of the code (an undeclared from field) is not a failed value: it is told.
+      if (e instanceof DeveloperError) {
+        throw e;
+      }
       log.warn('a field computed on read failed; it is left out of the answer', {
         entity: this.definition.fqn,
         field: field.name,
@@ -1817,6 +1858,76 @@ export abstract class Repo<
         });
       },
     });
+  }
+
+  /**
+   * Changes a live record from its current value: `compute` gets the record as the store holds it
+   * now and answers the changes, which are written only on that revision. When another write came
+   * between, the record is read again and `compute` runs again on it, a few times with a random
+   * wait (`RevisionSettings`), so a change worked out from the record (`{ stock: r.stock - 1 }`)
+   * never writes over another one (entity-794). `update` without a revision writes the same
+   * changes again on each try, so a value a caller worked out from an earlier read overwrites a
+   * newer one: the last write wins. `compute` may run more than once; it answers `undefined` to
+   * write nothing, and the record is returned as read. Returns the stored record.
+   * @throws {RevisionConflictError} After the last try; and what `update` throws (not found,
+   * unique, field rules, ...) and what `compute` throws, at once.
+   */
+  async change(
+    id: string | number,
+    compute: (
+      current: StoredRecord<E, T>,
+    ) => Partial<T> | undefined | Promise<Partial<T> | undefined>,
+    options: Omit<UpdateOptions, 'revision'> = {},
+  ): Promise<StoredRecord<E, T>> {
+    this._refuseImmutable('update');
+    const retry = settings.get(RevisionSettings);
+    return retryTool.run(
+      async () => {
+        const current = await this._current(id);
+        const changes = await compute(this._stored(current as T));
+        if (changes === undefined) {
+          return this._stored(current as T);
+        }
+        return this._updateOnce(id, changes, {
+          ...options,
+          revision: current['_revision'] as number,
+        });
+      },
+      {
+        times: Math.max(0, Math.trunc(retry.conflictRetries)),
+        delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
+        maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
+        jitter: 'full',
+        isRetryable: (e) => e instanceof RevisionConflictError,
+        onRetry: ({ attempt, delayMs }) => {
+          log.debug('a change met another write; it is worked out again', {
+            entity: this.definition.fqn,
+            id,
+            attempt,
+            delayMs,
+          });
+        },
+      },
+    );
+  }
+
+  /**
+   * The live record of the id as the store holds it now, past the cache and the call's memo, for
+   * a write that must see every earlier one (`change`).
+   * @throws {RecordNotFoundError} for none, a trashed one or one the call's `write` filter hides.
+   */
+  private async _current(id: string | number): Promise<EntityDocument> {
+    this._checkId(id);
+    const filter = await this._filter('write');
+    const record = await this._collection().get(this._docKey(this._iso(), String(id)));
+    if (record === undefined || record.value['_trashId'] !== undefined) {
+      throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    }
+    const current = this._live(record.value) as EntityDocument;
+    if (this._readable(filter, current as T) === undefined) {
+      throw new RecordNotFoundError({ entity: this.definition.fqn, id });
+    }
+    return current;
   }
 
   /**
@@ -2533,6 +2644,123 @@ export abstract class Repo<
   }
 
   /**
+   * The values of a rollup of another entity that counts this one (`RollupRequest`), per owner
+   * id, for that entity in this service or in another (`POST .../rollups` of
+   * `@leyyo/entity-http`, services only; entity-830): over the live records in
+   * `request.isolation` (the names of this entity; the others are left out), from the store and
+   * without the filters of a call, like `rollupIn`. The request comes from another service, so it
+   * is checked like a report: `via` is a relation of one record, and `via`, `name` and `where`
+   * name fields a report may use.
+   * @throws {ReportSyntaxError}, {InvalidFilterError}, {FilterFieldError} for a request a report
+   * refuses.
+   */
+  async rollupsFor(request: RollupRequest): Promise<Map<string, unknown>> {
+    const via = this.definition.fields.get(request.via);
+    if (via?.relation === undefined || via.relation.isMany) {
+      throw new ReportSyntaxError({
+        problem: `${request.via} is no relation of ${this.definition.fqn} to one record`,
+      });
+    }
+    const name = request.name === undefined ? {} : { name: request.name };
+    const where = [...(request.where ?? [])];
+    // The fields must be ones a list may filter by, as a report's must (`report` checks them later).
+    for (const field of [request.via, ...(request.name === undefined ? [] : [request.name])]) {
+      this._checkListField(field, 'filter');
+    }
+    for (const condition of where) {
+      this._checkListField(condition.name, 'filter');
+    }
+    filterCheck.report(
+      this.definition.fqn,
+      { groupBy: [request.via], values: [{ as: 'value', fn: request.fn, ...name }], where },
+      this._fieldPolicy(),
+    );
+    return this.rollupIn(
+      request.isolation,
+      { target: this.cls, via: request.via, where, fn: request.fn, ...name, when: 'always' },
+      request.ids,
+    );
+  }
+
+  /**
+   * The values of a rollup computed while an answer is made, when its counted entity is served by
+   * another service: through the remote in `lookupSources` (`POST .../rollups`), in the isolation
+   * of the call. That service counts as a system read: its rules per caller do not apply, as for a
+   * stored rollup.
+   * @throws {DeveloperError} `leyyo.entity.no-rollup-source` when the entity has no remote with
+   * the route.
+   */
+  private async _remoteRollupValues(
+    rollup: RollupField,
+    ids: readonly string[],
+  ): Promise<Map<string, unknown>> {
+    const counted = entityMeta.of(rollup.target).fqn;
+    const source = lookupSources.find(counted)?.rollupsOf;
+    if (source === undefined) {
+      throw new DeveloperError(
+        'leyyo.entity.no-rollup-source',
+        `${this.definition.fqn} has a rollup of ${counted}, which has no repository here and no remote with POST .../rollups`,
+        {
+          entity: this.definition.fqn,
+          counted,
+          hint: "A rollup counts the records of its entity through that entity's repository in this service, or its remote in another service (lookupSources, like relations).",
+          fix: `Register the remote at startup: lookupSources.remote(${counted}, inject(<its @Remote>)); the service of ${counted} serves it with EntityController of @leyyo/entity-http.`,
+        },
+      );
+    }
+    const iso = this._iso();
+    return source({
+      isolation: Object.fromEntries(this.definition.isolation.map((n, i) => [n, iso[i] ?? ''])),
+      via: rollup.via,
+      fn: rollup.fn,
+      ...(rollup.name === undefined ? {} : { name: rollup.name }),
+      where: rollup.where,
+      ids,
+    });
+  }
+
+  /**
+   * The values of a stored rollup per owner id, from the counted entity's source (entity-830):
+   * its repository in this service, else its remote in `lookupSources`, wherever it is served.
+   * `undefined`, warned once per rollup, when it has neither, or a remote without
+   * `POST .../rollups`: the values stay as they are, and the event is not tried again for good.
+   */
+  private async _storedRollupValues(
+    rollup: RollupField,
+    isolation: EntityIsolation,
+    ids: readonly string[],
+  ): Promise<Map<string, unknown> | undefined> {
+    const local = repositories.find(rollup.target);
+    if (local !== undefined) {
+      return local.rollupIn(isolation, rollup, ids);
+    }
+    const counted = entityMeta.of(rollup.target).fqn;
+    const source = lookupSources.find(counted)?.rollupsOf;
+    if (source === undefined) {
+      const key = `${this.definition.fqn}>${counted}.${rollup.via}`;
+      if (!UNSOURCED_ROLLUPS.has(key)) {
+        UNSOURCED_ROLLUPS.add(key);
+        log.warn('a stored rollup has no source for its counted entity', {
+          entity: this.definition.fqn,
+          counted,
+          via: rollup.via,
+          hint: "A stored rollup counts the records of its entity through that entity's repository in this service, or its remote in another service.",
+          fix: `Register the remote: lookupSources.remote(${counted}, inject(<its @Remote>)), served by @leyyo/entity-http with POST .../rollups.`,
+        });
+      }
+      return undefined;
+    }
+    return source({
+      isolation,
+      via: rollup.via,
+      fn: rollup.fn,
+      ...(rollup.name === undefined ? {} : { name: rollup.name }),
+      where: rollup.where,
+      ids,
+    });
+  }
+
+  /**
    * A job of `EntityWorker` (entity-830): computes the stored rollups of this entity that count
    * `target` again for the records `ids` in `isolation`, and writes those that changed as a
    * system write. A record that is gone is skipped; one written meanwhile is read again. Returns
@@ -2547,15 +2775,21 @@ export abstract class Repo<
     const fields = [...this.definition.fields.values()].filter(
       (f) => f.rollup?.when === 'always' && f.rollup.target === target,
     );
-    const counted = repositories.find(target);
-    if (fields.length === 0 || ids.length === 0 || counted === undefined) {
+    if (fields.length === 0 || ids.length === 0) {
       return 0;
     }
     const computed = new Map<string, Map<string, unknown>>();
     for (const field of fields) {
-      if (field.rollup !== undefined) {
-        computed.set(field.name, await counted.rollupIn(isolation, field.rollup, ids));
+      const values =
+        field.rollup === undefined
+          ? undefined
+          : await this._storedRollupValues(field.rollup, isolation, ids);
+      if (values !== undefined) {
+        computed.set(field.name, values);
       }
+    }
+    if (computed.size === 0) {
+      return 0;
     }
     const iso = this.definition.isolation.map((n) => isolation[n] ?? '');
     let count = 0;
@@ -2567,7 +2801,7 @@ export abstract class Repo<
           break;
         }
         const set: Record<string, unknown> = {};
-        for (const field of fields) {
+        for (const field of fields.filter((f) => computed.has(f.name))) {
           const value =
             computed.get(field.name)?.get(id) ?? (field.rollup?.fn === 'count' ? 0 : null);
           if (!isDeepStrictEqual(r.value[field.name], value)) {
@@ -2768,12 +3002,13 @@ export abstract class Repo<
     const set: Record<string, unknown> = {};
     for (const field of this.definition.fields.values()) {
       const rollup = field.rollup;
-      const counted = rollup === undefined ? undefined : repositories.find(rollup.target);
-      if (rollup?.when !== 'always' || counted === undefined || r.value[field.name] !== undefined) {
+      if (rollup?.when !== 'always' || r.value[field.name] !== undefined) {
         continue;
       }
-      const values = await counted.rollupIn(isolation, rollup, [id]);
-      set[field.name] = values.get(id) ?? (rollup.fn === 'count' ? 0 : null);
+      const values = await this._storedRollupValues(rollup, isolation, [id]);
+      if (values !== undefined) {
+        set[field.name] = values.get(id) ?? (rollup.fn === 'count' ? 0 : null);
+      }
     }
     return Object.keys(set).length === 0 ? 'skip' : this._patchOwner(r, set, []);
   }
@@ -4593,7 +4828,8 @@ export abstract class Repo<
 
   /**
    * The ids each relation a stored rollup counts by points to in `doc` and `before`
-   * (`EntityEventData.rollupOwners`); `undefined` when no stored rollup counts this entity.
+   * (`EntityEventData.rollupOwners`); `undefined` when the entity has no `@Filterable` relation to
+   * one record.
    */
   private _rollupOwners(
     doc: EntityDocument,
@@ -4613,21 +4849,15 @@ export abstract class Repo<
   }
 
   /**
-   * The relations of this entity that a stored rollup of a repository of this service counts by,
-   * kept until a repository is added.
+   * The relations a stored rollup may count this entity by: every `@Filterable` relation to one
+   * record, since a rollup of another service is not known here (entity-830). A rollup's `via` is
+   * filtered on, so it is always among them.
    */
   private _rollupVias(): readonly string[] {
-    const repos = repositories.list();
-    if (this._rollupViaCache?.count !== repos.length) {
-      const cls = this.definition.cls;
-      const vias = repos.flatMap((r) =>
-        [...r.definition.fields.values()].flatMap((f) =>
-          f.rollup?.when === 'always' && f.rollup.target === cls ? [f.rollup.via] : [],
-        ),
-      );
-      this._rollupViaCache = { count: repos.length, vias: [...new Set(vias)] };
-    }
-    return this._rollupViaCache.vias;
+    this._rollupViaCache ??= [...this.definition.fields.values()].flatMap((f) =>
+      f.relation !== undefined && !f.relation.isMany && f.flags.isFilterable ? [f.name] : [],
+    );
+    return this._rollupViaCache;
   }
 
   /**
@@ -5501,7 +5731,7 @@ export abstract class Repo<
         (derived.when === 'always' && (isNew || sourceChanged)) ||
         (derived.when === 'if-empty' && (doc[field.name] === undefined || doc[field.name] === ''));
       if (run) {
-        doc[field.name] = derived.compute(doc);
+        doc[field.name] = this._compute(field.name, derived, doc);
       } else if (current !== undefined && derived.when === 'insert') {
         doc[field.name] = current[field.name];
       }

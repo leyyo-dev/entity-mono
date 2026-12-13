@@ -205,6 +205,13 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   (`{ id, code: 'CORVELLI', ... }`), `pagination: {}`; an entity without a code field answers no
   items. A service that embeds the entity sends here what `POST /refs` did not find as an id,
   since only the owner knows the form of its ids.
+- `POST /rollups` with `{ isolation, via, fn, name?, where?, ids }` answers the values of another
+  entity's `@Rollup` of this one, one per owner id a live record points to (`{ items: [{ id,
+value }], pagination: {} }`): the service that stores or shows the rollup asks it through its
+  remote, so the two entities need not be in one service (entity-830, entity-t867). The request
+  is checked like a report (`via` a relation of one record; `via`, `name` and `where` fields a
+  report may use, else 422). Like the refs it is for services only: the isolation is the
+  calling service's word, and the count is a system read.
 - The ref routes are for services only, never for front ends (entity-t472). `EntityController` puts
   `@Authenticate()`, `@RequireM2m()` and `@AllowM2m()` of `@leyyo/security` (a peer dependency) on
   `refsOf`, `refsByCode` and `ref`: the call is authenticated with the schemes of

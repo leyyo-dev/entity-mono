@@ -914,6 +914,8 @@ const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
  * answer holds it (the whole record, or `fields` naming it; its `from` fields are read for it), a
  * value in a write body is ignored, and it can be neither filtered nor sorted by
  * (`@Derived((d) => yearsSince(d.birthDate), { from: ['birthDate'], when: 'read' })` for `age`).
+ * On a developer machine and in tests a field `compute` reads but `from` does not name is
+ * `leyyo.entity.derived-undeclared` (`derivedCheck`, entity-870).
  * @throws {DeveloperError} `leyyo.entity.invalid-derived`.
  */
 export const Derived = derivedDef.factory(
@@ -1036,7 +1038,8 @@ const rollupDef = fieldDef<RollupDefinition>('Rollup', (o) => {
  * delete of a counted record `EntityWorker` computes the rollups of the records it points to again
  * (the whole aggregate, of the old and the new `via`), through the counted entity's lifecycle
  * events; two writes at once end with the last count. A stored rollup may be filtered and sorted
- * by. Both entities need repositories in the same service.
+ * by. The counted entity may be in another service: its remote in `lookupSources` answers
+ * (`POST .../rollups` of `@leyyo/entity-http`), like a relation's (entity-t868).
  * @throws {DeveloperError} `leyyo.entity.invalid-rollup`.
  */
 export const Rollup = rollupDef.factory(

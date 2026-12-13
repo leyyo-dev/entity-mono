@@ -179,6 +179,8 @@ export {
   type LookupSource,
   type LookupSources,
   type RemoteLookupSource,
+  type RollupRequest,
+  type RollupValue,
 } from './relations.ts';
 export { RelationSettings } from './relation.settings.ts';
 export {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.57 (2026-12-13)
+
+Add repo.change, rollups of an entity of another service (POST .../rollups) and the check of @Derived from fields
+
 ## 2.0.56 (2026-12-11)
 
 entity: the outbox relay on @leyyo/outbox, applyEarly, makeDeclared

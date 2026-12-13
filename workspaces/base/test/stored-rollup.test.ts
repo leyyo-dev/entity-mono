@@ -6,12 +6,15 @@ import {
   Entity,
   entityContext,
   entityMeta,
+  entityNames,
   EntityWorker,
   Filterable,
   Relation,
   Rollup,
   Sortable,
+  lookupSources,
   type Repo,
+  type RollupRequest,
 } from '@leyyo/entity';
 import { drainOutbox, repoOf } from '@leyyo/entity/testing';
 import { recordStores } from '@leyyo/record';
@@ -58,6 +61,32 @@ class Member {
   nick?: string;
 }
 
+/** A club that counts the players of another service (no repository of `Player` here). */
+@Entity('test.stored.Club', { mode: 'current' })
+class Club {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('number | undefined')
+  @Rollup(() => Player, { via: 'club', fn: 'count', when: 'always' })
+  players?: number;
+  @Field('number | null | undefined')
+  @Rollup(() => Player, { via: 'club', fn: 'max', name: 'goals' })
+  topGoals?: number | null;
+}
+
+@Entity('test.stored.Player', { mode: 'current' })
+class Player {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('object')
+  @Filterable()
+  @Relation(() => Club)
+  club!: { id: string };
+  @Field('number')
+  @Filterable()
+  goals!: number;
+}
+
 let teams: Repo;
 let members: Repo;
 let relay: Outbox;
@@ -80,6 +109,54 @@ beforeAll(async () => {
 
 afterEach(async () => {
   await drainOutbox(relay);
+});
+
+describe('rollups of an entity of another service', () => {
+  test('[entity-t868] a counted event of another service and a read ask its remote in the pool', async () => {
+    const asked: RollupRequest[] = [];
+    const answers = new Map<string, Map<string, unknown>>([
+      ['count', new Map()],
+      ['max', new Map()],
+    ]);
+    lookupSources.remote(Player, {
+      lookupsOf: () => Promise.resolve({ items: [] }),
+      refsOf: () => Promise.resolve({ items: [] }),
+      rollupsOf: (request) => {
+        asked.push(request);
+        const values = answers.get(request.fn) ?? new Map<string, unknown>();
+        return Promise.resolve({
+          items: request.ids.flatMap((id) =>
+            values.has(id) ? [{ id, value: values.get(id) }] : [],
+          ),
+        });
+      },
+    });
+    const clubs = repoOf(Club, { collection: 'clubs' });
+    const id = (await clubs.insert({}))['id'] as string;
+    answers.get('count')?.set(id, 3);
+    answers.get('max')?.set(id, 9);
+    await new EntityWorker().handle(
+      entityNames.eventTopic('test.stored.Player', 'record-created'),
+      {
+        entity: 'test.stored.Player',
+        id: 'p1',
+        revision: 1,
+        rollupOwners: { club: [id] },
+      },
+    );
+    const club = await clubs.get(id);
+    assert.equal(club['players'], 3);
+    // The read-time rollup asks the remote too, while the answer is made.
+    const [view] = await clubs.views([club]);
+    assert.equal(view?.['topGoals'], 9);
+    assert.deepEqual(
+      asked.map((r) => [r.via, r.fn, r.name, [...r.ids]]),
+      [
+        ['club', 'count', undefined, [id]],
+        ['club', 'max', 'goals', [id]],
+      ],
+    );
+  });
 });
 
 describe('stored rollups', () => {

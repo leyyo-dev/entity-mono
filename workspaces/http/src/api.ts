@@ -32,7 +32,14 @@ import {
   RouteDoc,
   Status,
 } from '@leyyo/common-http';
-import { entityMeta, entityNames, systemFieldsOf, type EntityDocument } from '@leyyo/entity';
+import {
+  entityMeta,
+  entityNames,
+  systemFieldsOf,
+  type EntityDocument,
+  type RollupRequest,
+  type RollupValue,
+} from '@leyyo/entity';
 import type {
   FilterCondition,
   FilterOp,
@@ -380,6 +387,36 @@ class IdsDto {
 }
 setFqn(IdsDto, 'leyyo.entity.http.IdsDto');
 
+/**
+ * The rollup of `POST .../rollups`: another entity's `@Rollup` of this one, asked by the service
+ * that stores it (entity-830). Shared by every entity, so a document has it once.
+ */
+class RollupsDto {
+  @Field('Record<string, leyyo.core.PlainText>')
+  isolation!: Record<string, string>;
+  @Field('leyyo.core.PlainText')
+  via!: string;
+  @Field('leyyo.entity.ReportFn')
+  fn!: ReportFn;
+  @Field('leyyo.core.PlainText | undefined')
+  name?: string;
+  @Field(listOf(FilterConditionDto))
+  where?: FilterCondition[];
+  @Field('List<leyyo.core.PlainText>')
+  @MaxItems(MAX_IDS)
+  ids!: string[];
+}
+setFqn(RollupsDto, 'leyyo.entity.http.RollupsDto');
+
+/** A value of `POST .../rollups`: an owner id with its value. */
+class RollupValueDto {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('unknown')
+  value!: unknown;
+}
+setFqn(RollupValueDto, 'leyyo.entity.http.RollupValueDto');
+
 /** The codes of `POST .../refs/find`. Shared by every entity, so a document has it once. */
 class CodesDto {
   @Field('List<leyyo.core.PlainText>')
@@ -483,6 +520,11 @@ export interface EntityApiShape {
   refsOf(input: IdsInput): Promise<HttpList<EntityDocument>>;
   refsByCode(input: CodesInput): Promise<HttpList<EntityDocument>>;
   ref(input: IdInput): Promise<EntityDocument>;
+  /**
+   * `POST /rollups`: the values of another entity's `@Rollup` of this one, per owner id;
+   * services only (a machine token), like the refs (entity-830).
+   */
+  rollupsOf(input: RollupRequest): Promise<HttpList<RollupValue>>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
   /** `GET /trash`: a page of the records in the trash, with who deleted each and when. */
@@ -917,6 +959,24 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     /** One ref; a missing record is 404. For services only, like `refsOf`. */
     @On('ref', Get('/refs/:id'), Input(IdOnlyDto), Output(view))
     ref(input: IdInput): Promise<EntityDocument> {
+      return contract(input);
+    }
+
+    /**
+     * The values of a rollup of another entity that counts this one (`@Rollup(() => This, { via,
+     * fn, name, where, when })`), one per owner id that a live record points to, in the isolation
+     * the calling service names; `pagination` is `{}`. The service that stores or shows the
+     * rollup calls it through its remote (`lookupSources`), wherever this entity is served
+     * (entity-830). For services only, like `refsOf`: the isolation is the caller's word.
+     */
+    @On(
+      'rollupsOf',
+      Post('/rollups'),
+      Input(RollupsDto),
+      Output(HttpList.type(RollupValueDto)),
+      Status(200),
+    )
+    rollupsOf(input: RollupRequest): Promise<HttpList<RollupValue>> {
       return contract(input);
     }
 

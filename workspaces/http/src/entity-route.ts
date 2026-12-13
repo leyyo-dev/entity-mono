@@ -7,6 +7,7 @@ const ITEMS = [
   'refsOf',
   'refsByCode',
   'ref',
+  'rollupsOf',
   'filter',
   'report',
   'trash',

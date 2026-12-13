@@ -83,8 +83,10 @@ standard TC39 decorators, `@leyyo/core` imported first.
   `_schema`); an exception to the naming rules for document fields only.
 - Relations read their targets through `lookupSources` of `@leyyo/entity`: the local repository or
   a `@Remote`. `@leyyo/entity` never imports `@leyyo/entity-http`; it takes a remote by its shape
-  (`RemoteLookupSource`: `lookupsOf`, `refsOf` and the optional `refsByCode`, answering
-  `{ items }`), so the routes of `EntityApi` and `RemoteLookupSource` change together.
+  (`RemoteLookupSource`: `lookupsOf`, `refsOf` and the optional `refsByCode` and `rollupsOf`,
+  answering `{ items }`), so the routes of `EntityApi` and `RemoteLookupSource` change together.
+  A `@Rollup` reads its counted entity from the same pool (entity-830), so the two entities need
+  not be in one service.
 - A record's lookup change goes on a topic of its entity, `{entity}.lookup-changed` (the leyyo rule
   `nam.3`; `entityNames.lookupTopic(fqn)`), only with `RelationSettings.lookupEvents` on (off by
   default). `EntityLookupListener` needs the topics of every lookup source, local and remote, from the

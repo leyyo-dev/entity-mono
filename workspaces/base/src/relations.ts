@@ -8,7 +8,7 @@ import {
   type AnyClass,
 } from '@leyyo/core';
 import { cache, type CacheBase } from '@leyyo/cache';
-import type { DisplayLookup } from '@leyyo/entity-types';
+import type { DisplayLookup, FilterCondition, ReportFn } from '@leyyo/entity-types';
 import type { EntityDocument } from './decorators.ts';
 import { entityNames } from './entity-names.ts';
 import { entityFiles } from './file-relations.ts';
@@ -21,6 +21,32 @@ import { repositories } from './repositories.ts';
  * refs going in (writes). The local repository of an entity is one; an entity of another
  * service is read through its `@Remote` (`lookupSources.remote(...)`). Both answer the same shapes,
  * so a relation works alike for a local and a remote target.
+ */
+/**
+ * The values of a `@Rollup` of another entity asked of the counted entity (entity-830): one value
+ * of its live records per owner id, the records that point to the owner through `via`.
+ */
+export interface RollupRequest {
+  /** The isolation values of the records to count, by name; names the entity has not are left out. */
+  readonly isolation: Readonly<Record<string, string>>;
+  /** The relation of the counted entity to the owner. */
+  readonly via: string;
+  readonly fn: ReportFn;
+  /** The field `fn` works on; none for `count`. */
+  readonly name?: string;
+  readonly where?: readonly FilterCondition[];
+  /** The owner ids. */
+  readonly ids: readonly string[];
+}
+
+/** One value of `RollupRequest`: an owner id with its value. */
+export interface RollupValue {
+  readonly id: string;
+  readonly value: unknown;
+}
+
+/**
+ *
  */
 export interface LookupSource {
   /** The FQN of the entity. */
@@ -46,6 +72,11 @@ export interface LookupSource {
    * missing ones are left out. Missing on a remote without the route (`POST .../refs/find`).
    */
   readonly refsByCode?: (codes: readonly string[]) => Promise<EntityDocument[]>;
+  /**
+   * The values of a rollup that counts this entity, per owner id; an owner no record points to is
+   * missing. Missing on a remote without the route (`POST .../rollups`).
+   */
+  readonly rollupsOf?: (request: RollupRequest) => Promise<Map<string, unknown>>;
 }
 
 /**
@@ -63,6 +94,11 @@ export interface RemoteLookupSource {
    * the code field's name. Optional, so a remote of an older contract still takes ids.
    */
   refsByCode?(input: { codes: string[] }): Promise<{ readonly items: readonly EntityDocument[] }>;
+  /**
+   * `POST .../rollups`: the values of a rollup of another entity that counts this one, per owner
+   * id (entity-830). Optional, so a remote of an older contract still serves lookups and refs.
+   */
+  rollupsOf?(input: RollupRequest): Promise<{ readonly items: readonly RollupValue[] }>;
 }
 
 /** The lookup sources of the entities, by FQN. */
@@ -107,6 +143,7 @@ export function partsOf<T>(items: readonly T[]): T[][] {
 class RemoteSource implements LookupSource {
   readonly isLocal = false;
   readonly refsByCode?: (codes: readonly string[]) => Promise<EntityDocument[]>;
+  readonly rollupsOf?: (request: RollupRequest) => Promise<Map<string, unknown>>;
 
   constructor(
     readonly entity: string,
@@ -119,6 +156,15 @@ class RemoteSource implements LookupSource {
       this.refsByCode = async (codes) => {
         const parts = await Promise.all(partsOf(codes).map((part) => byCode({ codes: part })));
         return parts.flatMap((p) => [...p.items]);
+      };
+    }
+    const rollups = _remote.rollupsOf?.bind(_remote);
+    if (rollups !== undefined) {
+      this.rollupsOf = async (request) => {
+        const parts = await Promise.all(
+          partsOf(request.ids).map((ids) => rollups({ ...request, ids })),
+        );
+        return new Map(parts.flatMap((p) => p.items.map((i) => [i.id, i.value] as const)));
       };
     }
   }
@@ -173,6 +219,7 @@ class LookupSourcesImpl implements LookupSources {
         lookupsOf: (ids) => repo.lookups(ids),
         refsOf: (ids) => repo.refs(ids),
         refsByCode: (codes) => repo.refsByCode(codes),
+        rollupsOf: (request) => repo.rollupsFor(request),
       };
     }
     return this._remotes.get(entity);

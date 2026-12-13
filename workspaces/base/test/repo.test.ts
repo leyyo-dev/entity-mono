@@ -2154,6 +2154,48 @@ describe('unconditional writes', () => {
     assert.equal((await products.get(id))._revision, (item._revision ?? 0) + 20);
   });
 
+  test('[entity-t866] concurrent changes worked out from the record all land; compute runs again on the newer record', async () => {
+    const item = await products.insert({ name: 'Stock', code: 'STK' });
+    const id = item['id'] as string;
+    settings.$testSet(RevisionSettings, { conflictRetries: 50 });
+    let runs = 0;
+    try {
+      const results = await Promise.allSettled(
+        Array.from({ length: 20 }, () =>
+          products.change(id, (current) => {
+            runs++;
+            const label = current['label'];
+            return { label: `${typeof label === 'string' ? label : ''}x` };
+          }),
+        ),
+      );
+      testMatch.same(
+        results.filter((r) => r.status === 'rejected'),
+        [],
+      );
+    } finally {
+      settings.$testReset();
+    }
+    // Each change saw the one before it: nothing is lost, as an unconditional update would lose.
+    assert.equal((await products.get(id))['label'], 'x'.repeat(20));
+    assert.ok(runs >= 20);
+    // A write between the read and the write: the change is worked out again on the newer record.
+    let isFirst = true;
+    await products.change(id, async (current) => {
+      if (isFirst) {
+        isFirst = false;
+        await products.update(id, { label: 'other' });
+      }
+      const label = current['label'];
+      return { label: `${typeof label === 'string' ? label : ''}!` };
+    });
+    assert.equal((await products.get(id))['label'], 'other!');
+    // Nothing to change: the record as read, no new revision.
+    const before = await products.get(id);
+    const same = await products.change(id, () => undefined);
+    assert.equal(same._revision, before._revision);
+  });
+
   test('[entity-t786] a write that names its revision fails at once on a conflict; without tries left an unconditional one fails too', async () => {
     const item = await products.insert({ name: 'Stale', code: 'STL' });
     const id = item['id'] as string;

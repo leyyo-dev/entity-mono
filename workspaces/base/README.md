@@ -238,6 +238,14 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   20 concurrent `PATCH`es without a revision all land, the last one winning (nvl-t716, nvl-t719;
   entity-t785). A conflict comes out only after the last try. A write with a revision is never
   tried again: a stale one is 409 at once (entity-t786).
+  It writes the same changes again on each try, so a value worked out from an earlier read
+  (`update(id, { stock: read.stock - 1 })`) overwrites a newer one: 20 such sales at once can
+  leave the stock 19 too high, without an error (nvl-t716). A change worked out from the record
+  goes through `repo.change(id, (current) => ({ stock: current.stock - 1 }))`: the record is read
+  from the store, `compute` answers the changes, which are written only on that revision, and on a
+  conflict the record is read again and `compute` runs again, up to the same tries
+  (entity-t866, entity-794). `compute` may run more than once, so it does no other work; answering
+  `undefined` writes nothing.
 - `@Entity(fqn, { requireRevision: true })` makes callers name the revision: `PUT`, `PATCH` and
   `DELETE` of `@leyyo/entity-http` without `If-Match` (other than `*`) or `?revision`, and
   `replace`, `patch` and `remove` of `@leyyo/entity-graphql` without `revision`, are 428
@@ -411,6 +419,15 @@ The field is `@ServerSet`: a value of it in a write body is ignored, and documen
 check (`leyyo.entity.invalid-derived`), as the store has no value to filter or sort by; a compute
 that throws leaves the field out of that answer, with a warning (entity-828, entity-t832).
 
+`from` is the developer's word: a value is computed again only when a field of it changes, so a
+field `compute` reads but `from` does not name leaves a stored value stale when it changes, without
+an error. On a developer machine and in tests `compute` runs on a proxy that records the fields it
+reads; a field of the entity read but not named (other than `id` and the field itself) is
+`leyyo.entity.derived-undeclared`: thrown in tests, written to `.TODO.md` and logged on a developer
+machine, where the value is still computed. On a server `compute` runs on the record as it is, at
+no cost (entity-870, entity-t869). The fields are not taken from the source of `compute`: a parser
+misses computed keys (`d[name]`), helpers and bundled code, while the proxy sees every read.
+
 ## Traits
 
 What kind of model an entity is (entity-824): `entityMeta.of(cls).traits` lists the traits written
@@ -488,7 +505,16 @@ activeCount?: number;
 - Records stored before a rollup was added get it when a worker starts: `repo.requestRollups()`
   finds a live record without the value and writes `entity.rollup-outdated`, and one worker fills
   them (`repo.fillRollups`).
-- Both entities need repositories in the same service; an immutable entity stores no rollup, and
+- The counted entity may be served by another service, like a relation's target (entity-830,
+  entity-t868): a rollup reads its values from the entity's source in `lookupSources`, its
+  repository here, else its remote (`lookupSources.remote(Player, inject(PlayerRemote))`), whose
+  service answers `POST .../rollups` of `@leyyo/entity-http` (services only, entity-t867). The
+  lifecycle events of every entity carry the ids of each `@Filterable` relation to one record,
+  before and after the write (`rollupOwners`), so the owner's worker knows whom to count again
+  without the counted service knowing its rollups. Across services the count is a system read:
+  the counted service's rules per caller do not apply. A stored rollup without a source is warned
+  once and left as it is; a read-time one is `leyyo.entity.no-rollup-source`.
+- An immutable entity stores no rollup, and
   `insert` and `if-empty` of `@Derived` mean nothing for a rollup (`leyyo.entity.invalid-rollup`,
   entity-t843 to t845).
 

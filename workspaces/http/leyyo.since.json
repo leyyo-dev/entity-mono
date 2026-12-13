@@ -18,6 +18,7 @@
   "leyyo.entity.http.EntityRoute#remove": "2.0.0",
   "leyyo.entity.http.EntityRoute#replace": "2.0.0",
   "leyyo.entity.http.EntityRoute#report": "2.0.0",
+  "leyyo.entity.http.EntityRoute#rollupsOf": "2.0.0",
   "leyyo.entity.http.EntityRoute#trash": "2.0.0",
   "leyyo.entity.http.RevisionPreconditionError": "2.0.0"
 }

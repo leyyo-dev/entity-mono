@@ -38,6 +38,6 @@ describe('the security of the ref routes', () => {
       .decoratorsOf(AllBikeController, { def: Authenticate })
       .map((e) => e.member)
       .sort();
-    assert.deepEqual(members, ['ref', 'refsByCode', 'refsOf']);
+    assert.deepEqual(members, ['ref', 'refsByCode', 'refsOf', 'rollupsOf']);
   });
 });

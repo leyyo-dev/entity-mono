@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.98 (2026-12-13)
+
+Add repo.change, rollups of an entity of another service (POST .../rollups) and the check of @Derived from fields
+
 ## 2.0.97 (2026-12-11)
 
 entity: the source of a queue or delayed job is its destination too (common-1760)

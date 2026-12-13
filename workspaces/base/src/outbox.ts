@@ -78,9 +78,11 @@ export interface EntityEventData {
    */
   readonly values?: Readonly<Record<string, HistoryValue>>;
   /**
-   * The ids a relation points to, before and after the write, for each relation a stored rollup
-   * counts by (`@Rollup({ via, when: 'always' })` of another entity), in the lifecycle events of
-   * the counted entity: the records whose rollups `EntityWorker` computes again (entity-830).
+   * The ids a relation points to, before and after the write, for each `@Filterable` relation to
+   * one record (a stored rollup's `via` is one), in the lifecycle events of the entity: the
+   * records whose stored rollups (`@Rollup({ via, when: 'always' })` of another entity, in this
+   * service or another) `EntityWorker` computes again (entity-830). Every such relation, as the
+   * entity does not know the rollups of other services.
    */
   readonly rollupOwners?: Readonly<Record<string, readonly string[]>>;
 }

@@ -364,7 +364,12 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       log.debug('event of another entity on a topic', { entity: data.entity, topic });
       return;
     }
-    const source = this._graph().nodes.find((c) => entityMeta.of(c).fqn === data.entity);
+    // A counted entity of a stored rollup may be served by another service (entity-830).
+    const source =
+      this._graph().nodes.find((c) => entityMeta.of(c).fqn === data.entity) ??
+      this._rollupOwners()
+        .flatMap((o) => o.targets)
+        .find((c) => entityMeta.of(c).fqn === data.entity);
     if (event === 'record-trashed' || event === 'record-recovered' || event === 'record-removed') {
       await this._parentDeleted(source, data, DELETE_ACTIONS[event]);
     }

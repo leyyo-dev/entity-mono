@@ -45,12 +45,44 @@ class Rider {
   age?: number;
 }
 
+/** A badge whose derived fields read a field their `from` does not name. */
+@Entity('test.derivedread.Badge', { mode: 'current' })
+class Badge {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  first!: string;
+  @Field('leyyo.core.PlainText')
+  last!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Derived((d) => `${String(d['first'])} ${String(d['last'])}`, { from: ['first'] })
+  label?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Derived((d) => `${String(d['id'])}:${String(d['last'])}`, { from: ['last'], when: 'read' })
+  tag?: string;
+}
+
 let riders: Repo;
 
 beforeAll(async () => {
   await MemoryRecordStore.create().attach().connect();
   entityContext.use({ client: () => 'test', user: () => 'test' });
   riders = repoOf(Rider, { collection: 'riders' });
+});
+
+describe('the from fields of a derived value', () => {
+  test('[entity-t869] a derived value that reads a field its from does not name is a developer error in tests', async () => {
+    const badges = repoOf(Badge, { collection: 'badges' });
+    // `label` reads `last`, which would never compute it again.
+    assert.equal(
+      await testTool.rejectionCodeOf(badges.insert({ first: 'Ada', last: 'Lovelace' })),
+      'leyyo.entity.derived-undeclared',
+    );
+    // `tag` reads `id` (never changes) and `last` (named): nothing to report; the read-time value
+    // still answers.
+    const view = badges.view({ id: 'b1', first: 'Ada', last: 'L' });
+    assert.equal(view['tag'], 'b1:L');
+  });
 });
 
 describe('fields computed on read', () => {

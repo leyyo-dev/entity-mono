@@ -6,6 +6,7 @@
     "lookupNodes": "Lookup tree nodes",
     "refsOf": "Refs by id",
     "refsByCode": "Refs by code",
+    "rollupsOf": "Rollups for another service",
     "ref": "One ref",
     "filter": "Filter",
     "report": "Report",

@@ -19,6 +19,8 @@ import {
   type EntityDocument,
   type EntityViewSpec,
   type Repo,
+  type RollupRequest,
+  type RollupValue,
 } from '@leyyo/entity';
 import { AllowM2m, Authenticate, AuthorizeRecord, RequireM2m } from '@leyyo/security';
 import type {
@@ -174,7 +176,7 @@ function tagAnswer(ctx: HandlerContext | undefined, record: EntityDocument): str
  * names, in the repository's revision check, else 412 (`RevisionPreconditionError`); without it
  * they behave as before.
  *
- * The ref routes (`refsOf`, `refsByCode`, `ref`) are for services only: they
+ * The ref routes (`refsOf`, `refsByCode`, `ref`) and `rollupsOf` are for services only: they
  * authenticate the call (`@Authenticate()` of `@leyyo/security`, the `defaultSchemes` of the
  * security provider) and take only a machine token (`@RequireM2m()`, a user's token is 403),
  * which passes the permission rules of the class (`@AllowM2m()`).
@@ -235,6 +237,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
   const refsOfSecurity = machineOnly('refsOf');
   const refsByCodeSecurity = machineOnly('refsByCode');
   const refSecurity = machineOnly('ref');
+  const rollupsOfSecurity = machineOnly('rollupsOf');
   /** Applies the decorators in their written order (TC39 applies them bottom-up). */
   const all =
     (decorators: readonly UniversalDecorator[]): UniversalDecorator =>
@@ -435,6 +438,15 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     override async ref(input: IdInput): Promise<EntityDocument> {
       const r = repo();
       return r.ref(await r.get(input.id));
+    }
+
+    /**
+     *
+     */
+    @all(rollupsOfSecurity)
+    override async rollupsOf(input: RollupRequest): Promise<HttpList<RollupValue>> {
+      const values = await repo().rollupsFor(input);
+      return HttpList.of([...values].map(([id, value]) => ({ id, value })));
     }
 
     /**
