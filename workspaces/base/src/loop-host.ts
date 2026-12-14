@@ -4,7 +4,7 @@ import {
   logger,
   OnBootstrap,
   OnDrain,
-  OnReady,
+  OnServe,
   OnShutdown,
   scheduledRounds,
   testResets,
@@ -36,8 +36,8 @@ export interface EntityLoop {
 }
 
 /**
- * The loops the lifecycle starts when the application is ready and stops when it drains
- * (`EntityLoopHost`), so an application does not write its own `@OnReady` and `@OnDrain` for them:
+ * The loops the lifecycle starts once the checks of the start passed and stops when it drains
+ * (`EntityLoopHost`), so an application does not write its own `@OnServe` and `@OnDrain` for them:
  * `entityLoops.add(new EntityWorker())`. The outbox relay runs on `@leyyo/outbox` (`EntityOutbox`
  * of `@leyyo/entity/outbox`, started by its `OutboxHost`). Opt-in: a loop not added here is started and
  * stopped by the application, as before.
@@ -186,8 +186,11 @@ export class EntityLoopHost {
     }
   }
 
-  /** Starts the loops added. */
-  @OnReady()
+  /**
+   * Starts the loops added, once the checks of the start passed (common-1774): a start that fails
+   * them never runs a loop.
+   */
+  @OnServe()
   async start(): Promise<void> {
     await entityLoops.startAll();
   }

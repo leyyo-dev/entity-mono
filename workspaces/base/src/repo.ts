@@ -4980,7 +4980,7 @@ export abstract class Repo<
     const store = recordStores.get(this._options.store ?? RECORD_DEFAULT_NAME);
     if (store !== this._checkedStore) {
       // The repository uses the store (`usedBy` of /infra/ready).
-      connections.find('entity-store', store.name)?.use(this._userName());
+      connections.find('record-store', store.name)?.use(this._userName());
       if (!store.capabilities.hasTransactions) {
         throw new DeveloperError(
           'leyyo.entity.no-transactions',

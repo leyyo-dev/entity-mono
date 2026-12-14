@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, connections, Injectable, logger, OnVerify, testResets } from '@leyyo/core';
+import {
+  config,
+  connections,
+  Injectable,
+  logger,
+  OnServe,
+  OnVerify,
+  testResets,
+} from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { EntityLoopHost, entityLoops } from '@leyyo/entity';
 import { recordStores, RecordStoreHost } from '@leyyo/record';
@@ -38,6 +46,33 @@ describe('entity shutdown', () => {
       },
     });
 
+    // A serve hook after the loops' fails: the loops started and are stopped first.
+    @Injectable()
+    class Refused {
+      @OnServe({ after: [EntityLoopHost] })
+      check(): void {
+        events.push('serve');
+        throw new Error('injected verify failure');
+      }
+    }
+
+    const lifecycle = testTool.lifecycle([EntityLoopHost, Refused, RecordStoreHost]);
+    await assert.rejects(lifecycle.start());
+    assert.equal(lifecycle.state, 'failed');
+    assert.equal(entityLoops.isStarted, false);
+    assert.deepEqual(events, ['start loop', 'serve', 'stop loop', 'close store']);
+  });
+
+  test('[entity-t871] a start that fails its checks never starts a loop: they start in @OnServe', async () => {
+    MemoryRecordStore.create().attach();
+    const events: string[] = [];
+    entityLoops.add({
+      start: () => {
+        events.push('start loop');
+      },
+      stop: () => Promise.resolve(),
+    });
+
     @Injectable()
     class Refused {
       @OnVerify()
@@ -47,11 +82,8 @@ describe('entity shutdown', () => {
       }
     }
 
-    const lifecycle = testTool.lifecycle([EntityLoopHost, Refused, RecordStoreHost]);
-    await assert.rejects(lifecycle.start());
-    assert.equal(lifecycle.state, 'failed');
-    assert.equal(entityLoops.isStarted, false);
-    assert.deepEqual(events, ['start loop', 'verify', 'stop loop', 'close store']);
+    await assert.rejects(testTool.lifecycle([EntityLoopHost, Refused, RecordStoreHost]).start());
+    assert.deepEqual(events, ['verify']);
   });
 
   test('[entity-t797] a hung entity loop does not prevent the earlier loop from stopping', async () => {

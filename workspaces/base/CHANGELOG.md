@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.99 (2026-12-14)
+
+Start the entity loops in @OnServe (common-1774); count repositories as users of their record-store connection
+
 ## 2.0.98 (2026-12-13)
 
 Add repo.change, rollups of an entity of another service (POST .../rollups) and the check of @Derived from fields

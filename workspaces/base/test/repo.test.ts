@@ -893,7 +893,7 @@ describe('users of the connections', () => {
   test('[entity-t323] a repository is a user of its store and its cache', async () => {
     const unavailable = (): Error => new ServiceUnavailableError();
     const open = (): Promise<void> => Promise.resolve();
-    const store = await connections.open({ area: 'entity-store', name: 'main', open, unavailable });
+    const store = await connections.open({ area: 'record-store', name: 'main', open, unavailable });
     const shared = await connections.open({ area: 'cache', name: 'main', open, unavailable });
     try {
       assert.equal(await new MemoRepo().find('m1'), undefined);
