@@ -100,12 +100,17 @@ stripeCustomerId!: string;
   service with its own prefix:
   `{ "leyyo.entity.RelationSettings": { "sharedLookupCache": "lookups", "lookupEvents": true } }`, with
   `CacheRedis.create('lookups').configure({ url })`. The writer retires its shared key; with
-  `lookupEvents` (off by default) an update of the lookup, a trash and a remove leave
+  `lookupEvents` (off by default) an update of the lookup, a trash, a remove, a recover and an
+  insert of a given id leave
   `{entity}.lookup-changed` (`velo.catalog.brand.lookup-changed`) in the outbox, and
   `new EntityLookupListener().start()` (it needs the lookup topics of every local and remote lookup
   source from the hub of `@leyyo/core`, which the application gives a broker:
   `hub.useTopics(brokerHubTopics(broker))`) clears the record from the local lookup cache and from
   the service's own shared cache in every pod.
+- A record the source does not answer (removed, trashed) is kept as "not found" in both lookup
+  caches for `lookupMissTtlMs` (5 minutes; 0 keeps none), so a view naming it reads the source once
+  (entity-t876, entity-t878); its recover, or an insert of an entity with given ids, clears it
+  (entity-t877).
 - `repo.clearCache({ isolation, ids })` clears cached records by hand: the ids with their links, or
   every record of the entity (of one isolation) where the cache can list its keys (Redis alone or
   a cluster). The central application sends it on the hub's `entity.clear-cache`

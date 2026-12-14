@@ -1081,6 +1081,105 @@ describe('the shared lookup cache and lookup events', () => {
       );
     }
   });
+
+  test('[entity-t876] a record that is gone is kept as "not found" locally and shared, and read once; a recover brings it back', async () => {
+    settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups', lookupEvents: false });
+    const gone = await brands.insert({ name: 'Gone' });
+    const id = gone['id'] as string;
+    const owner = await products.insert({ name: 'G', brand: { id } });
+    const goneKey = `test.relations.brand:t1:lookup:${id}`;
+    const trashId = await brands.trash(id);
+    // The trash retired the key, closed to readers for a while; past that time:
+    await lookups.delete([goneKey]);
+    const reads = vi.spyOn(Repo.prototype, 'lookups');
+    try {
+      const name = async (): Promise<unknown> =>
+        ((await products.views([owner]))[0]?.['brand'] as EntityDocument)['name'];
+      assert.equal(await name(), `?${id}`);
+      testMatch.same(JSON.parse((await lookups.get(goneKey)) ?? '{}'), { '!': true });
+      const sourceReads = (): number => reads.mock.calls.filter((c) => c[0].includes(id)).length;
+      assert.equal(sourceReads(), 1);
+      // The local cache alone (the shared key put aside), then (another pod) the shared one: the
+      // source is not read again.
+      await lookups.delete([goneKey]);
+      assert.equal(await name(), `?${id}`);
+      await lookups.set(goneKey, JSON.stringify({ '!': true }), 60);
+      await forgetLocal('test.relations.Brand', id, { tenant: 't1' });
+      assert.equal(await name(), `?${id}`);
+      assert.equal(sourceReads(), 1);
+      // The recover forgets it in this pod and retires the shared key.
+      await brands.recover(trashId);
+      assert.equal(await lookups.get(goneKey), undefined);
+      assert.equal(await name(), 'Gone');
+      assert.equal(sourceReads(), 2);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  test('[entity-t877] an insert of a given id and a recover clear "not found" everywhere: they write lookup-changed, an insert of a uuid does not', async () => {
+    settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups', lookupEvents: true });
+    const relay = EntityOutbox.create('relay-876')
+      .configure({ handlers: [{ handle: () => Promise.resolve() }] })
+      .attach();
+    try {
+      await drainOutbox(relay);
+      const outbox = recordStores.get('main').collection('outbox');
+      const changed = async (topic: string): Promise<unknown[]> => {
+        const records = await outbox.find({ isConsistent: true });
+        const ids = records
+          .map((r) => r.value as unknown as OutboxEvent)
+          .filter((e) => e.topic === topic)
+          .map((e) => (e.data as { id: unknown }).id);
+        await drainOutbox(relay);
+        return ids;
+      };
+      const code = `Z${String(Date.now())}`;
+      const country = await countries.insert({ id: code, name: 'Zed' });
+      testMatch.same(await changed('test.relations.country.lookup-changed'), [code]);
+      const brand = await brands.insert({ name: 'Zed brand', country: { id: code } });
+      testMatch.same(await changed('test.relations.brand.lookup-changed'), []);
+      const countryKey = `test.relations.country:-:lookup:${code}`;
+      await countries.remove(code);
+      await changed('test.relations.country.lookup-changed');
+      // The remove retired the key, closed to readers for a while; past that time:
+      await lookups.delete([countryKey]);
+      const name = async (): Promise<unknown> =>
+        ((await brands.views([brand]))[0]?.['country'] as EntityDocument)['name'];
+      assert.equal(await name(), `?${code}`);
+      testMatch.same(JSON.parse((await lookups.get(countryKey)) ?? '{}'), { '!': true });
+      await countries.insert({ ...country, id: code, name: 'Zed again' });
+      testMatch.same(await changed('test.relations.country.lookup-changed'), [code]);
+      assert.equal(await lookups.get(countryKey), undefined);
+      assert.equal(await name(), 'Zed again');
+      const trashId = await brands.trash(brand['id'] as string);
+      await changed('test.relations.brand.lookup-changed');
+      await brands.recover(trashId);
+      testMatch.same(await changed('test.relations.brand.lookup-changed'), [brand['id']]);
+    } finally {
+      settings.$testSet(RelationSettings, { lookupEvents: false });
+    }
+  });
+
+  test('[entity-t878] lookupMissTtlMs 0 keeps no "not found": the source is read for every view', async () => {
+    settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups', lookupMissTtlMs: 0 });
+    const gone = await brands.insert({ name: 'Gone again' });
+    const id = gone['id'] as string;
+    const owner = await products.insert({ name: 'H', brand: { id } });
+    await brands.trash(id);
+    const reads = vi.spyOn(Repo.prototype, 'lookups');
+    try {
+      await products.views([owner]);
+      await products.views([owner]);
+      assert.equal(reads.mock.calls.filter((c) => c[0].includes(id)).length, 2);
+      assert.equal(await lookups.get(`test.relations.brand:t1:lookup:${id}`), undefined);
+    } finally {
+      reads.mockRestore();
+      settings.$testSet(RelationSettings, {
+        lookupMissTtlMs: new RelationSettings().lookupMissTtlMs,
+      });
+    }
+  });
 });
 
 describe('codes of a remote target', () => {

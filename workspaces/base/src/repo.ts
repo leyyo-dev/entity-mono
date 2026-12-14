@@ -1737,6 +1737,7 @@ export abstract class Repo<
     });
     const iso = this._iso();
     const filter = await this._filter('write');
+    const isGivenId = (this._options.ids ?? 'uuid') === 'given';
     const issues = new FieldIssueList();
     const doc = this._clean(input, issues);
     // The field rules of the caller (`@CanSet` and the like), before anything is written.
@@ -1792,12 +1793,18 @@ export abstract class Repo<
       await emit(created);
       await emit(written);
       await emit(files);
+      // A given id may be cached as "not found" (removed, or named before it was there): every
+      // pod and service forgets that (entity-26). A uuid or a counter id is never named before.
+      await emit(isGivenId ? this._lookupEvent(iso, doc) : undefined);
       for (const e of own) {
         await emit(e);
       }
       await options.alongside?.(tx);
     });
     this._forget(iso, id);
+    const isLookupRetired =
+      !isGivenId ||
+      (await sharedLookupCache.retire(this.definition.fqn, entityNames.isolationKey(iso), id));
     // Retired, not deleted: a read that found nothing before the insert writes its "not found"
     // under revision 0, which the retired revision refuses (`cas.1.4`).
     const revision = doc['_revision'] as number;
@@ -1813,8 +1820,10 @@ export abstract class Repo<
         }
       });
       if (!isDone) {
-        this._lose({ iso, id, revision, links, isRecord: true, isLookup: false });
+        this._lose({ iso, id, revision, links, isRecord: true, isLookup: !isLookupRetired });
       }
+    } else if (!isLookupRetired) {
+      this._lose({ iso, id, revision, links: [], isRecord: false, isLookup: true });
     }
     await this.afterInsert?.(doc as T);
     return this._stored(doc as T);
@@ -3588,7 +3597,8 @@ export abstract class Repo<
   /**
    * The lookups of the ids of an entity, from the local lookup cache, then the shared lookup cache (when
    * `RelationSettings.sharedLookupCache` names one), else from its lookup source (the local repository
-   * or its `@Remote`), in parts; `undefined` when the source cannot be read (or
+   * or its `@Remote`), in parts; an id either cache holds as "not found", or the source did not
+   * answer, is left out and kept as "not found"; `undefined` when the source cannot be read (or
    * there is none), which is logged, never thrown: going out never fails because of a relation.
    */
   private async _lookupsOf(
@@ -3610,10 +3620,10 @@ export abstract class Repo<
       let misses: string[] = [];
       for (const id of ids) {
         const cached = iso === undefined ? undefined : lookupCache.get(entity, iso, id, language);
-        if (cached === undefined) {
-          misses.push(id);
-        } else {
+        if (cached !== undefined) {
           out.set(id, cached);
+        } else if (iso === undefined || !lookupCache.isMissing(entity, iso, id)) {
+          misses.push(id);
         }
       }
       // The shared lookup cache, when one is named: what other pods and services read.
@@ -3623,7 +3633,12 @@ export abstract class Repo<
           : await sharedLookupCache.read(shared, entity, iso, misses);
       if (known.size > 0 && iso !== undefined) {
         misses = misses.filter((id) => {
-          const lookup = known.get(id)?.[language];
+          const kept = known.get(id);
+          if (kept !== undefined && sharedLookupCache.isMissing(kept)) {
+            lookupCache.setMissing(entity, iso, id);
+            return false;
+          }
+          const lookup = kept?.[language];
           if (lookup === undefined) {
             return true;
           }
@@ -3640,8 +3655,17 @@ export abstract class Repo<
             lookupCache.set(entity, iso, language, lookup);
           }
         }
+        // What the source did not answer is gone: "not found" is kept too (`cas.1.1`, entity-26),
+        // so a view naming a removed record does not read the source each time.
+        const missing = misses.filter((id) => !out.has(id));
+        if (iso !== undefined) {
+          for (const id of missing) {
+            lookupCache.setMissing(entity, iso, id);
+          }
+        }
         if (shared !== undefined && iso !== undefined) {
           await sharedLookupCache.write(shared, entity, iso, language, read, known);
+          await sharedLookupCache.writeMissing(shared, entity, iso, missing);
         }
       }
       return out;
@@ -4160,6 +4184,8 @@ export abstract class Repo<
     }
     const emit = this._emitter(tx, iso, revision);
     await emit(this._lifecycle('record-recovered', iso, next, { trashId, isSystem }));
+    // Its lookup is back: a pod or a service that kept it as "not found" forgets that (entity-26).
+    await emit(this._lookupEvent(iso, next));
     return [id, revision, uniques];
   }
 
@@ -4776,8 +4802,8 @@ export abstract class Repo<
   }
 
   /**
-   * `{entity}.lookup-changed` about a record (an update that changes its lookup, a trash, a remove;
-   * never an insert) when `RelationSettings.lookupEvents` is on (off by default), so every pod of every
+   * `{entity}.lookup-changed` about a record (an update that changes its lookup, a trash, a remove,
+   * a recover, an insert of a given id: entity-26) when `RelationSettings.lookupEvents` is on (off by default), so every pod of every
    * service holding its lookups clears its local and shared lookup cache for it
    * (`EntityLookupListener`); else `undefined`. Keyed by the record's URN, like every event.
    */

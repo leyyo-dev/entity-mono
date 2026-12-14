@@ -273,19 +273,53 @@ export const lookupSources: LookupSources = new LookupSourcesImpl();
  * The local lookup cache of the process: the lookups read for views and reports, by entity, isolation,
  * id and language, for `RelationSettings.lookupCacheTtlMs`. A write of this process clears its
  * record; writes of other pods and services clear it through `{entity}.lookup-changed`
- * (`RelationSettings.lookupEvents`, `EntityLookupListener`), else through the time to live. Missing
- * records are never kept.
+ * (`RelationSettings.lookupEvents`, `EntityLookupListener`), else through the time to live. A
+ * missing record is kept as "not found" for `RelationSettings.lookupMissTtlMs` (`cas.1.1`, entity-26).
  */
+/** An entry of the local lookup cache: a lookup, or none for a missing record. */
+interface LookupEntry {
+  readonly lookup: DisplayLookup | undefined;
+  readonly until: number;
+}
+
+/** The key of "not found" in both lookup caches, in place of a language: `!` is no language tag. */
+const MISSING_LANGUAGE = '!';
+
 class LookupCache {
-  // key -> language -> entry; a Map keeps the insertion order, so the oldest go first.
-  private readonly _entries = new Map<
-    string,
-    Map<string, { lookup: DisplayLookup; until: number }>
-  >();
+  // key -> language -> entry; a Map keeps the insertion order, so the oldest go first. A missing
+  // record has one entry under `MISSING_LANGUAGE` and no lookup.
+  private readonly _entries = new Map<string, Map<string, LookupEntry>>();
   private _size = 0;
 
   /** The cached lookup, or `undefined`. */
   get(entity: string, iso: string, id: string, language: string): DisplayLookup | undefined {
+    return this._valid(entity, iso, id, language)?.lookup;
+  }
+
+  /** Whether the record is cached as missing ("not found"). */
+  isMissing(entity: string, iso: string, id: string): boolean {
+    return this._valid(entity, iso, id, MISSING_LANGUAGE) !== undefined;
+  }
+
+  /** Keeps a lookup. */
+  set(entity: string, iso: string, language: string, lookup: DisplayLookup): void {
+    const { lookupCacheTtlMs } = settings.get(RelationSettings);
+    this._keep(this._key(entity, iso, lookup.id), language, lookup, lookupCacheTtlMs);
+  }
+
+  /** Keeps "not found" for a record, in every language. */
+  setMissing(entity: string, iso: string, id: string): void {
+    const { lookupMissTtlMs } = settings.get(RelationSettings);
+    this._keep(this._key(entity, iso, id), MISSING_LANGUAGE, undefined, lookupMissTtlMs);
+  }
+
+  /** The entry of a language while it lives; an outlived one forgets the record. */
+  private _valid(
+    entity: string,
+    iso: string,
+    id: string,
+    language: string,
+  ): LookupEntry | undefined {
     const entry = this._entries.get(this._key(entity, iso, id))?.get(language);
     if (entry === undefined) {
       return undefined;
@@ -294,22 +328,32 @@ class LookupCache {
       this.clear(entity, iso, id);
       return undefined;
     }
-    return entry.lookup;
+    return entry;
   }
 
-  /** Keeps a lookup. */
-  set(entity: string, iso: string, language: string, lookup: DisplayLookup): void {
+  /** Keeps one entry; a lookup and "not found" of one record never stand side by side. */
+  private _keep(
+    key: string,
+    language: string,
+    lookup: DisplayLookup | undefined,
+    ttlMs: number,
+  ): void {
     const { lookupCacheTtlMs, lookupCacheMax } = settings.get(RelationSettings);
-    if (lookupCacheTtlMs <= 0 || lookupCacheMax <= 0) {
+    if (ttlMs <= 0 || lookupCacheTtlMs <= 0 || lookupCacheMax <= 0) {
       return;
     }
-    const key = this._key(entity, iso, lookup.id);
+    const known = this._entries.get(key);
+    const isMissing = lookup === undefined;
+    // A new key, or one of the other kind (a lookup over "not found", or the other way), starts anew.
     const byLanguage =
-      this._entries.get(key) ?? new Map<string, { lookup: DisplayLookup; until: number }>();
+      known?.has(MISSING_LANGUAGE) !== isMissing ? new Map<string, LookupEntry>() : known;
+    if (byLanguage !== known) {
+      this._size -= known?.size ?? 0;
+    }
     if (!byLanguage.has(language)) {
       this._size++;
     }
-    byLanguage.set(language, { lookup, until: Date.now() + lookupCacheTtlMs });
+    byLanguage.set(language, { lookup, until: Date.now() + ttlMs });
     this._entries.delete(key);
     this._entries.set(key, byLanguage);
     while (this._size > lookupCacheMax) {
@@ -368,7 +412,9 @@ const log = logger.named('leyyo.entity.SharedLookupCache');
  * service under its own prefix. One key per record holds its lookups by language:
  * `<prefix>:<entity>:<isolation>:lookup:<id>`, `<entity>` the FQN with every part in kebab-case
  * (`velo.shop.order-line`), `<isolation>` the values joined with `.` (`-` for a global
- * entity), each encoded by `entityNames.keyPart`, so no value can stand for two. Missing records are never kept (a missing source is named `?{id}`).
+ * entity), each encoded by `entityNames.keyPart`, so no value can stand for two. A missing record
+ * is kept as `{ "!": true }` for `RelationSettings.lookupMissTtlMs` (`cas.1.1`, entity-26); its view
+ * names it `?{id}`.
  *
  * The writer retires the key after every write of the record (`retire`): the value goes and the
  * key refuses readers' writes for `LOOKUP_GUARD_SECONDS`, so a read that started before the write
@@ -431,6 +477,28 @@ class SharedLookupCache {
     return out;
   }
 
+  /** Whether a value read is "not found" (`writeMissing`). */
+  isMissing(lookups: SharedLookups): boolean {
+    return Object.hasOwn(lookups, MISSING_LANGUAGE);
+  }
+
+  /** Keeps "not found" for records the source did not have; a retired key refuses it. */
+  async writeMissing(
+    conn: CacheBase,
+    entity: string,
+    iso: string,
+    ids: readonly string[],
+  ): Promise<void> {
+    const ttl = Math.ceil(settings.get(RelationSettings).lookupMissTtlMs / 1000);
+    if (ttl <= 0 || ids.length === 0) {
+      return;
+    }
+    const value = JSON.stringify({ [MISSING_LANGUAGE]: true });
+    await this._call(entity, () =>
+      Promise.all(ids.map((id) => conn.setIfNewer(this.key(entity, iso, id), value, 0, ttl))),
+    );
+  }
+
   /** The lookups of a cached value, or `undefined` when it is not JSON of an object. */
   private _parse(value: string): SharedLookups | undefined {
     let parsed: unknown;
@@ -462,14 +530,17 @@ class SharedLookupCache {
     }
     await this._call(entity, () =>
       Promise.all(
-        lookups.map((lookup) =>
-          conn.setIfNewer(
+        lookups.map((lookup) => {
+          // A record cached as missing and found now starts its languages anew.
+          const kept = known.get(lookup.id);
+          const languages = kept === undefined || this.isMissing(kept) ? {} : kept;
+          return conn.setIfNewer(
             this.key(entity, iso, lookup.id),
-            JSON.stringify({ ...known.get(lookup.id), [language]: lookup }),
+            JSON.stringify({ ...languages, [language]: lookup }),
             0,
             ttl,
-          ),
-        ),
+          );
+        }),
       ),
     );
   }

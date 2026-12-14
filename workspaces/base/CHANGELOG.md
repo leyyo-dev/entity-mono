@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.103 (2026-12-14)
+
+The lookup caches keep "not found"; a recover and an insert of a given id clear it (entity-26)
+
 ## 2.0.102 (2026-12-14)
 
 Lookups hold only stored fields of the record and are read with them alone (entity-604)

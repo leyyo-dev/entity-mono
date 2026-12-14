@@ -55,6 +55,7 @@
   "leyyo.entity.RelationSettings.lookupCacheMax": "2.0.0",
   "leyyo.entity.RelationSettings.lookupCacheTtlMs": "2.0.0",
   "leyyo.entity.RelationSettings.lookupEvents": "2.0.0",
+  "leyyo.entity.RelationSettings.lookupMissTtlMs": "2.0.0",
   "leyyo.entity.RelationSettings.partSize": "2.0.0",
   "leyyo.entity.RelationSettings.sharedLookupCache": "2.0.0",
   "leyyo.entity.RelationSettings.sharedLookupCacheTtlMs": "2.0.0",
