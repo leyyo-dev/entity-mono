@@ -233,7 +233,8 @@ export interface ListWindow {
    * Only these dotted paths of each record, read from the store alone (`id` always comes too):
    * `['name', 'brand.id']`. A record of an older schema is read whole, upgraded, then cut, so the
    * paths are those of the current schema. For reads that need a few fields, like the lookups
-   * (`lookupSelect`); `views` needs whole records.
+   * (`lookupSelect`). `views` takes such records too: it fills the refs of the paths read and
+   * answers the fields computed on read that were selected (a list with `fields`).
    */
   readonly select?: readonly string[];
 }

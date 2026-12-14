@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.101 (2026-12-14)
+
+Say that views take records cut by select (entity-605)
+
 ## 2.0.100 (2026-12-14)
 
 Take FieldIssues from @leyyo/core, shared with the input-stage checks (common-1429)
