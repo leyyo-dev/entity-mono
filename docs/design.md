@@ -402,14 +402,14 @@ Built on the field registry of `@leyyo/core` (`@Field`, `@Pii`, validators); eve
 ```ts
 @Entity('velo.catalog.Bike', { isolation: ['tenant'], mode: 'historical' })
 class Bike {
-  @Field('text')
+  @Field('leyyo.core.PlainText')
   @Filterable()
   @Sortable()
   name!: string;
-  @Field('text')
+  @Field('leyyo.core.PlainText')
   @Unique()
   code!: string;
-  @Field('text')
+  @Field('leyyo.core.PlainText')
   @Derived((d) => slug(d.name), { from: ['name'], when: 'insert' })
   slug!: string;
   @Relation(() => Brand, { mode: 'current' })
@@ -462,7 +462,7 @@ class Status {
   @I18n()
   @InLookup('name')
   title!: I18nText;
-  @Field('text | undefined')
+  @Field('leyyo.core.PlainText | undefined')
   @InLookup('icon')
   icon?: string;
 }
@@ -566,7 +566,7 @@ total!: MoneyDimension<ExchangeCurrency>;
 Built on 2026-11-06. `@DateParts()` on a date field stores its parts next to it, so lists and reports filter and group by them without date functions (and ClickHouse gets plain columns, 12.1):
 
 ```ts
-@Field('text')
+@Field('leyyo.core.PlainText')
 @DateParts()
 @Filterable()
 saleDate!: string;
@@ -823,7 +823,7 @@ logged (`info`) with the caller and the id, never the values.
 
 - `_trashId` instead of `isDeleted`: it names the delete operation. Recovering a trash brings back exactly what that operation deleted; records deleted earlier by other operations stay in the trash.
 - **Trash is an entity of its own**: `id`, system fields, the root record (entity and id), the count. It lives in the isolation of the deleted records and has no soft delete itself.
-- Cascades are declared on the relation: `cascade`, `restrict` (the owner cannot be deleted while it has children), `detach`. A cascade never leaves its isolation.
+- What a delete does to the owners is declared on the relation or the entity (`onDelete`: `keep`, the default, `mark` or `cascade`; 4.3.3, which says why `restrict` and `detach` are left out). A cascade never leaves its isolation.
 - Every read gets `_trashId` missing, next to the isolation. A live document never carries the field, not even `null`:
 
   | Store              | Not trashed                        |
@@ -832,7 +832,7 @@ logged (`info`) with the caller and the id, never the values.
   | MongoDB            | `{ _trashId: { $exists: false } }` |
   | PostgreSQL `jsonb` | `NOT (doc ? '_trashId')`           |
 
-- Trashed records are read only through `repo.trashed(trashId)`.
+- Trashed records are read only through `repo.listTrash(request, window)`: a page of the trashed records with their trash ids, filtered and sorted like `list` (no search text), under the query filter of the call and the permission `<entity FQN>:trash`. `repo.findTrashId(id)` gives the trash id of one record, which `repo.recover(trashId)` takes.
 - Trashing clears the record's cache keys, links and unique key documents.
 - Recovery checks unique values first; when one is taken, nothing is recovered and the conflict is reported.
 - Purging the trash (built on 2026-11-06): a trashed record waits `trashRetentionDays` of its entity, else `TrashSettings.retentionDays` (30), counted from its trash record's `createdAt`. Every `EntityWorker` runs `repo.purgeTrash()` for every repository at the start and every `TrashSettings.intervalMs` (an hour); a second pod finds nothing to do. It removes the records of each expired trash record that are still in that trash (a record recovered or trashed again since stays), then the trash record. The records cascaded with them have no trash record of their own; they follow through `entity.record-removed`. `repo.purgeTrash(before)` removes earlier, e.g. from a job.
@@ -873,7 +873,7 @@ class BikeRepo extends Repo<Bike> {
 
 - The entity knows nothing about stores; the repository joins entity, db and cache. One entity can later have a Couchbase and a ClickHouse repository.
 - Connections are named and set up once; repositories pick them by name. Databases and caches are not providers (`prv.6.1`); this package sets the shape for them.
-- Public methods (about this set): `get`, `find`, `getMany`, `exists`, `getBy`, `findBy`, `filter`, `count`, `insert`, `replace`, `update`, `set`, `unset`, `upsert`, `trash`, `recover`, `remove`, `lookup`, `lookups`, `view`, `views`, `ref`, `refs` (2026-11-08), `refsByCode` (2026-11-08), `ref` (2026-11-08).
+- Public methods (the main ones): reads `get`, `find`, `getMany`, `exists`, `getBy`, `findBy`, `list` (a page with its filter, sort and count; `{ select }` cuts the records), `report`, `across` (a read-only view over isolations: `find`, `get`, `getMany`, `exists`, `list`, `lookups`); writes `insert`, `replace`, `update` (`unset` is its option: the fields it clears), `upsert`, `setInternal` (the internal fields, never checked against the field rules), `trash`, `recover`, `remove`; the trash `listTrash`, `findTrashId`, `purgeTrash`; the answers `view`, `views`, `viewOf`, `lookup`, `lookups`, `lookupSelect`, `ref`, `refs`, `refsByCode` (2026-11-08), `urn`. There is no `filter`, `count` or `set`: a list counts as it pages, and a write of internal fields is `setInternal`.
 - One key type and one options object (`{ cache: false }`, ...) replace the primary/secondary, cached/uncached (`$`) and `ignoreCheck` variants of the legacy code.
 - Store details (`field`, `value`, `rows`, raw SQL) stay inside the driver.
 - Errors are the error classes of `@leyyo/core`; a driver wraps its library's errors with `from`.
