@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import type { BaseError } from '@leyyo/core';
+import type { BaseError, FieldIssues } from '@leyyo/core';
 import {
   defineNamespace,
   DeveloperError,
@@ -12,14 +12,7 @@ import {
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { uuidTool } from '@leyyo/util-uuid';
-import {
-  Entity,
-  entityContext,
-  Repo,
-  repositories,
-  type EntityDocument,
-  type FieldIssues,
-} from '@leyyo/entity';
+import { Entity, entityContext, Repo, repositories, type EntityDocument } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { openStores } from './stores.ts';
 
@@ -158,7 +151,7 @@ describe('field errors of the before hooks', () => {
     repositories.$testReset();
     const error = await testTool.rejectionOf(new BadPathRepo().insert({ note: 'x' }));
     assert.ok(error instanceof DeveloperError);
-    assert.equal(error.code, 'leyyo.entity.issues.invalid-path');
+    assert.equal(error.code, 'leyyo.core.issues.invalid-path');
     repositories.$testReset();
     baskets = new BasketRepo();
   });

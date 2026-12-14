@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.100 (2026-12-14)
+
+Take FieldIssues from @leyyo/core, shared with the input-stage checks (common-1429)
+
 ## 2.0.99 (2026-12-14)
 
 Start the entity loops in @OnServe (common-1774); count repositories as users of their record-store connection

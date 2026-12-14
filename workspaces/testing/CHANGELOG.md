@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.13 (2026-12-14)
+
+Take FieldIssues from @leyyo/core, shared with the input-stage checks (common-1429)
+
 ## 2.0.12 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

@@ -136,7 +136,6 @@ export {
   type RelationRole,
 } from '@leyyo/entity-types';
 export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
-export type { FieldIssues } from './field-issues.ts';
 export {
   Repo,
   type BulkOptions,

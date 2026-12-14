@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { Field, UnprocessableContentError, ValidationError, type BaseError } from '@leyyo/core';
+import {
+  Field,
+  UnprocessableContentError,
+  ValidationError,
+  type BaseError,
+  type FieldIssues,
+} from '@leyyo/core';
 import {
   Entity,
   ENTITY_TOPICS,
@@ -12,7 +18,6 @@ import {
   Repo,
   type EntityDocument,
   type EntityFileHook,
-  type FieldIssues,
   type FilesEventData,
 } from '@leyyo/entity';
 import type { StoreCollection, StoreWhere } from '@leyyo/record';

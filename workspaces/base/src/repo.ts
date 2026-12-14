@@ -27,6 +27,8 @@ import {
   type DtoClass,
   type ErrorParams,
   type TransitionMap,
+  FieldIssueList,
+  type FieldIssues,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
 import { cache, type CacheBase } from '@leyyo/cache';
@@ -74,7 +76,6 @@ import { searchCopy } from './search-copy.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
-import { FieldIssueList, type FieldIssues } from './field-issues.ts';
 import { AcrossDeniedError } from './errors/across-denied.error.ts';
 import { ExchangeRateMissingError } from './errors/exchange-rate-missing.error.ts';
 import { FilterFieldError } from './errors/filter-field.error.ts';
