@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, test } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
+  Derived,
   Entity,
   entityContext,
   entityMeta,
@@ -11,12 +12,15 @@ import {
   InLookup,
   Repo,
   repositories,
+  Rollup,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 
 /** The key of a developer error thrown by the call, or `undefined`. */
 @Entity('test.lookup.Status', {
-  lookup: { color: (d) => (d['isActive'] === true ? '#2e7d32' : '#c62828') },
+  lookup: {
+    color: { from: ['isActive'], compute: (d) => (d['isActive'] === true ? '#2e7d32' : '#c62828') },
+  },
 })
 class Status {
   @Field('leyyo.core.PlainText')
@@ -33,7 +37,9 @@ class Status {
 }
 
 @Entity('test.lookup.Person', {
-  lookup: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
+  lookup: {
+    name: { from: ['first', 'last'], compute: (d) => `${String(d['first'])} ${String(d['last'])}` },
+  },
 })
 class Person {
   @Field('leyyo.core.PlainText')
@@ -107,7 +113,7 @@ describe('lookup spec', () => {
   test('[entity-t233] refuses a key given twice, an unknown key and a field that is not a text', () => {
     assert.equal(
       testTool.codeOf(() => {
-        @Entity('test.lookup.Twice', { lookup: { icon: () => 'x' } })
+        @Entity('test.lookup.Twice', { lookup: { icon: { from: ['icon'], compute: () => 'x' } } })
         class Twice {
           @Field('leyyo.core.PlainText')
           @InLookup('icon')
@@ -137,6 +143,107 @@ describe('lookup spec', () => {
 });
 
 describe('lookups', () => {
+  test('[entity-t874] a lookup reads only stored fields of the record: no @Rollup, no @Derived of when read, no unknown field', () => {
+    const refused = (make: () => unknown, field: string): void => {
+      const error = testTool.errorOf(make) as { code?: string; params?: Record<string, unknown> };
+      assert.equal(error.code, 'leyyo.entity.invalid-lookup', field);
+      assert.equal(error.params?.['field'], field);
+    };
+    @Entity('test.lookup.Counted')
+    class Counted {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText | undefined')
+      shelf?: string;
+    }
+    refused(() => {
+      @Entity('test.lookup.Shelf')
+      class Shelf {
+        @Field('leyyo.core.PlainText')
+        id!: string;
+        @Field('leyyo.core.PlainText | undefined')
+        @Rollup(() => Counted, { via: 'shelf', fn: 'count' })
+        @InLookup('name')
+        books?: string;
+      }
+      return entityMeta.of(Shelf);
+    }, 'books');
+    refused(() => {
+      @Entity('test.lookup.Aged')
+      class Aged {
+        @Field('leyyo.core.PlainText')
+        id!: string;
+        @Field('leyyo.core.PlainText')
+        born!: string;
+        @Field('leyyo.core.PlainText | undefined')
+        @Derived((d) => String(d['born']), { from: ['born'], when: 'read' })
+        @InLookup('name')
+        age?: string;
+      }
+      return entityMeta.of(Aged);
+    }, 'age');
+    refused(() => {
+      @Entity('test.lookup.Ghost', {
+        lookup: { name: { from: ['nickname'], compute: () => 'x' } },
+      })
+      class Ghost {
+        @Field('leyyo.core.PlainText')
+        id!: string;
+      }
+      return entityMeta.of(Ghost);
+    }, 'nickname');
+    refused(() => {
+      @Entity('test.lookup.ShelfName', {
+        lookup: { name: { from: ['title', 'books'], compute: () => 'x' } },
+      })
+      class ShelfName {
+        @Field('leyyo.core.PlainText')
+        id!: string;
+        @Field('leyyo.core.PlainText')
+        title!: string;
+        @Field('number | undefined')
+        @Rollup(() => Counted, { via: 'shelf', fn: 'count' })
+        books?: number;
+      }
+      return entityMeta.of(ShelfName);
+    }, 'books');
+    // A stored derived value changes only when its record is written: it may be in the lookup.
+    @Entity('test.lookup.Slugged')
+    class Slugged {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText')
+      title!: string;
+      @Field('leyyo.core.PlainText | undefined')
+      @Derived((d) => String(d['title']).toLowerCase(), { from: ['title'], when: 'always' })
+      @InLookup('name')
+      slug?: string;
+    }
+    assert.equal(entityMeta.of(Slugged).lookup.fields.name, 'slug');
+  });
+
+  test('[entity-t875] a computed lookup key names the fields it reads', () => {
+    for (const lookup of [
+      { name: () => 'x' },
+      { name: { compute: () => 'x' } },
+      { name: { from: [], compute: () => 'x' } },
+      { name: { from: ['first'] } },
+    ]) {
+      assert.equal(
+        testTool.codeOf(() => {
+          @Entity('test.lookup.Shape', { lookup: lookup as never })
+          class Shape {
+            @Field('leyyo.core.PlainText')
+            first!: string;
+          }
+          return entityMeta.of(Shape);
+        }),
+        'leyyo.entity.invalid-lookup',
+        JSON.stringify(Object.keys(lookup.name)),
+      );
+    }
+  });
+
   test('[entity-t234] fills the fixed keys; texts in the caller language; empty keys are left out', async () => {
     const active = await statuses.insert({
       id: 'on',
@@ -156,6 +263,35 @@ describe('lookups', () => {
       color: '#2e7d32',
     });
     testMatch.same(statuses.lookup(passive), { id: 'off', name: 'Kapalı', color: '#c62828' });
+  });
+
+  test('[entity-t873] lookups read only the lookup fields from the store, never whole records, in the order of the ids', async () => {
+    await people.insert({ id: 'p7', first: 'Grace', last: 'Hopper' });
+    await people.insert({ id: 'p8', first: 'Alan', last: 'Turing' });
+    const found = vi.spyOn(
+      Repo.prototype as unknown as {
+        _readFound(records: unknown, select: readonly string[] | undefined): Promise<unknown[]>;
+      },
+      '_readFound',
+    );
+    const whole = vi.spyOn(
+      Repo.prototype as unknown as { _getMany(ids: unknown): Promise<unknown[]> },
+      '_getMany',
+    );
+    try {
+      testMatch.same(await people.lookups(['p8', 'gone', 'p7']), [
+        { id: 'p8', name: 'Alan Turing' },
+        { id: 'p7', name: 'Grace Hopper' },
+      ]);
+      assert.equal(whole.mock.calls.length, 0);
+      testMatch.same(
+        found.mock.calls.map((c) => c[1]),
+        [['id', 'first', 'last']],
+      );
+    } finally {
+      found.mockRestore();
+      whole.mockRestore();
+    }
   });
 
   test('[entity-t235] a computed name, a name field, or the id', async () => {

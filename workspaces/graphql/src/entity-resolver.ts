@@ -467,7 +467,7 @@ export function EntityResolver(
         limit: input.limit,
         offset: input.offset,
         scope: 'suggest',
-        ...(select === undefined ? {} : { select }),
+        select,
       });
       return HttpList.of(
         page.items.map((d) => r.lookup(d)),

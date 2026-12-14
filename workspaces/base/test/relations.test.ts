@@ -493,7 +493,7 @@ describe('one read per target', () => {
       tags: [{ id: 'red' }, { id: 'blue' }],
       supplier: { id: 's1' },
     });
-    const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
+    const reads = vi.spyOn(Repo.prototype, 'lookups');
     remoteCalls.length = 0;
     const [first, second] = await products.views([a, b]);
     testMatch.same(first?.['brand'], {
@@ -770,7 +770,7 @@ describe('the shared lookup cache and lookup events', () => {
     await forgetLocal('test.relations.Brand', brand['id'] as string, { tenant: 't1' });
     await forgetLocal('test.relations.Supplier', 's1', { tenant: 't1' });
     await forgetLocal('test.relations.Country', 'TR');
-    const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
+    const reads = vi.spyOn(Repo.prototype, 'lookups');
     remoteCalls.length = 0;
     const [view] = await products.views([product]);
     assert.equal((view?.['brand'] as EntityDocument)['name'], 'Shared');
@@ -848,7 +848,7 @@ describe('the shared lookup cache and lookup events', () => {
         testMatch.someOf(['test.relations.brand.lookup-changed']),
       );
       await products.views([product]);
-      const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
+      const reads = vi.spyOn(Repo.prototype, 'lookups');
       await products.views([product]);
       assert.equal(reads.mock.calls.length, 0);
       await broker.publish('test.relations.brand.lookup-changed', {
@@ -1022,7 +1022,7 @@ describe('the shared lookup cache and lookup events', () => {
       });
       await broker.drain();
       assert.equal(await lookups.get(freshKey), undefined);
-      const reads = vi.spyOn(Repo.prototype as unknown as Unfiltered, '_getMany');
+      const reads = vi.spyOn(Repo.prototype, 'lookups');
       await products.views([owner]);
       testMatch.same(
         reads.mock.calls.map((c) => c[0]),

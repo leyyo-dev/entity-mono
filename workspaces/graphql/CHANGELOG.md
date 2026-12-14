@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-14)
+
+Lookups hold only stored fields of the record and are read with them alone (entity-604)
+
 ## 2.0.36 (2026-12-11)
 
 entity: traits of an entity, and the immutable trait (no changes, deletes or trash; no write routes or mutations)

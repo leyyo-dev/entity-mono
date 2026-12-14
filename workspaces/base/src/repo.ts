@@ -1503,15 +1503,18 @@ export abstract class Repo<
   }
 
   /**
-   * The paths a lookup is made of (`id` and the lookup fields), for `list(..., { select })`;
-   * `undefined` when a lookup key is computed: its function may read any field.
+   * The paths a lookup is made of (`id`, the lookup fields and the `from` fields of the computed
+   * keys), for `list(..., { select })` and the reads of `lookups`.
    */
-  lookupSelect(): readonly string[] | undefined {
+  lookupSelect(): readonly string[] {
     const { fields, computed } = this.definition.lookup;
-    if (Object.keys(computed).length > 0) {
-      return undefined;
-    }
-    return ['id', ...Object.values(fields)];
+    return [
+      ...new Set([
+        'id',
+        ...Object.values(fields),
+        ...Object.values(computed).flatMap((c) => c.from),
+      ]),
+    ];
   }
 
   /**
@@ -3690,7 +3693,7 @@ export abstract class Repo<
       const field = fields[key];
       const value =
         compute !== undefined
-          ? compute(this._lookupSource(doc))
+          ? compute.compute(this._lookupSource(doc))
           : field === undefined
             ? undefined
             : this._text(doc[field]);
@@ -3710,9 +3713,40 @@ export abstract class Repo<
    * The lookups of the ids, in their order; missing ones are left out. Without the query filter: the
    * lookups that views and reports show of their relations (the local lookup source). A caller's ids
    * (`POST .../lookups`) are read with `getMany`, which has the filter.
+   * Only the fields of the lookup are read from the store (`lookupSelect`), in parts of
+   * `RelationSettings.partSize`, never the record cache: this is what the lookup caches ask for
+   * the ids they miss, and they keep the answer (entity-604).
    */
   async lookups(ids: readonly (string | number)[]): Promise<DisplayLookup[]> {
-    return (await this._getMany(ids)).flatMap((d) => (d === undefined ? [] : [this.lookup(d)]));
+    const keys = ids.map(String);
+    const wanted = [...new Set(keys.filter((id) => this._isId(id)))];
+    if (wanted.length === 0) {
+      return [];
+    }
+    const iso = this._iso();
+    const select = this.lookupSelect();
+    const paths = [...new Set(['id', '_schema', ...select])];
+    const col = this._collection();
+    const parts = await Promise.all(
+      partsOf(wanted).map(async (part) => {
+        // An id is stored as it was given, a number or a text; a ref names it as a text, so an
+        // integer is looked for in both forms.
+        const values = part.flatMap((id) =>
+          /^-?\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? [id, Number(id)] : [id],
+        );
+        const records = await col.find({
+          where: [...this._baseWhere(iso), { path: 'id', op: 'in', values }],
+          limit: values.length,
+          select: paths,
+        });
+        return this._readFound(records, select);
+      }),
+    );
+    const found = new Map(parts.flat().map((d) => [String(d['id']), d]));
+    return keys.flatMap((id) => {
+      const doc = found.get(id);
+      return doc === undefined ? [] : [this.lookup(doc)];
+    });
   }
 
   /**
@@ -3855,7 +3889,9 @@ export abstract class Repo<
     // A computed name reads no private field of the record: the document leaves the service.
     const name =
       compute !== undefined
-        ? compute(this._lookupSource(values, encryptedFields.privateOf(this.cls, this.definition)))
+        ? compute.compute(
+            this._lookupSource(values, encryptedFields.privateOf(this.cls, this.definition)),
+          )
         : field === undefined
           ? id
           : values[field];
@@ -4731,7 +4767,9 @@ export abstract class Repo<
       const compute = computed[key];
       const field = fields[key];
       if (compute !== undefined) {
-        return compute(this._lookupSource(current)) !== compute(this._lookupSource(next));
+        return (
+          compute.compute(this._lookupSource(current)) !== compute.compute(this._lookupSource(next))
+        );
       }
       return field !== undefined && JSON.stringify(current[field]) !== JSON.stringify(next[field]);
     });

@@ -345,11 +345,12 @@ describe('reads', () => {
     const items = (result.data?.['bikes'] as { items: unknown[] }).items;
     assert.equal(items.length, 6);
     // The page (its records and its total), then the models once: brand, model and fits of all
-    // six bikes, and the brands nested in the models, are read once per target entity.
+    // six bikes, and the brands nested in the models, are read once per target entity, the models
+    // with their lookup fields only (a find with select, entity-604).
     testMatch.same(storeReads(), {
       'bikes.find': 1,
       'bikes.count': 1,
-      'models.getMany': 1,
+      'models.find': 1,
     });
     // The three brands of the six bikes in one call of the remote.
     testMatch.same(
@@ -366,8 +367,9 @@ describe('reads', () => {
     testMatch.same(storeReads(), {
       'bikes.find': 1,
       'bikes.count': 1,
-      // The lookups of the views, then the records of modelRecord.
-      'models.getMany': 2,
+      // The lookups of the views (their fields only), then the records of modelRecord.
+      'models.find': 1,
+      'models.getMany': 1,
     });
   });
 });

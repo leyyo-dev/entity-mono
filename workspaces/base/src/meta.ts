@@ -1057,8 +1057,12 @@ class EntityMetaImpl implements EntityMeta {
 
   /**
    * The lookup spec: each key from one field or one function; `name` from the `name` field when
-   * nothing else gives it.
-   * @throws {DeveloperError} `leyyo.entity.invalid-lookup` for a key given twice.
+   * nothing else gives it. A lookup holds only stored fields of the record itself, which change
+   * only when the record is written: the lookup caches and the refs embedded in other services
+   * are cleared by that write, and a lookup is read with only its fields (entity-604).
+   * @throws {DeveloperError} `leyyo.entity.invalid-lookup` for a key given twice, and for an
+   * `@InLookup` field or a `from` field that is a `@Rollup`, a `@Derived` of `when: 'read'` or no
+   * field of the entity.
    */
   private _lookup(
     cls: AnyClass,
@@ -1067,11 +1071,18 @@ class EntityMetaImpl implements EntityMeta {
   ): LookupSpec {
     const computed = options.lookup ?? {};
     const byKey: Partial<Record<LookupKey, string>> = {};
+    const entity = getFqn(cls) ?? cls.name;
+    for (const [key, spec] of Object.entries(computed)) {
+      for (const name of spec.from) {
+        this._checkLookupSource(entity, key, name, fields, cls);
+      }
+    }
     for (const field of fields.values()) {
       const key = field.lookupKey;
       if (key === undefined) {
         continue;
       }
+      this._checkLookupSource(entity, key, field.name, fields, cls);
       if (byKey[key] !== undefined || computed[key] !== undefined) {
         throw new DeveloperError(
           'leyyo.entity.invalid-lookup',
@@ -1095,6 +1106,49 @@ class EntityMetaImpl implements EntityMeta {
       (key) => key !== 'name' && (byKey[key] !== undefined || computed[key] !== undefined),
     );
     return { fields: byKey, computed, isDisplay };
+  }
+
+  /**
+   * A field a lookup key reads: `id`, or a field of the entity (its first segment for a dotted
+   * path) that is stored as the record is written: no `@Rollup` (it changes with the records of
+   * another entity, so the lookups cached and embedded elsewhere would go stale) and no `@Derived`
+   * of `when: 'read'` (never stored; it would need its sources read too).
+   * @throws {DeveloperError} `leyyo.entity.invalid-lookup`.
+   */
+  private _checkLookupSource(
+    entity: string,
+    key: string,
+    path: string,
+    fields: ReadonlyMap<string, EntityField>,
+    cls: AnyClass,
+  ): void {
+    const name = path.split('.')[0] ?? path;
+    if (name === 'id') {
+      return;
+    }
+    const field = fields.get(name);
+    const problem =
+      field?.rollup !== undefined
+        ? 'is a @Rollup: it changes with the records of another entity'
+        : field?.derived?.when === 'read'
+          ? "is a @Derived of when: 'read': it is never stored"
+          : field === undefined && !fieldsOf(cls).some((f) => f.name === name)
+            ? 'is no field of the entity'
+            : undefined;
+    if (problem === undefined) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.entity.invalid-lookup',
+      `${entity}: the lookup key ${key} reads ${path}, which ${problem}`,
+      {
+        entity,
+        key,
+        field: path,
+        hint: 'A lookup is cached and embedded in other records and services, and cleared only when its record is written; it is read with only its own fields. So it holds stored fields of the record itself.',
+        fix: `Show ${path} in the record or a view instead, or take the lookup key from a stored field of the record (a @Derived of when 'always' stores a computed value).`,
+      },
+    );
   }
 
   /** The code field of an entity: the first one; `verify` refuses a second. */

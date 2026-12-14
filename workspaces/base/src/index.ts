@@ -30,6 +30,7 @@ export {
   type DerivedOptions,
   type EntityDocument,
   type EntityOptions,
+  type LookupCompute,
   type EnumDefinition,
   type EnumOptions,
   type ExchangeOptions,

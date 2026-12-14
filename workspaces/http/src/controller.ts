@@ -318,7 +318,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     ): Promise<HttpList<DisplayLookup>> {
       const r = repo();
       // A lookup search looks at the high and middle fields only.
-      // Only the fields of a lookup are read (all of them when a lookup key is computed).
+      // Only the fields of a lookup are read (with the `from` fields of a computed key).
       const select = r.lookupSelect();
       const where = optionsWhere(entity, input, optionNames, ctx);
       const page = await r.list(
@@ -330,7 +330,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
           limit: input.limit,
           offset: input.offset,
           scope: 'suggest',
-          ...(select === undefined ? {} : { select }),
+          select,
         },
       );
       return HttpList.of(
@@ -367,7 +367,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
           limit: input.limit,
           offset: input.offset,
           scope: 'suggest',
-          ...(select === undefined ? {} : { select: [...select, parent] }),
+          select: [...select, parent],
         },
       );
       const ids = page.items.map((d) => String(d['id']));

@@ -342,7 +342,10 @@ describe('encrypted fields', () => {
   test('[entity-t727] a computed lookup key reads no encrypted field', async () => {
     @Entity('test.encrypted.Vault', {
       lookup: {
-        name: (d) => `${d['label'] as string}/${(d['pin'] as string | undefined) ?? 'none'}`,
+        name: {
+          from: ['label', 'pin'],
+          compute: (d) => `${d['label'] as string}/${(d['pin'] as string | undefined) ?? 'none'}`,
+        },
       },
     })
     class Vault {

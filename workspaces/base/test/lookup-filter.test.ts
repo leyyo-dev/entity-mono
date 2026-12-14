@@ -31,7 +31,7 @@ class Country {
 
 @Entity('test.lookup-filter.Brand', {
   mode: 'current',
-  lookup: { color: () => '#2e7d32' },
+  lookup: { color: { from: ['id'], compute: () => '#2e7d32' } },
 })
 class Brand {
   @Field('leyyo.core.PlainText')

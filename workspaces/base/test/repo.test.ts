@@ -696,10 +696,7 @@ describe('filled views', () => {
     const brand = await brands.insert({ name: 'Globex', country: { id: 'TR' } });
     const a = await products.insert({ name: 'Kettle', code: 'K1', brand: { id: brand['id'] } });
     const b = await products.insert({ name: 'Toaster', code: 'T1', brand: { id: brand['id'] } });
-    const reads = vi.spyOn(
-      Repo.prototype as unknown as { _getMany(ids: readonly unknown[]): Promise<unknown[]> },
-      '_getMany',
-    );
+    const reads = vi.spyOn(Repo.prototype, 'lookups');
     const [first, second] = await products.views([a, b]);
     testMatch.same(first?.['brand'], {
       id: brand['id'],
@@ -1093,10 +1090,15 @@ describe('projected reads', () => {
     testMatch.same(page.items, [{ id: 'old2', label: 'From v1 too' }]);
   });
 
-  test('[entity-t333] lookupSelect names the fields of a lookup; a computed lookup key reads all', () => {
+  test('[entity-t333] lookupSelect names the fields of a lookup and the from fields of a computed key', () => {
     testMatch.same(brands.lookupSelect(), ['id', 'name']);
     @Entity('test.repo.Person', {
-      lookup: { name: (d) => `${String(d['first'])} ${String(d['last'])}` },
+      lookup: {
+        name: {
+          from: ['first', 'last'],
+          compute: (d) => `${String(d['first'])} ${String(d['last'])}`,
+        },
+      },
     })
     class Person {
       @Field('leyyo.core.PlainText')
@@ -1111,7 +1113,11 @@ describe('projected reads', () => {
         super(Person, { collection: 'notes' });
       }
     }
-    assert.equal((repositories.find(Person) ?? new PersonRepo()).lookupSelect(), undefined);
+    testMatch.same((repositories.find(Person) ?? new PersonRepo()).lookupSelect(), [
+      'id',
+      'first',
+      'last',
+    ]);
   });
 });
 

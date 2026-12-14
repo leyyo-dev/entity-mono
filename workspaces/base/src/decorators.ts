@@ -38,6 +38,17 @@ registry.defineCategory('entity');
 export type EntityDocument = Record<string, unknown>;
 
 /** Options of `@Entity`. */
+/** A lookup key computed from the record: the fields it reads, and the function. */
+export interface LookupCompute {
+  /** The fields of the record `compute` reads; the lookup is read with only these. */
+  readonly from: readonly string[];
+  /** The value of the key; empty or `undefined` leaves it out. */
+  readonly compute: (doc: EntityDocument) => string | undefined;
+}
+
+/**
+ *
+ */
 export interface EntityOptions {
   /** Isolation dimensions, e.g. `['tenant']`; every query and key is limited to the caller's values. */
   readonly isolation?: readonly string[];
@@ -60,13 +71,14 @@ export interface EntityOptions {
   /** The step to each version above 1, keyed by the version it produces. */
   readonly upgrades?: Readonly<Record<number, (doc: EntityDocument) => void>>;
   /**
-   * Lookup keys computed from the document, e.g. `{ name: (d) => \`${d.first} ${d.last}\`` }` or a
-   * color from a status; a key comes from a function here or from one `@InLookup` field, not both.
-   * A display key (`icon`, `color`, `bgColor`, `url`) puts the entity on `DisplayLookup`.
+   * Lookup keys computed from the document, each with the fields it reads:
+   * `{ name: { from: ['first', 'last'], compute: (d) => \`${d.first} ${d.last}\`` } }` or a color
+   * from a status; a key comes from a function here or from one `@InLookup` field, not both. A
+   * display key (`icon`, `color`, `bgColor`, `url`) puts the entity on `DisplayLookup`. A lookup is
+   * read with only its fields, so `from` names every field `compute` reads: stored fields of the
+   * record itself, never a `@Rollup` or a `@Derived` of `when: 'read'` (entity-604).
    */
-  readonly lookup?: Readonly<
-    Partial<Record<LookupKey, (doc: EntityDocument) => string | undefined>>
-  >;
+  readonly lookup?: Readonly<Partial<Record<LookupKey, LookupCompute>>>;
   /**
    * System dates whose parts are stored next to them, like `@DateParts` fields:
    * `['createdAt']` writes `createdAtParts`.
@@ -275,15 +287,22 @@ function checkEntity(options: EntityOptions): void {
       fix: "@Entity(FQN, { traits: ['immutable'] }), without softDelete.",
     });
   }
-  for (const [key, compute] of Object.entries(options.lookup ?? {})) {
-    if (!(LookupKeyItems as readonly string[]).includes(key) || typeof compute !== 'function') {
+  for (const [key, spec] of Object.entries(options.lookup ?? {})) {
+    const given = spec as Partial<LookupCompute> | undefined;
+    if (
+      !(LookupKeyItems as readonly string[]).includes(key) ||
+      typeof given?.compute !== 'function' ||
+      !Array.isArray(given.from) ||
+      given.from.length === 0 ||
+      !given.from.every((f) => typeof f === 'string' && f !== '')
+    ) {
       throw new DeveloperError(
         'leyyo.entity.invalid-lookup',
-        `lookup maps name, icon, color, bgColor or url to a function; ${key} is not one`,
+        `lookup maps name, icon, color, bgColor or url to { from, compute }; ${key} is not one`,
         {
           key,
-          hint: 'A lookup has the fixed fields id and name, and a display lookup icon, color, bgColor and url; each computed one is a function of the document.',
-          fix: 'Use one of the keys with a function: @Entity(fqn, { lookup: { name: (d) => `${d.first} ${d.last}` } }).',
+          hint: 'A lookup has the fixed fields id and name, and a display lookup icon, color, bgColor and url; each computed one is a function of the document with the fields it reads, so the lookup is read with only those.',
+          fix: "Use one of the keys with the fields it reads: @Entity(fqn, { lookup: { name: { from: ['first', 'last'], compute: (d) => `${d.first} ${d.last}` } } }).",
         },
       );
     }

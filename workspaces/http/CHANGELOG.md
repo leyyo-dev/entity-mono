@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.59 (2026-12-14)
+
+Lookups hold only stored fields of the record and are read with them alone (entity-604)
+
 ## 2.0.58 (2026-12-13)
 
 Raise the floor of @leyyo/entity in entity-http to the rollup types

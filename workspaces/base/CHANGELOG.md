@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.102 (2026-12-14)
+
+Lookups hold only stored fields of the record and are read with them alone (entity-604)
+
 ## 2.0.101 (2026-12-14)
 
 Say that views take records cut by select (entity-605)

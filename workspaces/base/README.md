@@ -89,6 +89,13 @@ stripeCustomerId!: string;
   describes (entity-t814). The DTO describes the values for a form; a write does not check them.
 - Each target is read once per write, view list or report (`getMany` in parts of 500, reads of a
   tick joined, the call's `asl.memo`, a local lookup cache of 5 minutes: `RelationSettings`; entity-t272, entity-t273).
+- A lookup holds only stored fields of its record, and a view list reads only those: the lookups the
+  caches miss are read with `select` (`lookupSelect()`: `id`, the `@InLookup` fields and the `from`
+  fields of a computed key), past the record cache (entity-t873). A computed key names what it reads:
+  `@Entity(fqn, { lookup: { name: { from: ['first', 'last'], compute: (d) => ... } } })`.
+  `@InLookup` on a `@Rollup` or a `@Derived` of `when: 'read'`, or a `from` naming one, is refused
+  (`leyyo.entity.invalid-lookup`): the caches and the refs elsewhere are cleared only when the
+  record itself is written (entity-t874, entity-t875).
 - Lookups can be shared by the pods of a service through a cache connection of `@leyyo/cache`, each
   service with its own prefix:
   `{ "leyyo.entity.RelationSettings": { "sharedLookupCache": "lookups", "lookupEvents": true } }`, with
@@ -369,7 +376,7 @@ more per isolation value (`tenant=t1`; a value too long for a purpose goes in as
 `tenant#sha256=<hex>`, entity-t726); every read unprotects it. A payload written before
 2026-12-02 has the one purpose `entity.<entity FQN>.<field>`: it is still read, and written with
 the chain at the record's next write (entity-t725). A computed lookup key
-(`@Entity(fqn, { lookup: { name: (d) => ... } })`) gets the record without its `@Encrypted` and
+(`@Entity(fqn, { lookup: { name: { from: ['first', 'last'], compute: (d) => ... } } })`) gets the record without its `@Encrypted` and
 `@Secret` fields, and in a search lookup without any private field, since lookups go into other
 records, caches and search documents in clear (entity-t727). The store and the cache hold only the payload; records in
 memory, views, hooks and upgrades see the clear value.
