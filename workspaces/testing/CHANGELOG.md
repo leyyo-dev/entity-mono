@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.12 (2026-12-14)
+
+Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)
+
 ## 2.0.11 (2026-12-07)
 
 Move the record stores and their drivers to leyyo/record-mono; repositories run on @leyyo/record, EntityRepoHost checks them before RecordStoreHost
