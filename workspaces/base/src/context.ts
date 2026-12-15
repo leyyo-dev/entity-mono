@@ -83,6 +83,13 @@ export interface EntityContext {
    */
   isolation(name: string): string | undefined;
   /**
+   * The isolation values of the call, by name: those `runIn` gives and those its readers read
+   * (`use({ isolation })`), a name without a value left out; `undefined` without any. Never the
+   * identity: a job, a run or a timer that keeps them and runs in them later (`runIn`) acts in the
+   * tenant of the call, never as its user.
+   */
+  isolationValues(): Readonly<Record<string, string>> | undefined;
+  /**
    * Runs `work` with the given isolation values, which the readers are not asked for inside it:
    * a job or an event handler that writes a record of a known tenant (a timeout of
    * `@leyyo/flow-entity`) sets it here, since no call carries it. Names it leaves out are read as
@@ -159,6 +166,21 @@ class EntityContextImpl implements EntityContext {
       );
     }
     return reader();
+  }
+
+  isolationValues(): Readonly<Record<string, string>> | undefined {
+    const names = new Set([
+      ...Object.keys(this._given.getStore() ?? {}),
+      ...Object.keys(this._options.isolation ?? {}),
+    ]);
+    const values: Record<string, string> = {};
+    for (const name of names) {
+      const value = this.isolation(name);
+      if (value !== undefined && value !== '') {
+        values[name] = value;
+      }
+    }
+    return Object.keys(values).length === 0 ? undefined : values;
   }
 
   runIn<T>(isolation: Readonly<Record<string, string>>, work: () => Promise<T>): Promise<T> {

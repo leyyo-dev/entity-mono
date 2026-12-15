@@ -233,6 +233,9 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   which the readers are not asked for inside it: a job or an event handler that writes a record of
   a known tenant (a timeout of `@leyyo/flow-entity`) sets it there, since no call carries it.
   Names it leaves out are read as usual; the values hold for every await inside `work` only.
+- `entityContext.isolationValues()` gives the isolation values of the call (those of `runIn` and
+  of the readers, an empty one left out; `undefined` without any), never the identity: what a job,
+  a flow run or a saga keeps to run in later with `runIn` (entity-t880).
 - `entityContext.use({ client, user, actor, source, language, isolation })` tells the repositories
   where the caller is; `createdBy` / `updatedBy` are `{ user, client, actor, kind, source }`, each
   part left out when empty (`kind` is `asl.kind`, `source` the route, topic, job or command of the

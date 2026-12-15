@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.106 (2026-12-15)
+
+entityContext.isolationValues() (entity-713)
+
 ## 2.0.105 (2026-12-15)
 
 README: bounded retries of an unconditional write, an injectable outbox handler; docs on EntityOutbox (entity-795, entity-782)

@@ -46,4 +46,17 @@ describe('writes in a given isolation', () => {
     );
     assert.equal(nested, 'velo');
   });
+
+  test('[entity-t880] isolationValues gives the isolation of the call: the values of runIn and of the readers, none empty', async () => {
+    // The reader answers nothing here: no values.
+    assert.equal(entityContext.isolationValues(), undefined);
+    const inside = await entityContext.runIn({ tenant: 'velo', region: 'eu' }, () =>
+      Promise.resolve(entityContext.isolationValues()),
+    );
+    assert.deepEqual(inside, { tenant: 'velo', region: 'eu' });
+    const blank = await entityContext.runIn({ tenant: '' }, () =>
+      Promise.resolve(entityContext.isolationValues()),
+    );
+    assert.equal(blank, undefined);
+  });
 });
