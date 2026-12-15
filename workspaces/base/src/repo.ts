@@ -2025,7 +2025,11 @@ export abstract class Repo<
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     if (options.revision !== undefined && options.revision !== current['_revision']) {
-      throw new RevisionConflictError({ entity: this.definition.fqn, id });
+      throw new RevisionConflictError({
+        entity: this.definition.fqn,
+        id,
+        ...this._revisionParam(current['_revision']),
+      });
     }
     this._checkState('update', current as T);
     const issues = new FieldIssueList();
@@ -2110,7 +2114,11 @@ export abstract class Repo<
       this._transaction(async (tx) => {
         const read = await tx.get(col, key);
         if (read === undefined || read.value['_revision'] !== current['_revision']) {
-          throw new RevisionConflictError({ entity: this.definition.fqn, id });
+          throw new RevisionConflictError({
+            entity: this.definition.fqn,
+            id,
+            ...this._revisionParam(read?.value['_revision']),
+          });
         }
         await tx.replace(col, read, this._sealed(next));
         await this._removeKeys(tx, removed);
@@ -2179,7 +2187,11 @@ export abstract class Repo<
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     if (options.revision !== undefined && options.revision !== current['_revision']) {
-      throw new RevisionConflictError({ entity: this.definition.fqn, id });
+      throw new RevisionConflictError({
+        entity: this.definition.fqn,
+        id,
+        ...this._revisionParam(current['_revision']),
+      });
     }
     const next: EntityDocument = { ...current };
     if (value === undefined) {
@@ -4112,9 +4124,21 @@ export abstract class Repo<
    * Fails a delete when the caller read another revision of the record (`DeleteOptions.revision`).
    * @throws {RevisionConflictError} When `expected` is given and is not the record's revision.
    */
+  /**
+   * The `revision` param of a `RevisionConflictError`: the record's current revision, so a client
+   * knows what it lost to without reading the record again (entity-776); none when it is gone.
+   */
+  private _revisionParam(revision: unknown): { revision?: number } {
+    return typeof revision === 'number' ? { revision } : {};
+  }
+
   private _checkRevision(id: string, expected: number | undefined, record: EntityDocument): void {
     if (expected !== undefined && expected !== record['_revision']) {
-      throw new RevisionConflictError({ entity: this.definition.fqn, id });
+      throw new RevisionConflictError({
+        entity: this.definition.fqn,
+        id,
+        ...this._revisionParam(record['_revision']),
+      });
     }
   }
 
@@ -6287,7 +6311,11 @@ export abstract class Repo<
     await this._transaction(async (tx) => {
       const read = await tx.get(col, key);
       if (read === undefined || read.value['_revision'] !== current['_revision']) {
-        throw new RevisionConflictError({ entity: this.definition.fqn, id: String(current['id']) });
+        throw new RevisionConflictError({
+          entity: this.definition.fqn,
+          id: String(current['id']),
+          ...this._revisionParam(read?.value['_revision']),
+        });
       }
       await alongside(tx);
     });

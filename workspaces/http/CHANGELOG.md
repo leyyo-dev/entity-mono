@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.60 (2026-12-16)
+
+Name the revision a write lost to in a 409 and a 412, with an ETag (entity-776)
+
 ## 2.0.59 (2026-12-14)
 
 Lookups hold only stored fields of the record and are read with them alone (entity-604)

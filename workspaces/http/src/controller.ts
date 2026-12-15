@@ -589,7 +589,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     ): Promise<EntityDocument> {
       const r = repo();
       const changes = recordOf(input, ['id', 'revision', 'ifMatch']);
-      const replaced = await this._conditional(r, input, (options) =>
+      const replaced = await this._conditional(r, input, ctx, (options) =>
         r.replace(input.id, changes, options),
       );
       tagAnswer(ctx, replaced);
@@ -605,7 +605,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     ): Promise<EntityDocument> {
       const r = repo();
       const changes = recordOf(input, ['id', 'revision', 'ifMatch']);
-      const patched = await this._conditional(r, input, (options) =>
+      const patched = await this._conditional(r, input, ctx, (options) =>
         r.update(input.id, changes, options),
       );
       tagAnswer(ctx, patched);
@@ -615,9 +615,9 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      *
      */
-    override async remove(input: RevisionInput): Promise<void> {
+    override async remove(input: RevisionInput, ctx?: HandlerContext): Promise<void> {
       const r = repo();
-      await this._conditional(r, input, async (options) => {
+      await this._conditional(r, input, ctx, async (options) => {
         if (r.definition.hasSoftDelete) {
           await r.trash(input.id, options);
         } else {
@@ -642,6 +642,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     private async _conditional<T>(
       r: Repo,
       input: RevisionInput,
+      ctx: HandlerContext | undefined,
       write: (options: { readonly revision?: number }) => Promise<T>,
     ): Promise<T> {
       const isNamed =
@@ -651,10 +652,19 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         throw new RevisionRequiredError({ entity: r.definition.fqn, id: input.id });
       }
       if (input.ifMatch === undefined) {
-        return write(input.revision === undefined ? {} : { revision: input.revision });
+        try {
+          return await write(input.revision === undefined ? {} : { revision: input.revision });
+        } catch (e) {
+          this._lostTo(e, ctx);
+          throw e;
+        }
       }
-      const failed = (): RevisionPreconditionError =>
-        new RevisionPreconditionError({ entity: r.definition.fqn, id: input.id });
+      const failed = (revision?: unknown): RevisionPreconditionError =>
+        new RevisionPreconditionError({
+          entity: r.definition.fqn,
+          id: input.id,
+          ...(typeof revision === 'number' ? { revision } : {}),
+        });
       const named = entityTag.revisionsOf(input.ifMatch);
       // `?revision` and `If-Match` together hold only at a revision both name.
       const wanted =
@@ -681,10 +691,26 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       } catch (e) {
         // RFC 9110: with no current record an If-Match is false too.
         if (e instanceof RevisionConflictError || e instanceof RecordNotFoundError) {
-          throw failed();
+          throw failed(this._lostTo(e, ctx));
         }
         throw e;
       }
+    }
+
+    /**
+     * The revision a conflicting write lost to (`revision` of a `RevisionConflictError`), also set
+     * as the `ETag` of the error answer, so the client can retry with it without a read
+     * (entity-776); `undefined` for any other error.
+     */
+    private _lostTo(e: unknown, ctx: HandlerContext | undefined): unknown {
+      if (!(e instanceof RevisionConflictError)) {
+        return undefined;
+      }
+      const revision = e.params['revision'];
+      if (typeof revision === 'number') {
+        tagAnswer(ctx, { _revision: revision });
+      }
+      return revision;
     }
 
     /** Finds the trash of the record, then brings back what it holds. */

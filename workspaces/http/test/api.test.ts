@@ -489,6 +489,22 @@ describe('records', () => {
     assert.equal((await call('DELETE', `/${tag}`)).status, 204);
   });
 
+  test('[entity-t881] a 412 and a 409 name the revision the write lost to, also as the ETag', async () => {
+    const tag = (await call('POST', '', { name: 'Lost', code: 'L1' })).body['id'] as string;
+    await call('PATCH', `/${tag}`, { name: 'Lost 2' });
+    testMatch.like(await send('PATCH', `/${tag}`, { 'If-Match': '"rev-1"' }, { name: 'X' }), {
+      status: 412,
+      headers: { ETag: '"rev-2"' },
+      body: { params: { revision: 2 } },
+    });
+    testMatch.like(await send('PATCH', `/${tag}?revision=1`, {}, { name: 'X' }), {
+      status: 409,
+      headers: { ETag: '"rev-2"' },
+      body: { name: 'leyyo.entity.RevisionConflictError', params: { revision: 2 } },
+    });
+    assert.equal((await call('DELETE', `/${tag}`)).status, 204);
+  });
+
   test('[entity-t686] If-Match on a missing record is 412, even with *', async () => {
     testMatch.like(await send('PATCH', '/nope', { 'If-Match': '*' }, { name: 'X' }), {
       status: 412,

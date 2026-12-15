@@ -110,7 +110,9 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   compares strongly) or a `?revision` that `If-Match` does not name is 412,
   `RevisionPreconditionError`, and nothing is written. Several tags (`"rev-2", "rev-3"`) pass at
   any of them. Without `If-Match` a write behaves as before: unconditional, or `?revision` with
-  409 (`RevisionConflictError`) when it is stale. The tag names the record's state, not the bytes
+  409 (`RevisionConflictError`) when it is stale. Both name the revision the write lost to
+  (`params.revision`) and carry it as the answer's `ETag`, so a client retries with that tag
+  without reading the record again (entity-t881). The tag names the record's state, not the bytes
   of the answer: `fields`, `actions` and the caller's language cut the same record differently
   under one tag. A remote sends the headers through its inputs (`ifMatch`, `ifNoneMatch`). The
   `etag` option of `@leyyo/server` keeps this tag (it hashes only answers without an `ETag`).

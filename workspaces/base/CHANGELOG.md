@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.107 (2026-12-16)
+
+Name the revision a write lost to in a 409 and a 412, with an ETag (entity-776)
+
 ## 2.0.106 (2026-12-15)
 
 entityContext.isolationValues() (entity-713)
