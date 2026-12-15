@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.104 (2026-12-15)
+
+across(): ids and isolation values only at debug (entity-799)
+
 ## 2.0.103 (2026-12-14)
 
 The lookup caches keep "not found"; a recover and an insert of a given id clear it (entity-26)

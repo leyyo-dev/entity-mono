@@ -307,7 +307,8 @@ export interface AcrossOptions {
  * repository over the records of every isolation the view takes, each record with its isolation
  * fields. Every call asks `permissionCheck` of `@leyyo/core` for the permission `across` of the
  * entity (`<entity FQN>:across`, no fallback: without a security hook it is refused) and is logged
- * (`info`) with the caller and what it read. The query filter of the call still applies; trashed
+ * (`info`) with the caller, the names of the isolations and how many ids (the ids and the values
+ * only at `debug`). The query filter of the call still applies; trashed
  * records are not read; reads go to the store, past the cache. There are no writes.
  *
  * `isolation` of a read by id names the record's isolation; without it the ids are looked up in
@@ -987,21 +988,62 @@ export abstract class Repo<
   }
 
   /**
-   * Asks for the permission `across` of the entity (no fallback) and logs the read.
+   * Asks for the permission `across` of the entity (no fallback) and logs the read: at `info` the
+   * entity, the read, the caller, the names of the isolations and how many ids; the ids and the
+   * isolation values only at `debug`, since a given id can be personal data (an email) that the
+   * log does not know to mask (entity-799).
    * @throws {AcrossDeniedError} Without it.
    */
-  private _acrossAllowed(read: string, scope: readonly StoreWhere[] | 'none', what: object): void {
+  private _acrossAllowed(
+    read: string,
+    scope: readonly StoreWhere[] | 'none',
+    what: {
+      readonly ids?: readonly string[];
+      readonly isolation?: EntityIsolation;
+      readonly fields?: readonly string[];
+    },
+  ): void {
     const fqn = this.definition.fqn;
     if (!permissionCheck.has('across', fqn, { fallback: false })) {
       throw new AcrossDeniedError({ entity: fqn, permission: `${fqn}:across` });
     }
+    const { ids, isolation, fields } = what;
     log.info('records are read across isolations', {
       entity: fqn,
       read,
       caller: this._user(),
-      isolations: scope === 'none' ? 'none' : scope.length === 0 ? 'all' : scope,
-      ...what,
+      isolations: scope === 'none' ? 'none' : scope.length === 0 ? 'all' : this._scopeNames(scope),
+      ...(ids === undefined ? {} : { count: ids.length }),
+      ...(isolation === undefined ? {} : { isolation: Object.keys(isolation) }),
+      ...(fields === undefined ? {} : { fields }),
     });
+    if (log.isEnabled('debug') && (ids !== undefined || (scope !== 'none' && scope.length > 0))) {
+      log.debug('the ids and isolations read across isolations', {
+        entity: fqn,
+        read,
+        ...(scope === 'none' || scope.length === 0 ? {} : { scope }),
+        ...(ids === undefined ? {} : { ids }),
+        ...(isolation === undefined ? {} : { isolation }),
+      });
+    }
+  }
+
+  /** The names of the isolations in the conditions of a view (`branch`), without their values. */
+  private _scopeNames(scope: readonly StoreWhere[]): string[] {
+    const names = new Set<string>();
+    const walk = (where: readonly StoreWhere[]): void => {
+      for (const w of where) {
+        if ('or' in w) {
+          for (const branch of w.or) {
+            walk(Array.isArray(branch) ? branch : [branch]);
+          }
+        } else if ('path' in w) {
+          names.add(w.path.replace(/\.id$/, ''));
+        }
+      }
+    };
+    walk(scope);
+    return [...names].sort();
   }
 
   /** The records of the ids in a view, in their order; see `AcrossView`. */

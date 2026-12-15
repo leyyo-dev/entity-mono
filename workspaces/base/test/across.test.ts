@@ -1,6 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, logger, permissionCheck, type DeveloperError } from '@leyyo/core';
+import { config, Field, logger, permissionCheck, type DeveloperError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import {
@@ -162,7 +162,30 @@ describe('reads across isolations', () => {
       entity: veloFqns.rental,
       read: 'find',
       caller: { user: 'arjun-mehta', client: 'velo-ops' },
-      ids: [id],
+      isolations: ['branch'],
+      count: 1,
+    });
+  });
+
+  test('[entity-t879] the info line names no id and no isolation value; they are only at debug', async () => {
+    config.load({ sources: [testTool.source({ LOG_LEVEL: 'debug' })] });
+    onTestFinished(() => {
+      config.$testReset();
+    });
+    granted = [`${veloFqns.rental}:across`];
+    const lines = logger.$testCapture();
+    const [id = ''] = byBranch.get(kobenhavn) ?? [];
+    await rentals.across({ isolations: [{ branch: kobenhavn }] }).find(id, { branch: kobenhavn });
+    const info = lines.find((l) => l.message === 'records are read across isolations');
+    testMatch.like(info, { level: 'info' });
+    const text = JSON.stringify(info?.fields);
+    assert.ok(!text.includes(id), 'the id is not in the info line');
+    assert.ok(!text.includes(kobenhavn), 'the isolation value is not in the info line');
+    testMatch.like(info?.fields, { isolations: ['branch'], count: 1, isolation: ['branch'] });
+    const debug = lines.find((l) => l.message === 'the ids and isolations read across isolations');
+    testMatch.like(debug, {
+      level: 'debug',
+      fields: { ids: [id], isolation: { branch: kobenhavn } },
     });
   });
 });

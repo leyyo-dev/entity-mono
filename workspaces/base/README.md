@@ -364,8 +364,10 @@ await fleet.find(id); // uuid ids; a counter or given id needs its isolation: fi
 - `find`, `get`, `getMany`, `exists`, `list` (no search text) and `lookups`; no writes.
 - Every call asks `permissionCheck` of `@leyyo/core` for `<entity FQN>:across` with no fallback:
   without a security hook, or without the permission, it fails with `AcrossDeniedError` (403).
-- Every call is logged (`info`, `records are read across isolations`) with the caller and what it
-  read. The query filter of the call still applies; trashed records are not read.
+- Every call is logged (`info`, `records are read across isolations`) with the entity, the read,
+  the caller, the names of the isolations and how many ids; the ids and the isolation values only
+  at `debug` (`the ids and isolations read across isolations`), since a given id can be personal
+  data (an email) that the log does not know to mask (entity-t879). The query filter of the call still applies; trashed records are not read.
 - A global entity has no isolation to cross (`leyyo.entity.across-global`).
 
 An isolation value is never empty and never holds `::`, which joins the parts of a key: a call
