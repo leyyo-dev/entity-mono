@@ -575,12 +575,11 @@ directly. A few small community libraries exist; most teams write a table, a pol
 publisher by hand, or run Debezium as infrastructure.
 
 **What Leyyo offers.** Entity events are written to the `outbox` collection in the record's
-transaction; `OutboxRelay` publishes them in order and deletes them. Every pod may run a relay:
+transaction; the relay of the outbox publishes them in order and deletes them. Every pod may run a relay:
 claims under CAS keep one sender per event and the order per record.
 
 ```ts
-const relay = new OutboxRelay({ broker });
-entityLoops.add(relay); // started at @OnReady, stopped at @OnDrain
+EntityOutbox.create().configure({ broker: 'main' }).attach(); // its relay runs with the lifecycle
 ```
 
 **What it brings.**
@@ -590,7 +589,7 @@ entityLoops.add(relay); // started at @OnReady, stopped at @OnDrain
 - A failing event retries with backoff and is parked after `OutboxSettings.maxAttempts` (10),
   without blocking other records.
 - Without a broker the relay hands events to handlers in the process
-  (`new OutboxRelay({ handlers: [...] })`).
+  (`EntityOutbox.create().configure({ handlers: [...] }).attach()`).
 - Every write leaves its lifecycle event (2026-11-18, below), so every write is a transaction.
 
 **entity-u58** entity-t209, entity-t211, entity-t213, entity-t217, entity-t223
@@ -1287,7 +1286,9 @@ at most once per `TrashSettings.intervalMs`.
 ```ts
 const worker = new EntityWorker();
 entityLoops.add(worker);
-entityLoops.add(new OutboxRelay({ handlers: [worker] })); // without a broker
+EntityOutbox.create()
+  .configure({ handlers: [worker] })
+  .attach(); // without a broker
 // in the Workers `scheduled` handler
 await scheduledRounds.run({ at: new Date(controller.scheduledTime), cron: controller.cron });
 ```

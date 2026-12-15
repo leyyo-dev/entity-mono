@@ -201,8 +201,13 @@ stripeCustomerId!: string;
   (entity-t221). Every pod may run a relay: each claims an event under its CAS, by the record
   store's clock, before sending it (`leaseMs`, 60 s), so two relays never send one event at once
   (entity-t223, entity-t224). The broker is named (`broker: 'main'`, loaded with the first event)
-  or given; without one, `handlers` take the events in the process. A message written through the
-  outbox itself (`outboxes.get('main').in(tx)`, `tx` of the record store) goes into the same
+  or given; without one, `handlers` take the events in the process. A handler that is a class
+  of the container (it has `@Inject` fields, `HistoryKeeper` of a service) is taken from it in
+  `main.ts` with `container.get(...)` of `@leyyo/core`, which builds it with its dependencies;
+  `inject()` there throws `leyyo.core.di.no-context` (it works only in field initializers), and
+  `registry.get(...)` gives the class's record, not an instance:
+  `EntityOutbox.create().configure({ handlers: [container.get(HistoryKeeper)] }).attach()`.
+  A message written through the outbox itself (`outboxes.get('main').in(tx)`, `tx` of the record store) goes into the same
   collection.
 - A caller adds events of its own to a write, in the same transaction, keyed by the record's URN
   (`RecordOutboxEvent`): `repo.update(id, changes, { revision, events: [{ topic:
@@ -250,6 +255,11 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   20 concurrent `PATCH`es without a revision all land, the last one winning (nvl-t716, nvl-t719;
   entity-t785). A conflict comes out only after the last try. A write with a revision is never
   tried again: a stale one is 409 at once (entity-t786).
+  The tries are bounded, so a crowd on one record can still end in a conflict though no revision
+  was sent: measured on the memory store (nvl-t719), 50 writers at once gave 1-2
+  `RevisionConflictError` (409), 100 gave 12-16. Nothing is lost: a refused write left the record
+  as it was, and the caller may send it again. Raise `conflictRetries` for a record that many
+  callers write at once, or keep a counter elsewhere.
   It writes the same changes again on each try, so a value worked out from an earlier read
   (`update(id, { stock: read.stock - 1 })`) overwrites a newer one: 20 such sales at once can
   leave the stock 19 too high, without an error (nvl-t716). A change worked out from the record

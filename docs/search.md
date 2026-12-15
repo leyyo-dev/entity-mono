@@ -168,7 +168,7 @@ hook fails), next to today's fire-and-forget `emit`.
   `.record-recovered` and `.record-removed` topics of the entities with search fields from the hub
   of `@leyyo/core` (`shared` mode, since 2026-11-10; it consumed four shared topics in the group
   `entity-search` before) and delivers through the awaited `deliver` of core's `HookSet`. It is started by
-  the application, like `EntityWorker` (not by a host). Without a broker the outbox relay hands the events to the feeder in the process (`new OutboxRelay({ handlers: [new EntitySearchFeeder()] })`); a rejected event stays in the outbox and is tried again in the next round, in order (2026-11-08).
+  the application, like `EntityWorker` (not by a host). Without a broker the outbox relay hands the events to the feeder in the process (`EntityOutbox.create().configure({ handlers: [new EntitySearchFeeder()] }).attach()`); a rejected event stays in the outbox and is tried again in the next round, in order (2026-11-08).
 - `EntityHookHost` sends `announced` when the application is ready.
 - `searchIndexHook(engine, { index })` keeps two indexes in an engine of `@leyyo/search`:
   `entity_search` (high, middle and every other text) and `entity_search_suggest` (high and
