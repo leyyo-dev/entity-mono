@@ -54,7 +54,7 @@ import {
   EntityCacheSettings,
   lookupSources,
 } from '@leyyo/entity';
-import { RecordCollection, recordStores, StoreCollection } from '@leyyo/record';
+import { RecordCollection, recordStores, StoreChangedError, StoreCollection } from '@leyyo/record';
 import type { Stored } from '@leyyo/entity-types';
 import { retryTool } from '@leyyo/util-retry';
 import { applySchema, openStores } from './stores.ts';
@@ -2141,6 +2141,45 @@ describe('work of the caller in the transaction of a write', () => {
 });
 
 describe('unconditional writes', () => {
+  test('[entity-t883] trash and remove without a revision are tried again after a write conflict of the store; with one they fail at once (entity-792)', async () => {
+    const conflict = (): Promise<boolean> =>
+      Promise.reject(new StoreChangedError({ key: 'k', collection: 'products' }));
+    // The private steps run the store's transaction: a conflict there is the store's own.
+    const inner = products as unknown as {
+      _trashIn: () => Promise<boolean>;
+      _removeIn: () => Promise<boolean>;
+    };
+    const trashed = await products.insert({ name: 'Gone', code: 'GN1' });
+    const trashIn = vi.spyOn(inner, '_trashIn').mockImplementationOnce(conflict);
+    try {
+      assert.equal(typeof (await products.trash(trashed['id'] as string)), 'string');
+      assert.equal(trashIn.mock.calls.length, 2);
+    } finally {
+      trashIn.mockRestore();
+    }
+    const removed = await products.insert({ name: 'Gone', code: 'GN2' });
+    const removeIn = vi.spyOn(inner, '_removeIn').mockImplementationOnce(conflict);
+    try {
+      await products.remove(removed['id'] as string);
+      assert.equal(removeIn.mock.calls.length, 2);
+    } finally {
+      removeIn.mockRestore();
+    }
+    await assert.rejects(products.get(removed['id'] as string), RecordNotFoundError);
+    // With a revision the caller decides: the conflict is RevisionConflictError, at once.
+    const kept = await products.insert({ name: 'Kept', code: 'GN3' });
+    const always = vi.spyOn(inner, '_trashIn').mockImplementation(conflict);
+    try {
+      await assert.rejects(
+        products.trash(kept['id'] as string, { revision: kept._revision ?? 0 }),
+        RevisionConflictError,
+      );
+      assert.equal(always.mock.calls.length, 1);
+    } finally {
+      always.mockRestore();
+    }
+  });
+
   test('[entity-t785] concurrent updates without a revision all land, each one read again after a conflict', async () => {
     const item = await products.insert({ name: 'Counter', code: 'CNT' });
     const id = item['id'] as string;

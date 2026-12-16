@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.108 (2026-12-16)
+
+trash and remove without a revision are tried again after a store write conflict (entity-792)
+
 ## 2.0.107 (2026-12-16)
 
 Name the revision a write lost to in a 409 and a 412, with an ETag (entity-776)

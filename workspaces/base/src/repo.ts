@@ -2308,20 +2308,58 @@ export abstract class Repo<
     this._checkId(id);
     const trashId = randomUUID();
     const filter = await this._filter('write');
-    if (
-      !(await this._trashIn(
-        this._iso(),
-        String(id),
-        trashId,
-        true,
-        filter,
-        'delete',
-        options.revision,
-      ))
-    ) {
+    const isMoved = await this._deleteRetried(id, options.revision, 'trash', () =>
+      this._trashIn(this._iso(), String(id), trashId, true, filter, 'delete', options.revision),
+    );
+    if (!isMoved) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     return trashId;
+  }
+
+  /**
+   * Runs a delete (`trash`, `remove`). Another write that changed the record in the store's
+   * transaction meanwhile (`StoreChangedError`, a write conflict of MongoDB) is
+   * `RevisionConflictError`; without a revision the delete reads the record again and is tried
+   * again, a few times with a random wait (`RevisionSettings`), as `update` is (entity-792). With
+   * a revision it fails at once.
+   * @throws {RevisionConflictError} With a revision, or after the last try.
+   */
+  private async _deleteRetried<R>(
+    id: string | number,
+    revision: number | undefined,
+    verb: string,
+    once: () => Promise<R>,
+  ): Promise<R> {
+    const guarded = async (): Promise<R> => {
+      try {
+        return await once();
+      } catch (e) {
+        if (e instanceof StoreChangedError) {
+          throw RevisionConflictError.from(e, { entity: this.definition.fqn, id });
+        }
+        throw e;
+      }
+    };
+    if (revision !== undefined) {
+      return guarded();
+    }
+    const retry = settings.get(RevisionSettings);
+    return retryTool.run(guarded, {
+      times: Math.max(0, Math.trunc(retry.conflictRetries)),
+      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
+      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
+      jitter: 'full',
+      isRetryable: (e) => e instanceof RevisionConflictError,
+      onRetry: ({ attempt, delayMs }) => {
+        log.debug(`an unconditional ${verb} met another write; it is tried again`, {
+          entity: this.definition.fqn,
+          id,
+          attempt,
+          delayMs,
+        });
+      },
+    });
   }
 
   /**
@@ -2457,17 +2495,10 @@ export abstract class Repo<
     this._refuseImmutable('remove');
     this._checkId(id);
     const filter = await this._filter('write');
-    if (
-      !(await this._removeIn(
-        this._iso(),
-        String(id),
-        undefined,
-        false,
-        filter,
-        'delete',
-        options.revision,
-      ))
-    ) {
+    const isRemoved = await this._deleteRetried(id, options.revision, 'remove', () =>
+      this._removeIn(this._iso(), String(id), undefined, false, filter, 'delete', options.revision),
+    );
+    if (!isRemoved) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
   }

@@ -258,6 +258,9 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   20 concurrent `PATCH`es without a revision all land, the last one winning (nvl-t716, nvl-t719;
   entity-t785). A conflict comes out only after the last try. A write with a revision is never
   tried again: a stale one is 409 at once (entity-t786).
+  `trash` and `remove` without a revision are tried the same way when another write changed the
+  record in the store's transaction (a write conflict of MongoDB, the store's CAS); with a
+  revision such a conflict is `RevisionConflictError` at once (entity-t883).
   The tries are bounded, so a crowd on one record can still end in a conflict though no revision
   was sent: measured on the memory store (nvl-t719), 50 writers at once gave 1-2
   `RevisionConflictError` (409), 100 gave 12-16. Nothing is lost: a refused write left the record
