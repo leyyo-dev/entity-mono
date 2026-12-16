@@ -132,7 +132,11 @@ export class ClickhouseRecordStore extends PooledRecordStore<ColumnarClickhouse>
       return await call();
     } catch (e) {
       if (e instanceof ColumnarUnavailableError || e instanceof ColumnarAuthenticationError) {
-        throw StoreUnavailableError.from(e, { store: this.name, ...params });
+        throw StoreUnavailableError.from(e, {
+          connection: this.name,
+          driver: this.tech,
+          ...params,
+        });
       }
       throw e;
     }
@@ -228,7 +232,12 @@ export class ClickhouseStoreCollection extends StoreCollection<string> {
   /** Checks the key, then writes; for one writer per key. */
   protected async writeNew(key: string, value: StoreValue): Promise<string | undefined> {
     if (await this.checkExists(key)) {
-      throw new StoreExistsError({ store: this.store.name, collection: this.name, key });
+      throw new StoreExistsError({
+        connection: this.store.name,
+        driver: this.store.tech,
+        collection: this.name,
+        key,
+      });
     }
     return this._write(key, value);
   }
@@ -404,7 +413,12 @@ export class ClickhouseStoreCollection extends StoreCollection<string> {
   private async _current(key: string, options: StoreWriteOptions): Promise<StoreRecord> {
     const found = await this.readOne(key);
     if (found === undefined) {
-      throw new StoreMissingError({ store: this.store.name, collection: this.name, key });
+      throw new StoreMissingError({
+        connection: this.store.name,
+        driver: this.store.tech,
+        collection: this.name,
+        key,
+      });
     }
     if (options.cas !== undefined && options.cas !== found.cas) {
       throw new StoreChangedError({ store: this.store.name, collection: this.name, key });

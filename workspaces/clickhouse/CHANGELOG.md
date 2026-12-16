@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-16)
+
+Area errors built here carry connection and driver (dsr.10.4)
+
 ## 2.0.37 (2026-12-11)
 
 entity: the outbox relay on @leyyo/outbox, applyEarly, makeDeclared
