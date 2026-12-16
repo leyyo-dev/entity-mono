@@ -65,8 +65,9 @@ export interface EntitySchemaOptions {
  * - The record collection of each repository: a unique index per `@Unique` field when the store
  *   enforces them (`capabilities.hasUniqueIndexes`; isolation, the field and its `with` fields,
  *   partial on "not trashed"), an index per filterable or sortable field (isolation first), one
- *   per related id the workers look records up by (`brand.id`), and one on `_trashId` for an
- *   entity with a trash.
+ *   per related id the workers look records up by (`brand.id`), and for an entity with a trash
+ *   one on `_trashId` and one for its trash list (isolation, `updatedAt`, `id`, partial on the
+ *   trashed records).
  * - The trash collection (`trashes`) of entities with a trash, by entity and time; the outbox
  *   collection (`outbox`) by time and by record key. Collections shared by several entities appear once.
  * - A list index (`isList`) per path of `useListPaths` in every record collection: the list fields
@@ -490,8 +491,8 @@ class EntitySchemaImpl implements EntitySchema {
 
   /**
    * The ordinary indexes of a record collection: per filterable or sortable field (isolation
-   * first), per related id a worker looks up, the trash id; the isolation alone when nothing else
-   * starts with it.
+   * first), per related id a worker looks up, the trash id and the trash list; the isolation alone
+   * when nothing else starts with it.
    */
   private _records(def: EntityDefinition, collection: string): StoreIndex[] {
     const iso = this._isolation(def);
@@ -521,6 +522,12 @@ class EntitySchemaImpl implements EntitySchema {
     }
     if (def.hasSoftDelete) {
       out.push(this._index(collection, ['_trashId']));
+      // The trash list (`listTrash`): the trashed records of an isolation, the last trashed first,
+      // partial on the trashed ones so the live records never weigh on it (entity-791).
+      out.push({
+        ...this._index(collection, [...iso, 'updatedAt', 'id']),
+        where: [{ path: '_trashId', op: 'not-undefined' }],
+      });
     }
     // The lists other packages query on every record (the record ACL), over their elements.
     for (const path of new Set([...this._lists.values()].flat())) {

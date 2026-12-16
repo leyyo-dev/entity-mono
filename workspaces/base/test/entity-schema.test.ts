@@ -178,6 +178,11 @@ describe('the plan', () => {
       { name: 'ix_brands_tenant_id_country_id', fields: ['tenant.id', 'country.id'] },
       { name: 'ix_brands_country_id', fields: ['country.id'] },
       { name: 'ix_brands_trash_id', fields: ['_trashId'] },
+      {
+        name: 'ix_brands_tenant_id_updated_at_id',
+        fields: ['tenant.id', 'updatedAt', 'id'],
+        where: [{ path: '_trashId', op: 'not-undefined' }],
+      },
     ]);
     testMatch.same(planned(plan, 'main', 'products')?.indexes, [
       {
@@ -189,6 +194,11 @@ describe('the plan', () => {
       { name: 'ix_products_tenant_id_name', fields: ['tenant.id', 'name'] },
       { name: 'ix_products_brand_id', fields: ['brand.id'] },
       { name: 'ix_products_trash_id', fields: ['_trashId'] },
+      {
+        name: 'ix_products_tenant_id_updated_at_id',
+        fields: ['tenant.id', 'updatedAt', 'id'],
+        where: [{ path: '_trashId', op: 'not-undefined' }],
+      },
     ]);
     testMatch.same(planned(plan, 'main', 'countries')?.indexes, [
       { name: 'ix_countries_name', fields: ['name'] },
@@ -199,6 +209,11 @@ describe('the plan', () => {
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'archive', 'notes')?.indexes, [
       { name: 'ix_notes_trash_id', fields: ['_trashId'] },
+      {
+        name: 'ix_notes_updated_at_id',
+        fields: ['updatedAt', 'id'],
+        where: [{ path: '_trashId', op: 'not-undefined' }],
+      },
     ]);
     testMatch.same(entitySchema.uniques(notes), [
       {
@@ -381,6 +396,11 @@ describe('list paths', () => {
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'archive', 'notes')?.indexes, [
       { name: 'ix_notes_trash_id', fields: ['_trashId'] },
+      {
+        name: 'ix_notes_updated_at_id',
+        fields: ['updatedAt', 'id'],
+        where: [{ path: '_trashId', op: 'not-undefined' }],
+      },
       { name: 'ix_notes_auth_allow_tokens', fields: ['_auth.allowTokens'], isList: true },
       { name: 'ix_notes_auth_deny_tokens', fields: ['_auth.denyTokens'], isList: true },
     ]);
@@ -402,6 +422,11 @@ describe('list paths', () => {
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'archive', 'notes')?.indexes, [
       { name: 'ix_notes_trash_id', fields: ['_trashId'] },
+      {
+        name: 'ix_notes_updated_at_id',
+        fields: ['updatedAt', 'id'],
+        where: [{ path: '_trashId', op: 'not-undefined' }],
+      },
       {
         name: 'ix_notes_auth_moving',
         fields: ['_auth.moving'],

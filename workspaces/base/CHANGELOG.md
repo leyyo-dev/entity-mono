@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.109 (2026-12-16)
+
+An index for the trash list, partial on the trashed records (entity-791)
+
 ## 2.0.108 (2026-12-16)
 
 trash and remove without a revision are tried again after a store write conflict (entity-792)

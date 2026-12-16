@@ -592,7 +592,8 @@ leyyo run entity.schema --store main  # only that record store (repeatable)
   enforces them (`capabilities.hasUniqueIndexes`): the isolation, the field and its `with`
   fields, partial on "not trashed" (`_trashId` missing); an index per filterable or sortable field,
   isolation first (not for lists and `@I18n` fields); one per related id the workers look owners
-  up by (`brand.id`); one on `_trashId` for an entity with a trash.
+  up by (`brand.id`); one on `_trashId` for an entity with a trash, and one for its trash list
+  (`listTrash`: the isolation, `updatedAt`, `id`, partial on the trashed records; entity-791).
 - The trash collection (`trashes`) by entity and time, the outbox (`outbox`) by time; a collection
   shared by several entities appears once.
 - Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` in snake_case
