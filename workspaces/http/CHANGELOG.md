@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.63 (2026-12-16)
+
+Raise the peer floors to the versions that export what the packages import
+
 ## 2.0.62 (2026-12-16)
 
 Take JSON Merge Patch on PATCH routes and allow seed ids inside a seed scope
