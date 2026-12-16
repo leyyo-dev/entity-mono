@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.112 (2026-12-16)
+
+A list may leave its count out and answer more instead of total (entity-36)
+
 ## 2.0.111 (2026-12-16)
 
 entity.schema plans an index for a filterable nested ref (entity-633)

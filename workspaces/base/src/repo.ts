@@ -237,6 +237,13 @@ export interface ListWindow {
    * answers the fields computed on read that were selected (a list with `fields`).
    */
   readonly select?: readonly string[];
+  /**
+   * `false` leaves the count out: the list reads one record past its `limit` and answers `more`
+   * instead of `total` (`pagination: { limit, offset, more }`), one query in place of two. For
+   * lists that page forward ("load more", an export) over a large table, where counting every
+   * match costs more than the page itself. Counted when left out.
+   */
+  readonly shouldCount?: boolean;
 }
 
 /** The rules of the actions for one call: see `repo.actionRules`. */
@@ -1210,6 +1217,16 @@ export abstract class Repo<
           pagination: { limit, offset, total: ordered.length },
         };
       }
+    }
+    if (window.shouldCount === false) {
+      // One record past the page tells whether more follow; it is not read or answered.
+      const found = await this._regexLimited(() =>
+        col.find({ where, orderBy, limit: limit + 1, offset, isConsistent, ...select }),
+      );
+      return {
+        items: await this._readFound(found.slice(0, limit), readPaths),
+        pagination: { limit, offset, more: found.length > limit },
+      };
     }
     const [records, total] = await this._regexLimited(() =>
       Promise.all([

@@ -686,6 +686,11 @@ field's `@Field` type:
   `InvalidFilterError` (422) with the problem (`level is a field of type number: it takes no
 starts`); a field that is not filterable or sortable is `FilterFieldError`. The window is
   corrected, never refused: `limit` 1–100 (20 when missing), `offset` 0–10 000 (entity-t338).
+- A list counts its matches next to its page (`find` and `count` together), which on a large table
+  costs more than the page. `repo.list(request, { shouldCount: false })` leaves the count out: it
+  reads one record past `limit` and answers `pagination: { limit, offset, more }`, without `total`
+  (entity-t885); for lists that page forward. A search text without a sort still answers `total`,
+  which it knows from its matches.
 - The field rules of `@leyyo/security` apply (`fieldGuard.viewerOf` of `@leyyo/core`, asked once
   per call): in a caller's call (HTTP, GraphQL, WebSocket, gRPC, MQTT, or one with a token) a
   filter, a sort, a report group, value, condition or column on a field the caller may not see is

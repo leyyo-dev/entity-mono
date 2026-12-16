@@ -555,6 +555,27 @@ describe('lists', () => {
     testMatch.same(found.pagination, { limit: 20, offset: 0, total: 1 });
   });
 
+  test('[entity-t885] a list that is not counted answers more instead of total, with one read', async () => {
+    const sorted = { orderBy: [{ name: 'name', direction: 'asc' as const }] };
+    const counted = await products.list(sorted, { limit: 1, isConsistent: true });
+    const total = counted.pagination.total ?? 0;
+    assert.ok(total >= 2);
+    const first = await products.list(sorted, { limit: 1, isConsistent: true, shouldCount: false });
+    testMatch.same(first.pagination, { limit: 1, offset: 0, more: true });
+    testMatch.same(
+      first.items.map((d) => d['id']),
+      counted.items.map((d) => d['id']),
+    );
+    const last = await products.list(sorted, {
+      limit: 1,
+      offset: total - 1,
+      isConsistent: true,
+      shouldCount: false,
+    });
+    testMatch.same(last.pagination, { limit: 1, offset: total - 1, more: false });
+    assert.equal(last.items.length, 1);
+  });
+
   test('[entity-t308] corrects the window and refuses other fields', async () => {
     const page = await products.list(
       { orderBy: [{ name: 'name', direction: 'asc' }] },
