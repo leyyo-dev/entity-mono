@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.111 (2026-12-16)
+
+entity.schema plans an index for a filterable nested ref (entity-633)
+
 ## 2.0.110 (2026-12-16)
 
 Test: record store errors carry connection and driver (dsr.10.4)

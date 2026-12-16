@@ -490,8 +490,8 @@ class EntitySchemaImpl implements EntitySchema {
   }
 
   /**
-   * The ordinary indexes of a record collection: per filterable or sortable field (isolation
-   * first), per related id a worker looks up, the trash id and the trash list; the isolation alone
+   * The ordinary indexes of a record collection: per filterable or sortable field and per nested
+   * ref whose hops are all filterable (isolation first), per related id a worker looks up, the trash id and the trash list; the isolation alone
    * when nothing else starts with it.
    */
   private _records(def: EntityDefinition, collection: string): StoreIndex[] {
@@ -505,6 +505,16 @@ class EntitySchemaImpl implements EntitySchema {
         continue;
       }
       out.push(this._index(collection, [...iso, path]));
+    }
+    // A nested ref a caller filters by (`brand.country.id`): every hop of its path is
+    // `@Filterable`, the owner's field and each field of the refs on the way (entity-633).
+    for (const p of entityMeta.graph().paths) {
+      const isFiltered = p.hops.every(
+        (h) => entityMeta.of(h.owner).fields.get(h.field)?.flags.isFilterable === true,
+      );
+      if (p.owner === def.cls && p.hops.length > 1 && !p.isMany && isFiltered) {
+        out.push(this._index(collection, [...iso, `${p.path}.id`]));
+      }
     }
     if (iso.length > 0 && out.length === 0) {
       out.push(this._index(collection, iso));

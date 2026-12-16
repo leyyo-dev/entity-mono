@@ -591,7 +591,9 @@ leyyo run entity.schema --store main  # only that record store (repeatable)
 - The record collection of each repository: a unique index per `@Unique` field where the store
   enforces them (`capabilities.hasUniqueIndexes`): the isolation, the field and its `with`
   fields, partial on "not trashed" (`_trashId` missing); an index per filterable or sortable field,
-  isolation first (not for lists and `@I18n` fields); one per related id the workers look owners
+  isolation first (not for lists and `@I18n` fields), and per nested ref whose every hop is
+  `@Filterable` (`brand.country.id` when `Product.brand` and `Brand.country` both are, the
+  country in the brand's ref; entity-t884); one per related id the workers look owners
   up by (`brand.id`); one on `_trashId` for an entity with a trash, and one for its trash list
   (`listTrash`: the isolation, `updatedAt`, `id`, partial on the trashed records; entity-791).
 - The trash collection (`trashes`) by entity and time, the outbox (`outbox`) by time; a collection
