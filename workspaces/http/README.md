@@ -57,26 +57,26 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
 export class BikeRemote extends BikeApi {}
 ```
 
-| Route                                      | Method        | Does                                                                                   |
-| ------------------------------------------ | ------------- | -------------------------------------------------------------------------------------- |
-| `GET /lookups?limit&offset`                | `lookups`     | a page of lookups                                                                      |
-| `POST /lookups`                            | `lookupsOf`   | the lookups of the ids in the body                                                     |
-| `GET /lookups/:id`                         | `lookup`      | one lookup                                                                             |
-| `GET /lookup-nodes?parentId&limit&offset`  | `lookupNodes` | one level of a tree: the children of `parentId`, the roots without it; only for a tree |
-| `POST /refs`                               | `refsOf`      | the refs of the ids in the body; for services                                          |
-| `POST /refs/find`                          | `refsByCode`  | the refs of the codes in the body; for services                                        |
-| `GET /refs/:id`                            | `ref`         | one ref; for services                                                                  |
-| `POST /filter?limit&offset&fields&actions` | `filter`      | a page of views that match the filter in the body                                      |
-| `GET /trash?limit&offset&fields`           | `trash`       | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; with a trash  |
-| `GET ?limit&offset&fields&actions`         | `list`        | a page of views                                                                        |
-| `POST`                                     | `create`      | inserts; 201                                                                           |
-| `GET /:id?fields&actions`                  | `one`         | one view with its `ETag`; 304 for an `If-None-Match` that names it                     |
-| `PUT /:id?revision`                        | `replace`     | replaces the declared fields; `If-Match`                                               |
-| `PATCH /:id?revision`                      | `patch`       | changes the given fields; `If-Match`                                                   |
-| `DELETE /:id?revision`                     | `remove`      | to the trash, or for good without one; 204; `If-Match`                                 |
-| `POST /:id/recover`                        | `recover`     | back from the trash with what its delete moved; 204; only with a trash                 |
-| `POST /:id/clone`                          | `clone`       | the clonable fields plus the body; 201                                                 |
-| `GET /:id/raw`                             | `raw`         | the record as stored, personal and secret values included; needs `<entity FQN>:raw`    |
+| Route                                      | Method        | Does                                                                                          |
+| ------------------------------------------ | ------------- | --------------------------------------------------------------------------------------------- |
+| `GET /lookups?limit&offset`                | `lookups`     | a page of lookups                                                                             |
+| `POST /lookups`                            | `lookupsOf`   | the lookups of the ids in the body                                                            |
+| `GET /lookups/:id`                         | `lookup`      | one lookup                                                                                    |
+| `GET /lookup-nodes?parentId&limit&offset`  | `lookupNodes` | one level of a tree: the children of `parentId`, the roots without it; only for a tree        |
+| `POST /refs`                               | `refsOf`      | the refs of the ids in the body; for services                                                 |
+| `POST /refs/find`                          | `refsByCode`  | the refs of the codes in the body; for services                                               |
+| `GET /refs/:id`                            | `ref`         | one ref; for services                                                                         |
+| `POST /filter?limit&offset&fields&actions` | `filter`      | a page of views that match the filter in the body                                             |
+| `GET /trash?limit&offset&fields`           | `trash`       | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; with a trash         |
+| `GET ?limit&offset&fields&actions`         | `list`        | a page of views                                                                               |
+| `POST`                                     | `create`      | inserts; 201                                                                                  |
+| `GET /:id?fields&actions`                  | `one`         | one view with its `ETag`; 304 for an `If-None-Match` that names it                            |
+| `PUT /:id?revision`                        | `replace`     | replaces the declared fields; `If-Match`                                                      |
+| `PATCH /:id?revision`                      | `patch`       | changes the given fields (a JSON Merge Patch with `application/merge-patch+json`); `If-Match` |
+| `DELETE /:id?revision`                     | `remove`      | to the trash, or for good without one; 204; `If-Match`                                        |
+| `POST /:id/recover`                        | `recover`     | back from the trash with what its delete moved; 204; only with a trash                        |
+| `POST /:id/clone`                          | `clone`       | the clonable fields plus the body; 201                                                        |
+| `GET /:id/raw`                             | `raw`         | the record as stored, personal and secret values included; needs `<entity FQN>:raw`           |
 
 Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy` with
 `user`, `client` and `actor` as lookups, `_revision`). The system parameters (the leyyo rule `pag`):
@@ -99,6 +99,29 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   `['create']` when the contract serves `create` and the caller holds `create` on the type
   (`permissionCheck`, the source `_actions` takes the type permissions from), `[]` otherwise;
   clone follows create (entity-t852, entity-t853).
+
+- `PATCH /:id` takes two media types (RFC 5789; entity-37, entity-t886 to entity-t890):
+  - `application/merge-patch+json`: a JSON Merge Patch (RFC 7396), applied by `Repo.merge` of
+    `@leyyo/entity` on the record as stored. `null` clears a field: removed when its type takes
+    `undefined` (`note?: string`), stored as `null` when it takes only `null`
+    (`memo!: string | null`), a 422 (`TypeMismatchError` at `$.name`) when it takes neither. An
+    object merges into the stored one member by member (`null` inside removes a member), an array
+    or a scalar replaces the value, a relation is replaced whole (a ref is named by its id). The
+    merged record passes every check of a write: types and field rules, the field access rules of
+    `@leyyo/security` (clearing is the `clear` operation: `@CanClear`, `@DenyClear`), immutable and
+    marked fields, transitions, hooks, refs, `If-Match` and `?revision`.
+  - `application/json` (and a call without `Content-Type`): as before, each given field replaces
+    its value whole (`Repo.update`). A `null` reaches the record only on a type with `| null`;
+    elsewhere the input type drops it and the field stays (security-mono base README, clearing).
+  - Anything else (`application/json-patch+json`, forms, text) is 415, `PatchMediaTypeError`, with
+    `Accept-Patch: application/merge-patch+json, application/json`, before the input is read.
+    JSON Patch (RFC 6902) is not taken yet.
+
+  The body passes the route's input type first, for both media types, so a merge patch of a
+  nested class whose own fields are required (`{ "address": { "city": "X" } }` with `street`
+  required) is 422 at the route, and so is a `null` inside a typed record; the `null`s the input
+  type drops on optional fields are put back before the merge. The API document describes both
+  media types on the operation and names them in `x-leyyo.patchMediaTypes`.
 
 - Conditional requests (RFC 9110): every single record a route answers (`GET /:id`, create,
   `PUT`, `PATCH`, clone) carries a strong `ETag` of the record's revision, `"rev-3"`. `GET /:id`

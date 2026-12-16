@@ -1,4 +1,5 @@
 import {
+  fieldsOf,
   Injectable,
   OnVerify,
   permissionCheck,
@@ -11,10 +12,12 @@ import { HTTP_REQUEST, HTTP_RESPONSE, HttpList, httpPrefer } from '@leyyo/common
 import {
   entityMeta,
   entityViews,
+  mergePatch,
   RecordNotFoundError,
   repositories,
   RevisionConflictError,
   RevisionRequiredError,
+  systemFieldsOf,
   type ActionRules,
   type EntityDocument,
   type EntityViewSpec,
@@ -50,6 +53,7 @@ import type {
 import { lookupOptionNames, revisionRoutes, servedRoutes, treeParentOf } from './api.ts';
 import type { EntityRoute } from './entity-route.ts';
 import { entityTag } from './entity-tag.ts';
+import { PatchMediaCheck, patchMedia } from './patch-media.ts';
 import { RevisionPreconditionError } from './revision-precondition.error.ts';
 
 /** Actions that never go into `_actions` (the leyyo rule `pag.4.2`). */
@@ -83,6 +87,49 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
   return Object.fromEntries(
     Object.entries(input).filter(([k, v]) => !drop.includes(k) && v !== undefined),
   );
+}
+
+/**
+ * The checked input of a merge patch with the `null`s of the body (`PatchBody.nulls`) put back (RFC 7396): the input
+ * pipeline of `@leyyo/core` reads a `null` on a type without `| null` as left out and drops it,
+ * while in a merge patch it clears the field. A `null` is put back only where the checked input
+ * still has the object around it, and at the top only for a field of the body (`fields`), so a
+ * member the input type dropped as unknown stays dropped.
+ */
+function withNulls(
+  input: EntityDocument,
+  body: Readonly<Record<string, unknown>> | undefined,
+  fields: ReadonlySet<string>,
+): EntityDocument {
+  const nested = (cast: unknown, raw: unknown): unknown => {
+    if (!mergePatch.isObject(cast) || !mergePatch.isObject(raw)) {
+      return cast;
+    }
+    const out: Record<string, unknown> = { ...cast };
+    for (const [name, value] of Object.entries(raw)) {
+      if (value === null) {
+        out[name] ??= null;
+      } else if (Object.hasOwn(out, name)) {
+        out[name] = nested(out[name], value);
+      }
+    }
+    return out;
+  };
+  if (!mergePatch.isObject(body)) {
+    return input;
+  }
+  const out: EntityDocument = { ...input };
+  for (const [name, value] of Object.entries(body)) {
+    if (!fields.has(name)) {
+      continue;
+    }
+    if (value === null) {
+      out[name] ??= null;
+    } else if (Object.hasOwn(out, name)) {
+      out[name] = nested(out[name], value);
+    }
+  }
+  return out;
 }
 
 /**
@@ -238,6 +285,19 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
   const refsByCodeSecurity = machineOnly('refsByCode');
   const refSecurity = machineOnly('ref');
   const rollupsOfSecurity = machineOnly('rollupsOf');
+  /** The media type check of `PATCH`, only when the contract serves it. */
+  const patchSecurity = servedAtDefine.has('patch') ? [PatchMediaCheck()] : [];
+  /** The fields of the body of a write: the entity's own, without its id and system fields. */
+  let fieldNames: ReadonlySet<string> | undefined;
+  const bodyFields = (): ReadonlySet<string> => {
+    const system = new Set(['id', ...systemFieldsOf(entity)]);
+    fieldNames ??= new Set(
+      fieldsOf(entity)
+        .map((f) => f.name)
+        .filter((n) => !system.has(n)),
+    );
+    return fieldNames;
+  };
   /** Applies the decorators in their written order (TC39 applies them bottom-up). */
   const all =
     (decorators: readonly UniversalDecorator[]): UniversalDecorator =>
@@ -597,16 +657,24 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     }
 
     /**
-     *
+     * By the media type of the body (RFC 5789): `application/merge-patch+json` is a JSON Merge
+     * Patch (RFC 7396, `Repo.merge`): `null` clears a field, an object merges into the stored
+     * one, an array replaces it; `application/json` (and a call without a body type) replaces each
+     * given field whole (`Repo.update`), as before. Any other type is 415 (`PatchMediaCheck`).
      */
+    @all(patchSecurity)
     override async patch(
       input: RevisionInput & EntityDocument,
       ctx?: HandlerContext,
     ): Promise<EntityDocument> {
       const r = repo();
+      // The check of the route reads the body type first (415 for another); this holds without it.
+      const body = patchMedia.bodyOf(ctx);
       const changes = recordOf(input, ['id', 'revision', 'ifMatch', '_revision']);
       const patched = await this._conditional(r, this._bodyRevision(r, input), ctx, (options) =>
-        r.update(input.id, changes, options),
+        body.kind === 'merge'
+          ? r.merge(input.id, withNulls(changes, body.nulls, bodyFields()), options)
+          : r.update(input.id, changes, options),
       );
       tagAnswer(ctx, patched);
       return r.viewOf(patched);

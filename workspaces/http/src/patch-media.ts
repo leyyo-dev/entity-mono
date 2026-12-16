@@ -1,0 +1,127 @@
+import { asl, defineCheck, token, type HandlerContext } from '@leyyo/core';
+import { HTTP_REQUEST, HTTP_RESPONSE } from '@leyyo/common-http';
+import { mergePatch } from '@leyyo/entity';
+import { PatchMediaTypeError } from './patch-media-type.error.ts';
+
+/** The media type of a JSON Merge Patch document. */
+const MERGE_PATCH = 'application/merge-patch+json';
+
+/** The media types a `PATCH` of an entity takes, in the order `Accept-Patch` names them. */
+const ACCEPTED: readonly string[] = [MERGE_PATCH, 'application/json'];
+
+/**
+ * What the body of a `PATCH` of an entity is (RFC 5789):
+ * - `merge`: `application/merge-patch+json`, a JSON Merge Patch (RFC 7396): `null` clears a field,
+ *   an object merges into the stored one, an array replaces (`Repo.merge` of `@leyyo/entity`);
+ * - `json`: `application/json`, or a call without a `Content-Type` (a call that did not come over
+ *   HTTP too): the given fields replace theirs whole (`Repo.update`).
+ * @internal
+ */
+interface PatchBody {
+  readonly kind: 'merge' | 'json';
+  /**
+   * The `null`s of a merge patch body and the objects around them, nothing else: the input
+   * pipeline drops a `null` on a type without `| null`, and this is where it is found again. Small
+   * on purpose: it rides in the call's context, the body does not.
+   */
+  readonly nulls?: Readonly<Record<string, unknown>>;
+}
+
+/** The body of the running `PATCH`, put into the call's context by `PatchMediaCheck`. */
+const PATCH_BODY = token<PatchBody>('leyyo.entity.http.PatchBody');
+
+/**
+ * The media types of a `PATCH` of an entity.
+ * @internal
+ */
+export interface PatchMedia {
+  /** The kind of a patch body by its `Content-Type`; `undefined` for a media type no PATCH takes. */
+  kindOf(contentType: string | undefined): PatchBody['kind'] | undefined;
+  /**
+   * What the body of the running call is: from the call's context, where the check of the route
+   * put it (a controller that overrides `patch` and calls `super.patch(input)` without the handler
+   * context finds it there too), else from the request; `json` for a call that is no HTTP request.
+   * @throws {PatchMediaTypeError} For a media type no PATCH takes; `Accept-Patch` names the others.
+   */
+  bodyOf(ctx: HandlerContext | undefined): PatchBody;
+  /** The value of `Accept-Patch`: the media types a PATCH takes. */
+  readonly accepted: string;
+}
+
+class PatchMediaImpl implements PatchMedia {
+  readonly accepted = ACCEPTED.join(', ');
+
+  kindOf(contentType: string | undefined): PatchBody['kind'] | undefined {
+    // Parameters (`charset`, `version`) say nothing of the kind of the document.
+    const base = (contentType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+    if (base === MERGE_PATCH) {
+      return 'merge';
+    }
+    return base === '' || base === 'application/json' ? 'json' : undefined;
+  }
+
+  bodyOf(ctx: HandlerContext | undefined): PatchBody {
+    const found = ctx?.find(PATCH_BODY) ?? asl.find(PATCH_BODY);
+    if (found !== undefined) {
+      return found;
+    }
+    const request = ctx?.find(HTTP_REQUEST);
+    if (request === undefined) {
+      return { kind: 'json' };
+    }
+    const type = request.headers['content-type'];
+    const kind = this.kindOf(type);
+    if (kind === undefined) {
+      ctx?.find(HTTP_RESPONSE)?.setHeader('Accept-Patch', this.accepted);
+      throw new PatchMediaTypeError({ mediaType: type ?? '', accepted: this.accepted });
+    }
+    if (kind === 'json') {
+      return { kind };
+    }
+    const nulls = this._nulls(request.body);
+    return nulls === undefined ? { kind } : { kind, nulls };
+  }
+
+  /** The `null`s of a value and the objects that lead to them; `undefined` when it has none. */
+  private _nulls(value: unknown): Record<string, unknown> | undefined {
+    if (!mergePatch.isObject(value)) {
+      return undefined;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [name, member] of Object.entries(value)) {
+      const inner = member === null ? null : this._nulls(member);
+      if (inner !== undefined) {
+        Object.defineProperty(out, name, { value: inner, enumerable: true, writable: true });
+      }
+    }
+    return Object.keys(out).length === 0 ? undefined : out;
+  }
+}
+
+/**
+ * The media types of a `PATCH` of an entity.
+ * @internal
+ */
+export const patchMedia: PatchMedia = new PatchMediaImpl();
+
+/**
+ * Refuses a `PATCH` body of a media type the route does not take with `PatchMediaTypeError`
+ * (415) and `Accept-Patch`, before the input is read: a JSON Patch array would otherwise end as a
+ * 422 of the input type, which tells the client nothing of the media type (RFC 5789 2.2). Keeps
+ * what the body is in the call's context for the handler.
+ */
+const patchMediaDef = defineCheck({
+  fqn: 'leyyo.entity.http.PatchMedia',
+  contexts: ['http'],
+  failure: PatchMediaTypeError,
+  callback: (ctx: HandlerContext): boolean => {
+    ctx.set(PATCH_BODY, patchMedia.bodyOf(ctx));
+    return true;
+  },
+});
+
+/**
+ * The media type check of the `PATCH` route of `EntityController`.
+ * @internal
+ */
+export const PatchMediaCheck = patchMediaDef.factory(() => patchMediaDef.decorate(undefined));

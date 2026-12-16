@@ -500,7 +500,7 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `create` | `POST` | inserts; 201 |
  * | `one` | `GET /:id` | one view, with its `ETag`; `If-None-Match` with it is 304 |
  * | `replace` | `PUT /:id?revision` | replaces the declared fields; `If-Match` |
- * | `patch` | `PATCH /:id?revision` | changes the given fields; `If-Match` |
+ * | `patch` | `PATCH /:id?revision` | changes the given fields: a JSON Merge Patch with `application/merge-patch+json`; `If-Match` |
  * | `remove` | `DELETE /:id?revision` | to the trash (hard delete without one); 204; `If-Match` |
  * | `recover` | `POST /:id/recover` | back from the trash with what its delete moved; 204; only with a trash |
  * | `clone` | `POST /:id/clone` | a new record from the clonable fields and the body; 201 |
@@ -870,6 +870,14 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     },
     leyyo: { lookupTree: fqn },
   });
+  // The body of a PATCH in two media types (RFC 5789, entity-37): the document of the route says
+  // both, and `x-leyyo.patchMediaTypes` names them for a client generator.
+  const patchDoc = RouteDoc({
+    summary: 'Changes the given fields',
+    description:
+      'The body is a JSON Merge Patch (RFC 7396) with `Content-Type: application/merge-patch+json`: `null` clears a field (removed when it is optional, `null` when it is nullable, a 422 when it is required), an object merges into the stored one member by member, and an array or a scalar replaces the value; a relation is replaced whole. With `application/json` each given field replaces its value whole and `null` stores `null` only on a nullable field (the input type drops it elsewhere). Any other media type is 415 with `Accept-Patch`.',
+    leyyo: { patchMediaTypes: ['application/merge-patch+json', 'application/json'] },
+  });
   // A record of the trash: who deleted it, when, and the record as it was.
   class TrashView {
     @Field('leyyo.core.PlainText')
@@ -1064,7 +1072,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * otherwise).
      * @see RFC 9110
      */
-    @On('patch', Patch('/:id'), Input(inputs.patch), Output(view))
+    @On('patch', Patch('/:id'), Input(inputs.patch), Output(view), patchDoc)
     patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       return contract(input);
     }

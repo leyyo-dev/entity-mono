@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.113 (2026-12-16)
+
+Take JSON Merge Patch on PATCH routes and allow seed ids inside a seed scope
+
 ## 2.0.112 (2026-12-16)
 
 A list may leave its count out and answer more instead of total (entity-36)

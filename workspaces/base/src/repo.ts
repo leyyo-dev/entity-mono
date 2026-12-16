@@ -28,7 +28,10 @@ import {
   type ErrorParams,
   type TransitionMap,
   FieldIssueList,
+  formatType,
+  TypeMismatchError,
   type FieldIssues,
+  type TypeNode,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
 import { cache, type CacheBase } from '@leyyo/cache';
@@ -73,6 +76,7 @@ import { queryFilters, type QueryFilterAnswer, type QueryUse } from './query-fil
 import { storeMatcher } from '@leyyo/record';
 import { datePartsTool } from './date-parts.ts';
 import { searchCopy } from './search-copy.ts';
+import { mergePatch } from './merge-patch.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
@@ -99,6 +103,8 @@ import { RecordBehindError } from './errors/record-behind.error.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 import { UniqueConflictError } from './errors/unique-conflict.error.ts';
 import { UnknownFieldError } from './errors/unknown-field.error.ts';
+import { ReservedIdError } from './errors/reserved-id.error.ts';
+import { seedScope } from './seed-scope.ts';
 import { filterCheck, type FilterFieldPolicy } from './filter-check.ts';
 import type { EntityGraph, GraphPath } from './graph.ts';
 import {
@@ -555,6 +561,22 @@ const scalar = (v: unknown): string => {
     return raw;
   }
   return ['number', 'boolean', 'bigint'].includes(typeof raw) ? String(raw) : JSON.stringify(raw);
+};
+
+/** Whether a field type takes `undefined` or `null`: a member of its union, or `unknown`. */
+const nodeTakes = (node: TypeNode, empty: 'undefined' | 'null'): boolean => {
+  switch (node.kind) {
+    case 'union':
+      return node.items.some((i) => nodeTakes(i, empty));
+    case 'ref':
+      return node.name === empty || node.name === 'unknown' || node.name === 'any';
+    case 'literal':
+      return empty === 'null' && node.value === null;
+    case 'array':
+    case 'tuple':
+    case 'intersection':
+      return false;
+  }
 };
 
 const kebab = (name: string): string =>
@@ -1782,6 +1804,7 @@ export abstract class Repo<
    * Writes a new record: an id when it has none, the isolation, derived fields, refs, system
    * fields and unique keys. Returns the stored record.
    * @throws {UniqueConflictError} When the id or a unique value is taken.
+   * @throws {ReservedIdError} When the id is a reserved UUID and no seed runs (`_newId`).
    * @throws {UnknownFieldError}, {InvalidRefError}, {RelationNotFoundError};
    * {ValidationError} when a value breaks the type or a rule of its `@Field`, or `beforeInsert`
    * reports field errors (one 422 with them all); the error of the
@@ -1982,6 +2005,119 @@ export abstract class Repo<
         },
       },
     );
+  }
+
+  /**
+   * Applies a JSON Merge Patch (RFC 7396, `application/merge-patch+json`) to a live record: a
+   * member with `null` clears its field, an object merges into the stored object member by member
+   * (`null` inside it removes a member), and an array or a scalar replaces the value whole. A
+   * relation is replaced whole too: a ref is named by its id, so `{ brand: { id: 'b2' } }` points to
+   * another record and never keeps the name of the old one. The merged values then take the way of
+   * `update`: types and field rules (`@Field`), the field access rules of the caller
+   * (`fieldGuard.authorizeWrite`: a cleared field is a `clear`, so `@DenyClear` holds), immutable
+   * and marked fields, transitions, hooks and refs. Like `change`, the patch is merged with the
+   * record as the store holds it now and written only on that revision; another write in between
+   * merges it again, a few times (`RevisionSettings`). With `options.revision` it is written only on
+   * that revision (`RevisionConflictError` at once otherwise).
+   *
+   * A cleared field is removed from the record when its type takes `undefined` (`note?: string`),
+   * stored as `null` when its type takes only `null` (`note!: string | null`), and refused when it
+   * takes neither (`name!: string`: a `TypeMismatchError` in the 422). A cleared field the entity
+   * does not declare follows `unknownFields`: removed (`preserve`), ignored (`strip`) or refused
+   * (`reject`, `UnknownFieldError`).
+   * @throws {ValidationError} When a required field is cleared or a merged value breaks its type;
+   * {UnknownFieldError}; and what `update` throws.
+   * @see RFC 7396
+   */
+  async merge(
+    id: string | number,
+    patch: Readonly<Record<string, unknown>>,
+    options: Omit<UpdateOptions, 'unset'> = {},
+  ): Promise<StoredRecord<E, T>> {
+    this._refuseImmutable('update');
+    const once = async (): Promise<StoredRecord<E, T>> => {
+      const current = await this._current(id);
+      const { changes, unset } = this._merged(current, patch);
+      return this._updateOnce(id, changes as Partial<T>, {
+        ...options,
+        unset,
+        revision: options.revision ?? (current['_revision'] as number),
+      });
+    };
+    if (options.revision !== undefined) {
+      return once();
+    }
+    const retry = settings.get(RevisionSettings);
+    return retryTool.run(once, {
+      times: Math.max(0, Math.trunc(retry.conflictRetries)),
+      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
+      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
+      jitter: 'full',
+      isRetryable: (e) => e instanceof RevisionConflictError,
+      onRetry: ({ attempt, delayMs }) => {
+        log.debug('a merge patch met another write; it is merged again', {
+          entity: this.definition.fqn,
+          id,
+          attempt,
+          delayMs,
+        });
+      },
+    });
+  }
+
+  /**
+   * The changes and the cleared fields of a merge patch on the record as stored (`merge`).
+   * @throws {ValidationError} for a cleared field whose type takes neither `undefined` nor `null`;
+   * {UnknownFieldError} for a cleared field the entity does not declare, under `reject`.
+   */
+  private _merged(
+    current: EntityDocument,
+    patch: Readonly<Record<string, unknown>>,
+  ): { changes: EntityDocument; unset: string[] } {
+    const def = this.definition;
+    const specs = new Map(fieldsOf(this.cls).map((f) => [f.name, f.node]));
+    const declared = new Set([...this._declared(), 'ext']);
+    const issues = new FieldIssueList();
+    const changes: EntityDocument = {};
+    const unset: string[] = [];
+    const unknown: string[] = [];
+    for (const [name, value] of Object.entries(patch)) {
+      if (value === undefined) {
+        continue;
+      }
+      if (value !== null) {
+        changes[name] =
+          def.fields.get(name)?.relation !== undefined
+            ? value
+            : mergePatch.apply(structuredClone(current[name]), value);
+        continue;
+      }
+      if (!declared.has(name) && !this._isProtected(name)) {
+        if (def.unknownFields === 'reject') {
+          unknown.push(name);
+        } else if (def.unknownFields === 'preserve') {
+          unset.push(name);
+        }
+        continue;
+      }
+      const node = specs.get(name);
+      if (node === undefined || nodeTakes(node, 'undefined')) {
+        unset.push(name);
+      } else if (nodeTakes(node, 'null')) {
+        changes[name] = null;
+      } else {
+        const path = `$.${name}`;
+        issues.add(
+          path,
+          new TypeMismatchError(path, formatType(node), 'null', null, 'cannot be cleared'),
+        );
+      }
+    }
+    if (unknown.length > 0) {
+      throw new UnknownFieldError({ entity: def.fqn, fields: unknown });
+    }
+    issues.throwIfAny(() => this._issueParams());
+    return { changes, unset };
   }
 
   /**
@@ -5417,13 +5553,40 @@ export abstract class Repo<
     return `${parts.join(':')}:`;
   }
 
+  /**
+   * The id of a new record: made by the entity's `ids`, or the one given. A given id is taken by
+   * `ids: 'given'`, and in a seed step of `@leyyo/migrate` (`seedScope`) by `ids: 'uuid'` too, as a
+   * UUID: a seed writes fixed records (`SYSTEM_USER = uuidTool.reserved(1)`) that other records and
+   * other seeds name by their id. A counter never takes one in a seed either: the counter would
+   * hand out the same number later. A reserved UUID is taken only in a seed, whatever `ids` says.
+   * @throws {ReservedIdError} for a reserved UUID outside a seed; {UnknownFieldError} for a given
+   * id the entity does not take; {DeveloperError} `leyyo.entity.seed-id-not-uuid`.
+   */
   private async _newId(iso: readonly string[], given: unknown): Promise<string | number> {
     const mode = this._options.ids ?? 'uuid';
     if (given !== undefined && given !== null && given !== '') {
-      if (mode !== 'given') {
-        throw new UnknownFieldError({ entity: this.definition.fqn, fields: ['id'] });
+      const isSeed = seedScope.isActive;
+      if (!isSeed && uuidTool.isReserved(given)) {
+        throw new ReservedIdError({ entity: this.definition.fqn, id: scalar(given) });
       }
-      return typeof given === 'number' ? given : scalar(given);
+      if (mode === 'given') {
+        return typeof given === 'number' ? given : scalar(given);
+      }
+      if (mode === 'uuid' && isSeed) {
+        if (!uuidTool.isValid(given)) {
+          throw new DeveloperError(
+            'leyyo.entity.seed-id-not-uuid',
+            `${this.definition.fqn} makes UUIDs, so a seed gives it a UUID as the id`,
+            {
+              entity: this.definition.fqn,
+              hint: "An entity with ids: 'uuid' takes a given id only in a seed, and only a UUID.",
+              fix: 'Give a UUID (uuidTool.reserved(n) for a fixed record), or leave the id out.',
+            },
+          );
+        }
+        return given;
+      }
+      throw new UnknownFieldError({ entity: this.definition.fqn, fields: ['id'] });
     }
     if (mode === 'given') {
       throw new UnknownFieldError({ entity: this.definition.fqn, fields: ['id'] });

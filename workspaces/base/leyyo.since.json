@@ -61,6 +61,7 @@
   "leyyo.entity.RelationSettings.sharedLookupCacheTtlMs": "2.0.0",
   "leyyo.entity.ReportFn": "2.0.0",
   "leyyo.entity.ReportSyntaxError": "2.0.0",
+  "leyyo.entity.ReservedIdError": "2.0.0",
   "leyyo.entity.RevisionConflictError": "2.0.0",
   "leyyo.entity.RevisionRequiredError": "2.0.0",
   "leyyo.entity.RevisionSettings": "2.0.0",

@@ -274,6 +274,25 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   conflict the record is read again and `compute` runs again, up to the same tries
   (entity-t866, entity-794). `compute` may run more than once, so it does no other work; answering
   `undefined` writes nothing.
+- Seeds give ids (util-195): a record a project writes once per environment and names by its id
+  (`const SYSTEM_USER = uuidTool.reserved(1)` of `@leyyo/util-uuid`) is inserted by a seed step of
+  `@leyyo/migrate` (`leyyo g seed`): inside a seed an entity with `ids: 'uuid'` takes a given UUID
+  (any UUID, reserved or not; another text is the developer error `leyyo.entity.seed-id-not-uuid`),
+  and `ids: 'given'` takes a reserved one. Outside a seed a reserved UUID is refused on every insert
+  and upsert, `ReservedIdError` (403), so no client creates such a record; reading it is fine. A
+  counter takes no given id, also in a seed: it would hand out the number again. The repository
+  reads the seed scope of `@leyyo/migrate` by its shape from `globalThis`
+  (`Symbol.for('@leyyo/migrate/seed-scope')`, `{ isActive }`), so neither package depends on the
+  other (entity-t894 to entity-t896).
+- `repo.merge(id, patch, options)` applies a JSON Merge Patch (RFC 7396) to a live record, as the
+  `application/merge-patch+json` body of `PATCH` in `@leyyo/entity-http` does (entity-37): `null`
+  clears a field (removed when its type takes `undefined`, `null` when it takes only `null`, a 422
+  when it takes neither), an object merges into the stored one (`null` inside removes a member),
+  an array or a scalar replaces, a relation is replaced whole. Like `change`, it merges into the
+  record as the store holds it and writes on that revision, merging again after a conflict; with
+  `revision` it writes only on that one. A cleared field the entity does not declare follows
+  `unknownFields`. `mergePatch.apply(target, patch)` is the RFC 7396 algorithm alone
+  (entity-t891 to entity-t893).
 - `@Entity(fqn, { requireRevision: true })` makes callers name the revision: `PUT`, `PATCH` and
   `DELETE` of `@leyyo/entity-http` without `If-Match` (other than `*`) or `?revision`, and
   `replace`, `patch` and `remove` of `@leyyo/entity-graphql` without `revision`, are 428
