@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.110 (2026-12-16)
+
+Test: record store errors carry connection and driver (dsr.10.4)
+
 ## 2.0.109 (2026-12-16)
 
 An index for the trash list, partial on the trashed records (entity-791)

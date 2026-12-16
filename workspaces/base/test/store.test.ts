@@ -279,7 +279,7 @@ describe('a store over a connection of another pool', () => {
       refused.connect(),
       testMatch.error({
         code: 'leyyo.record.store.unsupported-scope',
-        params: { store: 'main', tech: 'test', scope: 'request', scopes: ['process'] },
+        params: { connection: 'main', driver: 'test', scope: 'request', scopes: ['process'] },
       }),
     );
     assert.equal(refused.isConnected, false);
