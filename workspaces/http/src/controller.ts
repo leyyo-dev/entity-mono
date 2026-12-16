@@ -588,8 +588,8 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       ctx?: HandlerContext,
     ): Promise<EntityDocument> {
       const r = repo();
-      const changes = recordOf(input, ['id', 'revision', 'ifMatch']);
-      const replaced = await this._conditional(r, input, ctx, (options) =>
+      const changes = recordOf(input, ['id', 'revision', 'ifMatch', '_revision']);
+      const replaced = await this._conditional(r, this._bodyRevision(r, input), ctx, (options) =>
         r.replace(input.id, changes, options),
       );
       tagAnswer(ctx, replaced);
@@ -604,8 +604,8 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       ctx?: HandlerContext,
     ): Promise<EntityDocument> {
       const r = repo();
-      const changes = recordOf(input, ['id', 'revision', 'ifMatch']);
-      const patched = await this._conditional(r, input, ctx, (options) =>
+      const changes = recordOf(input, ['id', 'revision', 'ifMatch', '_revision']);
+      const patched = await this._conditional(r, this._bodyRevision(r, input), ctx, (options) =>
         r.update(input.id, changes, options),
       );
       tagAnswer(ctx, patched);
@@ -624,6 +624,24 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
           await r.remove(input.id, options);
         }
       });
+    }
+
+    /**
+     * The condition of a write with the `_revision` of its body (entity-775): a body read at a
+     * revision is written only at that revision, as `?revision` (a stale one is 409), so a client
+     * that sends back what it read never overwrites a newer record. `?revision` and the body
+     * together hold only at a revision both name: two different ones are 409 at once.
+     * @throws {RevisionConflictError} When `?revision` and the body name different revisions.
+     */
+    private _bodyRevision(r: Repo, input: RevisionInput & EntityDocument): RevisionInput {
+      const body = input['_revision'];
+      if (typeof body !== 'number') {
+        return input;
+      }
+      if (input.revision !== undefined && input.revision !== body) {
+        throw new RevisionConflictError({ entity: r.definition.fqn, id: input.id });
+      }
+      return { ...input, revision: body };
     }
 
     /**

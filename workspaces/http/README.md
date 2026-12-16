@@ -112,7 +112,10 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   any of them. Without `If-Match` a write behaves as before: unconditional, or `?revision` with
   409 (`RevisionConflictError`) when it is stale. Both name the revision the write lost to
   (`params.revision`) and carry it as the answer's `ETag`, so a client retries with that tag
-  without reading the record again (entity-t881). The tag names the record's state, not the bytes
+  without reading the record again (entity-t881). The `_revision` of a `PUT` or `PATCH` body is a
+  condition like `?revision`: a client that sends back the record it read at revision 1 gets 409
+  when the record is at 2, instead of overwriting it; `?revision` and the body together hold only
+  at a revision both name (entity-t882). The tag names the record's state, not the bytes
   of the answer: `fields`, `actions` and the caller's language cut the same record differently
   under one tag. A remote sends the headers through its inputs (`ifMatch`, `ifNoneMatch`). The
   `etag` option of `@leyyo/server` keeps this tag (it hashes only answers without an `ETag`).

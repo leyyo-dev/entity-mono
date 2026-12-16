@@ -759,6 +759,9 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     @Query()
     @Field('leyyo.core.Integer | undefined')
     revision?: number;
+    /** The revision the body was read at: a condition like `?revision` (entity-775). */
+    @Field('leyyo.core.Integer | undefined')
+    _revision?: number;
     @Header('If-Match')
     @Field('leyyo.core.PlainText | undefined')
     ifMatch?: string;
@@ -771,6 +774,9 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     @Query()
     @Field('leyyo.core.Integer | undefined')
     revision?: number;
+    /** The revision the body was read at: a condition like `?revision` (entity-775). */
+    @Field('leyyo.core.Integer | undefined')
+    _revision?: number;
     @Header('If-Match')
     @Field('leyyo.core.PlainText | undefined')
     ifMatch?: string;

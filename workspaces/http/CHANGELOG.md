@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.61 (2026-12-16)
+
+The _revision of a PUT or PATCH body is a condition like ?revision (entity-775)
+
 ## 2.0.60 (2026-12-16)
 
 Name the revision a write lost to in a 409 and a 412, with an ETag (entity-776)

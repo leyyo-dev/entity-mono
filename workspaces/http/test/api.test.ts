@@ -505,6 +505,32 @@ describe('records', () => {
     assert.equal((await call('DELETE', `/${tag}`)).status, 204);
   });
 
+  test('[entity-t882] the _revision of a PUT or PATCH body is a condition like ?revision (entity-775)', async () => {
+    const id = (await call('POST', '', { name: 'Read', code: 'R1' })).body['id'] as string;
+    await call('PATCH', `/${id}`, { name: 'Read 2' });
+    // A body read at revision 1 never overwrites revision 2.
+    testMatch.like(await call('PUT', `/${id}`, { name: 'Stale', code: 'R1', _revision: 1 }), {
+      status: 409,
+      body: { name: 'leyyo.entity.RevisionConflictError', params: { revision: 2 } },
+    });
+    assert.equal((await call('PATCH', `/${id}`, { name: 'Stale', _revision: 1 })).status, 409);
+    testMatch.like(await call('GET', `/${id}`), { body: { name: 'Read 2' } });
+    // At the current revision it is written; ?revision and the body must name the same one.
+    assert.equal(
+      (await call('PATCH', `/${id}?revision=2`, { name: 'X', _revision: 1 })).status,
+      409,
+    );
+    testMatch.like(await call('PUT', `/${id}`, { name: 'Fresh', code: 'R1', _revision: 2 }), {
+      status: 200,
+      body: { name: 'Fresh', _revision: 3 },
+    });
+    assert.equal(
+      (await call('PATCH', `/${id}?revision=3`, { name: 'Fresh 2', _revision: 3 })).status,
+      200,
+    );
+    assert.equal((await call('DELETE', `/${id}`)).status, 204);
+  });
+
   test('[entity-t686] If-Match on a missing record is 412, even with *', async () => {
     testMatch.like(await send('PATCH', '/nope', { 'If-Match': '*' }, { name: 'X' }), {
       status: 412,
