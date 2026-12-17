@@ -829,6 +829,15 @@ describe('lists and lookups', () => {
     testMatch.like(refused, { status: 422, body: { name: 'leyyo.entity.FilterFieldError' } });
   });
 
+  test('[entity-t947] POST .../report?count=false answers more in place of total', async () => {
+    const reply = await call('POST', '/report?count=false', {
+      groupBy: ['name'],
+      values: [{ as: 'count', fn: 'count' }],
+    });
+    assert.equal(reply.status, 200);
+    testMatch.same(reply.body['pagination'], { limit: 20, offset: 0, more: false });
+  });
+
   test('[entity-t468] one entity, its repository, contract and controller serve the whole API (site card entity-api)', async () => {
     // leyyo-sample-start: entity#3
     @Entity('velo.orders.Order')

@@ -61,13 +61,27 @@ export interface PageInput {
   offset: number;
 }
 
+/**
+ * How a list is paged by page tokens (Google AIP-158, the leyyo rule `pag.7`; entity-943), as
+ * `?pageToken` and `?count` of the HTTP lists: `pageToken` takes the `pagination.nextPageToken` of
+ * the page before and reads the page after it by keyset over the sort and the id, never counted,
+ * with no offset; `count: false` leaves the count out (`pagination.more` in place of `total`). A
+ * token that is not one, or one of another sort, other filters or another search, is
+ * `InvalidPageTokenError` (400).
+ * @see Google AIP-158
+ */
+export interface PageTokenInput {
+  pageToken?: string;
+  count?: boolean;
+}
+
 /** A page of lookups; `query` is the search text (refused until search exists). */
 export interface LookupSearchInput extends PageInput {
   query?: string;
 }
 
 /** The search, the conditions and the sort of `<plural>Filter`, and its page. */
-export interface FilterInput extends PageInput {
+export interface FilterInput extends PageInput, PageTokenInput {
   query?: string;
   where?: FilterCondition[];
   orderBy?: FilterOrder[];
@@ -98,8 +112,8 @@ export interface EntityResolverOptions {
  * | Method | Field | Does |
  * | --- | --- | --- |
  * | `one` | `product(id)` | one view |
- * | `list` | `products(limit, offset)` | a page of views |
- * | `filter` | `productsFilter(query, where, orderBy, limit, offset)` | a page of the views that match |
+ * | `list` | `products(limit, offset, pageToken, count)` | a page of views |
+ * | `filter` | `productsFilter(query, where, orderBy, limit, offset, pageToken, count)` | a page of the views that match |
  * | `lookups` | `productLookups(query, limit, offset)` | a page of lookups |
  * | `lookupsOf` | `productLookupsOf(ids)` | the lookups of the ids (at most 1000), in their order |
  * | `lookup` | `productLookup(id)` | one lookup |
@@ -111,7 +125,7 @@ export interface EntityResolverOptions {
  */
 export interface EntityResolverShape {
   one(input: IdInput): Promise<EntityDocument>;
-  list(input: PageInput): Promise<HttpList<EntityDocument>>;
+  list(input: PageInput & PageTokenInput): Promise<HttpList<EntityDocument>>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   lookups(input: LookupSearchInput): Promise<HttpList<DisplayLookup>>;
   /** The display lookups of the given ids, in one call (`productLookupsOf(ids)`). */
@@ -135,13 +149,26 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
 }
 
 /**
- * The paging of a list of the graph, which pages by offset only: without the token of the next
- * page (`pag.7`), which no query of the graph takes back yet.
+ * The paging of the lookups, which page by offset only (`pag.5`, as `GET .../lookups`): without
+ * the token of the next page, which they do not take back.
  */
 function offsetPaging(pagination: Pagination): Pagination {
   const paging: Pagination = { ...pagination };
   delete paging.nextPageToken;
   return paging;
+}
+
+/**
+ * The page token of a list and whether it is counted (`pageToken`, `count: false`; AIP-158, the
+ * leyyo rule `pag.7`), as the window of the repository takes them.
+ */
+function tokenWindow(input: PageTokenInput): { pageToken?: string; shouldCount?: boolean } {
+  return {
+    ...(input.pageToken === undefined || input.pageToken === ''
+      ? {}
+      : { pageToken: input.pageToken }),
+    ...(input.count === false ? { shouldCount: false } : {}),
+  };
 }
 
 /** `product` → `products`, `category` → `categories`, `box` → `boxes`. */
@@ -424,7 +451,15 @@ export function EntityResolver(
     query?: string;
   }
 
-  class Filter extends PageQuery {
+  /** A page by offset, or the page after a page token (`pag.7`). */
+  class TokenPage extends PageQuery {
+    @Field('leyyo.core.PlainText | undefined')
+    pageToken?: string;
+    @Field('boolean | undefined')
+    count?: boolean;
+  }
+
+  class Filter extends TokenPage {
     @Field('leyyo.core.PlainText | undefined')
     query?: string;
     @Field(unionType(arrayType(toNode(FilterConditionDto)), refType('undefined')))
@@ -449,12 +484,15 @@ export function EntityResolver(
      *
      */
     @GraphqlQuery(plural)
-    @Input(PageQuery)
+    @Input(TokenPage)
     @Output(generic(HttpList, entity))
-    async list(input: PageInput): Promise<HttpList<EntityDocument>> {
+    async list(input: PageInput & PageTokenInput): Promise<HttpList<EntityDocument>> {
       const r = repo();
-      const page = await r.list({}, { limit: input.limit, offset: input.offset });
-      return HttpList.of(await r.views(page.items), offsetPaging(page.pagination));
+      const page = await r.list(
+        {},
+        { limit: input.limit, offset: input.offset, ...tokenWindow(input) },
+      );
+      return HttpList.of(await r.views(page.items), page.pagination);
     }
 
     /**
@@ -471,9 +509,9 @@ export function EntityResolver(
           ...(input.where === undefined ? {} : { where: input.where }),
           ...(input.orderBy === undefined ? {} : { orderBy: input.orderBy }),
         },
-        { limit: input.limit, offset: input.offset },
+        { limit: input.limit, offset: input.offset, ...tokenWindow(input) },
       );
-      return HttpList.of(await r.views(page.items), offsetPaging(page.pagination));
+      return HttpList.of(await r.views(page.items), page.pagination);
     }
 
     /**

@@ -244,8 +244,9 @@ export interface MoneyDimension<C extends string = string> {
 
 /**
  * A quantity with its value in every unit of its kind, e.g. a weight in kg and lb; like
- * `MoneyDimension` but without a day of rates, since units convert at fixed factors.
- * A placeholder (the user, 2026-11-30): no decorator fills it yet.
+ * `MoneyDimension` but without a day of rates, since units convert at fixed factors
+ * (`UnitDimension<WeightUnit>`). `@Units(kind)` of `@leyyo/entity` fills it: clients write `unit`
+ * and `quantity`, the repository writes `values`.
  */
 export interface UnitDimension<U extends string = string> {
   /** The unit the quantity really is in. */

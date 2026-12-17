@@ -852,8 +852,9 @@ values), or with `typeorm-cursor-pagination` for TypeORM only; Prisma has `curso
 list that has more records answers an opaque `pagination.nextPageToken`, counted or not;
 `?pageToken=<nextPageToken>` reads the next page by keyset over the sort, with the id as the
 tie-breaker, mixed directions included, on every store of the entity layer, and `?count=false`
-leaves the count out of any list. The token is checked against the sort, the filters and the
-search of the call and never pages by a field the caller may not see.
+leaves the count out of any list and of a report. The GraphQL lists of `EntityResolver` take the
+same `pageToken` and `count` arguments (entity-943). The token is checked against the sort, the
+filters and the search of the call and never pages by a field the caller may not see.
 
 **What it brings.**
 
@@ -865,7 +866,7 @@ search of the call and never pages by a field the caller may not see.
 
 **entity-u938** entity-t928, entity-t929, entity-t930, entity-t931, entity-t932, entity-t933,
 entity-t934, entity-t935, entity-t936, entity-t937, entity-t939, entity-t940, entity-t941,
-entity-t942
+entity-t942, entity-t944, entity-t945, entity-t946, entity-t947
 
 ## Standard HTTP routes and GraphQL fields from the entity (2026-11-12)
 
@@ -1418,6 +1419,30 @@ Schema next to the kind.
   tables.
 
 **entity-u668** entity-t663, entity-t664, entity-t665, entity-t666
+
+## Quantities in every unit of their kind (2026-12-18, todo entity-654)
+
+**Situation.** A shop sells parcels weighed in kilograms and in pounds, fabric by the metre and by
+the yard. A list sorted by weight, a filter "under 5 kg" or a report of the total weight needs one
+unit, but every record keeps the unit it was entered in.
+
+**In NestJS.** Nothing built in: a service converts by hand before it writes (often into a second
+column), or every query converts with a `CASE` per unit; libraries such as `convert-units` only
+convert values.
+
+**What Leyyo offers.** `@Units('weight')` on a field of the entity: clients write
+`{ unit: { id: 'lb' }, quantity: 1 }`, the repository stores the quantity in every unit of the
+kind (`values`), at fixed factors, on every write of the field. The kinds `weight`, `length`,
+`volume` and `area` and their units are literals of `@leyyo/entity-types`, shared with front ends;
+`unitTable` converts at the same factors.
+
+**What it brings.**
+
+- Lists, filters and reports use one unit (`weight.values.kg`) whatever unit a record was entered in.
+- The unit the user entered stays as entered, with its quantity.
+- A wrong unit is `InvalidUnitError` (422), never a silent conversion.
+
+**entity-u952** entity-t948, entity-t949, entity-t950, entity-t951
 
 ## At parity with NestJS
 

@@ -57,6 +57,7 @@ import {
 import {
   LookupKeyItems,
   type MoneyDimension,
+  type UnitDimension,
   type FilterOp,
   type FilterRequest,
   type ListResponse,
@@ -88,6 +89,8 @@ import { InvalidPageTokenError } from './errors/invalid-page-token.error.ts';
 import { listPageToken } from './list-page-token.ts';
 import { InvalidCodeError } from './errors/invalid-code.error.ts';
 import { InvalidExchangeError } from './errors/invalid-exchange.error.ts';
+import { InvalidUnitError } from './errors/invalid-unit.error.ts';
+import { unitTable } from './unit-table.ts';
 import { InvalidRefError } from './errors/invalid-ref.error.ts';
 import { IsolationMissingError } from './errors/isolation-missing.error.ts';
 import { FieldNotWritableError } from './errors/field-not-writable.error.ts';
@@ -1709,7 +1712,8 @@ export abstract class Repo<
    * `ReportRequest`), from a request or from YAML (`reportYaml`). Grouping and filtering take
    * filterable fields; a relation or an enum is grouped by its id and named in the rows like in
    * views. Isolation and "not trashed" are always added. The rows are paged like a list; a YAML's
-   * `limit` and `offset` come before the window's.
+   * `limit` and `offset` come before the window's. `shouldCount: false` answers `more` in place of
+   * `total` (`count=false`, the leyyo rule `pag.7.4`); a report takes no page token.
    * The request may come from a caller as it is: it is checked like the filter of `list`.
    * @throws {ReportSyntaxError} For YAML that is not a report, or one of another entity.
    * @throws {InvalidFilterError} For a request that is not well formed.
@@ -1829,9 +1833,14 @@ export abstract class Repo<
       });
     }
     const { limit, offset } = this._window(paging);
+    // `count=false` (`pag.7.4`): `more` in place of `total`, as for a list (entity-943).
+    const isCounted = paging.shouldCount !== false;
     const filter = await this._filter('report');
     if (filter === 'none') {
-      return { items: [], pagination: { limit, offset, total: 0 } };
+      return {
+        items: [],
+        pagination: isCounted ? { limit, offset, total: 0 } : { limit, offset, more: false },
+      };
     }
     where.push(...(filter ?? []));
     const result = await this._regexLimited(() =>
@@ -1877,7 +1886,12 @@ export abstract class Repo<
     if (viewer !== undefined) {
       this._hideInGroups(items, groups, viewer);
     }
-    return { items, pagination: { limit, offset, total: result.total } };
+    return {
+      items,
+      pagination: isCounted
+        ? { limit, offset, total: result.total }
+        : { limit, offset, more: offset + result.groups.length < result.total },
+    };
   }
 
   // endregion
@@ -1912,6 +1926,7 @@ export abstract class Repo<
     def.isolation.forEach((name, i) => (doc[name] = { id: iso[i] }));
     this._derive(doc, undefined, Object.keys(doc));
     await this._exchange(doc, undefined, Object.keys(doc));
+    this._units(doc, Object.keys(doc));
     const [beforeCtx, works] = this._beforeContext(false);
     const hookCtx: RecordWriteHookContext = { ...beforeCtx, issues, fields: Object.keys(doc) };
     await this._before((h) => h.beforeInsert?.(doc as T, hookCtx));
@@ -2430,6 +2445,7 @@ export abstract class Repo<
     const changed = [...Object.keys(patch), ...unset];
     this._derive(next, current, changed);
     await this._exchange(next, current, changed);
+    this._units(next, changed);
     const [beforeCtx, works] = this._beforeContext(false);
     const hookCtx: RecordWriteHookContext = { ...beforeCtx, issues, fields: changed };
     await this._before((h) => h.beforeUpdate?.(next as T, current as T, hookCtx));
@@ -6388,6 +6404,41 @@ export abstract class Repo<
         rateAt: day,
         values: await this._exchangeValues(currency, amount, day, source.currencies),
       } satisfies StoredExchange;
+    }
+  }
+
+  /**
+   * Writes the quantities of `@Units` among `changed`: `values`, the quantity in every unit of its
+   * kind at their fixed factors; input for `values` is ignored.
+   * @throws {InvalidUnitError} for a unit not of the kind or a quantity that is not finite.
+   */
+  private _units(doc: EntityDocument, changed: readonly string[]): void {
+    for (const field of this.definition.fields.values()) {
+      const kind = field.units?.kind;
+      const value = doc[field.name];
+      if (
+        kind === undefined ||
+        !changed.includes(field.name) ||
+        value === undefined ||
+        value === null
+      ) {
+        continue;
+      }
+      const unit = isObject(value) && isObject(value['unit']) ? value['unit']['id'] : undefined;
+      const quantity = isObject(value) ? value['quantity'] : undefined;
+      if (
+        typeof unit !== 'string' ||
+        !unitTable.has(kind, unit) ||
+        typeof quantity !== 'number' ||
+        !Number.isFinite(quantity)
+      ) {
+        throw new InvalidUnitError({ entity: this.definition.fqn, field: field.name, kind });
+      }
+      doc[field.name] = {
+        unit: { id: unit },
+        quantity,
+        values: unitTable.valuesOf(kind, unit, quantity),
+      } satisfies UnitDimension;
     }
   }
 

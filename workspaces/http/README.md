@@ -207,7 +207,9 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   one of another sort, of other filters or another search, or one with an offset is 400
   (`InvalidPageTokenError`); see "Lists" of `@leyyo/entity` (entity-t935, entity-t936,
   entity-t937). The lookups and the trash page by offset and answer no token (entity-t942). A
-  remote of the API passes them as fields of its input (`PageTokenInput`).
+  remote of the API passes them as fields of its input (`PageTokenInput`). `POST /report` takes
+  `?count=false` too (`pagination: { limit, offset, more }`, entity-t947), but no page token: a
+  report pages by offset.
 - `GET /trash?limit&offset&fields` lists the trash (`repo.listTrash`), the last deleted first, as
   `{ items, pagination }` of `TrashItem` (`@leyyo/entity-types`): `trashId`, `deletedAt`,
   `deletedBy` (a `SysUserView`, like `updatedBy` of a view), `isCascaded` (it went with another

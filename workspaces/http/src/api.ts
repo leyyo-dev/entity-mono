@@ -466,8 +466,14 @@ class FilterDto extends ViewQueryDto {
 }
 setFqn(FilterDto, 'leyyo.entity.http.FilterDto');
 
-/** The groups, values, conditions and sort of `POST .../report`. Shared by every entity, so a document has it once. */
+/**
+ * The groups, values, conditions and sort of `POST .../report`, and `count=false` in the query
+ * (`pag.7.4`). Shared by every entity, so a document has it once.
+ */
 class ReportDto extends PageQuery {
+  @Query()
+  @Field('boolean | undefined')
+  count?: boolean;
   @Field('leyyo.core.PlainText | undefined')
   yaml?: string;
   @Field('leyyo.core.PlainText[] | undefined')
@@ -500,8 +506,11 @@ export interface FilterInput extends PageInput, ViewInput, PageTokenInput {
   orderBy?: FilterOrder[];
 }
 
-/** The body of `POST .../report`: a `ReportRequest`, or its YAML in `yaml`; the page in the query. */
-export interface ReportInput extends PageInput, ReportRequest {
+/**
+ * The body of `POST .../report`: a `ReportRequest`, or its YAML in `yaml`; the page and `count`
+ * (`false`: `pagination.more` in place of `total`) in the query. A report takes no page token.
+ */
+export interface ReportInput extends PageInput, ReportRequest, Pick<PageTokenInput, 'count'> {
   yaml?: string;
 }
 
@@ -519,7 +528,7 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `refsByCode` | `POST /refs/find` | the refs of the codes in the body; services only |
  * | `ref` | `GET /refs/:id` | one ref; services only |
  * | `filter` | `POST /filter?limit&offset&pageToken&count` | a page of views that match the filter in the body |
- * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
+ * | `report` | `POST /report?limit&offset&count` | a page of the groups of the report in the body |
  * | `trash` | `GET /trash?limit&offset&fields` | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; only with a trash |
  * | `list` | `GET ?limit&offset&pageToken&count` | a page of views |
  * | `create` | `POST` | inserts; 201 |

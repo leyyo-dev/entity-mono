@@ -530,8 +530,13 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
      *
      */
     override async report(input: ReportInput): Promise<HttpList<ReportRow>> {
-      const request = input.yaml ?? (recordOf(input, ['yaml', 'limit', 'offset']) as ReportRequest);
-      const page = await repo().report(request, { limit: input.limit, offset: input.offset });
+      const request =
+        input.yaml ?? (recordOf(input, ['yaml', 'limit', 'offset', 'count']) as ReportRequest);
+      const page = await repo().report(request, {
+        limit: input.limit,
+        offset: input.offset,
+        ...(input.count === false ? { shouldCount: false } : {}),
+      });
       return HttpList.of(page.items, page.pagination);
     }
 

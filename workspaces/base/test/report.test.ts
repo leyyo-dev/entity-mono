@@ -172,6 +172,27 @@ where:
     });
   });
 
+  test('[entity-t946] count=false answers more in place of total; a report takes no page token', async () => {
+    const bySupplier = {
+      groupBy: ['product.supplier'],
+      values: [{ as: 'lines', fn: 'count' as const }],
+      orderBy: [{ name: 'lines', direction: 'desc' as const }],
+    };
+    testMatch.same((await lines.report(bySupplier, { limit: 1, shouldCount: false })).pagination, {
+      limit: 1,
+      offset: 0,
+      more: true,
+    });
+    testMatch.same(
+      (await lines.report(bySupplier, { limit: 1, offset: 1, shouldCount: false })).pagination,
+      { limit: 1, offset: 1, more: false },
+    );
+    await assert.rejects(
+      lines.report(bySupplier, { pageToken: 'x' }),
+      testMatch.error({ name: 'InvalidPageTokenError' }),
+    );
+  });
+
   test('[entity-t357] refuses fields that are not filterable, conditions on unknown values and YAML of another entity', async () => {
     await assert.rejects(lines.report('select: [note]'), FilterFieldError);
     await assert.rejects(

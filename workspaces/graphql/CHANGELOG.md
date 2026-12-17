@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.43 (2026-12-18)
+
+Page tokens in GraphQL, count=false on reports, @Units (entity-943, entity-654)
+
 ## 2.0.42 (2026-12-18)
 
 Page lists by Google AIP-158 page tokens (entity-36)

@@ -601,6 +601,40 @@ machine, where the value is still computed. On a server `compute` runs on the re
 no cost (entity-870, entity-t869). The fields are not taken from the source of `compute`: a parser
 misses computed keys (`d[name]`), helpers and bundled code, while the proxy sees every read.
 
+## Quantities in units
+
+`@Units(kind)` stores a quantity with its value in every unit of its kind, as a `UnitDimension`
+of `@leyyo/entity-types` (entity-654): like `@Exchange` without a day of rates, since units convert
+at fixed factors. Clients write the unit and the quantity; the repository adds `values` on every
+write of the field, so a list or a report filters, sorts and sums one unit
+(`weight.values.kg`) whatever unit each record was written in.
+
+```ts
+@Entity('velo.shop.Parcel')
+class Parcel {
+  @Field('object')
+  @Units('weight')
+  weight!: UnitDimension<WeightUnit>;
+}
+
+await parcels.insert({ weight: { unit: { id: 'lb' }, quantity: 1 } });
+// weight: { unit: { id: 'lb' }, quantity: 1, values: { mg: 453592.37, g: 453.59237, kg: 0.45359237, t: 0.00045359237, oz: 16, lb: 1 } }
+```
+
+- The kinds and their units are literals of `@leyyo/entity-types`: `weight` (`WeightUnit`: `mg`,
+  `g`, `kg`, `t`, `oz`, `lb`), `length` (`LengthUnit`: `mm`, `cm`, `m`, `km`, `in`, `ft`, `yd`,
+  `mi`), `volume` (`VolumeUnit`: `ml`, `cl`, `l`, `m3`, `us-fl-oz`, `us-gal`, `imp-gal`) and
+  `area` (`AreaUnit`: `mm2`, `cm2`, `m2`, `ha`, `km2`, `sq-in`, `sq-ft`, `acre`). The inch,
+  foot, yard, mile and pound are those of the international agreement of 1959.
+- `unitTable` converts at the same factors (`unitTable.valuesOf('weight', 'kg', 2)`). A value is
+  rounded to 12 significant digits, so a conversion leaves no floating point noise; the value of
+  the unit written is the quantity as given (entity-t948, entity-t951).
+- A unit that is not of the kind, or a quantity that is not a finite number, is
+  `InvalidUnitError` (422, entity-t949). Input for `values` is ignored.
+- A kind that is not a `UnitKind`, and `@Units` on an exchange amount, a relation, an enum or a
+  file, are the developer error `leyyo.entity.invalid-units`; an `@Encrypted` field is never
+  `@Units` (`leyyo.entity.encrypted-field`) (entity-t950).
+
 ## Traits
 
 What kind of model an entity is (entity-824): `entityMeta.of(cls).traits` lists the traits written
@@ -834,6 +868,8 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
   leyyo rule `pag.7.4`) leaves the count out: it reads one record past `limit` and answers
   `pagination: { limit, offset, more }`, without `total` (entity-t885); for lists that page
   forward. A search text without a sort answers `more` too, from its matches.
+  `repo.report(request, { shouldCount: false })` answers `more` in place of `total` the same way
+  (entity-t946); a report takes no page token.
 - Lists page by page tokens, as Google's AIP-158 says (the leyyo rule `pag.7`, entity-36): an
   offset makes the store skip every record before it. Every list that has more records answers
   `pagination.nextPageToken`, counted or not (entity-t939); `repo.list(request, { pageToken })`

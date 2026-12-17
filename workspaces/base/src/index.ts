@@ -27,6 +27,7 @@ export {
   Sortable,
   systemFieldsOf,
   Unique,
+  Units,
   type DerivedDefinition,
   type DerivedOptions,
   type EntityDocument,
@@ -36,6 +37,7 @@ export {
   type EnumDefinition,
   type EnumOptions,
   type ExchangeOptions,
+  type UnitsOptions,
   type FilterableOptions,
   type PolymorphicOptions,
   type FileRelationOptions,
@@ -61,6 +63,7 @@ export {
   type ExchangeSource,
 } from './context.ts';
 export { datePartsTool, type DatePartsTool } from './date-parts.ts';
+export { unitTable, type UnitTable } from './unit-table.ts';
 export {
   queryFilters,
   type QueryFilter,
@@ -75,6 +78,7 @@ export { ExchangeRateMissingError } from './errors/exchange-rate-missing.error.t
 export { FilterFieldError } from './errors/filter-field.error.ts';
 export { InvalidCodeError } from './errors/invalid-code.error.ts';
 export { InvalidExchangeError } from './errors/invalid-exchange.error.ts';
+export { InvalidUnitError } from './errors/invalid-unit.error.ts';
 export { InvalidFilterError } from './errors/invalid-filter.error.ts';
 export { InvalidPageTokenError } from './errors/invalid-page-token.error.ts';
 export { ReportSyntaxError } from './errors/report-syntax.error.ts';

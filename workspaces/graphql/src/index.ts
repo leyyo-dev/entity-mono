@@ -9,6 +9,7 @@ export {
   type IdInput,
   type IdsInput,
   type PageInput,
+  type PageTokenInput,
   type LookupSearchInput,
   type RevisionInput,
 } from './entity-resolver.ts';

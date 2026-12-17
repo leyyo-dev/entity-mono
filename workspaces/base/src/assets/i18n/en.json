@@ -61,6 +61,7 @@
     "ReportSyntaxError": "The report is not valid: {{problem}}",
     "InvalidExchangeError": "{{entity}}.{{field}} is not a valid exchange amount",
     "ExchangeRateMissingError": "No exchange rates of {{day}} for {{currency}}",
+    "InvalidUnitError": "{{entity}}.{{field}} is not a valid quantity of {{kind}}",
     "FieldNotWritableError": "{{entity}} {{id}} cannot change {{fields}}",
     "BulkStalledError": "A bulk job of {{entity}} cannot go on; it is tried again later",
     "RecordBehindError": "{{entity}} {{id}} is read at revision {{read}}, behind its event ({{revision}}); it is tried again later",

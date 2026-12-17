@@ -21,7 +21,7 @@ import {
 import { LookupKeyItems, type LookupKey } from '@leyyo/entity-types';
 import type { DerivedWhen } from './derived-when.ts';
 import type { FilterCondition, ReportFn } from '@leyyo/entity-types';
-import type { SearchLevel } from '@leyyo/entity-types';
+import type { SearchLevel, UnitKind } from '@leyyo/entity-types';
 import { EntityGraph } from './graph.ts';
 import type { OnDelete } from './on-delete.ts';
 import type { RefMode } from './ref-mode.ts';
@@ -153,6 +153,8 @@ export interface EntityField {
   readonly hasDateParts: boolean;
   /** An exchange amount (`@Exchange`). */
   readonly exchange?: { readonly at?: string };
+  /** A quantity in every unit of its kind (`@Units`). */
+  readonly units?: { readonly kind: UnitKind };
 }
 
 /**
@@ -773,6 +775,7 @@ class EntityMetaImpl implements EntityMeta {
         ...(field.polymorphic === undefined ? [] : ['@Polymorphic']),
         ...(field.file === undefined ? [] : ['@FileRelation']),
         ...(field.exchange === undefined ? [] : ['@Exchange']),
+        ...(field.units === undefined ? [] : ['@Units']),
         ...(field.hasDateParts ? ['@DateParts'] : []),
         ...(SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name)
           ? ['a system or isolation field']
@@ -926,6 +929,26 @@ class EntityMetaImpl implements EntityMeta {
     const inLookup = options(defs.inLookup);
     const search = options(defs.search);
     const exchange = options(defs.exchange);
+    const units = options(defs.units);
+    if (
+      units !== undefined &&
+      (exchange !== undefined ||
+        relation !== undefined ||
+        enumDef !== undefined ||
+        polymorphic !== undefined ||
+        file !== undefined)
+    ) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-units',
+        `${getFqn(cls) ?? cls.name}.${name}: a quantity of @Units is not also an exchange amount, a relation, an enum or a file`,
+        {
+          entity: getFqn(cls) ?? cls.name,
+          field: name,
+          hint: 'The repository writes the values of every unit into the field; it holds { unit, quantity, values } and nothing else.',
+          fix: `Keep @Units alone on ${name}, or move the other decorator to a field of its own.`,
+        },
+      );
+    }
     if ([relation, enumDef, polymorphic, file].filter((o) => o !== undefined).length > 1) {
       throw new DeveloperError(
         'leyyo.entity.invalid-relation',
@@ -1052,6 +1075,7 @@ class EntityMetaImpl implements EntityMeta {
       ...(exchange === undefined
         ? {}
         : { exchange: exchange.at === undefined ? {} : { at: exchange.at } }),
+      ...(units === undefined ? {} : { units: { kind: units.kind } }),
     };
   }
 

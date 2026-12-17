@@ -20,6 +20,7 @@ import { LookupKeyItems, type LookupKey } from '@leyyo/entity-types';
 import './stereotypes.ts';
 import { SysUserDto } from './sys-user.dto.ts';
 import { SearchLevelItems, type SearchLevel } from '@leyyo/entity-types';
+import { UnitKindItems, type UnitKind } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import type { EntityTrait } from './entity-trait.ts';
 import { ReportFnItems, type FilterCondition, type ReportFn } from '@leyyo/entity-types';
@@ -993,6 +994,36 @@ export const Exchange = exchangeDef.factory((options: ExchangeOptions = {}) =>
   exchangeDef.decorate(options),
 );
 
+/** Options of `@Units`. */
+export interface UnitsOptions {
+  /** The kind of the units: `weight`, `length`, `volume` or `area`. */
+  readonly kind: UnitKind;
+}
+
+const unitsDef = fieldDef<UnitsOptions>('Units', (options) => {
+  if (!(UnitKindItems as readonly string[]).includes(options.kind)) {
+    throw new DeveloperError(
+      'leyyo.entity.invalid-units',
+      `@Units takes a kind of ${UnitKindItems.join(', ')}, not ${options.kind}`,
+      {
+        kind: options.kind,
+        hint: 'The units of a kind convert at fixed factors; the kinds are the literal UnitKind of @leyyo/entity-types.',
+        fix: "Name one of the kinds: @Units('weight').",
+      },
+    );
+  }
+});
+
+/**
+ * A quantity stored with its value in every unit of its kind, as a `UnitDimension` (entity-654):
+ * clients write `{ unit: { id: 'kg' }, quantity: 2 }`, the repository adds `values`, the quantity
+ * in every unit of the kind at their fixed factors (`unitTable` of `@leyyo/entity`), so lists and
+ * reports filter, sort and sum one unit (`weight.values.kg`) whatever unit each record was written
+ * in: `@Units('weight')`. Like `@Exchange` without a day of rates.
+ * @throws {DeveloperError} `leyyo.entity.invalid-units` for a kind that is not a `UnitKind`.
+ */
+export const Units = unitsDef.factory((kind: UnitKind) => unitsDef.decorate({ kind }));
+
 /** Options of `@Rollup`. */
 export interface RollupOptions {
   /**
@@ -1154,5 +1185,6 @@ export const defs = {
   rollup: rollupDef,
   dateParts: datePartsDef,
   exchange: exchangeDef,
+  units: unitsDef,
   encrypted: encryptedDef,
 } as const;

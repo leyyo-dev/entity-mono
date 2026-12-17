@@ -149,7 +149,7 @@ describe('schema', () => {
     // the bounds are printed as the descriptions of the arguments.
     assert.match(
       sdl,
-      / {2}products\(\n(?: {4}""".*"""\n)? {4}limit: (Int|Float)! = 20\n\n?(?: {4}""".*"""\n)? {4}offset: (Int|Float)! = 0\n {2}\): ProductHttpList\n/,
+      / {2}products\(\n(?: {4}""".*"""\n)? {4}limit: (Int|Float)! = 20\n\n?(?: {4}""".*"""\n)? {4}offset: (Int|Float)! = 0\n {4}pageToken: String\n {4}count: Boolean\n {2}\): ProductHttpList\n/,
     );
     assert.ok(sdl.includes('productsFilter('));
     assert.ok(sdl.includes('where: [FilterConditionInput!]'));
@@ -272,6 +272,49 @@ describe('operations', () => {
       (lookups.data?.['productLookups'] as { items: { name: string }[] }).items.map((p) => p.name),
       testMatch.someOf(['Coffee', 'Cocoa']),
     );
+  });
+
+  test('[entity-t944] products and productsFilter page by page tokens (AIP-158) and count: false', async () => {
+    const page = '{ items { name } pagination { limit offset total more nextPageToken } }';
+    const first = await run(`{ products(limit: 1, count: false) ${page} }`);
+    assert.equal(first.errors, undefined);
+    const paging = (first.data?.['products'] as { pagination: Record<string, unknown> }).pagination;
+    testMatch.like(paging, { limit: 1, offset: 0, total: null, more: true });
+    const token = paging['nextPageToken'];
+    assert.equal(typeof token, 'string');
+    const second = await run(`query($t: String) { products(limit: 1, pageToken: $t) ${page} }`, {
+      t: token,
+    });
+    assert.equal(second.errors, undefined);
+    testMatch.like(second.data?.['products'], { pagination: { total: null, more: true } });
+
+    const sort = 'orderBy: [{ name: "name", direction: "asc" }]';
+    const filtered = await run(`{ productsFilter(${sort}, limit: 1) ${page} }`);
+    const next = (filtered.data?.['productsFilter'] as { pagination: { nextPageToken: string } })
+      .pagination.nextPageToken;
+    const after = await run(
+      `query($t: String) { productsFilter(${sort}, limit: 1, pageToken: $t) ${page} }`,
+      { t: next },
+    );
+    assert.equal(after.errors, undefined);
+    const names = [filtered, after].map(
+      (r) => (r.data?.['productsFilter'] as { items: { name: string }[] }).items[0]?.name,
+    );
+    testMatch.same(names, [...names].sort());
+    assert.notEqual(names[0], names[1]);
+  });
+
+  test('[entity-t945] a page token of another sort is refused; the lookups answer no token', async () => {
+    const first = await run('{ products(limit: 1) { pagination { nextPageToken } } }');
+    const token = (first.data?.['products'] as { pagination: { nextPageToken: string } }).pagination
+      .nextPageToken;
+    const other = await run(
+      'query($t: String) { productsFilter(orderBy: [{ name: "name", direction: "desc" }], pageToken: $t) { items { name } } }',
+      { t: token },
+    );
+    assert.ok(other.errors !== undefined && other.errors.length > 0);
+    const lookups = await run('{ productLookups(limit: 1) { pagination { nextPageToken } } }');
+    testMatch.same(lookups.data, { productLookups: { pagination: { nextPageToken: null } } });
   });
 
   test('[entity-t443] loads the records of a relation once for every parent', async () => {
