@@ -255,7 +255,7 @@ describe('merge patch', () => {
   test('[entity-t890] the API document of PATCH names both media types', () => {
     const route = routesOf(ShopApi, '/shops').find((r) => r.member === 'patch');
     testMatch.like(route?.doc, {
-      leyyo: { patchMediaTypes: ['application/merge-patch+json', 'application/json'] },
+      bodyMediaTypes: ['application/merge-patch+json', 'application/json'],
     });
     assert.match(route?.doc?.description ?? '', /RFC 7396/);
   });

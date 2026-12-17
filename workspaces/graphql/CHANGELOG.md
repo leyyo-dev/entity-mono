@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-17)
+
+bodyMediaTypes of RouteDoc (entity-37)
+
 ## 2.0.37 (2026-12-14)
 
 Lookups hold only stored fields of the record and are read with them alone (entity-604)

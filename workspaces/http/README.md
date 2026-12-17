@@ -120,8 +120,8 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
   The body passes the route's input type first, for both media types, so a merge patch of a
   nested class whose own fields are required (`{ "address": { "city": "X" } }` with `street`
   required) is 422 at the route, and so is a `null` inside a typed record; the `null`s the input
-  type drops on optional fields are put back before the merge. The API document describes both
-  media types on the operation and names them in `x-leyyo.patchMediaTypes`.
+  type drops on optional fields are put back before the merge. The API document lists the body in both
+  media types, merge patch first (`bodyMediaTypes` of `@RouteDoc`).
 
 - Conditional requests (RFC 9110): every single record a route answers (`GET /:id`, create,
   `PUT`, `PATCH`, clone) carries a strong `ETag` of the record's revision, `"rev-3"`. `GET /:id`

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.64 (2026-12-17)
+
+bodyMediaTypes of RouteDoc (entity-37)
+
 ## 2.0.63 (2026-12-16)
 
 Raise the peer floors to the versions that export what the packages import

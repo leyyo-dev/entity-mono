@@ -870,13 +870,13 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     },
     leyyo: { lookupTree: fqn },
   });
-  // The body of a PATCH in two media types (RFC 5789, entity-37): the document of the route says
-  // both, and `x-leyyo.patchMediaTypes` names them for a client generator.
+  // The body of a PATCH in two media types (RFC 5789, entity-37): the `requestBody` of the route's
+  // API document lists both, merge patch first.
   const patchDoc = RouteDoc({
     summary: 'Changes the given fields',
     description:
       'The body is a JSON Merge Patch (RFC 7396) with `Content-Type: application/merge-patch+json`: `null` clears a field (removed when it is optional, `null` when it is nullable, a 422 when it is required), an object merges into the stored one member by member, and an array or a scalar replaces the value; a relation is replaced whole. With `application/json` each given field replaces its value whole and `null` stores `null` only on a nullable field (the input type drops it elsewhere). Any other media type is 415 with `Accept-Patch`.',
-    leyyo: { patchMediaTypes: ['application/merge-patch+json', 'application/json'] },
+    bodyMediaTypes: ['application/merge-patch+json', 'application/json'],
   });
   // A record of the trash: who deleted it, when, and the record as it was.
   class TrashView {
