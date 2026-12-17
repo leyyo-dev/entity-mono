@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-testing",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "The shared tests of the entity repositories of the Leyyo platform, on Vitest (entityRepoSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
@@ -58,7 +58,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.258",
-    "@leyyo/entity": "^2.0.57",
+    "@leyyo/entity": "^2.0.116",
     "@leyyo/record": "^0.1.1",
     "vitest": "^5.0.0"
   },

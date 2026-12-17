@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.16 (2026-12-17)
+
+Raise the floor of entity in entity-testing
+
 ## 2.0.15 (2026-12-17)
 
 Record lifecycle hooks and @EntityObserver (entity-23); encryptStored (protect-6)
