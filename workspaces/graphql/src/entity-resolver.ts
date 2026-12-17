@@ -23,6 +23,7 @@ import {
 } from '@leyyo/core';
 import { HttpList, PageQuery } from '@leyyo/common-http';
 import {
+  mergePatch,
   entityMeta,
   entityNames,
   repositories,
@@ -103,7 +104,7 @@ export interface EntityResolverOptions {
  * | `lookup` | `productLookup(id)` | one lookup |
  * | `create` | `createProduct(...)` | inserts |
  * | `replace` | `replaceProduct(id, revision, ...)` | replaces the declared fields |
- * | `patch` | `patchProduct(id, revision, ...)` | changes the given fields |
+ * | `patch` | `patchProduct(id, revision, ...)` | a JSON Merge Patch (RFC 7396): `null` clears a field, an object merges |
  * | `remove` | `removeProduct(id, revision)` | to the trash (for good without one); `true` |
  * | `clone` | `cloneProduct(id, ...)` | the clonable fields and the given ones |
  */
@@ -117,7 +118,7 @@ export interface EntityResolverShape {
   lookup(input: IdInput): Promise<DisplayLookup>;
   create(input: EntityDocument): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
-  patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
+  patch(input: RevisionInput & EntityDocument, ctx?: HandlerContext): Promise<EntityDocument>;
   remove(input: RevisionInput): Promise<boolean>;
   clone(input: IdInput & EntityDocument): Promise<EntityDocument>;
 }
@@ -345,6 +346,17 @@ export function EntityResolver(
   options: EntityResolverOptions = {},
 ): EntityResolverClass {
   const inputs = inputsOf(entity);
+  /** The fields a patch may name: the entity's own, without its id and system fields. */
+  let fieldNames: ReadonlySet<string> | undefined;
+  const patchFields = (): ReadonlySet<string> => {
+    const system = new Set(['id', ...systemFieldsOf(entity)]);
+    fieldNames ??= new Set(
+      fieldsOf(entity)
+        .map((f) => f.name)
+        .filter((n) => !system.has(n)),
+    );
+    return fieldNames;
+  };
   const name = options.name ?? entity.name.charAt(0).toLowerCase() + entity.name.slice(1);
   const plural = options.plural ?? pluralOf(name);
   const pascal = name.charAt(0).toUpperCase() + name.slice(1);
@@ -524,11 +536,19 @@ export function EntityResolver(
      *
      */
     @Writes(GraphqlMutation(`patch${pascal}`), Input(inputs.patch), Output(entity))
-    async patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
+    async patch(
+      input: RevisionInput & EntityDocument,
+      ctx?: HandlerContext,
+    ): Promise<EntityDocument> {
       const r = repo();
-      return r.viewOf(
-        await r.update(input.id, recordOf(input, ['id', 'revision']), revisionOf(input)),
+      // A JSON Merge Patch (RFC 7396), as the HTTP PATCH with merge-patch+json: an argument given
+      // as null clears its field, an object merges into the stored one, a list replaces it.
+      const changes = mergePatch.keepNulls(
+        recordOf(input, ['id', 'revision']),
+        ctx?.raw,
+        patchFields(),
       );
+      return r.viewOf(await r.merge(input.id, changes, revisionOf(input)));
     }
 
     /**

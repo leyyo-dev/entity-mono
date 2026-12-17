@@ -231,6 +231,28 @@ describe('operations', () => {
     assert.equal(typeof gone.errors?.[0]?.message, 'string');
   });
 
+  test('[entity-t897] patch is a JSON Merge Patch: an argument given as null clears its field, a required one cannot be cleared, an absent one stays', async () => {
+    const created = await run(
+      'mutation { createProduct(name: "Mate", price: 8, country: { id: "TR" }) { id } }',
+    );
+    const { id } = created.data?.['createProduct'] as { id: string };
+    const cleared = await run(
+      'mutation ($id: String!) { patchProduct(id: $id, price: null) { name price countryRecord { name } } }',
+      { id },
+    );
+    assert.equal(cleared.errors, undefined);
+    testMatch.same(cleared.data, {
+      patchProduct: { name: 'Mate', price: null, countryRecord: { name: 'Türkiye' } },
+    });
+    const required = await run(
+      'mutation ($id: String!) { patchProduct(id: $id, name: null) { name } }',
+      { id },
+    );
+    assert.ok((required.errors?.length ?? 0) > 0);
+    const kept = await run('query ($id: String!) { product(id: $id) { name price } }', { id });
+    testMatch.same(kept.data, { product: { name: 'Mate', price: null } });
+  });
+
   test('[entity-t442] lists, filters and lookups with paging', async () => {
     await run('mutation { createProduct(name: "Coffee", price: 30) { id } }');
     await run('mutation { createProduct(name: "Cocoa", price: 20) { id } }');

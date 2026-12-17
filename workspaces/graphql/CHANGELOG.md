@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.39 (2026-12-17)
+
+GraphQL patch as a JSON Merge Patch (entity-37)
+
 ## 2.0.38 (2026-12-17)
 
 bodyMediaTypes of RouteDoc (entity-37)

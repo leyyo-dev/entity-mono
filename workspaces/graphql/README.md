@@ -61,7 +61,7 @@ export class BikeResolver extends EntityResolver(Bike) {}
 | `lookup`    | `bikeLookup(id)`                                    | one lookup                             |
 | `create`    | `createProduct(...)`                                | inserts                                |
 | `replace`   | `replaceProduct(id, revision, ...)`                 | replaces the declared fields           |
-| `patch`     | `patchProduct(id, revision, ...)`                   | changes the given fields               |
+| `patch`     | `patchProduct(id, revision, ...)`                   | a JSON Merge Patch (RFC 7396), below   |
 | `remove`    | `removeProduct(id, revision)`                       | to the trash, or for good without one  |
 | `clone`     | `cloneProduct(id, ...)`                             | the clonable fields and the given ones |
 
@@ -69,7 +69,11 @@ export class BikeResolver extends EntityResolver(Bike) {}
   `RevisionConflictError`). Without it a write is unconditional and the repository tries it again
   when another write came first. An entity of `@Entity({ requireRevision: true })` refuses
   `replace`, `patch` and `remove` without it (`RevisionRequiredError`, entity-t790).
-
+- `patch` is a JSON Merge Patch (RFC 7396, `Repo.merge`), as the HTTP `PATCH` with
+  `application/merge-patch+json`: an argument given as `null` clears its field (removed when it is
+  optional, a validation error when it is required), an object merges into the stored one member
+  by member, a list replaces the stored one, and an argument left out keeps its value
+  (entity-t897).
 - A relation is typed as the lookup the views fill it with: `brand: BrandLookup`, a relation of many
   `[BrandLookup!]`. Every lookup type implements `interface Lookup { id name icon color bgColor url }`
   and adds the relations and enums of the entity's ref, typed with their own lookup types

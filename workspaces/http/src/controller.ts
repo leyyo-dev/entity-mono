@@ -90,49 +90,6 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
 }
 
 /**
- * The checked input of a merge patch with the `null`s of the body (`PatchBody.nulls`) put back (RFC 7396): the input
- * pipeline of `@leyyo/core` reads a `null` on a type without `| null` as left out and drops it,
- * while in a merge patch it clears the field. A `null` is put back only where the checked input
- * still has the object around it, and at the top only for a field of the body (`fields`), so a
- * member the input type dropped as unknown stays dropped.
- */
-function withNulls(
-  input: EntityDocument,
-  body: Readonly<Record<string, unknown>> | undefined,
-  fields: ReadonlySet<string>,
-): EntityDocument {
-  const nested = (cast: unknown, raw: unknown): unknown => {
-    if (!mergePatch.isObject(cast) || !mergePatch.isObject(raw)) {
-      return cast;
-    }
-    const out: Record<string, unknown> = { ...cast };
-    for (const [name, value] of Object.entries(raw)) {
-      if (value === null) {
-        out[name] ??= null;
-      } else if (Object.hasOwn(out, name)) {
-        out[name] = nested(out[name], value);
-      }
-    }
-    return out;
-  };
-  if (!mergePatch.isObject(body)) {
-    return input;
-  }
-  const out: EntityDocument = { ...input };
-  for (const [name, value] of Object.entries(body)) {
-    if (!fields.has(name)) {
-      continue;
-    }
-    if (value === null) {
-      out[name] ??= null;
-    } else if (Object.hasOwn(out, name)) {
-      out[name] = nested(out[name], value);
-    }
-  }
-  return out;
-}
-
-/**
  * The view a list call asks for with `Prefer: view=<name>` (entity-765), when the entity has it
  * and the call names no `fields` of its own; the answer then says it applied it
  * (`Preference-Applied`). The answer of a list varies with `Prefer` either way (`Vary`). An
@@ -673,7 +630,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       const changes = recordOf(input, ['id', 'revision', 'ifMatch', '_revision']);
       const patched = await this._conditional(r, this._bodyRevision(r, input), ctx, (options) =>
         body.kind === 'merge'
-          ? r.merge(input.id, withNulls(changes, body.nulls, bodyFields()), options)
+          ? r.merge(input.id, mergePatch.keepNulls(changes, body.nulls, bodyFields()), options)
           : r.update(input.id, changes, options),
       );
       tagAnswer(ctx, patched);

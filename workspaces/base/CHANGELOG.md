@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.114 (2026-12-17)
+
+GraphQL patch as a JSON Merge Patch (entity-37)
+
 ## 2.0.113 (2026-12-16)
 
 Take JSON Merge Patch on PATCH routes and allow seed ids inside a seed scope
