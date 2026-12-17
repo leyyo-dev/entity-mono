@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.120 (2026-12-18)
+
+Raise the floors of the new exports
+
 ## 2.0.119 (2026-12-18)
 
 Page tokens in GraphQL, count=false on reports, @Units (entity-943, entity-654)
