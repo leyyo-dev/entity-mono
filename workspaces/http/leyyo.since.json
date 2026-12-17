@@ -20,6 +20,9 @@
   "leyyo.entity.http.EntityRoute#report": "2.0.0",
   "leyyo.entity.http.EntityRoute#rollupsOf": "2.0.0",
   "leyyo.entity.http.EntityRoute#trash": "2.0.0",
+  "leyyo.entity.http.JsonPatchTooLongError": "2.0.0",
   "leyyo.entity.http.PatchMediaTypeError": "2.0.0",
+  "leyyo.entity.http.PatchSettings": "2.0.0",
+  "leyyo.entity.http.PatchSettings.maxOperations": "2.0.0",
   "leyyo.entity.http.RevisionPreconditionError": "2.0.0"
 }

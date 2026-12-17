@@ -293,6 +293,22 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   `revision` it writes only on that one. A cleared field the entity does not declare follows
   `unknownFields`. `mergePatch.apply(target, patch)` is the RFC 7396 algorithm alone
   (entity-t891 to entity-t893).
+- `repo.patch(id, operations, options)` applies a JSON Patch (RFC 6902) to a live record, as the
+  `application/json-patch+json` body of `PATCH` in `@leyyo/entity-http` does (entity-37): the
+  operations (`add`, `remove`, `replace`, `move`, `copy`, `test`, with JSON Pointers of RFC 6901)
+  run in order on a copy of the record as the caller sees it (no system, isolation or internal
+  fields, none the field rules hide), all or none. A removed field is cleared as a `null` of
+  `merge` clears it; a changed field is written whole through the checks of `update` (types, field
+  rules, field access, immutable and marked fields, transitions, hooks, refs); a `null` set by an
+  operation is refused on a field whose type takes none. Like `merge`, it runs on the record as the
+  store holds it, writes on that revision and runs again after a conflict (a `test` too); with
+  `revision` it writes only on that one. The errors: `JsonPatchMalformedError` (400, `at`) for a
+  malformed document or a pointer segment `__proto__`, `constructor` or `prototype`;
+  `FieldNotWritableError` (400) for a pointer into a system field; `JsonPatchTargetMissingError`
+  (422, `index`, `path`) for a missing location; `JsonPatchTestFailedError` (409) for a failing
+  `test`. `jsonPatch.parse(document)` and `jsonPatch.apply(target, operations)` are the RFC 6902
+  algorithm alone, `jsonPatch.segmentsOf(pointer)` the RFC 6901 segments (entity-t914 to
+  entity-t920). It is an own implementation, no dependency.
 - `@Entity(fqn, { requireRevision: true })` makes callers name the revision: `PUT`, `PATCH` and
   `DELETE` of `@leyyo/entity-http` without `If-Match` (other than `*`) or `?revision`, and
   `replace`, `patch` and `remove` of `@leyyo/entity-graphql` without `revision`, are 428

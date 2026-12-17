@@ -96,6 +96,9 @@ export { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 export { FieldNotWritableError } from './errors/field-not-writable.error.ts';
 export { UnknownFieldError } from './errors/unknown-field.error.ts';
 export { ReservedIdError } from './errors/reserved-id.error.ts';
+export { JsonPatchMalformedError } from './errors/json-patch-malformed.error.ts';
+export { JsonPatchTargetMissingError } from './errors/json-patch-target-missing.error.ts';
+export { JsonPatchTestFailedError } from './errors/json-patch-test-failed.error.ts';
 export { EntityGraph, type GraphEdge, type GraphPath } from './graph.ts';
 export {
   type EntityMeta,
@@ -176,6 +179,8 @@ export {
 export { EntitySchemaConfig, EntitySchemaHost } from './entity-schema.host.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { mergePatch, type MergePatch } from './merge-patch.ts';
+export { jsonPatch, type JsonPatch, type JsonPatchOperation } from './json-patch.ts';
+export { JsonPatchOpItems, type JsonPatchOp } from './json-patch-op.ts';
 export { repositories, type Repositories } from './repositories.ts';
 export { recordFeeds, type RecordFeeds } from './record-feeds.ts';
 export {

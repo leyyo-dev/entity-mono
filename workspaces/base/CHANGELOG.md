@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.117 (2026-12-17)
+
+JSON Patch on PATCH routes and Repo.patch (entity-37)
+
 ## 2.0.116 (2026-12-17)
 
 Record lifecycle hooks and @EntityObserver (entity-23); encryptStored (protect-6)

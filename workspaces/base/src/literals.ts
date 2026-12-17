@@ -12,6 +12,7 @@ import {
 import { CascadeActionItems } from './cascade-action.ts';
 import { DerivedWhenItems } from './derived-when.ts';
 import { EntityEventItems } from './entity-event.ts';
+import { JsonPatchOpItems } from './json-patch-op.ts';
 import { OnDeleteItems } from './on-delete.ts';
 import { RefModeItems } from './ref-mode.ts';
 import { UnknownFieldPolicyItems } from './unknown-field-policy.ts';
@@ -24,6 +25,7 @@ defineLiteral(DerivedWhenItems, 'leyyo.entity.DerivedWhen');
 defineLiteral(UnknownFieldPolicyItems, 'leyyo.entity.UnknownFieldPolicy');
 defineLiteral(CascadeActionItems, 'leyyo.entity.CascadeAction');
 defineLiteral(EntityEventItems, 'leyyo.entity.EntityEvent');
+defineLiteral(JsonPatchOpItems, 'leyyo.entity.JsonPatchOp');
 defineLiteral(FilterOpItems, 'leyyo.entity.FilterOp');
 defineLiteral(LookupKeyItems, 'leyyo.entity.LookupKey');
 defineLiteral(ReportFnItems, 'leyyo.entity.ReportFn');

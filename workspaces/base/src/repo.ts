@@ -76,6 +76,7 @@ import { storeMatcher } from '@leyyo/record';
 import { datePartsTool } from './date-parts.ts';
 import { searchCopy } from './search-copy.ts';
 import { mergePatch } from './merge-patch.ts';
+import { jsonPatch, type JsonPatchOperation } from './json-patch.ts';
 import { reportYaml } from './report-yaml.ts';
 import './stereotypes.ts';
 import type { EntityDocument } from './decorators.ts';
@@ -2086,6 +2087,128 @@ export abstract class Repo<
   }
 
   /**
+   * Applies a JSON Patch (RFC 6902, `application/json-patch+json`) to a live record: the
+   * operations (`add`, `remove`, `replace`, `move`, `copy`, `test`) run in order on a copy of the
+   * record as the caller sees it (without its system, isolation and internal fields, and without
+   * the fields the field rules hide from the caller), all of them or none. The fields the
+   * operations changed then take the way of `merge`: a removed field is cleared as a `null` of a
+   * merge patch is (removed when its type takes `undefined`, `null` when it takes only `null`, a
+   * 422 when it takes neither), a changed one is written whole through the checks of `update`
+   * (types, field rules, the field access rules of the caller, immutable and marked fields,
+   * transitions, hooks, refs). A `null` set by an operation is a value: a field whose type takes
+   * no `null` refuses it (422). Like `merge`, the operations run on the record as the store holds
+   * it now and it is written on that revision; another write in between runs them again on the
+   * new record (a `test` too), a few times (`RevisionSettings`). With `options.revision` it is
+   * written only on that revision. A patch whose operations change nothing writes nothing.
+   * @param id The id of the record.
+   * @param operations The JSON Patch document; checked here (`jsonPatch.parse`).
+   * @param options The revision, events and the work alongside, as for `update`.
+   * @throws {JsonPatchMalformedError} For a malformed document (400); {FieldNotWritableError} for
+   * a pointer (`path` or `from`) into a system, isolation or internal field (`id`, `createdAt`,
+   * `_revision`, ...), as a merge patch that changes one is refused;
+   * {JsonPatchTargetMissingError} for a location that does not exist (422);
+   * {JsonPatchTestFailedError} for a failing `test` (409); {ValidationError}; and what `merge`
+   * throws.
+   * @see RFC 6902
+   * @see RFC 6901
+   */
+  async patch(
+    id: string | number,
+    operations: unknown,
+    options: Omit<UpdateOptions, 'unset'> = {},
+  ): Promise<StoredRecord<E, T>> {
+    this._refuseImmutable('update');
+    const ops = jsonPatch.parse(operations);
+    const reserved = [
+      ...new Set(
+        ops.flatMap((o) =>
+          [o.path, o.from]
+            .filter((p) => p !== undefined)
+            .map((p) => jsonPatch.segmentsOf(p)[0])
+            .filter((n) => n !== undefined && this._isProtected(n)),
+        ),
+      ),
+    ] as string[];
+    if (reserved.length > 0) {
+      throw new FieldNotWritableError({ entity: this.definition.fqn, id, fields: reserved });
+    }
+    const once = async (): Promise<StoredRecord<E, T>> => {
+      const current = await this._current(id);
+      const { changes, unset } = this._patched(current, ops);
+      return this._updateOnce(id, changes as Partial<T>, {
+        ...options,
+        unset,
+        revision: options.revision ?? (current['_revision'] as number),
+      });
+    };
+    if (options.revision !== undefined) {
+      return once();
+    }
+    const retry = settings.get(RevisionSettings);
+    return retryTool.run(once, {
+      times: Math.max(0, Math.trunc(retry.conflictRetries)),
+      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
+      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
+      jitter: 'full',
+      isRetryable: (e) => e instanceof RevisionConflictError,
+      onRetry: ({ attempt, delayMs }) => {
+        log.debug('a JSON Patch met another write; it is applied again', {
+          entity: this.definition.fqn,
+          id,
+          attempt,
+          delayMs,
+        });
+      },
+    });
+  }
+
+  /**
+   * The changes and the cleared fields of a JSON Patch on the record as stored (`patch`): the
+   * operations run on the fields the caller may see and write, then each top-level field that
+   * differs is a change, each one that is gone a clear.
+   * @throws {ValidationError} for a cleared field whose type takes neither `undefined` nor `null`,
+   * or a `null` on a field whose type takes none; {UnknownFieldError} as `merge`; the errors of
+   * `jsonPatch.apply`.
+   */
+  private _patched(
+    current: EntityDocument,
+    ops: readonly JsonPatchOperation[],
+  ): { changes: EntityDocument; unset: string[] } {
+    const isVisible = fieldGuard.viewerOf(this.cls);
+    const before: EntityDocument = {};
+    for (const [name, value] of Object.entries(current)) {
+      if (!this._isProtected(name) && isVisible(name)) {
+        before[name] = value;
+      }
+    }
+    const after = jsonPatch.apply(before, ops) as EntityDocument;
+    const specs = new Map(fieldsOf(this.cls).map((f) => [f.name, f.node]));
+    const issues = new FieldIssueList();
+    const changes: EntityDocument = {};
+    const removed: string[] = [];
+    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (!Object.hasOwn(after, name)) {
+        removed.push(name);
+        continue;
+      }
+      const value = after[name];
+      if (Object.hasOwn(before, name) && isDeepStrictEqual(before[name], value)) {
+        continue;
+      }
+      const node = specs.get(name);
+      if (value === null && node !== undefined && !nodeTakes(node, 'null')) {
+        const path = `$.${name}`;
+        issues.add(path, new TypeMismatchError(path, formatType(node), 'null', null));
+        continue;
+      }
+      changes[name] = value;
+    }
+    issues.throwIfAny(() => this._issueParams());
+    const cleared = this._cleared(removed);
+    return { changes: { ...changes, ...cleared.changes }, unset: cleared.unset };
+  }
+
+  /**
    * The changes and the cleared fields of a merge patch on the record as stored (`merge`).
    * @throws {ValidationError} for a cleared field whose type takes neither `undefined` nor `null`;
    * {UnknownFieldError} for a cleared field the entity does not declare, under `reject`.
@@ -2095,23 +2218,41 @@ export abstract class Repo<
     patch: Readonly<Record<string, unknown>>,
   ): { changes: EntityDocument; unset: string[] } {
     const def = this.definition;
+    const changes: EntityDocument = {};
+    const nulls: string[] = [];
+    for (const [name, value] of Object.entries(patch)) {
+      if (value === undefined) {
+        continue;
+      }
+      if (value === null) {
+        nulls.push(name);
+        continue;
+      }
+      changes[name] =
+        def.fields.get(name)?.relation !== undefined
+          ? value
+          : mergePatch.apply(structuredClone(current[name]), value);
+    }
+    const cleared = this._cleared(nulls);
+    return { changes: { ...changes, ...cleared.changes }, unset: cleared.unset };
+  }
+
+  /**
+   * How fields are cleared (a `null` of a merge patch, a `remove` of a JSON Patch): removed when
+   * the type takes `undefined`, `null` when it takes only `null`, refused when it takes neither; a
+   * field the entity does not declare follows `unknownFields`.
+   * @throws {ValidationError} for a field whose type takes neither; {UnknownFieldError} for an
+   * undeclared field under `reject`.
+   */
+  private _cleared(names: readonly string[]): { changes: EntityDocument; unset: string[] } {
+    const def = this.definition;
     const specs = new Map(fieldsOf(this.cls).map((f) => [f.name, f.node]));
     const declared = new Set([...this._declared(), 'ext']);
     const issues = new FieldIssueList();
     const changes: EntityDocument = {};
     const unset: string[] = [];
     const unknown: string[] = [];
-    for (const [name, value] of Object.entries(patch)) {
-      if (value === undefined) {
-        continue;
-      }
-      if (value !== null) {
-        changes[name] =
-          def.fields.get(name)?.relation !== undefined
-            ? value
-            : mergePatch.apply(structuredClone(current[name]), value);
-        continue;
-      }
+    for (const name of names) {
       if (!declared.has(name) && !this._isProtected(name)) {
         if (def.unknownFields === 'reject') {
           unknown.push(name);

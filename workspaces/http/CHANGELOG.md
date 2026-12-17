@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.68 (2026-12-17)
+
+JSON Patch on PATCH routes and Repo.patch (entity-37)
+
 ## 2.0.67 (2026-12-17)
 
 Merge-patch input of PATCH (entity-37)

@@ -266,9 +266,10 @@ setFqn(IdOnlyDto, 'leyyo.entity.http.IdOnlyDto');
 /**
  * The id of a record and the revision of its delete: `?revision` (a stale one is 409) or the
  * `If-Match` header (412), as for `PUT` and `PATCH`. Shared by every entity, so a document has it
- * once.
+ * once; the JSON Patch path of `PATCH` reads its id and revision with it too.
+ * @internal
  */
-class IfMatchDto extends IdOnlyDto {
+export class IfMatchDto extends IdOnlyDto {
   @Query()
   @Field('leyyo.core.Integer | undefined')
   revision?: number;
@@ -871,12 +872,13 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     },
     leyyo: { lookupTree: fqn },
   });
-  // The body of a PATCH in two media types (RFC 5789, entity-37): the `requestBody` of the route's
-  // API document lists both, merge patch first.
+  // The body of a PATCH in two media types of one schema (RFC 5789, entity-37): the `requestBody`
+  // of the route's API document lists both, merge patch first. A JSON Patch (an array, another
+  // schema) cannot be listed there (`bodyMediaTypes` share one schema); the description names it.
   const patchDoc = RouteDoc({
     summary: 'Changes the given fields',
     description:
-      'The body is a JSON Merge Patch (RFC 7396) with `Content-Type: application/merge-patch+json`: `null` clears a field (removed when it is optional, `null` when it is nullable, a 422 when it is required), an object merges into the stored one member by member, and an array or a scalar replaces the value; a relation is replaced whole. With `application/json` each given field replaces its value whole and `null` stores `null` only on a nullable field (the input type drops it elsewhere). Any other media type is 415 with `Accept-Patch`.',
+      'The body is a JSON Merge Patch (RFC 7396) with `Content-Type: application/merge-patch+json`: `null` clears a field (removed when it is optional, `null` when it is nullable, a 422 when it is required), an object merges into the stored one member by member, and an array or a scalar replaces the value; a relation is replaced whole. With `application/json-patch+json` the body is a JSON Patch (RFC 6902) instead: an array of operations (`add`, `remove`, `replace`, `move`, `copy`, `test`) with JSON Pointers (RFC 6901), applied in order to the record, all or none; a malformed one is 400, a missing location 422, a failing `test` 409, a pointer into a system field 400. With `application/json` each given field replaces its value whole and `null` stores `null` only on a nullable field (the input type drops it elsewhere). Any other media type is 415 with `Accept-Patch`.',
     bodyMediaTypes: ['application/merge-patch+json', 'application/json'],
   });
   // A record of the trash: who deleted it, when, and the record as it was.

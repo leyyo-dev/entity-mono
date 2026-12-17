@@ -243,7 +243,7 @@ describe('merge patch', () => {
   test('[entity-t888] another body type is 415 with Accept-Patch, before the input is read', async () => {
     await shopOf('s5');
     for (const [type, body] of [
-      ['application/json-patch+json', [{ op: 'replace', path: '/name', value: 'X' }]],
+      ['application/xml', '<name>X</name>'],
       ['text/plain', 'X'],
       ['application/x-www-form-urlencoded', 'name=X'],
     ] as const) {
@@ -253,7 +253,10 @@ describe('merge patch', () => {
         name: 'leyyo.entity.http.PatchMediaTypeError',
         params: { mediaType: type },
       });
-      assert.equal(reply.headers['Accept-Patch'], 'application/merge-patch+json, application/json');
+      assert.equal(
+        reply.headers['Accept-Patch'],
+        'application/merge-patch+json, application/json-patch+json, application/json',
+      );
     }
     assert.equal((await shops.get('s5'))['name'], 'Velo');
   });

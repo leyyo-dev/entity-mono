@@ -53,7 +53,12 @@ import type {
 import { lookupOptionNames, revisionRoutes, servedRoutes, treeParentOf } from './api.ts';
 import type { EntityRoute } from './entity-route.ts';
 import { entityTag } from './entity-tag.ts';
-import { PatchMediaCheck, patchMedia } from './patch-media.ts';
+import {
+  entityControllers,
+  JsonPatchCallInterceptor,
+  PatchMediaCheck,
+  patchMedia,
+} from './patch-media.ts';
 import { RevisionPreconditionError } from './revision-precondition.error.ts';
 
 /** Actions that never go into `_actions` (the leyyo rule `pag.4.2`). */
@@ -254,8 +259,10 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
   const refsByCodeSecurity = machineOnly('refsByCode');
   const refSecurity = machineOnly('ref');
   const rollupsOfSecurity = machineOnly('rollupsOf');
-  /** The media type check of `PATCH`, only when the contract serves it. */
-  const patchSecurity = servedAtDefine.has('patch') ? [PatchMediaCheck()] : [];
+  /** The media type check of `PATCH` and its JSON Patch path, only when the contract serves it. */
+  const patchSecurity = servedAtDefine.has('patch')
+    ? [JsonPatchCallInterceptor(), PatchMediaCheck()]
+    : [];
   /** The fields of the body of a write: the entity's own, without its id and system fields. */
   let fieldNames: ReadonlySet<string> | undefined;
   const bodyFields = (): ReadonlySet<string> => {
@@ -352,6 +359,12 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     select === undefined ? {} : { select: [...select, ...(rules?.paths ?? [])] };
 
   class Controller extends (api as EntityApiClass) {
+    constructor() {
+      super();
+      // The JSON Patch path of `PATCH` calls the handler of the instance the route runs on.
+      entityControllers.set(new.target, this);
+    }
+
     /**
      *
      */
@@ -642,8 +655,10 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
     /**
      * By the media type of the body (RFC 5789): `application/merge-patch+json` is a JSON Merge
      * Patch (RFC 7396, `Repo.merge`): `null` clears a field, an object merges into the stored
-     * one, an array replaces it; `application/json` (and a call without a body type) replaces each
-     * given field whole (`Repo.update`), as before. Any other type is 415 (`PatchMediaCheck`).
+     * one, an array replaces it; `application/json-patch+json` is a JSON Patch (RFC 6902,
+     * `Repo.patch`): its operations run in order on the record, all or none; `application/json`
+     * (and a call without a body type) replaces each given field whole (`Repo.update`), as before.
+     * Any other type is 415 (`PatchMediaCheck`).
      */
     @all(patchSecurity)
     override async patch(
@@ -657,7 +672,9 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       const patched = await this._conditional(r, this._bodyRevision(r, input), ctx, (options) =>
         body.kind === 'merge'
           ? r.merge(input.id, mergePatch.keepNulls(changes, body.nulls, bodyFields()), options)
-          : r.update(input.id, withoutNulls(changes, nullableFields()), options),
+          : body.kind === 'json-patch'
+            ? r.patch(input.id, body.operations ?? [], options)
+            : r.update(input.id, withoutNulls(changes, nullableFields()), options),
       );
       tagAnswer(ctx, patched);
       return r.viewOf(patched);

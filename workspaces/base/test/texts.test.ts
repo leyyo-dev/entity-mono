@@ -12,6 +12,10 @@ import {
   ReportSyntaxError,
   InvalidRefError,
   IsolationMissingError,
+  JsonPatchMalformedError,
+  JsonPatchOpItems,
+  JsonPatchTargetMissingError,
+  JsonPatchTestFailedError,
   OnDeleteItems,
   RefModeItems,
   RecordNotFoundError,
@@ -41,6 +45,7 @@ describe('en texts', () => {
     check('leyyo.entity.OnDelete', OnDeleteItems);
     check('leyyo.entity.CascadeAction', CascadeActionItems);
     check('leyyo.entity.EntityEvent', EntityEventItems);
+    check('leyyo.entity.JsonPatchOp', JsonPatchOpItems);
   });
 
   test('[entity-t397] every error class has a text', () => {
@@ -51,6 +56,9 @@ describe('en texts', () => {
       ReportSyntaxError,
       InvalidRefError,
       IsolationMissingError,
+      JsonPatchMalformedError,
+      JsonPatchTargetMissingError,
+      JsonPatchTestFailedError,
       RecordNotFoundError,
       RelationNotFoundError,
       RevisionConflictError,

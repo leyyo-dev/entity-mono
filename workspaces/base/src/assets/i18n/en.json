@@ -8,6 +8,14 @@
     "strip": "Drop",
     "reject": "Refuse"
   },
+  "leyyo.entity.JsonPatchOp": {
+    "add": "Add",
+    "remove": "Remove",
+    "replace": "Replace",
+    "move": "Move",
+    "copy": "Copy",
+    "test": "Test"
+  },
   "leyyo.entity.DerivedWhen": {
     "insert": "On insert",
     "always": "Always",
@@ -56,6 +64,9 @@
     "BulkStalledError": "A bulk job of {{entity}} cannot go on; it is tried again later",
     "RecordBehindError": "{{entity}} {{id}} is read at revision {{read}}, behind its event ({{revision}}); it is tried again later",
     "WorkerStoppedError": "The worker stops; the job of {{entity}} is left for later",
-    "AcrossDeniedError": "Reading {{entity}} across isolations needs the permission {{permission}}"
+    "AcrossDeniedError": "Reading {{entity}} across isolations needs the permission {{permission}}",
+    "JsonPatchMalformedError": "The JSON Patch is malformed at {{at}}",
+    "JsonPatchTargetMissingError": "Operation {{index}} of the JSON Patch names {{path}}, which does not exist",
+    "JsonPatchTestFailedError": "Operation {{index}} of the JSON Patch tested {{path}} and found another value"
   }
 }

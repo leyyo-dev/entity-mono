@@ -20,5 +20,10 @@
     "recover": "Recover",
     "clone": "Clone",
     "raw": "Raw"
+  },
+  "leyyo.entity.http.error": {
+    "PatchMediaTypeError": "PATCH takes no {{mediaType}} body; send one of {{accepted}}",
+    "JsonPatchTooLongError": "The JSON Patch holds {{count}} operations; at most {{max}} are taken",
+    "RevisionPreconditionError": "{{entity}} {{id}} is not at the revision If-Match names"
   }
 }
