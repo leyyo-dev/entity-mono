@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.14 (2026-12-17)
+
+Merge-patch input of PATCH (entity-37)
+
 ## 2.0.13 (2026-12-14)
 
 Take FieldIssues from @leyyo/core, shared with the input-stage checks (common-1429)

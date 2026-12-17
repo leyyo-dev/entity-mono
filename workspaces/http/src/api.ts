@@ -8,6 +8,7 @@ import {
   Input,
   OmitType,
   Output,
+  MergePatchType,
   PartialType,
   refType,
   setFqn,
@@ -767,7 +768,7 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     ifMatch?: string;
   }
 
-  class Change extends PartialType(body) {
+  class Change extends MergePatchType(body) {
     @Path()
     @Field('leyyo.core.PlainText')
     id!: string;

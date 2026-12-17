@@ -11,6 +11,7 @@ import {
   NoInput,
   OmitType,
   Output,
+  MergePatchType,
   PartialType,
   refType,
   registry,
@@ -181,7 +182,7 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
     revision?: number;
   }
 
-  class Change extends PartialType(body) {
+  class Change extends MergePatchType(body) {
     @Field('leyyo.core.PlainText')
     id!: string;
     @Field('leyyo.core.Integer | undefined')

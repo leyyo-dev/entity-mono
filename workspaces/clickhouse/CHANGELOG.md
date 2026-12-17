@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.39 (2026-12-17)
+
+Merge-patch input of PATCH (entity-37)
+
 ## 2.0.38 (2026-12-16)
 
 Area errors built here carry connection and driver (dsr.10.4)

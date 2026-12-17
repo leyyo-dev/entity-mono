@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-17)
+
+Merge-patch input of PATCH (entity-37)
+
 ## 2.0.33 (2026-12-07)
 
 Move the record stores and their drivers to leyyo/record-mono; repositories run on @leyyo/record, EntityRepoHost checks them before RecordStoreHost

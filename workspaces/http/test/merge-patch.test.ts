@@ -23,6 +23,15 @@ class Hours {
   close?: string;
 }
 
+/** The address of a shop: both fields required, so only a merge patch may name one of them. */
+@Fqn('test.merge.Address')
+class Address {
+  @Field('leyyo.core.PlainText')
+  street!: string;
+  @Field('leyyo.core.PlainText')
+  city!: string;
+}
+
 @Entity('test.merge.Shop', { mode: 'current' })
 class Shop {
   @Field('leyyo.core.PlainText')
@@ -35,6 +44,8 @@ class Shop {
   memo!: string | null;
   @Field('test.merge.Hours | undefined')
   hours?: Hours;
+  @Field('test.merge.Address | undefined')
+  address?: Address;
   @Field('Record<string, string | null> | undefined')
   labels?: Record<string, string | null>;
   @Field('object | undefined')
@@ -125,6 +136,7 @@ async function shopOf(id: string): Promise<void> {
     note: 'n',
     memo: 'm',
     hours: { open: '09', close: '18' },
+    address: { street: 'Rue 1', city: 'Paris' },
     labels: { a: '1', b: '2' },
     extra: { x: { y: 1, z: 2 } },
     tags: ['a', 'b'],
@@ -212,6 +224,20 @@ describe('merge patch', () => {
     });
     testMatch.same(plain.body['hours'], { open: '10' });
     testMatch.same(plain.body['extra'], { x: { w: 3 } });
+  });
+
+  test('[entity-t898] a merge patch names one member of a nested class whose members are required; the merged record is checked', async () => {
+    await shopOf('s7');
+    const merged = await send('PATCH', '/s7', MERGE, { address: { city: 'Lyon' } });
+    assert.equal(merged.status, 200);
+    testMatch.same(merged.body['address'], { street: 'Rue 1', city: 'Lyon' });
+    // Clearing a required member leaves a record its type refuses: 422, nothing written.
+    const cleared = await send('PATCH', '/s7', MERGE, { address: { street: null } });
+    assert.equal(cleared.status, 422);
+    testMatch.same((await shops.get('s7'))['address'], { street: 'Rue 1', city: 'Lyon' });
+    // application/json replaces the address whole, so a part of it is refused.
+    const plain = await send('PATCH', '/s7', 'application/json', { address: { city: 'Nice' } });
+    assert.equal(plain.status, 422);
   });
 
   test('[entity-t888] another body type is 415 with Accept-Patch, before the input is read', async () => {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.115 (2026-12-17)
+
+Merge-patch input of PATCH (entity-37)
+
 ## 2.0.114 (2026-12-17)
 
 GraphQL patch as a JSON Merge Patch (entity-37)

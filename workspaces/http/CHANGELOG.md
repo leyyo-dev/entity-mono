@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.67 (2026-12-17)
+
+Merge-patch input of PATCH (entity-37)
+
 ## 2.0.66 (2026-12-17)
 
 Raise the @leyyo/entity floor for mergePatch.keepNulls

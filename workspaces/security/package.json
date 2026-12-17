@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/security-entity",
-  "version": "2.0.33",
+  "version": "2.0.34",
   "description": "Applies the record rules of the Leyyo security (@AuthorizeQuery, @AuthorizeRecord) to the repositories of @leyyo/entity, as conditions of their queries",
   "keywords": [
     "leyyo",
@@ -58,13 +58,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.258",
     "@leyyo/entity": "^2.0.70",
     "@leyyo/security": "^2.0.12"
   },
   "devDependencies": {
     "@leyyo/cache": "^2.0.0",
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.258",
     "@leyyo/entity": "*",
     "@leyyo/record": "^0.1.1",
     "@leyyo/security": "^2.0.12",

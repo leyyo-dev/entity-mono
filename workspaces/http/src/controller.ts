@@ -82,6 +82,18 @@ export class EntityControllerHost {
   }
 }
 
+/**
+ * The changes of an `application/json` PATCH without the `null`s of fields whose type does not
+ * take one: the input type of a PATCH is a merge patch (`MergePatchType`), which lets every `null`
+ * through, while a plain JSON body stores `null` only on a nullable field and leaves the others
+ * as they are.
+ */
+function withoutNulls(changes: EntityDocument, nullable: ReadonlySet<string>): EntityDocument {
+  return Object.fromEntries(
+    Object.entries(changes).filter(([name, value]) => value !== null || nullable.has(name)),
+  );
+}
+
 /** The fields of an input DTO as a plain record, without the ones named. */
 function recordOf(input: object, drop: readonly string[]): EntityDocument {
   return Object.fromEntries(
@@ -254,6 +266,20 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         .filter((n) => !system.has(n)),
     );
     return fieldNames;
+  };
+  /** The fields whose type takes `null` (`memo!: string | null`). */
+  let nullableNames: ReadonlySet<string> | undefined;
+  const nullableFields = (): ReadonlySet<string> => {
+    nullableNames ??= new Set(
+      fieldsOf(entity)
+        .filter(
+          (f) =>
+            f.node.kind === 'union' &&
+            f.node.items.some((i) => i.kind === 'literal' && i.value === null),
+        )
+        .map((f) => f.name),
+    );
+    return nullableNames;
   };
   /** Applies the decorators in their written order (TC39 applies them bottom-up). */
   const all =
@@ -631,7 +657,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       const patched = await this._conditional(r, this._bodyRevision(r, input), ctx, (options) =>
         body.kind === 'merge'
           ? r.merge(input.id, mergePatch.keepNulls(changes, body.nulls, bodyFields()), options)
-          : r.update(input.id, changes, options),
+          : r.update(input.id, withoutNulls(changes, nullableFields()), options),
       );
       tagAnswer(ctx, patched);
       return r.viewOf(patched);

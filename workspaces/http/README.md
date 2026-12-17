@@ -117,10 +117,12 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
     `Accept-Patch: application/merge-patch+json, application/json`, before the input is read.
     JSON Patch (RFC 6902) is not taken yet.
 
-  The body passes the route's input type first, for both media types, so a merge patch of a
-  nested class whose own fields are required (`{ "address": { "city": "X" } }` with `street`
-  required) is 422 at the route, and so is a `null` inside a typed record; the `null`s the input
-  type drops on optional fields are put back before the merge. The API document lists the body in both
+  The input type of the route is a merge patch of the entity (`MergePatchType` of
+  `@leyyo/core`): every field takes `null`, and a nested class is a merge patch of its own, so
+  `{ "address": { "city": "X" } }` passes though `street` is required; the merged record is then
+  checked whole (a cleared `street` is 422, entity-t898). With `application/json` a `null` on a
+  field whose type takes none is dropped, as before, and a nested object replaces the stored one
+  whole, so a part of a class with required fields is 422. The API document lists the body in both
   media types, merge patch first (`bodyMediaTypes` of `@RouteDoc`).
 
 - Conditional requests (RFC 9110): every single record a route answers (`GET /:id`, create,
