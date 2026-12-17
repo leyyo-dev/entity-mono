@@ -449,6 +449,29 @@ describe('field rules of the caller', () => {
     );
   });
 
+  test('[entity-t934] a page token never pages by a hidden field: a token of the system is refused to a caller', async () => {
+    const byQuantity = { orderBy: [{ name: 'quantity', direction: 'desc' as const }] };
+    // The system sees every field, so it may page by quantity.
+    const page = await lines.list(byQuantity, { limit: 1, shouldCount: false, isConsistent: true });
+    const pageToken = page.pagination.nextPageToken;
+    assert.ok(pageToken !== undefined);
+    await asl.run('http', async () => {
+      await assert.rejects(
+        lines.list(byQuantity, { limit: 1, shouldCount: false }),
+        hidden({ field: 'quantity', use: 'sort' }),
+      );
+      // The sort is checked before the token is read, so its value never reaches a filter.
+      await assert.rejects(
+        lines.list(byQuantity, { pageToken }),
+        hidden({ field: 'quantity', use: 'sort' }),
+      );
+      await assert.rejects(
+        lines.list({}, { pageToken }),
+        testMatch.error({ name: 'InvalidPageTokenError' }),
+      );
+    });
+  });
+
   test('[entity-t595] a report of a caller never groups, sums, filters or reads a hidden field', async () => {
     await asl.run('http', async () => {
       const count = [{ as: 'n', fn: 'count' as const }];

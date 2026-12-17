@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.118 (2026-12-18)
+
+Page lists by Google AIP-158 page tokens (entity-36)
+
 ## 2.0.117 (2026-12-17)
 
 JSON Patch on PATCH routes and Repo.patch (entity-37)

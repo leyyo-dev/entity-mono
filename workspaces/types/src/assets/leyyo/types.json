@@ -237,6 +237,9 @@
         },
         "more": {
           "type": "boolean | undefined"
+        },
+        "nextPageToken": {
+          "type": "string | undefined"
         }
       }
     },

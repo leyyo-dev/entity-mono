@@ -33,6 +33,7 @@
   "leyyo.entity.InvalidCodeError": "2.0.0",
   "leyyo.entity.InvalidExchangeError": "2.0.0",
   "leyyo.entity.InvalidFilterError": "2.0.0",
+  "leyyo.entity.InvalidPageTokenError": "2.0.0",
   "leyyo.entity.InvalidRefError": "2.0.0",
   "leyyo.entity.IsolationMissingError": "2.0.0",
   "leyyo.entity.JsonPatchMalformedError": "2.0.0",

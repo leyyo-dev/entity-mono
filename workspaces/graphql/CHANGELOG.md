@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.42 (2026-12-18)
+
+Page lists by Google AIP-158 page tokens (entity-36)
+
 ## 2.0.41 (2026-12-17)
 
 Merge-patch input of PATCH (entity-37)

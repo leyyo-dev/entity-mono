@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.70 (2026-12-18)
+
+Page lists by Google AIP-158 page tokens (entity-36)
+
 ## 2.0.69 (2026-12-17)
 
 Raise the floor of entity in entity-http

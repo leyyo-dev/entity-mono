@@ -561,7 +561,8 @@ describe('lists', () => {
     const total = counted.pagination.total ?? 0;
     assert.ok(total >= 2);
     const first = await products.list(sorted, { limit: 1, isConsistent: true, shouldCount: false });
-    testMatch.same(first.pagination, { limit: 1, offset: 0, more: true });
+    testMatch.like(first.pagination, { limit: 1, offset: 0, more: true });
+    assert.equal(first.pagination.total, undefined);
     testMatch.same(
       first.items.map((d) => d['id']),
       counted.items.map((d) => d['id']),

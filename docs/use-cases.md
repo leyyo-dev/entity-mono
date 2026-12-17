@@ -838,6 +838,35 @@ orderBy: [-total]
 
 **entity-u65** entity-t533, entity-t534, entity-t535, entity-t635
 
+## Deep pages by page token (2026-12-18, todo entity-36)
+
+**Situation.** An export or an infinite scroll pages through a large table. With `offset`, the store
+skips every record before the page, so page 500 costs 500 pages, and counting all matches next to
+each page costs more than the page itself. A record written between two pages shifts every offset,
+so a record is read twice or missed.
+
+**In NestJS.** Keyset pagination is written by hand per query (TypeORM's `where` with the last
+values), or with `typeorm-cursor-pagination` for TypeORM only; Prisma has `cursor` on a unique field.
+
+**What Leyyo offers.** Page tokens as Google's AIP-158 names them (the leyyo rule `pag.7`): every
+list that has more records answers an opaque `pagination.nextPageToken`, counted or not;
+`?pageToken=<nextPageToken>` reads the next page by keyset over the sort, with the id as the
+tie-breaker, mixed directions included, on every store of the entity layer, and `?count=false`
+leaves the count out of any list. The token is checked against the sort, the filters and the
+search of the call and never pages by a field the caller may not see.
+
+**What it brings.**
+
+- Every page costs the same, however deep; no count on the way.
+- A record written between two pages does not shift the pages after it.
+- A client starts with a counted first page and goes on with tokens.
+- Mistakes are `InvalidPageTokenError` (400): a damaged token, another sort, other filters or
+  another search, a token with an offset.
+
+**entity-u938** entity-t928, entity-t929, entity-t930, entity-t931, entity-t932, entity-t933,
+entity-t934, entity-t935, entity-t936, entity-t937, entity-t939, entity-t940, entity-t941,
+entity-t942
+
 ## Standard HTTP routes and GraphQL fields from the entity (2026-11-12)
 
 **Situation.** Every entity needs the same dozen routes: list, filter, one, create, replace,

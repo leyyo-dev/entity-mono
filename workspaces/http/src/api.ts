@@ -103,6 +103,19 @@ export interface ViewInput {
   actions?: boolean;
 }
 
+/**
+ * How a list is paged by page tokens (Google AIP-158, the leyyo rule `pag.7`; entity-36):
+ * `?pageToken=` takes the `pagination.nextPageToken` of the page before and reads the page after
+ * it by keyset over the sort and the id, never counted, with no offset; `?count=false` leaves the
+ * count out (`pagination.more` in place of `total`). A token that is not one, or one of another
+ * sort or of other filters or another search, is 400 (`InvalidPageTokenError`).
+ * @see Google AIP-158
+ */
+export interface PageTokenInput {
+  pageToken?: string;
+  count?: boolean;
+}
+
 /** A page of the trash and how its records are cut (`fields`, as for a list). */
 export interface TrashInput extends PageInput {
   fields?: string;
@@ -296,7 +309,11 @@ class OneQueryDto extends IdOnlyDto {
 }
 setFqn(OneQueryDto, 'leyyo.entity.http.OneQueryDto');
 
-/** A page of views and how they are cut (`GET`). Shared by every entity, so a document has it once. */
+/**
+ * A page of views and how they are cut (`GET`), and how it is paged by tokens: `pageToken` (the
+ * `pagination.nextPageToken` of the page before; AIP-158) and `count=false`. Shared by every
+ * entity, so a document has it once.
+ */
 class ViewQueryDto extends PageQuery {
   @Query()
   @Field('leyyo.core.PlainText | undefined')
@@ -304,6 +321,12 @@ class ViewQueryDto extends PageQuery {
   @Query()
   @Field('boolean | undefined')
   actions?: boolean;
+  @Query()
+  @Field('leyyo.core.PlainText | undefined')
+  pageToken?: string;
+  @Query()
+  @Field('boolean | undefined')
+  count?: boolean;
 }
 setFqn(ViewQueryDto, 'leyyo.entity.http.ViewQueryDto');
 
@@ -471,7 +494,7 @@ export interface CodesInput {
 }
 
 /** The body of `POST .../filter`; the page, `fields` and `actions` in the query. */
-export interface FilterInput extends PageInput, ViewInput {
+export interface FilterInput extends PageInput, ViewInput, PageTokenInput {
   query?: string;
   where?: FilterCondition[];
   orderBy?: FilterOrder[];
@@ -495,10 +518,10 @@ export interface ReportInput extends PageInput, ReportRequest {
  * | `refsOf` | `POST /refs` | the refs of the ids in the body; services only |
  * | `refsByCode` | `POST /refs/find` | the refs of the codes in the body; services only |
  * | `ref` | `GET /refs/:id` | one ref; services only |
- * | `filter` | `POST /filter?limit&offset` | a page of views that match the filter in the body |
+ * | `filter` | `POST /filter?limit&offset&pageToken&count` | a page of views that match the filter in the body |
  * | `report` | `POST /report?limit&offset` | a page of the groups of the report in the body |
  * | `trash` | `GET /trash?limit&offset&fields` | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; only with a trash |
- * | `list` | `GET ?limit&offset` | a page of views |
+ * | `list` | `GET ?limit&offset&pageToken&count` | a page of views |
  * | `create` | `POST` | inserts; 201 |
  * | `one` | `GET /:id` | one view, with its `ETag`; `If-None-Match` with it is 304 |
  * | `replace` | `PUT /:id?revision` | replaces the declared fields; `If-Match` |
@@ -531,7 +554,7 @@ export interface EntityApiShape {
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
   /** `GET /trash`: a page of the records in the trash, with who deleted each and when. */
   trash(input: TrashInput): Promise<HttpList<TrashItem<EntityDocument>>>;
-  list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>>;
+  list(input: PageInput & ViewInput & PageTokenInput): Promise<HttpList<EntityDocument>>;
   create(input: EntityDocument): Promise<EntityDocument>;
   one(input: IdInput & ViewInput & IfNoneMatchInput): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
@@ -1032,7 +1055,7 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      *
      */
     @On('list', Get(), Input(ViewQueryDto), Output(views))
-    list(input: PageInput & ViewInput): Promise<HttpList<EntityDocument>> {
+    list(input: PageInput & ViewInput & PageTokenInput): Promise<HttpList<EntityDocument>> {
       return contract(input);
     }
 

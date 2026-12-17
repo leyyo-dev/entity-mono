@@ -680,6 +680,80 @@ describe('lists and lookups', () => {
     const reply = await call('GET', '?limit=1');
     assert.equal(reply.status, 200);
     assert.equal((reply.body['items'] as unknown[]).length, 1);
+    testMatch.same(reply.body['pagination'], {
+      limit: 1,
+      offset: 0,
+      total: 2,
+      nextPageToken: testMatch.text(/^[A-Za-z0-9_-]+$/),
+    });
+  });
+
+  test('[entity-t935] count=false answers more and nextPageToken; pageToken pages on, never counted', async () => {
+    const first = await call('GET', '?limit=1&count=false');
+    assert.equal(first.status, 200);
+    const paging = first.body['pagination'] as Record<string, unknown>;
+    testMatch.like(paging, { limit: 1, offset: 0, more: true });
+    assert.equal(paging['total'], undefined);
+    assert.equal(typeof paging['nextPageToken'], 'string');
+    const second = await call('GET', `?limit=1&pageToken=${String(paging['nextPageToken'])}`);
+    assert.equal(second.status, 200);
+    testMatch.same(second.body['pagination'], { limit: 1, offset: 0, more: false });
+    const ids = [first, second].map((r) => (r.body['items'] as { id: string }[])[0]?.id);
+    const all = await call('GET', '?limit=10');
+    testMatch.same(ids, (all.body['items'] as { id: string }[]).map((i) => i.id).sort());
+  });
+
+  test('[entity-t936] POST .../filter pages by token over its sort; another sort is 400', async () => {
+    const sort = { orderBy: [{ name: 'name', direction: 'desc' }] };
+    const first = await call('POST', '/filter?limit=1&count=false', sort);
+    const next = (first.body['pagination'] as { nextPageToken?: string }).nextPageToken;
+    assert.ok(next !== undefined);
+    const second = await call('POST', `/filter?limit=1&pageToken=${next}`, sort);
+    assert.equal(second.status, 200);
+    testMatch.like(second.body, { pagination: { more: false } });
+    const names = [first, second].map((r) => (r.body['items'] as { name: string }[])[0]?.name);
+    testMatch.same(names, [...names].sort().reverse());
+    const other = await call('POST', `/filter?pageToken=${next}`, {
+      orderBy: [{ name: 'name', direction: 'asc' }],
+    });
+    testMatch.like(other, {
+      status: 400,
+      body: {
+        name: 'leyyo.entity.InvalidPageTokenError',
+        params: { problem: 'it was made for another sort' },
+      },
+    });
+  });
+
+  test('[entity-t937] a page token that is not one, or one with an offset, is 400', async () => {
+    testMatch.like(await call('GET', '?pageToken=nope!'), {
+      status: 400,
+      body: { name: 'leyyo.entity.InvalidPageTokenError' },
+    });
+    const first = await call('GET', '?limit=1&count=false');
+    const next = (first.body['pagination'] as { nextPageToken?: string }).nextPageToken ?? '';
+    testMatch.like(await call('GET', `?offset=1&pageToken=${next}`), {
+      status: 400,
+      body: { params: { problem: 'a page token takes no offset' } },
+    });
+  });
+
+  test('[entity-t941] a counted list answers nextPageToken while more records follow (AIP-158)', async () => {
+    const first = await call('GET', '?limit=1');
+    assert.equal(first.status, 200);
+    const paging = first.body['pagination'] as Record<string, unknown>;
+    testMatch.like(paging, { limit: 1, offset: 0, total: 2 });
+    assert.equal(typeof paging['nextPageToken'], 'string');
+    const second = await call('GET', `?limit=1&pageToken=${String(paging['nextPageToken'])}`);
+    testMatch.same(second.body['pagination'], { limit: 1, offset: 0, more: false });
+    // The last page has no token.
+    const last = await call('GET', '?limit=1&offset=1');
+    testMatch.same(last.body['pagination'], { limit: 1, offset: 1, total: 2 });
+  });
+
+  test('[entity-t942] the lookups page by offset and answer no page token', async () => {
+    const reply = await call('GET', '/lookups?limit=1');
+    assert.equal(reply.status, 200);
     testMatch.same(reply.body['pagination'], { limit: 1, offset: 0, total: 2 });
   });
 

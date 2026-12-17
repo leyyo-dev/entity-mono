@@ -830,10 +830,34 @@ field's `@Field` type:
 starts`); a field that is not filterable or sortable is `FilterFieldError`. The window is
   corrected, never refused: `limit` 1–100 (20 when missing), `offset` 0–10 000 (entity-t338).
 - A list counts its matches next to its page (`find` and `count` together), which on a large table
-  costs more than the page. `repo.list(request, { shouldCount: false })` leaves the count out: it
-  reads one record past `limit` and answers `pagination: { limit, offset, more }`, without `total`
-  (entity-t885); for lists that page forward. A search text without a sort still answers `total`,
-  which it knows from its matches.
+  costs more than the page. `repo.list(request, { shouldCount: false })` (`?count=false`, the
+  leyyo rule `pag.7.4`) leaves the count out: it reads one record past `limit` and answers
+  `pagination: { limit, offset, more }`, without `total` (entity-t885); for lists that page
+  forward. A search text without a sort answers `more` too, from its matches.
+- Lists page by page tokens, as Google's AIP-158 says (the leyyo rule `pag.7`, entity-36): an
+  offset makes the store skip every record before it. Every list that has more records answers
+  `pagination.nextPageToken`, counted or not (entity-t939); `repo.list(request, { pageToken })`
+  reads the page after it by keyset over the sort, `WHERE (keys) > (the token's values)` in the
+  direction of each key (`a > x OR (a = x AND b < y) OR ...` for a mixed sort). The last page has
+  no token. A page read by a token is never counted (`{ limit, offset: 0, more, nextPageToken? }`)
+  and runs on every store through the common conditions (`eq`, `gt`, `lt` and an `or` group),
+  with no store left out (entity-t928, entity-t929).
+  - The id is always the last key, the tie-breaker of equal values, so every list is sorted by it
+    after the asked sort (by the id alone without one), and a token always points to one place.
+  - The token is opaque: base64url JSON of the sort it was made for, a hash of its filters and
+    search, and the stored values of its keys in the last record of the page. A token that is not
+    one, one of another sort, of other filters or another search, `pageToken` with an offset other
+    than 0, `pageToken` with a search ordered by relevance (a text without a sort) and `pageToken`
+    on `report` are `InvalidPageTokenError` (400, entity-t930, entity-t931, entity-t940).
+  - It is not signed: it holds only values of fields the caller may sort by, and a sort on a field
+    the caller may not see is refused before the token is read (`FilterFieldError`), so a token,
+    even a system's or a hand-written one, never reaches a hidden field (entity-t933, entity-t934).
+  - A key holds a text or a number. A record without a value in a sort key (`null`, missing) has
+    no place every store agrees on, so the page that ends with it answers `more` (or `total`)
+    without `nextPageToken`, and records without a value are not reached by the pages after a
+    token (a comparison with nothing never holds). Sort lists paged by token by fields that always
+    hold a value (entity-t932).
+  - A search ordered by relevance pages by offset and gives no token.
 - The field rules of `@leyyo/security` apply (`fieldGuard.viewerOf` of `@leyyo/core`, asked once
   per call): in a caller's call (HTTP, GraphQL, WebSocket, gRPC, MQTT, or one with a token) a
   filter, a sort, a report group, value, condition or column on a field the caller may not see is

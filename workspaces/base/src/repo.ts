@@ -84,6 +84,8 @@ import { AcrossDeniedError } from './errors/across-denied.error.ts';
 import { ExchangeRateMissingError } from './errors/exchange-rate-missing.error.ts';
 import { FilterFieldError } from './errors/filter-field.error.ts';
 import { InvalidFilterError } from './errors/invalid-filter.error.ts';
+import { InvalidPageTokenError } from './errors/invalid-page-token.error.ts';
+import { listPageToken } from './list-page-token.ts';
 import { InvalidCodeError } from './errors/invalid-code.error.ts';
 import { InvalidExchangeError } from './errors/invalid-exchange.error.ts';
 import { InvalidRefError } from './errors/invalid-ref.error.ts';
@@ -251,12 +253,21 @@ export interface ListWindow {
    */
   readonly select?: readonly string[];
   /**
-   * `false` leaves the count out: the list reads one record past its `limit` and answers `more`
-   * instead of `total` (`pagination: { limit, offset, more }`), one query in place of two. For
-   * lists that page forward ("load more", an export) over a large table, where counting every
-   * match costs more than the page itself. Counted when left out.
+   * `false` leaves the count out (`count=false`, the leyyo rule `pag.7.4`): the list reads one
+   * record past its `limit` and answers `more` instead of `total` (`pagination: { limit, offset,
+   * more }`), one query in place of two. For lists that page forward ("load more", an export) over
+   * a large table, where counting every match costs more than the page itself. Counted when left
+   * out.
    */
   readonly shouldCount?: boolean;
+  /**
+   * The page token of the page before (`pagination.nextPageToken` of its answer; Google AIP-158,
+   * the leyyo rule `pag.7`): the page starts after its last record, by keyset over the sort and
+   * the id (entity-36). Never counted (`more`, no `total`); the sort, the filters and the search
+   * must be those the token was made for, and the offset `0`. For deep pages of large tables,
+   * where an offset skips every record before it.
+   */
+  readonly pageToken?: string;
 }
 
 /** The rules of the actions for one call: see `repo.actionRules`. */
@@ -1217,8 +1228,37 @@ export abstract class Repo<
       this._checkListField(o.name, 'sort', viewer);
       return { path: o.name, direction: o.direction };
     });
-    const orderBy: StoreOrder[] = asked.length === 0 ? [...order] : asked;
+    const { pageToken } = window;
+    const sorted: StoreOrder[] = asked.length === 0 ? [...order] : asked;
     const { limit, offset } = this._window(window);
+    const fqn = this.definition.fqn;
+    if (pageToken !== undefined) {
+      if (offset !== 0) {
+        throw new InvalidPageTokenError({ entity: fqn, problem: 'a page token takes no offset' });
+      }
+      if (query !== '' && sorted.length === 0) {
+        throw new InvalidPageTokenError({
+          entity: fqn,
+          problem: 'a search ordered by relevance pages by offset; give it a sort',
+        });
+      }
+    }
+    // A page read by a token, or asked so, is not counted: `more` instead of `total`.
+    const isCounted = pageToken === undefined && window.shouldCount !== false;
+    // A search ordered by relevance keeps its own order; every other list ends with the id, so
+    // a page token always points to one place (`pag.7.2`).
+    const isRelevance = query !== '' && iso !== undefined && sorted.length === 0;
+    const orderBy: StoreOrder[] = isRelevance ? sorted : listPageToken.orderOf(sorted);
+    const shape = listPageToken.shapeOf(request);
+    if (pageToken !== undefined) {
+      const policy = this._fieldPolicy();
+      const keys = listPageToken.decode(fqn, pageToken, orderBy, shape, (path) =>
+        policy.typeOf(path),
+      );
+      where.push(listPageToken.where(keys));
+    }
+    /** The paging of an empty answer. */
+    const none = isCounted ? { limit, offset, total: 0 } : { limit, offset, more: false };
     const isConsistent = window.isConsistent === true;
     // `_schema` comes too, so `_read` sees which records need an upgrade.
     // Across isolations a record's isolation comes too: its encrypted fields are opened with it.
@@ -1228,17 +1268,28 @@ export abstract class Repo<
     const select =
       readPaths === undefined
         ? {}
-        : { select: [...new Set(['id', '_schema', ...isolationPaths, ...readPaths])] };
+        : {
+            select: [
+              ...new Set([
+                'id',
+                '_schema',
+                ...isolationPaths,
+                ...readPaths,
+                // The page token is made from the stored values of the sort.
+                ...orderBy.map((o) => o.path),
+              ]),
+            ],
+          };
     const filter = await this._filter('list');
     if (filter === 'none') {
-      return { items: [], pagination: { limit, offset, total: 0 } };
+      return { items: [], pagination: none };
     }
     where.push(...(filter ?? []));
     const col = this._collection();
     if (query !== '' && iso !== undefined) {
       const ids = await this._searchIds(iso, query, window.scope ?? 'all', viewer);
       if (ids.length === 0) {
-        return { items: [], pagination: { limit, offset, total: 0 } };
+        return { items: [], pagination: none };
       }
       where.push({ path: 'id', op: 'in', values: ids });
       if (orderBy.length === 0) {
@@ -1251,20 +1302,30 @@ export abstract class Repo<
           const record = byId.get(id);
           return record === undefined ? [] : [record];
         });
+        // No page token: the order of relevance is no keyset; the search pages by offset.
         return {
           items: await this._readFound(ordered.slice(offset, offset + limit), readPaths),
-          pagination: { limit, offset, total: ordered.length },
+          pagination: isCounted
+            ? { limit, offset, total: ordered.length }
+            : { limit, offset, more: offset + limit < ordered.length },
         };
       }
     }
-    if (window.shouldCount === false) {
+    // No token after a record without a value in a sort key: `more` alone says more follow.
+    const tokenAfter = (last: StoreRecord | undefined): { nextPageToken?: string } => {
+      const token =
+        last === undefined ? undefined : listPageToken.encode(orderBy, shape, last.value);
+      return token === undefined ? {} : { nextPageToken: token };
+    };
+    if (!isCounted) {
       // One record past the page tells whether more follow; it is not read or answered.
       const found = await this._regexLimited(() =>
         col.find({ where, orderBy, limit: limit + 1, offset, isConsistent, ...select }),
       );
+      const more = found.length > limit;
       return {
         items: await this._readFound(found.slice(0, limit), readPaths),
-        pagination: { limit, offset, more: found.length > limit },
+        pagination: { limit, offset, more, ...(more ? tokenAfter(found[limit - 1]) : {}) },
       };
     }
     const [records, total] = await this._regexLimited(() =>
@@ -1273,9 +1334,11 @@ export abstract class Repo<
         col.count(where, { isConsistent }),
       ]),
     );
+    // A counted list gives the token of its next page too, so a client may go on with tokens.
+    const more = offset + records.length < total && records.length > 0;
     return {
       items: await this._readFound(records, readPaths),
-      pagination: { limit, offset, total },
+      pagination: { limit, offset, total, ...(more ? tokenAfter(records.at(-1)) : {}) },
     };
   }
 
@@ -1657,6 +1720,9 @@ export abstract class Repo<
     window: ListWindow = {},
   ): Promise<ListResponse<ReportRow>> {
     const def = this.definition;
+    if (window.pageToken !== undefined) {
+      throw new InvalidPageTokenError({ entity: def.fqn, problem: 'a report pages by offset' });
+    }
     let request: ReportRequest;
     let paging: ListWindow = window;
     if (typeof input === 'string') {

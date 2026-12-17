@@ -56,6 +56,7 @@
     "UnknownFieldError": "{{entity}} has no fields {{fields}}",
     "FilterFieldError": "{{entity}} cannot {{use}} by {{field}}",
     "InvalidFilterError": "{{entity}} cannot use the filter: {{problem}}",
+    "InvalidPageTokenError": "{{entity}} cannot page by the page token: {{problem}}",
     "IsolationMissingError": "{{entity}} needs the {{isolation}} of the caller",
     "ReportSyntaxError": "The report is not valid: {{problem}}",
     "InvalidExchangeError": "{{entity}}.{{field}} is not a valid exchange amount",

@@ -34,7 +34,7 @@ import {
   type EntityField,
   type Repo,
 } from '@leyyo/entity';
-import type { FilterCondition, FilterOrder, DisplayLookup } from '@leyyo/entity-types';
+import type { FilterCondition, FilterOrder, DisplayLookup, Pagination } from '@leyyo/entity-types';
 import { graphqlEngine, GraphqlField, GraphqlMutation, GraphqlQuery } from '@leyyo/graphql';
 import { FilterConditionDto } from './filter-condition.dto.ts';
 import { FilterOrderDto } from './filter-order.dto.ts';
@@ -132,6 +132,16 @@ function recordOf(input: object, drop: readonly string[]): EntityDocument {
   return Object.fromEntries(
     Object.entries(input).filter(([k, v]) => !drop.includes(k) && v !== undefined),
   );
+}
+
+/**
+ * The paging of a list of the graph, which pages by offset only: without the token of the next
+ * page (`pag.7`), which no query of the graph takes back yet.
+ */
+function offsetPaging(pagination: Pagination): Pagination {
+  const paging: Pagination = { ...pagination };
+  delete paging.nextPageToken;
+  return paging;
 }
 
 /** `product` → `products`, `category` → `categories`, `box` → `boxes`. */
@@ -444,7 +454,7 @@ export function EntityResolver(
     async list(input: PageInput): Promise<HttpList<EntityDocument>> {
       const r = repo();
       const page = await r.list({}, { limit: input.limit, offset: input.offset });
-      return HttpList.of(await r.views(page.items), page.pagination);
+      return HttpList.of(await r.views(page.items), offsetPaging(page.pagination));
     }
 
     /**
@@ -463,7 +473,7 @@ export function EntityResolver(
         },
         { limit: input.limit, offset: input.offset },
       );
-      return HttpList.of(await r.views(page.items), page.pagination);
+      return HttpList.of(await r.views(page.items), offsetPaging(page.pagination));
     }
 
     /**
@@ -484,7 +494,7 @@ export function EntityResolver(
       });
       return HttpList.of(
         page.items.map((d) => r.lookup(d)),
-        page.pagination,
+        offsetPaging(page.pagination),
       );
     }
 

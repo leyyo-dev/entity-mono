@@ -109,7 +109,8 @@ describe('query filters', () => {
   test('[entity-t247] a list gets the conditions in its query: paging and total stay right', async () => {
     answer = mine;
     const page = await notes.list({}, { limit: 1, isConsistent: true });
-    testMatch.same(page.pagination, { limit: 1, offset: 0, total: 2 });
+    testMatch.like(page.pagination, { limit: 1, offset: 0, total: 2 });
+    assert.equal(typeof page.pagination.nextPageToken, 'string');
     const all = await notes.list(
       { orderBy: [{ name: 'size', direction: 'asc' }] },
       { isConsistent: true },

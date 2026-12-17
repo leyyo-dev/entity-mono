@@ -47,6 +47,12 @@ export interface Pagination {
   offset?: number;
   total?: number;
   more?: boolean;
+  /**
+   * The token of the next page (Google AIP-158, the leyyo rule `pag.7`): there while more records
+   * follow and the last one has a value in every sort key; the last page has none. Opaque: sent
+   * back as `pageToken` with the same sort, filters and search.
+   */
+  nextPageToken?: string;
 }
 
 /** The answer of a list endpoint. */

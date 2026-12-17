@@ -57,26 +57,26 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
 export class BikeRemote extends BikeApi {}
 ```
 
-| Route                                      | Method        | Does                                                                                                                                           |
-| ------------------------------------------ | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /lookups?limit&offset`                | `lookups`     | a page of lookups                                                                                                                              |
-| `POST /lookups`                            | `lookupsOf`   | the lookups of the ids in the body                                                                                                             |
-| `GET /lookups/:id`                         | `lookup`      | one lookup                                                                                                                                     |
-| `GET /lookup-nodes?parentId&limit&offset`  | `lookupNodes` | one level of a tree: the children of `parentId`, the roots without it; only for a tree                                                         |
-| `POST /refs`                               | `refsOf`      | the refs of the ids in the body; for services                                                                                                  |
-| `POST /refs/find`                          | `refsByCode`  | the refs of the codes in the body; for services                                                                                                |
-| `GET /refs/:id`                            | `ref`         | one ref; for services                                                                                                                          |
-| `POST /filter?limit&offset&fields&actions` | `filter`      | a page of views that match the filter in the body                                                                                              |
-| `GET /trash?limit&offset&fields`           | `trash`       | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; with a trash                                                          |
-| `GET ?limit&offset&fields&actions`         | `list`        | a page of views                                                                                                                                |
-| `POST`                                     | `create`      | inserts; 201                                                                                                                                   |
-| `GET /:id?fields&actions`                  | `one`         | one view with its `ETag`; 304 for an `If-None-Match` that names it                                                                             |
-| `PUT /:id?revision`                        | `replace`     | replaces the declared fields; `If-Match`                                                                                                       |
-| `PATCH /:id?revision`                      | `patch`       | changes the given fields (a JSON Merge Patch with `application/merge-patch+json`, a JSON Patch with `application/json-patch+json`); `If-Match` |
-| `DELETE /:id?revision`                     | `remove`      | to the trash, or for good without one; 204; `If-Match`                                                                                         |
-| `POST /:id/recover`                        | `recover`     | back from the trash with what its delete moved; 204; only with a trash                                                                         |
-| `POST /:id/clone`                          | `clone`       | the clonable fields plus the body; 201                                                                                                         |
-| `GET /:id/raw`                             | `raw`         | the record as stored, personal and secret values included; needs `<entity FQN>:raw`                                                            |
+| Route                                                      | Method        | Does                                                                                                                                           |
+| ---------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /lookups?limit&offset`                                | `lookups`     | a page of lookups                                                                                                                              |
+| `POST /lookups`                                            | `lookupsOf`   | the lookups of the ids in the body                                                                                                             |
+| `GET /lookups/:id`                                         | `lookup`      | one lookup                                                                                                                                     |
+| `GET /lookup-nodes?parentId&limit&offset`                  | `lookupNodes` | one level of a tree: the children of `parentId`, the roots without it; only for a tree                                                         |
+| `POST /refs`                                               | `refsOf`      | the refs of the ids in the body; for services                                                                                                  |
+| `POST /refs/find`                                          | `refsByCode`  | the refs of the codes in the body; for services                                                                                                |
+| `GET /refs/:id`                                            | `ref`         | one ref; for services                                                                                                                          |
+| `POST /filter?limit&offset&pageToken&count&fields&actions` | `filter`      | a page of views that match the filter in the body                                                                                              |
+| `GET /trash?limit&offset&fields`                           | `trash`       | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; with a trash                                                          |
+| `GET ?limit&offset&pageToken&count&fields&actions`         | `list`        | a page of views                                                                                                                                |
+| `POST`                                                     | `create`      | inserts; 201                                                                                                                                   |
+| `GET /:id?fields&actions`                                  | `one`         | one view with its `ETag`; 304 for an `If-None-Match` that names it                                                                             |
+| `PUT /:id?revision`                                        | `replace`     | replaces the declared fields; `If-Match`                                                                                                       |
+| `PATCH /:id?revision`                                      | `patch`       | changes the given fields (a JSON Merge Patch with `application/merge-patch+json`, a JSON Patch with `application/json-patch+json`); `If-Match` |
+| `DELETE /:id?revision`                                     | `remove`      | to the trash, or for good without one; 204; `If-Match`                                                                                         |
+| `POST /:id/recover`                                        | `recover`     | back from the trash with what its delete moved; 204; only with a trash                                                                         |
+| `POST /:id/clone`                                          | `clone`       | the clonable fields plus the body; 201                                                                                                         |
+| `GET /:id/raw`                                             | `raw`         | the record as stored, personal and secret values included; needs `<entity FQN>:raw`                                                            |
 
 Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `updatedBy` with
 `user`, `client` and `actor` as lookups, `_revision`). The system parameters (the leyyo rule `pag`):
@@ -197,6 +197,17 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
 - An immutable entity (`@Entity({ traits: ['immutable'] })`, entity-825) serves no `PUT`,
   `PATCH`, `DELETE`, trash or recover route, and naming one in `routes` is
   `leyyo.entity.http.invalid-routes`; its records are inserted and read only.
+- `GET` and `POST /filter` page by page tokens, as Google's AIP-158 says (the leyyo rule
+  `pag.7`, entity-36): every answer that has more records gives `pagination.nextPageToken`,
+  counted or not (entity-t941), and `?pageToken=<nextPageToken>` reads the page after it by keyset
+  over the sort, never counted (`more` instead of `total`), with no offset; the last page has no
+  token. `?count=false` leaves the count out of any list (`pagination: { limit, offset, more }`).
+  `pageToken` and `count` are system parameters (`SystemParamItems` of `@leyyo/common-http`). The
+  answer is an `HttpList`, whose `HttpPagination` has `nextPageToken`. A token that is not one,
+  one of another sort, of other filters or another search, or one with an offset is 400
+  (`InvalidPageTokenError`); see "Lists" of `@leyyo/entity` (entity-t935, entity-t936,
+  entity-t937). The lookups and the trash page by offset and answer no token (entity-t942). A
+  remote of the API passes them as fields of its input (`PageTokenInput`).
 - `GET /trash?limit&offset&fields` lists the trash (`repo.listTrash`), the last deleted first, as
   `{ items, pagination }` of `TrashItem` (`@leyyo/entity-types`): `trashId`, `deletedAt`,
   `deletedBy` (a `SysUserView`, like `updatedBy` of a view), `isCascaded` (it went with another

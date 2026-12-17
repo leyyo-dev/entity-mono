@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.31 (2026-12-18)
+
+Page lists by Google AIP-158 page tokens (entity-36)
+
 ## 2.0.30 (2026-12-11)
 
 Lookup options per entity and the lookup-nodes route of trees (entity-815)

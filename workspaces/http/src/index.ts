@@ -13,6 +13,7 @@ export {
   type CodesInput,
   type IdsInput,
   type PageInput,
+  type PageTokenInput,
   type ViewInput,
   type LookupSearchInput,
   type LookupNodesInput,

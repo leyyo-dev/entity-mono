@@ -30,6 +30,7 @@ import type {
   DisplayLookup,
   FilterWhere,
   LookupNode,
+  Pagination,
   ReportRequest,
   ReportRow,
   SysUserView,
@@ -44,6 +45,7 @@ import type {
   IdsInput,
   IfNoneMatchInput,
   PageInput,
+  PageTokenInput,
   LookupNodesInput,
   LookupSearchInput,
   RevisionInput,
@@ -351,6 +353,25 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       : servedOf().has('create') && permissionCheck.has('create', r.definition.fqn)
         ? ['create']
         : [];
+  /**
+   * The paging of a route that pages by offset only, the lookups (`pag.5`) and the trash: without
+   * the token of the next page, which it does not take back.
+   */
+  const offsetPaging = (pagination: Pagination): Pagination => {
+    const paging: Pagination = { ...pagination };
+    delete paging.nextPageToken;
+    return paging;
+  };
+  /**
+   * The page token of a list and whether it is counted (`?pageToken`, `?count=false`; AIP-158,
+   * the leyyo rule `pag.7`, entity-36).
+   */
+  const pageTokenOf = (input: PageTokenInput): { pageToken?: string; shouldCount?: boolean } => ({
+    ...(input.pageToken === undefined || input.pageToken === ''
+      ? {}
+      : { pageToken: input.pageToken }),
+    ...(input.count === false ? { shouldCount: false } : {}),
+  });
   /** What a list reads: the paths of `fields` and those the rules of the actions need. */
   const readSelect = (
     select: readonly string[] | undefined,
@@ -391,7 +412,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       );
       return HttpList.of(
         page.items.map((d) => r.lookup(d)),
-        page.pagination,
+        offsetPaging(page.pagination),
       );
     }
 
@@ -453,7 +474,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
             hasChildren: parents.has(String(d['id'])),
           };
         }),
-        page.pagination,
+        offsetPaging(page.pagination),
       );
     }
 
@@ -532,7 +553,12 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
           ...(input.where === undefined ? {} : { where: input.where }),
           ...(orderBy === undefined ? {} : { orderBy: [...orderBy] }),
         },
-        { limit: input.limit, offset: input.offset, ...readSelect(select, rules) },
+        {
+          limit: input.limit,
+          offset: input.offset,
+          ...pageTokenOf(input),
+          ...readSelect(select, rules),
+        },
       );
       return HttpList.of(
         await viewsOf(r, page.items, select, rules),
@@ -566,7 +592,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
             record: views[index] ?? {},
           };
         }),
-        page.pagination,
+        offsetPaging(page.pagination),
       );
     }
 
@@ -574,7 +600,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
      *
      */
     override async list(
-      input: PageInput & ViewInput,
+      input: PageInput & ViewInput & PageTokenInput,
       ctx?: HandlerContext,
     ): Promise<HttpList<EntityDocument>> {
       const r = repo();
@@ -584,6 +610,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       const page = await r.list(view?.orderBy === undefined ? {} : { orderBy: [...view.orderBy] }, {
         limit: input.limit,
         offset: input.offset,
+        ...pageTokenOf(input),
         ...readSelect(select, rules),
       });
       return HttpList.of(

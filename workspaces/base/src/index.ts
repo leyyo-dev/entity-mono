@@ -76,6 +76,7 @@ export { FilterFieldError } from './errors/filter-field.error.ts';
 export { InvalidCodeError } from './errors/invalid-code.error.ts';
 export { InvalidExchangeError } from './errors/invalid-exchange.error.ts';
 export { InvalidFilterError } from './errors/invalid-filter.error.ts';
+export { InvalidPageTokenError } from './errors/invalid-page-token.error.ts';
 export { ReportSyntaxError } from './errors/report-syntax.error.ts';
 export { InvalidRefError } from './errors/invalid-ref.error.ts';
 export { AcrossDeniedError } from './errors/across-denied.error.ts';
