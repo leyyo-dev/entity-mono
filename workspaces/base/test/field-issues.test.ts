@@ -12,7 +12,14 @@ import {
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { uuidTool } from '@leyyo/util-uuid';
-import { Entity, entityContext, Repo, repositories, type EntityDocument } from '@leyyo/entity';
+import {
+  Entity,
+  entityContext,
+  Repo,
+  repositories,
+  type EntityDocument,
+  type RecordWriteHookContext,
+} from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { openStores } from './stores.ts';
 
@@ -47,19 +54,17 @@ class BasketRepo extends Repo {
   }
 
   // A check that needs a fetch (here: a list), reported per field instead of thrown.
-  protected override beforeInsert(doc: EntityDocument, issues: FieldIssues): Promise<void> {
-    seen.push({ doc: { ...doc }, wrong: issues.has('$.qty') });
-    this._check(doc, issues);
-    return Promise.resolve();
+  protected override beforeInsert(doc: EntityDocument, ctx: RecordWriteHookContext): void {
+    seen.push({ doc: { ...doc }, wrong: ctx.issues.has('$.qty') });
+    this._check(doc, ctx.issues);
   }
 
   protected override beforeUpdate(
     next: EntityDocument,
     _current: EntityDocument,
-    issues: FieldIssues,
-  ): Promise<void> {
-    this._check(next, issues);
-    return Promise.resolve();
+    ctx: RecordWriteHookContext,
+  ): void {
+    this._check(next, ctx.issues);
   }
 
   private _check(doc: EntityDocument, issues: FieldIssues): void {
@@ -143,9 +148,8 @@ describe('field errors of the before hooks', () => {
       constructor() {
         super(Basket, { collection: 'baskets', name: 'bad-path-basket' });
       }
-      protected override beforeInsert(_doc: EntityDocument, issues: FieldIssues): Promise<void> {
-        issues.add('$couponCode', new InvalidCouponError({ code: 'x' }));
-        return Promise.resolve();
+      protected override beforeInsert(_doc: EntityDocument, ctx: RecordWriteHookContext): void {
+        ctx.issues.add('$couponCode', new InvalidCouponError({ code: 'x' }));
       }
     }
     repositories.$testReset();

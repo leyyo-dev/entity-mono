@@ -1043,7 +1043,7 @@ await bikes.list({ where: [{ name: 'modle', op: 'eq', values: ['Trail'] }] });
 
 **entity-u71**
 
-## Lifecycle hooks, observers and notifications (planned, todo [23])
+## Lifecycle hooks, observers and notifications (hooks built 2026-12-17; notifications planned, todo [23])
 
 **Situation.** Teams want to run code around a record's life (`afterInsert` sends a welcome mail)
 and to notify users on the channels they choose.
@@ -1051,19 +1051,24 @@ and to notify users on the channels they choose.
 **In NestJS.** TypeORM subscribers and entity listeners, Mongoose middleware; notifications are
 hand-written over a mailer package.
 
-**What Leyyo plans.** Hooks `beforeInsert` to `afterRemove` on the entity or in an observer class:
-a `before*` hook runs inside the write's transaction and may refuse it; an `after*` hook runs
-after the commit, so it never sees a rolled-back record. Notifications like Laravel's `notify()`
-are built on the `after*` hooks, over the mail, SMS, websocket and inbox channels. Today a
-repository may override the protected `beforeInsert`, `afterInsert`, `beforeUpdate` and
-`afterUpdate` methods of `Repo`; the trash, recover and remove hooks and observers are the plan.
+**What Leyyo does.** Hooks `beforeInsert` to `afterRemove` (`RecordHooks`) on the repository (its
+protected methods) and in observer classes (`@EntityObserver(Order)`, made by the container, so
+they inject services). A `before*` hook runs inside the write and may refuse it or change the
+record, which is then checked and stored; the trash, recover and remove ones run in the store's
+transaction, and `ctx.alongside` adds work that commits with the write. An `after*` hook runs after
+the commit, so it never sees a rolled-back record, and its error is logged without failing the
+write. Cascades and the trash purge run the hooks with `ctx.isSystem`; the repository's upkeep
+(refs, rollups, schema upgrades) runs none. Notifications like Laravel's `notify()`, built on the
+`after*` hooks over the mail, SMS, websocket and inbox channels, are still the plan.
 
-**What it will bring.**
+**What it brings.**
 
-- No hook ever acts on a write that rolled back.
-- A hook that must not be lost goes through the outbox, like record events.
+- No hook ever acts on a write that rolled back, and a failing after hook never fails a write
+  that committed.
+- Work that must not be lost goes through the outbox (the lifecycle events, or `ctx.alongside`).
 
-**entity-u72**
+**entity-u72** entity-t899, entity-t900, entity-t901, entity-t902, entity-t903, entity-t904,
+entity-t905, entity-t906, entity-t907, entity-t908, entity-t909
 
 ## Lifecycle events for a history service (2026-11-18)
 

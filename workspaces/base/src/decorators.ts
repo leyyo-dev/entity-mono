@@ -31,6 +31,7 @@ import { relationInfo } from './relation-info.ts';
 import { polymorphicInfo } from './polymorphic-info.ts';
 import { RelationRoleItems, type RelationRole } from '@leyyo/entity-types';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
+import type { RecordHooks } from './record-hooks.ts';
 
 registry.defineCategory('entity');
 
@@ -1074,9 +1075,66 @@ export const Rollup = rollupDef.factory(
   },
 );
 
+/** Options of `@EntityObserver` as stored. */
+export interface EntityObserverOptions {
+  /** The entity class whose records the observer hears. */
+  readonly entity: AnyClass;
+}
+
+const observerDef = builtin('leyyo.entity.EntityObserver', () =>
+  registry.define<EntityObserverOptions>({
+    fqn: 'leyyo.entity.EntityObserver',
+    targets: ['class'],
+    // A host class: the container makes it (one instance), like a `@Subscriber`; no `@Injectable`.
+    category: 'host',
+    inherit: 'none',
+    validate: ({ entity }) => {
+      if (typeof entity !== 'function' || !registry.has(entity, entityDef)) {
+        const name = typeof entity === 'function' ? entity.name : String(entity);
+        throw new DeveloperError(
+          'leyyo.entity.observer-not-entity',
+          `@EntityObserver(${name}) names a class that is not an @Entity`,
+          {
+            entity: name,
+            hint: 'An observer hears the writes of the repository of an entity class; a class without @Entity has no repository.',
+            fix: 'Give the entity class itself: @EntityObserver(Order), with Order marked @Entity(FQN).',
+          },
+        );
+      }
+    },
+  }),
+);
+
+/**
+ * Makes the class an observer of the records of an entity: its methods named after the hooks
+ * (`beforeInsert(record, ctx)`, `afterTrash(record, ctx)`, ..., `RecordHooks`) run on every write
+ * of the entity's repository, after the repository's own hooks. The container makes it, once, so
+ * it injects services (`readonly mailer = inject(Mailer)`); no `@Injectable` is needed. Several
+ * observers of one entity run in the order they were defined.
+ * ```ts
+ * @EntityObserver(Order)
+ * class OrderObserver implements RecordHooks<Order> {
+ *   readonly stock = inject(StockService);
+ *   async beforeInsert(order: Order, ctx: RecordWriteHookContext): Promise<void> {
+ *     if (!(await this.stock.has(order.sku))) ctx.issues.add('$.sku', new OutOfStockError());
+ *   }
+ * }
+ * ```
+ * @throws {DeveloperError} `leyyo.entity.observer-not-entity`.
+ */
+export const EntityObserver = observerDef.factory(
+  <C extends AnyClass>(
+    entity: C,
+  ): ((
+    value: abstract new (...args: never[]) => RecordHooks<InstanceType<C> & object>,
+    context: ClassDecoratorContext,
+  ) => void) => observerDef.decorate({ entity }),
+);
+
 /** The definitions, for reading the metadata back; not exported from the package. */
 export const defs = {
   entity: entityDef,
+  observer: observerDef,
   filterable: filterableDef,
   sortable: sortableDef,
   inHistory: inHistoryDef,

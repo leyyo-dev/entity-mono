@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { createHash, randomBytes } from 'node:crypto';
-import { config, Field, settings } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
+import { config, Field, logger, settings } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import {
@@ -11,10 +11,13 @@ import {
   entityContext,
   entityMeta,
   EntityRepoHost,
+  EntityWorker,
   Filterable,
+  Repo,
   repositories,
   Unique,
-  type Repo,
+  type EntityDocument,
+  type EntityEventData,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { repoOf } from '@leyyo/entity/testing';
@@ -364,5 +367,177 @@ describe('encrypted fields', () => {
     const found = await vaults.searchLookup({}, String(vault['id']));
     assert.equal(found?.name, 'Main/none');
     assert.equal(JSON.stringify(await vaults.searchDocument(vault)).includes('4821'), false);
+  });
+});
+
+@Entity('test.encrypted.Patient', { isolation: ['tenant'] })
+class Patient {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Encrypted()
+  iban?: string;
+  @Field('object | undefined')
+  @Encrypted()
+  card?: Iban;
+}
+
+/** The writes of the patients' own hooks, which the job never runs. */
+const hooked: string[] = [];
+
+class PatientRepo extends Repo<Patient> {
+  constructor() {
+    super(Patient, { collection: 'patients', cache: 'main' });
+  }
+
+  protected override beforeUpdate(next: Patient & EntityDocument): void {
+    hooked.push(`beforeUpdate ${next.id}`);
+  }
+
+  protected override afterUpdate(next: Patient & EntityDocument): void {
+    hooked.push(`afterUpdate ${next.id}`);
+  }
+}
+
+describe('protecting stored clear values', () => {
+  let patients: PatientRepo;
+
+  /** The stored document of a patient, as the database holds it, to change by hand. */
+  const stored = (id: string): Record<string, unknown> => {
+    const found = [...store.docs('patients').values()].find((d) => d.value['id'] === id)?.value;
+    assert.ok(found !== undefined);
+    return found;
+  };
+  /** The protector of a write of the field in the tenant. */
+  const chain = (field: string, owner: string) =>
+    dataProtection
+      .forPurpose('entity')
+      .forPurpose('record')
+      .forPurpose('test.encrypted.Patient')
+      .forPurpose(field)
+      .forPurpose(`tenant=${owner}`);
+  /** A patient whose fields are written in clear, as before they became encrypted. */
+  const clear = async (
+    name: string,
+    values: Record<string, unknown>,
+    owner = 't1',
+  ): Promise<string> => {
+    tenant = owner;
+    const id = (await patients.insert({ name })).id;
+    Object.assign(stored(id), values);
+    tenant = 't1';
+    return id;
+  };
+
+  beforeAll(() => {
+    patients = new PatientRepo();
+  });
+
+  afterEach(async () => {
+    hooked.length = 0;
+    for (const key of [...store.docs('patients').keys()]) {
+      store.docs('patients').delete(key);
+    }
+    await patients.clearCache();
+  });
+
+  test('[entity-t910] encryptStored protects the clear values of every isolation, trashed records too; null, missing and payloads stay', async () => {
+    const a = await clear('Ada', { iban: 'TR-A', card: { country: 'TR', number: '4111' } });
+    const b = await clear('Bob', { iban: 'DE-B', card: null }, 't2');
+    const c = await clear('Cem', { card: 7 });
+    // Trashed before its value is written in clear: such a record can't be read to trash it.
+    tenant = 't2';
+    const trashed = (await patients.insert({ name: 'Dov' })).id;
+    await patients.trash(trashed);
+    stored(trashed)['iban'] = 'TR-D';
+    tenant = 't1';
+    const written = (await patients.insert({ name: 'Eda', iban: 'TR-E' })).id;
+    const payload = stored(written)['iban'];
+    const updatedAt = stored(a)['updatedAt'];
+    const revision = stored(a)['_revision'] as number;
+    await patients.clearCache();
+    assert.ok(
+      (await testTool.rejectionOf(patients.get(a))) instanceof ProtectedPayloadInvalidError,
+    );
+
+    assert.equal(await patients.encryptStored({ batchSize: 2 }), 4);
+    assert.equal(chain('iban', 't1').unprotect(String(stored(a)['iban'])), '"TR-A"');
+    assert.equal(chain('iban', 't2').unprotect(String(stored(b)['iban'])), '"DE-B"');
+    assert.equal(chain('iban', 't2').unprotect(String(stored(trashed)['iban'])), '"TR-D"');
+    assert.equal(chain('card', 't1').unprotect(String(stored(c)['card'])), '7');
+    assert.equal(stored(b)['card'], null, 'null stays');
+    assert.ok(!('iban' in stored(c)), 'missing stays');
+    assert.equal(stored(written)['iban'], payload, 'a payload is never protected again');
+    assert.equal(stored(a)['updatedAt'], updatedAt);
+    assert.equal(stored(a)['_revision'], revision + 1);
+    testMatch.like(await patients.get(a), {
+      id: a,
+      name: 'Ada',
+      iban: 'TR-A',
+      card: { country: 'TR', number: '4111' },
+    });
+    tenant = 't2';
+    assert.equal((await patients.get(b)).iban, 'DE-B');
+    tenant = 't1';
+    assert.equal(await patients.encryptStored(), 0, 'a second run finds nothing');
+  });
+
+  test('[entity-t911] a value of the form of a payload that opens with no purpose stays and is logged without its value', async () => {
+    const foreign = chain('iban', 't2').protect('"TR-FOREIGN"');
+    const id = await clear('Fay', { iban: foreign, card: { country: 'TR', number: '5500' } });
+    const legacyId = await clear('Gul', {
+      iban: dataProtection
+        .forPurpose('entity.test.encrypted.Patient.iban')
+        .forPurpose('tenant=t1')
+        .protect('"TR-OLD"'),
+    });
+    const legacy = stored(legacyId)['iban'];
+    const lines = logger.$testCapture();
+    assert.equal(await patients.encryptStored(), 1);
+    assert.equal(stored(id)['iban'], foreign);
+    assert.equal(
+      chain('card', 't1').unprotect(String(stored(id)['card'])),
+      JSON.stringify({ country: 'TR', number: '5500' }),
+    );
+    assert.equal(stored(legacyId)['iban'], legacy, 'a payload of the one-text purpose stays');
+    const warned = lines.filter(
+      (l) =>
+        l.message === 'an encrypted field keeps a value of the form of a payload it cannot open',
+    );
+    assert.equal(warned.length, 1);
+    testMatch.like(warned[0]?.fields, { entity: 'test.encrypted.Patient', id, fields: ['iban'] });
+    const text = JSON.stringify(lines);
+    for (const secret of ['TR-FOREIGN', '5500', foreign]) {
+      assert.equal(text.includes(secret), false);
+    }
+  });
+
+  test('[entity-t912] each record changed leaves a system record-updated without fields; no hook runs', async () => {
+    const id = await clear('Hal', { iban: 'TR-H' });
+    const before = new Set(store.docs('outbox').keys());
+    assert.equal(await patients.encryptStored(), 1);
+    const events = [...store.docs('outbox').entries()]
+      .filter(([key]) => !before.has(key))
+      .map(([, d]) => d.value as { topic: string; data: EntityEventData });
+    testMatch.same(
+      events.map((e) => e.topic),
+      ['test.encrypted.patient.record-updated'],
+    );
+    testMatch.like(events[0]?.data, { id, isSystem: true, fields: [] });
+    assert.equal(JSON.stringify(events).includes('TR-H'), false);
+    testMatch.same(hooked, []);
+  });
+
+  test('[entity-t913] a worker with encryptsStored protects the clear values when it starts', async () => {
+    const id = await clear('Ivo', { iban: 'TR-I' });
+    const worker = new EntityWorker({ encryptsStored: true, purgesTrash: false });
+    await worker.start();
+    for (let round = 0; round < 100 && stored(id)['iban'] === 'TR-I'; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await worker.stop();
+    assert.equal(chain('iban', 't1').unprotect(String(stored(id)['iban'])), '"TR-I"');
   });
 });

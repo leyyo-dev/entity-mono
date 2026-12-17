@@ -368,7 +368,8 @@ them; keeping the history is not this package's job.
 
 - The data (`EntityEventData`) names the record (`entity`, `id`, `revision`, `isolation`) and says
   when (`at`), who (`by`, `{ user, client, actor, kind, source }`) and whether the repository wrote it on its own
-  (`isSystem`: the workers' jobs, cascades, schema upgrades, exchange fills, the trash purge).
+  (`isSystem`: the workers' jobs, cascades, schema upgrades, exchange fills, `encryptStored`,
+  the trash purge).
 - `record-updated` names the stored fields that changed (`fields`; the dates, the users and the
   revision of the write left out); `record-created` and `record-updated` carry the values of the
   `@InHistory` fields (`values`: `{ status: { before: 'open', after: 'in-progress' } }`).
@@ -382,6 +383,100 @@ them; keeping the history is not this package's job.
   listener and the ClickHouse mirror skip `record-created` and `record-updated`.
 - Handlers check the shape of an event's data first (`entityEventCheck`); data of another shape
   is logged and skipped.
+
+## Lifecycle hooks
+
+Code that runs around a record's life, like the model events and observers of Laravel:
+`beforeInsert`, `afterInsert`, `beforeUpdate`, `afterUpdate`, `beforeTrash`, `afterTrash`,
+`beforeRecover`, `afterRecover`, `beforeRemove` and `afterRemove` (`RecordHooks<T>`). They are
+written in two places, and both run, the repository first:
+
+- on the repository, as protected methods of the same names (`protected override
+beforeInsert(order, ctx)`);
+- in an observer class, `@EntityObserver(Order)`, whose methods have the same names. The container
+  makes it once, so it injects services (`readonly mailer = inject(Mailer)`); it needs no
+  `@Injectable`. Several observers of one entity run in the order they were defined.
+
+```ts
+@EntityObserver(Order)
+class OrderObserver implements RecordHooks<Order> {
+  readonly stock = inject(StockService);
+  readonly board = inject(DispatchBoard);
+
+  async beforeInsert(order: Order, ctx: RecordWriteHookContext): Promise<void> {
+    if (!(await this.stock.has(order.sku, order.qty))) {
+      ctx.issues.add('$.qty', new OutOfStockError({ sku: order.sku }));
+    }
+  }
+
+  beforeTrash(order: Order, ctx: RecordBeforeHookContext): void {
+    if (order.status === 'shipped' && !ctx.isSystem) {
+      throw new OrderShippedError({ id: order.id });
+    }
+  }
+
+  afterUpdate(next: Order, current: Order): void {
+    if (next.status !== current.status) {
+      this.board.refresh(next.id);
+    }
+  }
+}
+```
+
+The entity class itself holds no hooks: a record is a plain object, not an instance of its class,
+so a method on the class would have no record as `this` and no services; the repository and the
+observers are made by the container.
+
+**`before*` hooks** run inside the write and may refuse it: an error they throw reaches the caller
+as it is, and nothing is written (no record, no event, no work of `alongside`).
+
+- `beforeInsert(record, ctx)` and `beforeUpdate(next, current, ctx)` run after the derived fields
+  and before every check: a change they make to `record` or `next` is what is validated, gets its
+  refs and unique keys, and is stored. `next` is the whole record as it will be stored, `current`
+  the record as stored now, `ctx.fields` the fields the write sets (an insert's given fields, an
+  update's changed and cleared ones). A check of fields adds one error per wrong field to
+  `ctx.issues`, thrown with the errors of the input pipeline as one `ValidationError` (422); a field
+  the pipeline refused is left out (`ctx.issues.has('$.qty')`). `update`, `replace`, `change`,
+  `merge` and the `upsert` of a record that is there run the update hooks; the `upsert` of a new
+  one runs the insert hooks.
+- `beforeTrash`, `beforeRecover` and `beforeRemove` run in the store's transaction, on the record
+  read there, after the query filter, the state (`actionsOf`) and the revision were checked. They
+  get a copy: a change of it is not stored.
+- `ctx.alongside((tx) => ...)` adds work to the write's transaction, after the record and its
+  events, as the `alongside` option does: it commits or rolls back with the record.
+- A write that is tried again (an `update` or a delete without a revision that met another write)
+  runs its `before*` hooks again; they hold no outside work that must happen once.
+
+**`after*` hooks** run once the write is committed and the cache is cleared, so they never see a
+write that rolled back. `afterInsert`, `afterUpdate`, `afterRecover` and `afterTrash` get the
+record as stored (`_revision`, `_trashId`); `afterRemove` the record as it was. An error is logged
+(`an after hook of a record failed; the write stays`, with the entity, the id, the hook and who
+threw) and never fails the write; the other hooks still run. `afterUpdate` is not called for an
+update that changed no stored value. An after hook runs in the process of the write and is lost
+with it: work that must not be lost (a mail, a call to another service, a notification) listens
+to the lifecycle events of the entity (`{entity}.record-created`, ...; see "Lifecycle events"),
+which the outbox delivers at least once, or writes its own record with `ctx.alongside` of a
+`before*` hook.
+
+**Which writes run them.** The hooks follow the life of a record, not the repository's upkeep:
+
+| Path                                                                                | Hooks                           | `ctx.isSystem`  |
+| ----------------------------------------------------------------------------------- | ------------------------------- | --------------- |
+| `insert`, `upsert` of a new record                                                  | `beforeInsert`, `afterInsert`   | `false`         |
+| `update`, `replace`, `change`, `merge`, `upsert` of a record                        | `beforeUpdate`, `afterUpdate`   | `false`         |
+| `trash`; a cascade of `onDelete: 'cascade'`                                         | `beforeTrash`, `afterTrash`     | `false`; `true` |
+| `recover`; a cascade                                                                | `beforeRecover`, `afterRecover` | `false`; `true` |
+| `remove`; a cascade, `purgeTrash`                                                   | `beforeRemove`, `afterRemove`   | `false`; `true` |
+| `setInternal`, ref refreshes, owner marks, rollups, exchange fills, schema upgrades | none                            |                 |
+| `encryptStored`                                                                     | none                            |                 |
+
+The writes without hooks change no field of the record's own: they keep what the repository
+derives (refs, rollups, exchange values, the schema shape, the protection of a value) or a field of another package
+(`_auth`); a hook could not refuse them without leaving the data stale. They still leave their
+`record-updated` event (`isSystem: true`). The trash, recover and remove of a cascade or the purge
+run their hooks per record; one that refuses them fails the job, which the worker tries again, so
+a hook that guards callers checks `ctx.isSystem`. `ctx.trashId` names the trash of a `trash`, a
+`recover` and the `remove` of a trashed record.
 
 ## Reads across isolations
 
@@ -439,7 +534,20 @@ ProtectEntity.create().configure({ store: 'main' }).attach(); // @leyyo/protect,
 
 - A payload copied to another field, entity or tenant fails to read (`ProtectedPayloadInvalidError`
   of `@leyyo/protect`), and so does a stored value that is not a payload (a record written before
-  the field became encrypted: move such records yourself first).
+  the field became encrypted). A read never takes such a value as clear: the store would then
+  decide what the record holds, unauthenticated.
+- `await repo.encryptStored(options?)` protects those values in place after a field became
+  `@Encrypted`, with the purposes a write uses, in every isolation, trashed records included, and
+  returns how many records changed (entity-t910). Each record goes in a transaction of its own
+  under its CAS, `_revision` raised, the cache cleared and a `record-updated` event left
+  (`isSystem: true`, no `fields`: the clear values did not change; entity-t912); `updatedAt` stays
+  and no hook runs. `null`, missing values and payloads stay. A value of the form of a payload
+  that opens with no purpose of the record (copied from another tenant) stays too and is logged
+  by its field, never its value (entity-t911). No store condition tells a payload from a clear
+  value, so the job reads every record with a value in such a field and no worker event asks
+  for it: run it once after the deploy, or start the worker with
+  `new EntityWorker({ encryptsStored: true })` for that deploy, which runs it in the background
+  in every pod that starts (entity-t913).
 - The field is never `@Filterable`, `@Sortable`, `@Unique` (or in the `with` of one), `@Search`,
   `@InLookup`, a relation, an enum, a polymorphic relation, an exchange amount, `@DateParts`, a
   system or an isolation field: `leyyo.entity.encrypted-field` when the entity is verified (entity-t137, entity-t589). A lookup

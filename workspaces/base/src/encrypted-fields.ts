@@ -1,4 +1,5 @@
 import { DeveloperError, fieldsOf, testResets, type AnyClass } from '@leyyo/core';
+import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import type { DataProtection, Protector } from '@leyyo/protect';
 import type { EntityDocument } from './decorators.ts';
@@ -17,6 +18,37 @@ const SECRET_FQN = 'leyyo.core.Secret';
 const PURPOSE_MAX = 256;
 /** The name of the error of `@leyyo/protect` for a payload that is not of the protector's purposes. */
 const PAYLOAD_INVALID = 'ProtectedPayloadInvalidError';
+/**
+ * The errors of `@leyyo/protect` for a payload it can't read any more though it is one of its
+ * purposes: an unknown or revoked key, an end that passed.
+ */
+const PAYLOAD_UNREADABLE: ReadonlySet<string> = new Set([
+  'ProtectionKeyNotFoundError',
+  'ProtectionKeyRevokedError',
+  'ProtectedPayloadExpiredError',
+]);
+/** The version byte of a payload of `@leyyo/protect` (`PAYLOAD_VERSION` of its format). */
+const PAYLOAD_VERSION = 1;
+/**
+ * The fewest bytes of a payload of `@leyyo/protect`: its header (33), the flags of its plaintext
+ * (1) and its tag (16).
+ */
+const PAYLOAD_MIN_BYTES = 50;
+/** A payload as text: base64url without padding. */
+const PAYLOAD_TEXT = /^[A-Za-z0-9_-]+$/;
+
+/** A stored document with the clear values of its encrypted fields protected (`sealClear`). */
+interface ClearSealed {
+  /** The document as it is written; `doc` itself when no field was protected. */
+  readonly doc: EntityDocument;
+  /** The fields whose clear values were protected. */
+  readonly sealed: readonly string[];
+  /**
+   * The fields left as they are whose values have the form of a payload but open with no purpose
+   * of the record (copied from another record, tenant or field, or a clear text of that form).
+   */
+  readonly unsure: readonly string[];
+}
 
 /** The `@InHistory` fields of an entity, and those whose values are carried protected. */
 interface HistoryFields {
@@ -88,6 +120,14 @@ export interface EncryptedFields {
    * is not a payload of its field, its entity and its isolation.
    */
   open(def: EntityDefinition, doc: EntityDocument, iso?: () => readonly string[]): EntityDocument;
+  /**
+   * Protects the values of the encrypted fields of a stored record that are not payloads yet,
+   * written before the field became `@Encrypted`, with the purposes of a write (`seal`, the
+   * record's own isolation values). A value of the form of a payload is never protected again: it
+   * stays, also when it opens with no purpose of the record (then it is named in `unsure`).
+   * `null` and missing values stay. Never reads out a clear value.
+   */
+  sealClear(def: EntityDefinition, doc: EntityDocument): ClearSealed;
   /** Forgets the protectors. Only for tests. */
   $testReset(): void;
 }
@@ -230,8 +270,59 @@ class EncryptedFieldsImpl implements EncryptedFields {
     });
   }
 
+  sealClear(def: EntityDefinition, doc: EntityDocument): ClearSealed {
+    const sealed: string[] = [];
+    const unsure: string[] = [];
+    const out = this._map(def, doc, undefined, (p, legacy, name) => (value) => {
+      if (!this._isPayload(value)) {
+        sealed.push(name);
+        return p.protect(JSON.stringify(value));
+      }
+      if (!this._opens(p, value) && !this._opens(legacy(), value)) {
+        unsure.push(name);
+      }
+      return value;
+    });
+    return { doc: sealed.length === 0 ? doc : out, sealed, unsure };
+  }
+
   $testReset(): void {
     this._protectors.clear();
+  }
+
+  /**
+   * Whether a stored value has the form of a payload of `@leyyo/protect`: base64url text of its
+   * version and at least its fewest bytes. A JSON value of another type, or a text of another
+   * form, is a clear value.
+   */
+  private _isPayload(value: unknown): value is string {
+    if (
+      typeof value !== 'string' ||
+      value.length < Math.ceil((PAYLOAD_MIN_BYTES * 4) / 3) ||
+      !PAYLOAD_TEXT.test(value)
+    ) {
+      return false;
+    }
+    return Buffer.from(value.slice(0, 4), 'base64url')[0] === PAYLOAD_VERSION;
+  }
+
+  /**
+   * Whether a payload is one of the protector's purposes: it opens, or its key is unknown or
+   * revoked, or its end passed. Only `ProtectedPayloadInvalidError` says it is not.
+   */
+  private _opens(protector: Protector, payload: string): boolean {
+    try {
+      protector.unprotect(payload);
+      return true;
+    } catch (e) {
+      if (e instanceof Error && e.name === PAYLOAD_INVALID) {
+        return false;
+      }
+      if (e instanceof Error && PAYLOAD_UNREADABLE.has(e.name)) {
+        return true;
+      }
+      throw e;
+    }
   }
 
   /**
@@ -258,7 +349,11 @@ class EncryptedFieldsImpl implements EncryptedFields {
     def: EntityDefinition,
     doc: EntityDocument,
     iso: (() => readonly string[]) | undefined,
-    convert: (protector: Protector, legacy: () => Protector) => (value: unknown) => unknown,
+    convert: (
+      protector: Protector,
+      legacy: () => Protector,
+      name: string,
+    ) => (value: unknown) => unknown,
   ): EntityDocument {
     const names = this.namesOf(def).filter((n) => doc[n] !== undefined && doc[n] !== null);
     if (names.length === 0) {
@@ -277,7 +372,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
     for (const name of names) {
       const protector = this._isolated(this._base(def, name, 'record'), def, values);
       const legacy = (): Protector => this._isolated(this._base(def, name, 'legacy'), def, values);
-      out[name] = convert(protector, legacy)(doc[name]);
+      out[name] = convert(protector, legacy, name)(doc[name]);
     }
     return out;
   }

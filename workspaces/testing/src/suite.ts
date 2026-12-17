@@ -17,6 +17,7 @@ import {
   RelationNotFoundError,
   Repo,
   type EntityDocument,
+  type RecordWriteHookContext,
   type EntityFileHook,
   type FilesEventData,
 } from '@leyyo/entity';
@@ -54,18 +55,16 @@ class SuiteBasketRepo extends Repo {
     });
   }
 
-  protected override beforeInsert(doc: EntityDocument, issues: FieldIssues): Promise<void> {
-    this._check(doc, issues);
-    return Promise.resolve();
+  protected override beforeInsert(doc: EntityDocument, ctx: RecordWriteHookContext): void {
+    this._check(doc, ctx.issues);
   }
 
   protected override beforeUpdate(
     next: EntityDocument,
     _current: EntityDocument,
-    issues: FieldIssues,
-  ): Promise<void> {
-    this._check(next, issues);
-    return Promise.resolve();
+    ctx: RecordWriteHookContext,
+  ): void {
+    this._check(next, ctx.issues);
   }
 
   private _check(doc: EntityDocument, issues: FieldIssues): void {

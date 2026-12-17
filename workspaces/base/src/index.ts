@@ -9,6 +9,7 @@ export {
   Encrypted,
   Derived,
   Entity,
+  EntityObserver,
   Enum,
   Exchange,
   Filterable,
@@ -29,6 +30,7 @@ export {
   type DerivedDefinition,
   type DerivedOptions,
   type EntityDocument,
+  type EntityObserverOptions,
   type EntityOptions,
   type LookupCompute,
   type EnumDefinition,
@@ -44,6 +46,12 @@ export {
   type RollupOptions,
   type UniqueOptions,
 } from './decorators.ts';
+export type {
+  RecordBeforeHookContext,
+  RecordHookContext,
+  RecordHooks,
+  RecordWriteHookContext,
+} from './record-hooks.ts';
 export { SysUserDto } from './sys-user.dto.ts';
 export {
   entityContext,

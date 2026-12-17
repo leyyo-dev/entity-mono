@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.116 (2026-12-17)
+
+Record lifecycle hooks and @EntityObserver (entity-23); encryptStored (protect-6)
+
 ## 2.0.115 (2026-12-17)
 
 Merge-patch input of PATCH (entity-37)

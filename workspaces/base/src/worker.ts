@@ -31,6 +31,13 @@ import { WorkerSettings } from './worker.settings.ts';
 export interface EntityWorkerOptions extends BulkOptions {
   /** Whether it removes expired trash at the intervals of `TrashSettings`; `true` by default. */
   readonly purgesTrash?: boolean;
+  /**
+   * Whether `start` protects the clear values of `@Encrypted` fields of every repository in the
+   * background (`encryptStored`): for the deploy that made a field encrypted. Every pod that starts
+   * reads every record with a value in such a field, so it is turned off again after that deploy;
+   * `false` by default.
+   */
+  readonly encryptsStored?: boolean;
 }
 
 const log = logger.named('leyyo.entity.EntityWorker');
@@ -86,6 +93,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
   private _stopAdded: (() => void) | undefined;
   private _graphCache: EntityGraph | undefined;
   private _purging: Promise<void> | undefined;
+  private _encrypting: Promise<void> | undefined;
   private _wake: (() => void) | undefined;
   /** When the last purge of a tick began (`Date.now()`); a tick purges again after the interval. */
   private _purgedAt: number | undefined;
@@ -108,6 +116,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
    * (`requestUpgrade`) or lack an exchange currency (`requestExchange`): after a deploy that raised
    * a schema or added a currency, one worker of the service brings them up to date. Then it removes
    * expired trash (`purgeTrash`) at intervals, in every pod; a second pod finds nothing to do.
+   * With `encryptsStored` it protects the clear values of encrypted fields in the background
+   * (`encryptStored`).
    */
   async start(): Promise<void> {
     if (this._isStarted) {
@@ -132,6 +142,12 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       if (await repo.requestExchange()) {
         log.info('stored exchange amounts lack a currency', { entity: repo.definition.fqn });
       }
+    }
+    if (this._options.encryptsStored === true) {
+      // Observed at once, like the purge loop.
+      this._encrypting = this._encryptAll().catch((e: unknown) => {
+        log.error('protecting the clear values of encrypted fields stopped with an error', e);
+      });
     }
     if (this._options.purgesTrash ?? true) {
       // Observed at once: a loop that ends with an error never becomes an unhandled rejection.
@@ -200,6 +216,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     this._wake?.();
     await this._purging;
     this._purging = undefined;
+    await this._encrypting;
+    this._encrypting = undefined;
     this._stopper = new AbortController();
     await hub.whenSynced();
   }
@@ -279,6 +297,27 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     const count = (await repo?.fillExchange(this._bulk())) ?? 0;
     if (count > 0) {
       log.info('exchange currencies filled', { entity: data.entity, count });
+    }
+  }
+
+  /** Protects the clear values of the encrypted fields of every repository (`encryptsStored`). */
+  private async _encryptAll(): Promise<void> {
+    for (const repo of repositories.list()) {
+      let count: number;
+      try {
+        count = await repo.encryptStored(this._bulk());
+      } catch (e) {
+        if (e instanceof WorkerStoppedError) {
+          return;
+        }
+        throw e;
+      }
+      if (count > 0) {
+        log.info('clear values of encrypted fields protected', {
+          entity: repo.definition.fqn,
+          count,
+        });
+      }
     }
   }
 

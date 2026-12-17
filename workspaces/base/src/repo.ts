@@ -30,7 +30,6 @@ import {
   FieldIssueList,
   formatType,
   TypeMismatchError,
-  type FieldIssues,
   type TypeNode,
 } from '@leyyo/core';
 import { texts } from '@leyyo/common-i18n';
@@ -150,6 +149,13 @@ import { repositories, type RepositoriesImpl } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
 import { RevisionSettings } from './revision.settings.ts';
 import type { EntityViewSpec } from './entity-view.ts';
+import type {
+  RecordBeforeHookContext,
+  RecordHookContext,
+  RecordHooks,
+  RecordWriteHookContext,
+} from './record-hooks.ts';
+import { entityObservers } from './entity-observers.ts';
 
 /** The isolation values of a record, by name; empty for a global entity. */
 export type EntityIsolation = Readonly<Record<string, string>>;
@@ -482,8 +488,16 @@ interface CallerViewer {
   sees(cls: AnyClass, field: string): boolean;
 }
 
-/** A record `recover` brought back: its id, its new revision and its unique keys. */
-type RestoredRecord = [string, number, UniqueEntry[]];
+/** A record `recover` brought back: its id, its new revision, its unique keys and the record. */
+type RestoredRecord = [string, number, UniqueEntry[], EntityDocument];
+
+/** A trash or a remove that was written, for its cache and its `after*` hooks. */
+interface HookedWrite {
+  readonly revision: number;
+  readonly uniques: UniqueEntry[];
+  readonly record: EntityDocument;
+  readonly isSystem: boolean;
+}
 
 const SYSTEM = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
 /**
@@ -636,6 +650,8 @@ export abstract class Repo<
   // The keys a running transaction inserts, with the field each one claims.
   private readonly _claims = new WeakMap<StoreTransaction, Map<string, string>>();
   private _graphCache: EntityGraph | undefined;
+  /** The repository itself and the observers of its entity (`_hooks`), found at the first write. */
+  private _hookList: readonly RecordHooks<T>[] | undefined;
   // The unique indexes of the records: name to field, and field to the paths of its values.
   private _uniqueIndexes: ReadonlyMap<string, string> | undefined;
   private _uniquePaths: ReadonlyMap<string, readonly string[]> | undefined;
@@ -1829,8 +1845,11 @@ export abstract class Repo<
     def.isolation.forEach((name, i) => (doc[name] = { id: iso[i] }));
     this._derive(doc, undefined, Object.keys(doc));
     await this._exchange(doc, undefined, Object.keys(doc));
-    await this.beforeInsert?.(doc as T, issues);
+    const [beforeCtx, works] = this._beforeContext(false);
+    const hookCtx: RecordWriteHookContext = { ...beforeCtx, issues, fields: Object.keys(doc) };
+    await this._before((h) => h.beforeInsert?.(doc as T, hookCtx));
     issues.throwIfAny(() => this._issueParams());
+    const alongside = this._joined(options.alongside, works);
     this._checkCode(doc, Object.keys(doc));
     await this._refs(doc, Object.keys(doc));
     await this._files(doc, Object.keys(doc), undefined);
@@ -1881,7 +1900,7 @@ export abstract class Repo<
       for (const e of own) {
         await emit(e);
       }
-      await options.alongside?.(tx);
+      await alongside?.(tx);
     });
     this._forget(iso, id);
     const isLookupRetired =
@@ -1907,7 +1926,8 @@ export abstract class Repo<
     } else if (!isLookupRetired) {
       this._lose({ iso, id, revision, links: [], isRecord: false, isLookup: true });
     }
-    await this.afterInsert?.(doc as T);
+    const afterCtx = this._afterContext(false);
+    await this._after('afterInsert', id, (h) => h.afterInsert?.(doc as T, afterCtx));
     return this._stored(doc as T);
   }
 
@@ -2203,8 +2223,11 @@ export abstract class Repo<
     const changed = [...Object.keys(patch), ...unset];
     this._derive(next, current, changed);
     await this._exchange(next, current, changed);
-    await this.beforeUpdate?.(next as T, current as T, issues);
+    const [beforeCtx, works] = this._beforeContext(false);
+    const hookCtx: RecordWriteHookContext = { ...beforeCtx, issues, fields: changed };
+    await this._before((h) => h.beforeUpdate?.(next as T, current as T, hookCtx));
     issues.throwIfAny(() => this._issueParams());
+    const alongside = this._joined(options.alongside, works);
     this._checkCode(next, changed);
     await this._refs(next, changed, current);
     await this._files(next, changed, current);
@@ -2213,8 +2236,8 @@ export abstract class Repo<
     // `updatedBy`, no event with empty `fields`, no `afterUpdate` (nvl-t659). Events the caller
     // asked for still write.
     if (this._changedFields(current, next).length === 0 && (options.events ?? []).length === 0) {
-      if (options.alongside !== undefined) {
-        await this._alongsideOnly(key, current, options.alongside);
+      if (alongside !== undefined) {
+        await this._alongsideOnly(key, current, alongside);
       }
       return this._stored(current as T);
     }
@@ -2287,11 +2310,12 @@ export abstract class Repo<
         for (const e of own) {
           await emit(e);
         }
-        await options.alongside?.(tx);
+        await alongside?.(tx);
       }),
     );
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
-    await this.afterUpdate?.(next as T, current as T);
+    const afterCtx = this._afterContext(false);
+    await this._after('afterUpdate', id, (h) => h.afterUpdate?.(next as T, current as T, afterCtx));
     return this._stored(next as T);
   }
 
@@ -2547,6 +2571,7 @@ export abstract class Repo<
     for (const [id, revision, uniques] of restored) {
       await this._invalidate(iso, id, revision, uniques);
     }
+    await this._afterRecover(restored, false, trashId);
     return count;
   }
 
@@ -3189,6 +3214,36 @@ export abstract class Repo<
   }
 
   /**
+   * A bulk job the application runs after a field became `@Encrypted` (or `EntityWorker` at its
+   * start with `encryptsStored`): protects every stored value of an encrypted field that is not a
+   * payload yet, in place, with the purposes a write uses (the field's chain and the record's
+   * isolation values), in every isolation, trashed records included; until then such a record
+   * fails to read with `ProtectedPayloadInvalidError`. `null` and missing values stay, and so does
+   * a value of the form of a payload, also one that opens with no purpose of the record (it is
+   * logged by its field, never its value). Each record is replaced in a transaction of its own,
+   * under its CAS, with `_revision` raised, the cache cleared and a `record-updated` event
+   * (`isSystem: true`, no changed fields); `updatedAt` stays and no hook runs. It reads every
+   * record with a value in such a field, since no store condition tells a payload from a clear
+   * value. Returns how many records changed.
+   */
+  async encryptStored(options: BulkOptions = {}): Promise<number> {
+    const names = encryptedFields.namesOf(this.definition);
+    if (names.length === 0) {
+      return 0;
+    }
+    const present = names.map((n): StoreWhere[] => [
+      { path: n, op: 'not-undefined' },
+      { path: n, op: 'not-null' },
+    ]);
+    const where: StoreWhere[] = [
+      { path: '_revision', op: 'not-undefined' },
+      ...(present.length === 1 ? (present[0] ?? []) : [{ or: present }]),
+    ];
+    // A sealed value still matches: page through every match in a fixed order.
+    return this._page(where, options, (r) => this._encryptOne(r));
+  }
+
+  /**
    * Asks the workers to fill stored rollups (entity-830): when a live record lacks the value of a
    * rollup with `when: 'always'` (one added to an entity that has records), across every
    * isolation, writes an `entity.rollup-outdated` event to the outbox. Returns whether it did.
@@ -3435,10 +3490,13 @@ export abstract class Repo<
         }
         throw e;
       }
-      if (done === undefined) {
+      const restored: RestoredRecord | undefined = done;
+      if (restored === undefined) {
         return 'skip';
       }
-      await this._invalidate(iso, ...done);
+      const [restoredId, revision, uniques] = restored;
+      await this._invalidate(iso, restoredId, revision, uniques);
+      await this._afterRecover([restored], true, trashId);
       return 'done';
     });
   }
@@ -4216,26 +4274,48 @@ export abstract class Repo<
   // region hooks
 
   /**
-   * Runs before an insert, after derived fields; may change the record or throw to refuse it.
-   * A check of fields adds an error per wrong field to `issues` instead of throwing: the
-   * repository throws them as one `ValidationError` (422) with the errors of the input pipeline,
-   * before the store is touched. The fields the input pipeline refused are left out of `doc`
-   * (`issues.has('$.total')` tells them), so the hook never sees a value of a wrong type.
+   * Runs before an insert, after derived fields and before the observers' `beforeInsert`; may
+   * change the record or throw to refuse it (`RecordHooks`). A check of fields adds an error per
+   * wrong field to `ctx.issues` instead of throwing: the repository throws them as one
+   * `ValidationError` (422) with the errors of the input pipeline, before the store is touched.
+   * The fields the input pipeline refused are left out of `doc` (`ctx.issues.has('$.total')`
+   * tells them), so the hook never sees a value of a wrong type.
    */
-  protected beforeInsert?(doc: T, issues: FieldIssues): Promise<void>;
+  protected beforeInsert?(doc: T, ctx: RecordWriteHookContext): void | Promise<void>;
 
-  /** Runs after an insert was written. */
-  protected afterInsert?(doc: T): Promise<void>;
+  /** Runs after an insert was committed; an error is logged and never fails the insert. */
+  protected afterInsert?(doc: T, ctx: RecordHookContext): void | Promise<void>;
 
   /**
    * Runs before an update or replace, after derived fields; may change `next` or throw. Field
-   * errors go to `issues`, as in `beforeInsert`; a field the input pipeline refused keeps its
+   * errors go to `ctx.issues`, as in `beforeInsert`; a field the input pipeline refused keeps its
    * current value in `next`.
    */
-  protected beforeUpdate?(next: T, current: T, issues: FieldIssues): Promise<void>;
+  protected beforeUpdate?(next: T, current: T, ctx: RecordWriteHookContext): void | Promise<void>;
 
-  /** Runs after an update or replace was written. */
-  protected afterUpdate?(next: T, current: T): Promise<void>;
+  /**
+   * Runs after an update or replace was committed; not when it changed no stored value. An error
+   * is logged and never fails the update.
+   */
+  protected afterUpdate?(next: T, current: T, ctx: RecordHookContext): void | Promise<void>;
+
+  /** Runs in the transaction of a trash, with a copy of the live record; may throw to refuse it. */
+  protected beforeTrash?(doc: T, ctx: RecordBeforeHookContext): void | Promise<void>;
+
+  /** Runs after a record was moved to the trash, with the record as trashed. */
+  protected afterTrash?(doc: T, ctx: RecordHookContext): void | Promise<void>;
+
+  /** Runs in the transaction of a recover, with a copy of the trashed record; may throw. */
+  protected beforeRecover?(doc: T, ctx: RecordBeforeHookContext): void | Promise<void>;
+
+  /** Runs after a record came back from the trash, with the record as live again. */
+  protected afterRecover?(doc: T, ctx: RecordHookContext): void | Promise<void>;
+
+  /** Runs in the transaction of a remove, with a copy of the record; may throw to refuse it. */
+  protected beforeRemove?(doc: T, ctx: RecordBeforeHookContext): void | Promise<void>;
+
+  /** Runs after a record was deleted for good, with the record as it was. */
+  protected afterRemove?(doc: T, ctx: RecordHookContext): void | Promise<void>;
 
   /**
    * The actions the state of the record allows, out of `allowed` (the leyyo rule `pag.4.3`): it
@@ -4254,6 +4334,113 @@ export abstract class Repo<
 
   // endregion
   // region internals
+
+  /**
+   * The hooks of a write: the repository's own methods first, then the `@EntityObserver` classes
+   * of its entity, found and made at the first write.
+   */
+  private _hooks(): readonly RecordHooks<T>[] {
+    this._hookList ??= [
+      this as unknown as RecordHooks<T>,
+      ...(entityObservers.of(this.cls, this) as readonly RecordHooks<T>[]),
+    ];
+    return this._hookList;
+  }
+
+  /** Whether a hook of the name is there, so a write copies the record only for one. */
+  private _hasHook(name: keyof RecordHooks<T>): boolean {
+    return this._hooks().some((h) => typeof h[name] === 'function');
+  }
+
+  /** Runs a `before*` hook of every source, in order; the first error stops the write. */
+  private async _before(call: (h: RecordHooks<T>) => void | Promise<void>): Promise<void> {
+    for (const h of this._hooks()) {
+      await call(h);
+    }
+  }
+
+  /**
+   * Runs an `after*` hook of every source, in order, once the write is committed; an error is
+   * logged, never thrown: the write stays, and the next hook still runs.
+   */
+  private async _after(
+    hook: keyof RecordHooks<T>,
+    id: string | number,
+    call: (h: RecordHooks<T>) => void | Promise<void>,
+  ): Promise<void> {
+    for (const h of this._hooks()) {
+      try {
+        await call(h);
+      } catch (e) {
+        log.error('an after hook of a record failed; the write stays', e, {
+          entity: this.definition.fqn,
+          id: String(id),
+          hook,
+          by: h === (this as unknown) ? 'repository' : (h.constructor as AnyClass).name,
+        });
+      }
+    }
+  }
+
+  /** The context of a `before*` hook, with the work it adds to the write's transaction. */
+  private _beforeContext(
+    isSystem: boolean,
+    trashId?: string,
+  ): [RecordBeforeHookContext, ((tx: StoreTransaction) => Promise<void>)[]] {
+    const works: ((tx: StoreTransaction) => Promise<void>)[] = [];
+    const ctx: RecordBeforeHookContext = {
+      ...this._afterContext(isSystem, trashId),
+      alongside: (work) => {
+        works.push(work);
+      },
+    };
+    return [ctx, works];
+  }
+
+  /** The context of an `after*` hook. */
+  private _afterContext(isSystem: boolean, trashId?: string): RecordHookContext {
+    return {
+      entity: this.definition.fqn,
+      isSystem,
+      ...(trashId === undefined ? {} : { trashId }),
+    };
+  }
+
+  /** The caller's `alongside` and the work the hooks added, as one; `undefined` for none. */
+  private _joined(
+    given: ((tx: StoreTransaction) => Promise<void>) | undefined,
+    works: readonly ((tx: StoreTransaction) => Promise<void>)[],
+  ): ((tx: StoreTransaction) => Promise<void>) | undefined {
+    if (works.length === 0) {
+      return given;
+    }
+    return async (tx) => {
+      await given?.(tx);
+      await this._runWorks(tx, works);
+    };
+  }
+
+  /** Runs the work the hooks added, in the transaction of the write. */
+  private async _runWorks(
+    tx: StoreTransaction,
+    works: readonly ((tx: StoreTransaction) => Promise<void>)[],
+  ): Promise<void> {
+    for (const work of works) {
+      await work(tx);
+    }
+  }
+
+  /** Runs `afterRecover` for the records a recover brought back. */
+  private async _afterRecover(
+    restored: readonly RestoredRecord[],
+    isSystem: boolean,
+    trashId: string,
+  ): Promise<void> {
+    const ctx = this._afterContext(isSystem, trashId);
+    for (const [id, , , record] of restored) {
+      await this._after('afterRecover', id, (h) => h.afterRecover?.(record as T, ctx));
+    }
+  }
 
   /** The relations and enums of the entity, each with the ref shape below it. */
   private _ownShape(): RefShape {
@@ -4345,7 +4532,7 @@ export abstract class Repo<
     const col = this._collection();
     const now = new Date().toISOString();
     const user = this._user();
-    let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
+    let found: HookedWrite | undefined;
     await this._transaction(async (tx) => {
       const read = await tx.get(col, this._docKey(iso, id));
       if (read === undefined || read.value['_trashId'] !== undefined) {
@@ -4359,9 +4546,14 @@ export abstract class Repo<
         this._checkState(action, current as T);
       }
       this._checkRevision(id, expected, current);
+      // A cascaded record (not the first) is trashed by the system.
+      const [ctx, works] = this._beforeContext(!isFirst, trashId);
+      if (this._hasHook('beforeTrash')) {
+        const copy = structuredClone(current) as T;
+        await this._before((h) => h.beforeTrash?.(copy, ctx));
+      }
       const revision = (current['_revision'] as number) + 1;
       const uniques = this._uniques(current, iso);
-      found = { revision, uniques };
       const next: EntityDocument = {
         ...current,
         _trashId: trashId,
@@ -4384,15 +4576,19 @@ export abstract class Repo<
         def.isolation.forEach((name, i) => (record[name] = { id: iso[i] }));
         await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
       }
-      // A cascaded record (not the first) is trashed by the system.
       const emit = this._emitter(tx, iso, revision);
       await emit(this._lifecycle('record-trashed', iso, next, { trashId, isSystem: !isFirst }));
       await emit(this._lookupEvent(iso, { ...current, _revision: revision }));
+      await this._runWorks(tx, works);
+      found = { revision, uniques, record: next, isSystem: !isFirst };
     });
-    if (found === undefined) {
+    const done: HookedWrite | undefined = found;
+    if (done === undefined) {
       return false;
     }
-    await this._invalidate(iso, id, found.revision, found.uniques);
+    await this._invalidate(iso, id, done.revision, done.uniques);
+    const afterCtx = this._afterContext(done.isSystem, trashId);
+    await this._after('afterTrash', id, (h) => h.afterTrash?.(done.record as T, afterCtx));
     return true;
   }
 
@@ -4419,6 +4615,11 @@ export abstract class Repo<
     if (this._readable(filter, next as T) === undefined) {
       throw new RecordNotFoundError({ entity: 'trash', id: trashId });
     }
+    const [ctx, works] = this._beforeContext(isSystem, trashId);
+    if (this._hasHook('beforeRecover')) {
+      const copy = structuredClone(next) as T;
+      await this._before((h) => h.beforeRecover?.(copy, ctx));
+    }
     delete next['_trashId'];
     const revision = (next['_revision'] as number) + 1;
     Object.assign(next, {
@@ -4436,7 +4637,8 @@ export abstract class Repo<
     await emit(this._lifecycle('record-recovered', iso, next, { trashId, isSystem }));
     // Its lookup is back: a pod or a service that kept it as "not found" forgets that (entity-26).
     await emit(this._lookupEvent(iso, next));
-    return [id, revision, uniques];
+    await this._runWorks(tx, works);
+    return [id, revision, uniques, next];
   }
 
   /**
@@ -4455,7 +4657,8 @@ export abstract class Repo<
     expected?: number,
   ): Promise<boolean> {
     const col = this._collection();
-    let found: { readonly revision: number; readonly uniques: UniqueEntry[] } | undefined;
+    let found: HookedWrite | undefined;
+    let inTrash: string | undefined;
     await this._transaction(async (tx) => {
       const read = await tx.get(col, this._docKey(iso, id));
       if (read === undefined || (trashId !== undefined && read.value['_trashId'] !== trashId)) {
@@ -4469,9 +4672,15 @@ export abstract class Repo<
         this._checkState(action, live);
       }
       this._checkRevision(id, expected, read.value);
+      const stored = read.value['_trashId'];
+      inTrash = typeof stored === 'string' ? stored : undefined;
+      const [ctx, works] = this._beforeContext(isSystem, inTrash);
+      if (this._hasHook('beforeRemove')) {
+        const copy = structuredClone(live);
+        await this._before((h) => h.beforeRemove?.(copy, ctx));
+      }
       const revision = (read.value['_revision'] as number) + 1;
       const uniques = read.value['_trashId'] === undefined ? this._uniques(read.value, iso) : [];
-      found = { revision, uniques };
       await this._removeKeys(tx, uniques);
       await tx.remove(col, read);
       const emit = this._emitter(tx, iso, revision);
@@ -4495,11 +4704,16 @@ export abstract class Repo<
           entityFiles.releaseAllOf(this.definition),
         ),
       );
+      await this._runWorks(tx, works);
+      found = { revision, uniques, record: live, isSystem };
     });
-    if (found === undefined) {
+    const done: HookedWrite | undefined = found;
+    if (done === undefined) {
       return false;
     }
-    await this._invalidate(iso, id, found.revision, found.uniques);
+    await this._invalidate(iso, id, done.revision, done.uniques);
+    const afterCtx = this._afterContext(isSystem, inTrash);
+    await this._after('afterRemove', id, (h) => h.afterRemove?.(done.record as T, afterCtx));
     return true;
   }
 
@@ -4568,6 +4782,66 @@ export abstract class Repo<
       return 'retry';
     }
     await this._invalidate(iso, scalar(r.value['id']), revision, []);
+    return 'done';
+  }
+
+  /** Protects the clear values of one record's encrypted fields (`encryptStored`), under its CAS. */
+  private async _encryptOne(r: StoreRecord): Promise<BulkStep> {
+    const col = this._collection();
+    const iso = this._isoOf(r.value);
+    const id = scalar(r.value['id']);
+    let revision: number | undefined;
+    let unsure: readonly string[] = [];
+    try {
+      await this._transaction(async (tx) => {
+        revision = undefined;
+        const read = await tx.get(col, r.key);
+        if (read === undefined) {
+          return;
+        }
+        const found = encryptedFields.sealClear(this.definition, read.value);
+        unsure = found.unsure;
+        if (found.sealed.length === 0) {
+          return;
+        }
+        const next: EntityDocument = {
+          ...found.doc,
+          _revision: (read.value['_revision'] as number) + 1,
+        };
+        await tx.replace(col, read, next);
+        const written = next['_revision'] as number;
+        // The clear values did not change: the event names no field. A field left unsure can't
+        // be opened, and the event carries no value of it either.
+        const clear = this._opened(
+          Object.fromEntries(Object.entries(next).filter(([k]) => !found.unsure.includes(k))),
+        );
+        const emit = this._emitter(tx, iso, written);
+        await emit(
+          this._lifecycle('record-updated', iso, clear, { before: clear, isSystem: true }),
+        );
+        if (read.value['_trashId'] === undefined && this._isFed()) {
+          await emit(this._event(ENTITY_TOPICS.recordWritten, iso, next, {}));
+        }
+        revision = written;
+      });
+    } catch (e) {
+      if (e instanceof StoreChangedError) {
+        return 'retry';
+      }
+      throw e;
+    }
+    if (unsure.length > 0) {
+      // Never the value, nor the store key: it carries the isolation values.
+      log.warn('an encrypted field keeps a value of the form of a payload it cannot open', {
+        entity: this.definition.fqn,
+        id,
+        fields: unsure,
+      });
+    }
+    if (revision === undefined) {
+      return 'skip';
+    }
+    await this._invalidate(iso, id, revision, []);
     return 'done';
   }
 
