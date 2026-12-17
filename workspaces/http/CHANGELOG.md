@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.66 (2026-12-17)
+
+Raise the @leyyo/entity floor for mergePatch.keepNulls
+
 ## 2.0.65 (2026-12-17)
 
 GraphQL patch as a JSON Merge Patch (entity-37)
