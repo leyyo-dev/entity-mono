@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.69 (2026-12-17)
+
+Raise the floor of entity in entity-http
+
 ## 2.0.68 (2026-12-17)
 
 JSON Patch on PATCH routes and Repo.patch (entity-37)
