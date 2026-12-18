@@ -37,12 +37,19 @@ const PAYLOAD_MIN_BYTES = 50;
 /** A payload as text: base64url without padding. */
 const PAYLOAD_TEXT = /^[A-Za-z0-9_-]+$/;
 
-/** A stored document with the clear values of its encrypted fields protected (`sealClear`). */
-interface ClearSealed {
-  /** The document as it is written; `doc` itself when no field was protected. */
+/** The internal field of the blind indexes of the searchable encrypted fields, by field. */
+const BLIND = '_blind';
+
+/** A stored document brought to the protection a write gives (`reseal`). */
+interface Resealed {
+  /** The document as it is written; `doc` itself when nothing changed. */
   readonly doc: EntityDocument;
   /** The fields whose clear values were protected. */
   readonly sealed: readonly string[];
+  /** The fields whose payloads of older purposes were protected again with the record id. */
+  readonly rebound: readonly string[];
+  /** The searchable fields whose blind index was missing and was added. */
+  readonly indexed: readonly string[];
   /**
    * The fields left as they are whose values have the form of a payload but open with no purpose
    * of the record (copied from another record, tenant or field, or a clear text of that form).
@@ -56,14 +63,27 @@ interface HistoryFields {
   /** The `@Pii` and `@Encrypted` ones among them. */
   readonly protectedNames: ReadonlySet<string>;
 }
+/** The protectors of one encrypted field of one record. */
+interface FieldProtectors {
+  /** Of a write: the chain, the isolation values and the record id. */
+  readonly current: Protector;
+  /** Of the payloads written before, newest first, read only. */
+  readonly older: () => readonly Protector[];
+}
+
 /**
  * Protects and unprotects the `@Encrypted` fields of a record with `@leyyo/protect`: a field's
  * value (any JSON) is written as the payload of its JSON text, with the nested purposes `entity`,
  * `record`, the FQN and the field (a chain, whose parts `@leyyo/protect` keeps apart, so no FQN
- * with dots makes the purpose of another entity, field or kind of payload) and one more per
- * isolation value (`tenant=t1`; a value too long for a purpose as `tenant#sha256=<digest>`).
- * A payload written before 2026-12-02 has the one purpose `entity.<FQN>.<field>` instead and is
- * still read; it is written with the chain at the record's next write.
+ * with dots makes the purpose of another entity, field or kind of payload), one more per
+ * isolation value (`tenant=t1`; a value too long for a purpose as `tenant#sha256=<digest>`) and
+ * last the record id (`id=42`, `id#sha256=<digest>` when too long; protect-5, 2026-12-18), so a
+ * payload cannot be moved between two records of the same tenant. Older payloads are still read:
+ * the chain without the record id (2026-12-02 to 2026-12-18) and the one purpose
+ * `entity.<FQN>.<field>` (before 2026-12-02); they get the full chain at the record's next write
+ * or from `reseal` (`encryptStored`). A searchable field (`@Encrypted({ isSearchable: true })`,
+ * protect-45) also keeps a blind index of its value in `_blind.<field>`, under the purposes
+ * `entity`, `blind`, the FQN, the field and the isolation values, never the record id.
  * @internal
  */
 export interface EncryptedFields {
@@ -111,23 +131,41 @@ export interface EncryptedFields {
     field: string,
     value: unknown,
   ): string;
-  /** A copy of `doc` with its encrypted fields protected; `doc` itself without such fields. */
+  /**
+   * A copy of `doc` with its encrypted fields protected and the blind indexes of the searchable
+   * ones in `_blind`; `doc` itself without such fields.
+   * @throws {DeveloperError} `leyyo.entity.encrypted-without-id` for a record without its id.
+   */
   seal(def: EntityDefinition, doc: EntityDocument): EntityDocument;
   /**
-   * A copy of `doc` with its encrypted fields unprotected. The isolation comes from the record's
-   * own isolation fields, else from `iso` (a record read without them, through `select`).
+   * A copy of `doc` with its encrypted fields unprotected and without `_blind`. The isolation
+   * comes from the record's own isolation fields, else from `iso` (a record read without them,
+   * through `select`).
    * @throws {ProtectedPayloadInvalidError} and the other errors of `@leyyo/protect` for a value that
-   * is not a payload of its field, its entity and its isolation.
+   * is not a payload of its field, its entity, its isolation and its record.
    */
   open(def: EntityDefinition, doc: EntityDocument, iso?: () => readonly string[]): EntityDocument;
   /**
-   * Protects the values of the encrypted fields of a stored record that are not payloads yet,
-   * written before the field became `@Encrypted`, with the purposes of a write (`seal`, the
-   * record's own isolation values). A value of the form of a payload is never protected again: it
-   * stays, also when it opens with no purpose of the record (then it is named in `unsure`).
-   * `null` and missing values stay. Never reads out a clear value.
+   * Brings a stored record to the protection a write gives, with the record's own isolation
+   * values: protects the values that are not payloads yet (written before the field became
+   * `@Encrypted`), protects again the payloads of older purposes (without the record id, or the
+   * one-text purpose) and adds the blind index a searchable field lacks. A value of the form of a
+   * payload that opens with no purpose of the record stays as it is and is named in `unsure`.
+   * `null` and missing values stay. Never hands out a clear value.
    */
-  sealClear(def: EntityDefinition, doc: EntityDocument): ClearSealed;
+  reseal(def: EntityDefinition, doc: EntityDocument): Resealed;
+  /**
+   * The store condition of a list filter of a searchable encrypted field: `eq` and `in` look for
+   * the blind indexes of the values under every key not revoked, `not-eq` and `not-in` for none of
+   * them; `undefined` for another operator, which the caller refuses.
+   */
+  blindWhere(
+    def: EntityDefinition,
+    iso: readonly string[],
+    field: string,
+    op: string,
+    values: readonly unknown[] | undefined,
+  ): { readonly path: string; readonly op: 'in' | 'not-in'; readonly values: string[] } | undefined;
   /** Forgets the protectors. Only for tests. */
   $testReset(): void;
 }
@@ -246,44 +284,124 @@ class EncryptedFieldsImpl implements EncryptedFields {
   }
 
   seal(def: EntityDefinition, doc: EntityDocument): EntityDocument {
-    return this._map(def, doc, undefined, (p) => (value) => p.protect(JSON.stringify(value)));
+    const out = this._map(
+      def,
+      doc,
+      undefined,
+      (p) => (value) => p.current.protect(JSON.stringify(value)),
+    );
+    return this._withBlind(def, doc, out);
   }
 
   open(def: EntityDefinition, doc: EntityDocument, iso?: () => readonly string[]): EntityDocument {
-    return this._map(def, doc, iso, (p, legacy) => (value) => {
+    const out = this._map(def, doc, iso, (p) => (value) => {
       const payload = typeof value === 'string' ? value : '';
-      let text: string;
+      let text: string | undefined;
       try {
-        text = p.unprotect(payload);
+        text = p.current.unprotect(payload);
       } catch (e) {
         if (!(e instanceof Error) || e.name !== PAYLOAD_INVALID) {
           throw e;
         }
-        try {
-          // A payload written before the purposes became a chain.
-          text = legacy().unprotect(payload);
-        } catch {
+        // A payload written before the record id, or before the purposes became a chain.
+        for (const older of p.older()) {
+          try {
+            text = older.unprotect(payload);
+            break;
+          } catch {
+            // the next older purpose
+          }
+        }
+        if (text === undefined) {
           throw e;
         }
       }
       return JSON.parse(text) as unknown;
     });
+    if (out[BLIND] === undefined) {
+      return out;
+    }
+    const opened: EntityDocument = out === doc ? { ...doc } : out;
+    Reflect.deleteProperty(opened, BLIND);
+    return opened;
   }
 
-  sealClear(def: EntityDefinition, doc: EntityDocument): ClearSealed {
+  reseal(def: EntityDefinition, doc: EntityDocument): Resealed {
     const sealed: string[] = [];
+    const rebound: string[] = [];
     const unsure: string[] = [];
-    const out = this._map(def, doc, undefined, (p, legacy, name) => (value) => {
+    const out = this._map(def, doc, undefined, (p, name) => (value) => {
       if (!this._isPayload(value)) {
         sealed.push(name);
-        return p.protect(JSON.stringify(value));
+        return p.current.protect(JSON.stringify(value));
       }
-      if (!this._opens(p, value) && !this._opens(legacy(), value)) {
+      if (this._opens(p.current, value)) {
+        return value;
+      }
+      const older = p.older().find((o) => this._opens(o, value));
+      if (older === undefined) {
         unsure.push(name);
+        return value;
       }
-      return value;
+      try {
+        const again = p.current.protect(older.unprotect(value));
+        rebound.push(name);
+        return again;
+      } catch (e) {
+        // Its key is unknown or revoked, or its end passed: it stays as it is.
+        if (e instanceof Error && PAYLOAD_UNREADABLE.has(e.name)) {
+          return value;
+        }
+        throw e;
+      }
     });
-    return { doc: sealed.length === 0 ? doc : out, sealed, unsure };
+    const indexed = this._missingBlind(def, doc).filter((n) => !unsure.includes(n));
+    if (sealed.length + rebound.length + indexed.length === 0) {
+      return { doc, sealed, rebound, indexed, unsure };
+    }
+    let next = out;
+    if (indexed.length > 0) {
+      try {
+        // The index is made of the clear value; a field that can't be opened gets none.
+        next = this._withBlind(def, this.open(def, out), out);
+      } catch (e) {
+        if (!(e instanceof Error) || !PAYLOAD_UNREADABLE.has(e.name)) {
+          throw e;
+        }
+        return {
+          doc: sealed.length + rebound.length === 0 ? doc : out,
+          sealed,
+          rebound,
+          indexed: [],
+          unsure,
+        };
+      }
+    }
+    return { doc: next, sealed, rebound, indexed, unsure };
+  }
+
+  blindWhere(
+    def: EntityDefinition,
+    iso: readonly string[],
+    field: string,
+    op: string,
+    values: readonly unknown[] | undefined,
+  ):
+    { readonly path: string; readonly op: 'in' | 'not-in'; readonly values: string[] } | undefined {
+    const negated = op === 'not-eq' || op === 'not-in';
+    if (!['eq', 'in', 'not-eq', 'not-in'].includes(op)) {
+      return undefined;
+    }
+    const protector = this._blindProtector(
+      def,
+      field,
+      def.isolation.map((_, i) => iso[i] ?? ''),
+    );
+    return {
+      path: `${BLIND}.${field}`,
+      op: negated ? 'not-in' : 'in',
+      values: [...new Set((values ?? []).flatMap((v) => protector.blindAll(JSON.stringify(v))))],
+    };
   }
 
   $testReset(): void {
@@ -333,14 +451,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
   private _isolated(base: Protector, def: EntityDefinition, values: readonly string[]): Protector {
     let protector = base;
     def.isolation.forEach((name, i) => {
-      const purpose = `${name}=${values[i] ?? ''}`;
-      protector = protector.forPurpose(
-        purpose.length <= PURPOSE_MAX
-          ? purpose
-          : `${name}#sha256=${createHash('sha256')
-              .update(values[i] ?? '')
-              .digest('hex')}`,
-      );
+      protector = protector.forPurpose(this._purposeOf(name, values[i] ?? ''));
     });
     return protector;
   }
@@ -349,19 +460,34 @@ class EncryptedFieldsImpl implements EncryptedFields {
     def: EntityDefinition,
     doc: EntityDocument,
     iso: (() => readonly string[]) | undefined,
-    convert: (
-      protector: Protector,
-      legacy: () => Protector,
-      name: string,
-    ) => (value: unknown) => unknown,
+    convert: (protectors: FieldProtectors, name: string) => (value: unknown) => unknown,
   ): EntityDocument {
     const names = this.namesOf(def).filter((n) => doc[n] !== undefined && doc[n] !== null);
     if (names.length === 0) {
       return doc;
     }
     const out: EntityDocument = { ...doc };
+    const values = this._isolationOf(def, doc, iso);
+    const id = this._idOf(def, doc);
+    for (const name of names) {
+      const unbound = this._isolated(this._base(def, name, 'record'), def, values);
+      const protectors: FieldProtectors = {
+        current: unbound.forPurpose(this._purposeOf('id', id)),
+        older: () => [unbound, this._isolated(this._base(def, name, 'legacy'), def, values)],
+      };
+      out[name] = convert(protectors, name)(doc[name]);
+    }
+    return out;
+  }
+
+  /** The isolation values of a record: its own isolation fields, else `iso`. */
+  private _isolationOf(
+    def: EntityDefinition,
+    doc: EntityDocument,
+    iso: (() => readonly string[]) | undefined,
+  ): string[] {
     let fallback: readonly string[] | undefined;
-    const values = def.isolation.map((name, i) => {
+    return def.isolation.map((name, i) => {
       const own = (doc[name] as { readonly id?: unknown } | undefined)?.id;
       if (typeof own === 'string' || typeof own === 'number') {
         return String(own);
@@ -369,23 +495,103 @@ class EncryptedFieldsImpl implements EncryptedFields {
       fallback ??= iso?.() ?? [];
       return fallback[i] ?? '';
     });
+  }
+
+  /**
+   * The id of a record, whose payloads are bound to it.
+   * @throws {DeveloperError} `leyyo.entity.encrypted-without-id`.
+   */
+  private _idOf(def: EntityDefinition, doc: EntityDocument): string {
+    const id = doc['id'];
+    if (typeof id !== 'string' && typeof id !== 'number') {
+      throw new DeveloperError(
+        'leyyo.entity.encrypted-without-id',
+        `A record of ${def.fqn} is sealed or opened without its id`,
+        {
+          entity: def.fqn,
+          hint: 'The payload of an @Encrypted field is bound to the record id, so it cannot be moved to another record; it is made and read with the id.',
+          fix: 'Read and write the record with its id: a select of a list always takes id.',
+        },
+      );
+    }
+    return String(id);
+  }
+
+  /**
+   * One purpose of a name and a value, `name=value`; a value that would pass the purpose limit of
+   * `@leyyo/protect` as its SHA-256, `name#sha256=...`, which no purpose of a value itself equals.
+   */
+  private _purposeOf(name: string, value: string): string {
+    const purpose = `${name}=${value}`;
+    return purpose.length <= PURPOSE_MAX
+      ? purpose
+      : `${name}#sha256=${createHash('sha256').update(value).digest('hex')}`;
+  }
+
+  /** The searchable encrypted fields of an entity. */
+  private _searchable(def: EntityDefinition): string[] {
+    return [...def.fields.values()]
+      .filter((f) => f.flags.isEncrypted && f.flags.isEncryptedSearchable)
+      .map((f) => f.name);
+  }
+
+  /** The searchable fields of a stored record with a value but no blind index. */
+  private _missingBlind(def: EntityDefinition, doc: EntityDocument): string[] {
+    const blind = (doc[BLIND] ?? {}) as Readonly<Record<string, unknown>>;
+    return this._searchable(def).filter(
+      (n) => doc[n] !== undefined && doc[n] !== null && typeof blind[n] !== 'string',
+    );
+  }
+
+  /**
+   * `sealed` with `_blind` made of the clear values of `clear`: an index per searchable field with
+   * a value; no `_blind` when none has one.
+   */
+  private _withBlind(
+    def: EntityDefinition,
+    clear: EntityDocument,
+    sealed: EntityDocument,
+  ): EntityDocument {
+    const names = this._searchable(def);
+    if (names.length === 0) {
+      return sealed;
+    }
+    const values = this._isolationOf(def, clear, undefined);
+    const blind: Record<string, string> = {};
     for (const name of names) {
-      const protector = this._isolated(this._base(def, name, 'record'), def, values);
-      const legacy = (): Protector => this._isolated(this._base(def, name, 'legacy'), def, values);
-      out[name] = convert(protector, legacy, name)(doc[name]);
+      const value = clear[name];
+      if (value !== undefined && value !== null) {
+        blind[name] = this._blindProtector(def, name, values).blind(JSON.stringify(value));
+      }
+    }
+    const out: EntityDocument = sealed === clear ? { ...sealed } : sealed;
+    if (Object.keys(blind).length === 0) {
+      Reflect.deleteProperty(out, BLIND);
+    } else {
+      out[BLIND] = blind;
     }
     return out;
   }
 
+  /** The protector of the blind index of a field, narrowed by the isolation values. */
+  private _blindProtector(
+    def: EntityDefinition,
+    field: string,
+    values: readonly string[],
+  ): Protector {
+    return this._isolated(this._base(def, field, 'blind'), def, values);
+  }
+
   /**
-   * The protector of a field: of its record (the chain `entity`, `record`, FQN, field), of its
-   * history values (`entity.history.<FQN>.<field>`) or of a record payload written before
-   * 2026-12-02 (`entity.<FQN>.<field>`, read only).
+   * The protector of a field: of its record (the chain `entity`, `record`, FQN, field; the
+   * isolation values and the record id follow), of its blind index (`entity`, `blind`, FQN,
+   * field), of its history values (`entity.history.<FQN>.<field>`) or of a record payload written
+   * before 2026-12-02 (`entity.<FQN>.<field>`, read only).
    */
   private _base(
     def: EntityDefinition,
     field: string,
-    kind: 'record' | 'history' | 'legacy',
+    kind: 'record' | 'blind' | 'history' | 'legacy',
   ): Protector {
     const key = `${kind}:${def.fqn}.${field}`;
     let found = this._protectors.get(key);
@@ -407,12 +613,8 @@ class EncryptedFieldsImpl implements EncryptedFields {
         );
       }
       found =
-        kind === 'record'
-          ? protection
-              .forPurpose('entity')
-              .forPurpose('record')
-              .forPurpose(def.fqn)
-              .forPurpose(field)
+        kind === 'record' || kind === 'blind'
+          ? protection.forPurpose('entity').forPurpose(kind).forPurpose(def.fqn).forPurpose(field)
           : protection.forPurpose(
               `${kind === 'history' ? 'entity.history.' : 'entity.'}${def.fqn}.${field}`,
             );

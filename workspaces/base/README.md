@@ -472,7 +472,57 @@ update that changed no stored value. An after hook runs in the process of the wr
 with it: work that must not be lost (a mail, a call to another service, a notification) listens
 to the lifecycle events of the entity (`{entity}.record-created`, ...; see "Lifecycle events"),
 which the outbox delivers at least once, or writes its own record with `ctx.alongside` of a
-`before*` hook.
+`before*` hook; a notification goes through the outbox with `ctx.notify` (see "Notifications").
+
+### Notifications
+
+`ctx.notify(recipients, notification)` of every hook sends a notification, as Laravel's
+`notify()` (entity-23): a class per kind, extending `EntityNotification`, says on which channels
+it goes (`channels`, `inbox` by default) and what each one sends (`toData`, or `render(channel,
+recipient)` for a channel of its own shape). Each recipient may choose among them
+(`recipient.channels`) and says where a channel reaches it (`addresses`). One delivery per
+recipient and channel goes into the outbox (`NOTIFICATION_TOPIC`, keyed by its own id, so a
+failing one holds no other back), with its content rendered at once.
+
+```ts
+class OrderShipped extends EntityNotification {
+  readonly name = 'velo.shop.OrderShipped';
+  override readonly channels = ['inbox', 'mail'];
+  constructor(private readonly _order: Order) {
+    super();
+  }
+  toData(): NotificationContent {
+    return { orderId: this._order.id };
+  }
+}
+
+@EntityObserver(Order)
+class OrderNotices implements RecordHooks<Order> {
+  async beforeUpdate(next: Order, current: Order, ctx: RecordWriteHookContext): Promise<void> {
+    if (next.status === 'shipped' && current.status !== 'shipped') {
+      await ctx.notify({ id: next.customerId, channels: ['inbox'] }, new OrderShipped(next));
+    }
+  }
+}
+
+notifier.use(new InboxNotificationChannel()); // and the channels of mail, SMS, ... packages
+EntityOutbox.create()
+  .configure({ handlers: [worker, notifier] })
+  .attach(); // without a broker
+notifier.listen(); // with a broker: the deliveries come from the hub
+```
+
+- In a `before*` hook the deliveries join the write's transaction: they go only when it commits
+  and are never lost (entity-t963). In an `after*` hook they are written to the outbox when called,
+  after the commit; a crash between the two loses them (entity-t964).
+- `notifier` hands each delivery to the channel of its name, at least once; a channel not added is
+  `leyyo.entity.notification-channel-missing`, which leaves the delivery in the outbox, and a
+  second channel of a name `leyyo.entity.notification-channel-taken`.
+- A channel implements `NotificationChannel` (`name`, `send(delivery)`); `delivery.id` lets it send
+  a delivery that comes twice once. `InboxNotificationChannel` keeps them in a collection of a
+  record store (`notification_inbox` of `main`): `list(recipient, { limit, offset, isUnread })`
+  answers `{ items, pagination }` newest first, `countUnread`, `markRead` (entity-t965,
+  entity-t966). `MemoryNotificationChannel` of `@leyyo/entity/testing` keeps what it was sent.
 
 **Which writes run them.** The hooks follow the life of a record, not the repository's upkeep:
 
@@ -522,13 +572,16 @@ with such a value fails with `IsolationMissingError`, an event or a job naming i
 ## Encrypted fields
 
 `@Encrypted()` stores a field encrypted and authenticated by `@leyyo/protect` (an optional peer;
-leyyo/protect-mono): every write protects its value (any JSON) with the purpose
-the nested purposes `entity`, `record`, the entity FQN and the field (a chain: no FQN with dots
-makes the purpose of another entity, field or kind of payload) and, for an isolated entity, one
-more per isolation value (`tenant=t1`; a value too long for a purpose goes in as its SHA-256,
-`tenant#sha256=<hex>`, entity-t726); every read unprotects it. A payload written before
-2026-12-02 has the one purpose `entity.<entity FQN>.<field>`: it is still read, and written with
-the chain at the record's next write (entity-t725). A computed lookup key
+leyyo/protect-mono): every write protects its value (any JSON) with the nested purposes `entity`,
+`record`, the entity FQN and the field (a chain: no FQN with dots makes the purpose of another
+entity, field or kind of payload), for an isolated entity one more per isolation value
+(`tenant=t1`; a value too long for a purpose goes in as its SHA-256, `tenant#sha256=<hex>`,
+entity-t726) and last the record id (`id=42`), so a payload moved to another record of the same
+tenant fails to read (entity-t955); every read unprotects it. Older payloads are still read and
+get the full chain at the record's next write or from `encryptStored`: one without the record id
+(written 2026-12-02 to 2026-12-18, entity-t956) and one of the single purpose
+`entity.<entity FQN>.<field>` (before 2026-12-02, entity-t725); until then such a payload can
+still be moved between records of the same tenant. A computed lookup key
 (`@Entity(fqn, { lookup: { name: { from: ['first', 'last'], compute: (d) => ... } } })`) gets the record without its `@Encrypted` and
 `@Secret` fields, and in a search lookup without any private field, since lookups go into other
 records, caches and search documents in clear (entity-t727). The store and the cache hold only the payload; records in
@@ -554,7 +607,8 @@ ProtectEntity.create().configure({ store: 'main' }).attach(); // @leyyo/protect,
   decide what the record holds, unauthenticated.
 - `await repo.encryptStored(options?)` protects those values in place after a field became
   `@Encrypted`, with the purposes a write uses, in every isolation, trashed records included, and
-  returns how many records changed (entity-t910). Each record goes in a transaction of its own
+  returns how many records changed (entity-t910). It also binds an older payload to its record
+  (entity-t911, entity-t956) and adds the blind index a searchable field lacks (entity-t959). Each record goes in a transaction of its own
   under its CAS, `_revision` raised, the cache cleared and a `record-updated` event left
   (`isSystem: true`, no `fields`: the clear values did not change; entity-t912); `updatedAt` stays
   and no hook runs. `null`, missing values and payloads stay. A value of the form of a payload
@@ -564,6 +618,27 @@ ProtectEntity.create().configure({ store: 'main' }).attach(); // @leyyo/protect,
   for it: run it once after the deploy, or start the worker with
   `new EntityWorker({ encryptsStored: true })` for that deploy, which runs it in the background
   in every pod that starts (entity-t913).
+- `@Encrypted({ isSearchable: true })` finds the field by equality without holding it in clear
+  (protect-45): every write keeps a blind index of the value in the internal field
+  `_blind.<field>` (an HMAC-SHA256 of its JSON text under a key of the ring, `Protector.blind`,
+  narrowed by `entity`, `blind`, the FQN, the field and the isolation values, never the record
+  id), and a list filter `eq`, `in`, `not-eq` or `not-in` of the field looks for the indexes of
+  the given values under every key not revoked, so records indexed before a rotation are found
+  (entity-t957, entity-t959). `null` and `undefined` filters read the field; other operators, a
+  sort, a group and a filter across isolations are `FilterFieldError` (entity-t958). The index is
+  never in an answer, and `setInternal` cannot write `_blind`. Equal values have equal indexes,
+  so the store shows which records of a tenant share a value: keep it to values of many possible
+  texts (an e-mail address, a national id), and write them in one spelling (trimmed, lower case)
+  before they are stored, as the index is of the exact value.
+
+  ```ts
+  @Field('leyyo.core.PlainText')
+  @Encrypted({ isSearchable: true })
+  email!: string;
+
+  await customers.list({ where: [{ name: 'email', op: 'eq', values: ['ada@velo.example'] }] });
+  ```
+
 - The field is never `@Filterable`, `@Sortable`, `@Unique` (or in the `with` of one), `@Search`,
   `@InLookup`, a relation, an enum, a polymorphic relation, an exchange amount, `@DateParts`, a
   system or an isolation field: `leyyo.entity.encrypted-field` when the entity is verified (entity-t137, entity-t589). A lookup
@@ -903,8 +978,12 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
   (entity-t723): the search gets the hidden paths (`EntityIdSearch.hidden`), and
   `searchIndexHook` answers from the texts by field (`{index}_fields`), where every word of the
   text stands in one field; a record indexed before the security package was installed is found
-  by such a caller after `repo.reindex()` (entity-t724). Jobs and events without a token read as
-  the system; without a security package nothing changes.
+  by such a caller after `repo.reindex()` (entity-t724). The answerer says that it kept the
+  search outside the hidden paths (`isNarrowed: true` of `EntityIdSearchResult`, as
+  `searchIndexHook` does); an answer of such a search that does not say so (a hook of the
+  application or a server that ignores `hidden`) is refused with `FilterFieldError` of the `query`
+  and the developer warning `leyyo.entity.search.not.narrowed` (entity-t968). Jobs and events
+  without a token read as the system; without a security package nothing changes.
 - The operator table is the one of `httpListFilter` of `@leyyo/common-http` for texts, numbers and
   booleans, so a list served by a repository and one filtered by `httpListFilter` take the same
   operators on a field.

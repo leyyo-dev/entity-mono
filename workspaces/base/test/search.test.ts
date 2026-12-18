@@ -736,6 +736,34 @@ describe('field rules of the caller', () => {
     await employees.remove(cem['id'] as string);
     await drainOutbox(local);
   });
+
+  test('[entity-t968] the answer of a hook that does not say it kept out the hidden fields is refused for such a caller', async () => {
+    const asked: (readonly string[] | undefined)[] = [];
+    entities.hook({
+      searchIds: (request) => {
+        asked.push(request.hidden);
+        return Promise.resolve({ ids: ['e-1'], more: false });
+      },
+    });
+    const employees = repositories.find(Employee) ?? repo(Employee, 'products');
+    fieldGuard.$testReset();
+    fieldGuard.use({
+      viewerOf: (cls) => (field) => !isRestricted || !(cls === Employee && field === 'salaryBand'),
+      mayHide: () => true,
+    });
+    isRestricted = true;
+    const error = await testTool.rejectionOf(
+      asl.run('http', () => employees.list({ query: 'platinum' })),
+    );
+    testMatch.like(error, { name: 'FilterFieldError', params: { field: 'query', use: 'search' } });
+    assert.equal(asked.length, 1);
+    assert.ok(asked[0]?.includes('salaryBand'));
+    // A caller who sees every field, and the system, take its answer.
+    isRestricted = false;
+    const page = await asl.run('http', () => employees.list({ query: 'platinum' }));
+    testMatch.same(page.items, []);
+    testMatch.same(asked.at(-1), undefined);
+  });
 });
 
 describe('relations of a search document', () => {

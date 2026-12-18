@@ -103,6 +103,7 @@ describe('definitions', () => {
       isI18n: false,
       isImmutable: false,
       isEncrypted: false,
+      isEncryptedSearchable: false,
     });
     testMatch.same(fields.get('code')?.unique, { with: [], isCode: false });
     testMatch.like(fields.get('slug')?.derived, { from: ['name'], when: 'insert' });

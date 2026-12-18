@@ -1,7 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { createHash, randomBytes } from 'node:crypto';
-import { config, Field, logger, settings } from '@leyyo/core';
+import { config, Field, logger, permissionCheck, settings } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -13,12 +13,14 @@ import {
   EntityRepoHost,
   EntityWorker,
   Filterable,
+  FilterFieldError,
   Repo,
   repositories,
   Unique,
   type EntityDocument,
   type EntityEventData,
 } from '@leyyo/entity';
+import type { FilterRequest } from '@leyyo/entity-types';
 import { recordStores } from '@leyyo/record';
 import { repoOf } from '@leyyo/entity/testing';
 import { MemoryRecordStore } from '@leyyo/record/testing';
@@ -275,7 +277,8 @@ describe('encrypted fields', () => {
       .forPurpose('record')
       .forPurpose('test.encrypted.Customer')
       .forPurpose('iban')
-      .forPurpose('tenant=t1');
+      .forPurpose('tenant=t1')
+      .forPurpose(`id=${id}`);
     const legacy = dataProtection
       .forPurpose('entity.test.encrypted.Customer.iban')
       .forPurpose('tenant=t1');
@@ -327,7 +330,8 @@ describe('encrypted fields', () => {
       .forPurpose('record')
       .forPurpose('test.encrypted.Ledger')
       .forPurpose('iban')
-      .forPurpose(`${LONG_ISOLATION}#sha256=${createHash('sha256').update(unit).digest('hex')}`);
+      .forPurpose(`${LONG_ISOLATION}#sha256=${createHash('sha256').update(unit).digest('hex')}`)
+      .forPurpose(`id=${id}`);
     const payload = rawOf(id)?.['iban'];
     assert.equal(chain.unprotect(String(payload)), '"TR6"');
     // Another long value cannot read it.
@@ -410,14 +414,17 @@ describe('protecting stored clear values', () => {
     assert.ok(found !== undefined);
     return found;
   };
-  /** The protector of a write of the field in the tenant. */
-  const chain = (field: string, owner: string) =>
+  /** The protector of a write of the field in the tenant, without the record id (before 2026-12-18). */
+  const unbound = (field: string, owner: string) =>
     dataProtection
       .forPurpose('entity')
       .forPurpose('record')
       .forPurpose('test.encrypted.Patient')
       .forPurpose(field)
       .forPurpose(`tenant=${owner}`);
+  /** The protector of a write of the field of a record in the tenant. */
+  const chain = (field: string, owner: string, id: string) =>
+    unbound(field, owner).forPurpose(`id=${id}`);
   /** A patient whose fields are written in clear, as before they became encrypted. */
   const clear = async (
     name: string,
@@ -463,10 +470,10 @@ describe('protecting stored clear values', () => {
     );
 
     assert.equal(await patients.encryptStored({ batchSize: 2 }), 4);
-    assert.equal(chain('iban', 't1').unprotect(String(stored(a)['iban'])), '"TR-A"');
-    assert.equal(chain('iban', 't2').unprotect(String(stored(b)['iban'])), '"DE-B"');
-    assert.equal(chain('iban', 't2').unprotect(String(stored(trashed)['iban'])), '"TR-D"');
-    assert.equal(chain('card', 't1').unprotect(String(stored(c)['card'])), '7');
+    assert.equal(chain('iban', 't1', a).unprotect(String(stored(a)['iban'])), '"TR-A"');
+    assert.equal(chain('iban', 't2', b).unprotect(String(stored(b)['iban'])), '"DE-B"');
+    assert.equal(chain('iban', 't2', trashed).unprotect(String(stored(trashed)['iban'])), '"TR-D"');
+    assert.equal(chain('card', 't1', c).unprotect(String(stored(c)['card'])), '7');
     assert.equal(stored(b)['card'], null, 'null stays');
     assert.ok(!('iban' in stored(c)), 'missing stays');
     assert.equal(stored(written)['iban'], payload, 'a payload is never protected again');
@@ -485,7 +492,7 @@ describe('protecting stored clear values', () => {
   });
 
   test('[entity-t911] a value of the form of a payload that opens with no purpose stays and is logged without its value', async () => {
-    const foreign = chain('iban', 't2').protect('"TR-FOREIGN"');
+    const foreign = unbound('iban', 't2').protect('"TR-FOREIGN"');
     const id = await clear('Fay', { iban: foreign, card: { country: 'TR', number: '5500' } });
     const legacyId = await clear('Gul', {
       iban: dataProtection
@@ -493,15 +500,18 @@ describe('protecting stored clear values', () => {
         .forPurpose('tenant=t1')
         .protect('"TR-OLD"'),
     });
-    const legacy = stored(legacyId)['iban'];
     const lines = logger.$testCapture();
-    assert.equal(await patients.encryptStored(), 1);
+    assert.equal(await patients.encryptStored(), 2);
     assert.equal(stored(id)['iban'], foreign);
     assert.equal(
-      chain('card', 't1').unprotect(String(stored(id)['card'])),
+      chain('card', 't1', id).unprotect(String(stored(id)['card'])),
       JSON.stringify({ country: 'TR', number: '5500' }),
     );
-    assert.equal(stored(legacyId)['iban'], legacy, 'a payload of the one-text purpose stays');
+    assert.equal(
+      chain('iban', 't1', legacyId).unprotect(String(stored(legacyId)['iban'])),
+      '"TR-OLD"',
+      'a payload of the one-text purpose is bound to its record',
+    );
     const warned = lines.filter(
       (l) =>
         l.message === 'an encrypted field keeps a value of the form of a payload it cannot open',
@@ -538,6 +548,174 @@ describe('protecting stored clear values', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     await worker.stop();
-    assert.equal(chain('iban', 't1').unprotect(String(stored(id)['iban'])), '"TR-I"');
+    assert.equal(chain('iban', 't1', id).unprotect(String(stored(id)['iban'])), '"TR-I"');
+  });
+
+  test('[entity-t955] a payload is bound to its record: moved to another record of the same tenant it cannot be read', async () => {
+    const id = (await patients.insert({ name: 'Jan', iban: 'TR-J' })).id;
+    const other = (await patients.insert({ name: 'Kim', iban: 'TR-K' })).id;
+    assert.equal(chain('iban', 't1', id).unprotect(String(stored(id)['iban'])), '"TR-J"');
+    assert.throws(
+      () => unbound('iban', 't1').unprotect(String(stored(id)['iban'])),
+      ProtectedPayloadInvalidError,
+    );
+    stored(other)['iban'] = stored(id)['iban'];
+    await patients.clearCache();
+    assert.ok(
+      (await testTool.rejectionOf(patients.get(other))) instanceof ProtectedPayloadInvalidError,
+    );
+  });
+
+  test('[entity-t956] a payload written without the record id is read, bound at the next write and by encryptStored', async () => {
+    const a = (await patients.insert({ name: 'Lea' })).id;
+    const b = (await patients.insert({ name: 'Mo' })).id;
+    stored(a)['iban'] = unbound('iban', 't1').protect('"TR-L"');
+    stored(b)['iban'] = unbound('iban', 't1').protect('"TR-M"');
+    await patients.clearCache();
+    assert.equal((await patients.get(a)).iban, 'TR-L');
+    await patients.update(a, { name: 'Lea K' });
+    assert.equal(chain('iban', 't1', a).unprotect(String(stored(a)['iban'])), '"TR-L"');
+    const updatedAt = stored(b)['updatedAt'];
+    assert.equal(await patients.encryptStored(), 1);
+    assert.equal(chain('iban', 't1', b).unprotect(String(stored(b)['iban'])), '"TR-M"');
+    assert.equal(stored(b)['updatedAt'], updatedAt);
+    assert.equal(await patients.encryptStored(), 0, 'a second run finds nothing');
+  });
+});
+
+@Entity('test.encrypted.Member', { isolation: ['tenant'] })
+class Member {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  name!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Encrypted({ isSearchable: true })
+  email?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Encrypted()
+  phone?: string;
+}
+
+describe('searchable encrypted fields', () => {
+  let members: Repo;
+
+  /** The stored document of a member, as the database holds it. */
+  const stored = (id: string): Record<string, unknown> => {
+    const found = [...store.docs('members').values()].find((d) => d.value['id'] === id)?.value;
+    assert.ok(found !== undefined);
+    return found;
+  };
+  /** The protector of the blind index of a field in the tenant. */
+  const blinds = (field: string, owner: string) =>
+    dataProtection
+      .forPurpose('entity')
+      .forPurpose('blind')
+      .forPurpose('test.encrypted.Member')
+      .forPurpose(field)
+      .forPurpose(`tenant=${owner}`);
+  const idsOf = async (where: NonNullable<FilterRequest['where']>): Promise<string[]> =>
+    (await members.list({ where })).items.map((r) => String(r['id'])).sort();
+
+  beforeAll(() => {
+    members = repoOf(Member, { collection: 'members', cache: 'main' });
+  });
+
+  afterEach(async () => {
+    for (const key of [...store.docs('members').keys()]) {
+      store.docs('members').delete(key);
+    }
+    await members.clearCache();
+  });
+
+  test('[entity-t957] a searchable encrypted field keeps a blind index and is found by eq and in, never in clear', async () => {
+    const ada = String((await members.insert({ name: 'Ada', email: 'ada@velo.example' }))['id']);
+    const bob = String((await members.insert({ name: 'Bob', email: 'bob@velo.example' }))['id']);
+    const cem = String((await members.insert({ name: 'Cem' }))['id']);
+    const index = (stored(ada)['_blind'] as Record<string, string>)['email'];
+    assert.equal(index, blinds('email', 't1').blind('"ada@velo.example"'));
+    assert.equal(JSON.stringify(stored(ada)).includes('ada@velo'), false);
+    assert.equal('_blind' in stored(cem), false, 'no value, no index');
+    const read = await members.get(ada);
+    assert.equal(read['email'], 'ada@velo.example');
+    assert.equal('_blind' in read, false, 'never in an answer');
+    testMatch.same(await idsOf([{ name: 'email', op: 'eq', values: ['ada@velo.example'] }]), [ada]);
+    testMatch.same(
+      await idsOf([{ name: 'email', op: 'in', values: ['ada@velo.example', 'bob@velo.example'] }]),
+      [ada, bob].sort(),
+    );
+    // As on a field in clear, a record without a value is not one of another value.
+    testMatch.same(await idsOf([{ name: 'email', op: 'not-eq', values: ['ada@velo.example'] }]), [
+      bob,
+    ]);
+    testMatch.same(await idsOf([{ name: 'email', op: 'undefined' }]), [cem]);
+    // A change of the value changes its index.
+    await members.update(ada, { email: 'ada@other.example' });
+    testMatch.same(await idsOf([{ name: 'email', op: 'eq', values: ['ada@velo.example'] }]), []);
+    testMatch.same(await idsOf([{ name: 'email', op: 'eq', values: ['ada@other.example'] }]), [
+      ada,
+    ]);
+    // Another tenant has other indexes.
+    tenant = 't2';
+    const other = String((await members.insert({ name: 'Ada', email: 'ada@other.example' }))['id']);
+    assert.notEqual((stored(other)['_blind'] as Record<string, string>)['email'], index);
+    testMatch.same(await idsOf([{ name: 'email', op: 'eq', values: ['ada@other.example'] }]), [
+      other,
+    ]);
+  });
+
+  test('[entity-t958] other operators, sorting, a field that is not searchable and a filter across isolations are refused', async () => {
+    await members.insert({ name: 'Ada', email: 'ada@velo.example', phone: '555' });
+    for (const where of [
+      [{ name: 'email', op: 'starts', values: ['ada'] }],
+      [{ name: 'phone', op: 'eq', values: ['555'] }],
+    ] as NonNullable<FilterRequest['where']>[]) {
+      assert.ok((await testTool.rejectionOf(members.list({ where }))) instanceof FilterFieldError);
+    }
+    assert.ok(
+      (await testTool.rejectionOf(
+        members.list({ orderBy: [{ name: 'email', direction: 'asc' }] }),
+      )) instanceof FilterFieldError,
+    );
+    permissionCheck.use((action) => action === 'across');
+    onTestFinished(() => {
+      permissionCheck.$testReset();
+    });
+    assert.ok(
+      (await testTool.rejectionOf(
+        members
+          .across()
+          .list({ where: [{ name: 'email', op: 'eq', values: ['ada@velo.example'] }] }),
+      )) instanceof FilterFieldError,
+    );
+    assert.equal(
+      await testTool.rejectionCodeOf(
+        members.setInternal(String((await members.list({})).items[0]?.['id']), '_blind', {}),
+      ),
+      'leyyo.entity.invalid-internal-field',
+    );
+  });
+
+  test('[entity-t959] after a key rotation older indexes are still found; encryptStored adds a missing index', async () => {
+    const ada = String((await members.insert({ name: 'Ada', email: 'ada@velo.example' }))['id']);
+    const before = (stored(ada)['_blind'] as Record<string, string>)['email'];
+    await keyRing.create({ activatesAt: new Date() });
+    const bob = String((await members.insert({ name: 'Bob', email: 'ada@velo.example' }))['id']);
+    assert.notEqual((stored(bob)['_blind'] as Record<string, string>)['email'], before);
+    testMatch.same(
+      await idsOf([{ name: 'email', op: 'eq', values: ['ada@velo.example'] }]),
+      [ada, bob].sort(),
+    );
+    // A record written before the field became searchable has a payload and no index.
+    Reflect.deleteProperty(stored(ada), '_blind');
+    await members.clearCache();
+    testMatch.same(await idsOf([{ name: 'email', op: 'eq', values: ['ada@velo.example'] }]), [bob]);
+    assert.equal(await members.encryptStored(), 1);
+    testMatch.same(
+      await idsOf([{ name: 'email', op: 'eq', values: ['ada@velo.example'] }]),
+      [ada, bob].sort(),
+    );
+    assert.equal(await members.encryptStored(), 0, 'a second run finds nothing');
   });
 });

@@ -953,16 +953,37 @@ export const Derived = derivedDef.factory(
   },
 );
 
-const encryptedDef = fieldDef<undefined>('Encrypted');
+/** Options of `@Encrypted`. */
+export interface EncryptedOptions {
+  /**
+   * The field is found by equality (protect-45): every write keeps a blind index of its value next
+   * to the payload (`_blind.<field>`, an HMAC-SHA256 of the value's JSON text under a key of the
+   * ring, `Protector.blind` of `@leyyo/protect`, narrowed by the entity, the field and the
+   * isolation, never the record id), and a list filter of the field with `eq`, `in`, `not-eq` or
+   * `not-in` looks for the indexes of the given values under every key not revoked
+   * (`Protector.blindAll`); `null` and `undefined` filters read the field itself, every other
+   * operator is refused (`FilterFieldError`), and so is a filter across isolations. Equal values
+   * have equal indexes, so the store shows which records share a value; a field of few possible
+   * values (a flag, a year) is not made searchable. Off by default. Records written before the
+   * option get their index from `encryptStored`.
+   */
+  readonly isSearchable?: boolean;
+}
+
+const encryptedDef = fieldDef<EncryptedOptions | undefined>('Encrypted');
 
 /**
  * The value is stored encrypted and authenticated by `@leyyo/protect` (an optional peer, set up
  * with `ProtectEntity` of `@leyyo/protect-entity`): protected on every write with the nested
- * purposes `entity`, `record`, the entity FQN and the field and, for an isolated entity, one more
- * per isolation value (`tenant=t1`; a value too long for a purpose as its SHA-256, `tenant#sha256=...`), so a value
- * copied to another field, entity or tenant cannot be read; unprotected on every read. A payload
- * written before 2026-12-02 (one purpose, `entity.<entity FQN>.<field>`) is still read and gets
- * the nested purposes at the record's next write. A computed lookup key (`@Entity(fqn, { lookup })`)
+ * purposes `entity`, `record`, the entity FQN and the field, for an isolated entity one more per
+ * isolation value (`tenant=t1`; a value too long for a purpose as its SHA-256, `tenant#sha256=...`)
+ * and last the record id (`id=42`, or `id#sha256=...`), so a value copied to another field,
+ * entity, tenant or record cannot be read; unprotected on every read. Older payloads are still
+ * read and get the full chain at the record's next write or from `encryptStored`: one without
+ * the record id (2026-12-02 to 2026-12-18) and one of the single purpose
+ * `entity.<entity FQN>.<field>` (before 2026-12-02); until then such a payload can still be moved
+ * between records of the same tenant. With `isSearchable` it is found by equality through a blind
+ * index (`EncryptedOptions`). A computed lookup key (`@Entity(fqn, { lookup })`)
  * reads the record without its `@Encrypted` and `@Secret` fields. Records in memory, views and hooks hold the clear value; the store and the cache hold
  * the payload. The field cannot be found, sorted, unique, searched, in the lookup or in a ref
  * (`@Filterable`, `@Sortable`, `@Unique`, `@Search`, `@InLookup`, `@Relation`, `@Enum`,
@@ -970,7 +991,9 @@ const encryptedDef = fieldDef<undefined>('Encrypted');
  * verified. An entity with such a field needs data protection
  * (`leyyo.entity.encrypted-without-protection`).
  */
-export const Encrypted = encryptedDef.factory(() => encryptedDef.decorate());
+export const Encrypted = encryptedDef.factory((options?: EncryptedOptions) =>
+  encryptedDef.decorate(options),
+);
 
 const datePartsDef = fieldDef<undefined>('DateParts');
 

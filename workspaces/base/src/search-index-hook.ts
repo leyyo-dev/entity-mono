@@ -358,7 +358,7 @@ export function searchIndexHook(
         break;
       }
     }
-    return { ids: [...ids], more: total > read };
+    return { ids: [...ids], more: total > read, isNarrowed: true };
   };
   return {
     async documentUpserted(document: EntitySearchDocument): Promise<void> {

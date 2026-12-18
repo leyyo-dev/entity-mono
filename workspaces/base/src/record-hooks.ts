@@ -1,6 +1,7 @@
 import type { FieldIssues } from '@leyyo/core';
 import type { StoreTransaction } from '@leyyo/record';
 import type { EntityDocument } from './decorators.ts';
+import type { EntityNotification, NotificationRecipient } from './entity-notification.ts';
 
 /** What every hook of a record is told about the write (`RecordHooks`). */
 export interface RecordHookContext {
@@ -14,6 +15,18 @@ export interface RecordHookContext {
   readonly isSystem: boolean;
   /** The trash id of a `trash`, a `recover` and the `remove` of a record in the trash. */
   readonly trashId?: string;
+  /**
+   * Sends a notification to its recipients (entity-23), on the channels each one takes
+   * (`notification.via(recipient)`): one delivery per recipient and channel goes into the outbox,
+   * which the notifier hands to the channels (`notifier`), at least once. In a `before*` hook the
+   * deliveries join the write's transaction, so they go only when the write commits and never get
+   * lost; in an `after*` hook they are written when it is called, after the write committed (a crash
+   * between the two loses them). The content is rendered now (`notification.render`).
+   */
+  notify(
+    recipients: NotificationRecipient | readonly NotificationRecipient[],
+    notification: EntityNotification,
+  ): Promise<void>;
 }
 
 /** What a `before*` hook is told, and what it may add to the write. */

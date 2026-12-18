@@ -7,6 +7,7 @@ import {
   callScope,
   connections,
   DeveloperError,
+  developerWarnings,
   fieldGuard,
   fieldsOf,
   getFqn,
@@ -125,6 +126,8 @@ import { entities, type EntitySearchDocument } from './search.ts';
 import { entitySchema } from './entity-schema.ts';
 import { entityNames } from './entity-names.ts';
 import { encryptedFields } from './encrypted-fields.ts';
+import type { EntityNotification, NotificationRecipient } from './entity-notification.ts';
+import { notifier } from './notifier.ts';
 import { entityFiles } from './file-relations.ts';
 import { polymorphicParents } from './polymorphic-parents.ts';
 import type { EntityEvent } from './entity-event.ts';
@@ -524,7 +527,7 @@ const CALLER_KINDS: readonly string[] = ['http', 'graphql', 'ws', 'grpc', 'mqtt'
 /** The permission that opens the record markers (`@Owner`, `@Parent`, ...) to a caller. */
 const SET_MARKER = 'set-marker';
 /** The `_` fields the repository writes itself; `setInternal` never touches them. */
-const OWN_INTERNAL = ['_revision', '_schema', '_trashId'];
+const OWN_INTERNAL = ['_revision', '_schema', '_trashId', '_blind'];
 /** What every write changes by itself; a `record-updated` never names them among its fields. */
 const WRITE_MARKS = ['updatedAt', 'updatedBy', '_revision', '_schema'];
 const INTERNAL = /^_[a-z][A-Za-z0-9]*$/;
@@ -1219,12 +1222,12 @@ export abstract class Repo<
         where.push({
           or: c.or.map((i) => {
             this._checkListField(i.name, 'filter', viewer);
-            return [this._conditionOf(i.name, i.op, i.values)];
+            return [this._conditionOf(i.name, i.op, i.values, iso)];
           }),
         });
       } else {
         this._checkListField(c.name, 'filter', viewer);
-        where.push(this._conditionOf(c.name, c.op, c.values));
+        where.push(this._conditionOf(c.name, c.op, c.values, iso));
       }
     }
     const asked: StoreOrder[] = (request.orderBy ?? []).map((o) => {
@@ -1816,7 +1819,7 @@ export abstract class Repo<
         throw new FilterFieldError({ entity: def.fqn, field: c.name, use: 'having' });
       } else {
         this._checkListField(c.name, 'filter', viewer);
-        where.push(this._conditionOf(c.name, c.op, c.values));
+        where.push(this._conditionOf(c.name, c.op, c.values, this._iso()));
       }
     }
     const orderBy = (request.orderBy ?? []).map((o) => {
@@ -3437,13 +3440,16 @@ export abstract class Repo<
   }
 
   /**
-   * A bulk job the application runs after a field became `@Encrypted` (or `EntityWorker` at its
-   * start with `encryptsStored`): protects every stored value of an encrypted field that is not a
-   * payload yet, in place, with the purposes a write uses (the field's chain and the record's
-   * isolation values), in every isolation, trashed records included; until then such a record
-   * fails to read with `ProtectedPayloadInvalidError`. `null` and missing values stay, and so does
-   * a value of the form of a payload, also one that opens with no purpose of the record (it is
-   * logged by its field, never its value). Each record is replaced in a transaction of its own,
+   * A bulk job the application runs after a field became `@Encrypted` or searchable (or
+   * `EntityWorker` at its start with `encryptsStored`): protects every stored value of an encrypted
+   * field that is not a payload yet, in place, with the purposes a write uses (the field's chain,
+   * the record's isolation values and its id), in every isolation, trashed records included; until
+   * then such a record fails to read with `ProtectedPayloadInvalidError`. It also protects again a
+   * payload of older purposes (written before the record id was bound to it, protect-5, or before
+   * the chain), so it can no longer be moved to another record, and adds the blind index a
+   * searchable field lacks (protect-45). `null` and missing values stay, and so does a value of the
+   * form of a payload that opens with no purpose of the record (it is logged by its field, never
+   * its value), or whose key is revoked. Each record is replaced in a transaction of its own,
    * under its CAS, with `_revision` raised, the cache cleared and a `record-updated` event
    * (`isSystem: true`, no changed fields); `updatedAt` stays and no hook runs. It reads every
    * record with a value in such a field, since no store condition tells a payload from a clear
@@ -4616,6 +4622,17 @@ export abstract class Repo<
       alongside: (work) => {
         works.push(work);
       },
+      // Rendered now; written with the record, in its transaction.
+      notify: (recipients, notification) => {
+        const events = this._notificationEvents(recipients, notification);
+        const col = this._outboxCollection();
+        works.push(async (tx) => {
+          for (const event of events) {
+            await tx.insert(col, this._eventKey([], event.id), event as unknown as EntityDocument);
+          }
+        });
+        return Promise.resolve();
+      },
     };
     return [ctx, works];
   }
@@ -4626,7 +4643,25 @@ export abstract class Repo<
       entity: this.definition.fqn,
       isSystem,
       ...(trashId === undefined ? {} : { trashId }),
+      // After the commit: written on their own.
+      notify: async (recipients, notification) => {
+        const col = this._outboxCollection();
+        for (const event of this._notificationEvents(recipients, notification)) {
+          await col.insert(this._eventKey([], event.id), event as unknown as EntityDocument);
+        }
+      },
     };
+  }
+
+  /** The outbox events of a notification of a hook (`notifier.eventsOf`). */
+  private _notificationEvents(
+    recipients: NotificationRecipient | readonly NotificationRecipient[],
+    notification: EntityNotification,
+  ): OutboxEvent[] {
+    const list: readonly NotificationRecipient[] = Array.isArray(recipients)
+      ? recipients
+      : [recipients as NotificationRecipient];
+    return notifier.eventsOf(this.definition.fqn, list, notification);
   }
 
   /** The caller's `alongside` and the work the hooks added, as one; `undefined` for none. */
@@ -5008,7 +5043,10 @@ export abstract class Repo<
     return 'done';
   }
 
-  /** Protects the clear values of one record's encrypted fields (`encryptStored`), under its CAS. */
+  /**
+   * Brings one record's encrypted fields to the protection of a write (`encryptStored`), under its
+   * CAS: clear values protected, older payloads bound to the record id, missing blind indexes added.
+   */
   private async _encryptOne(r: StoreRecord): Promise<BulkStep> {
     const col = this._collection();
     const iso = this._isoOf(r.value);
@@ -5022,9 +5060,9 @@ export abstract class Repo<
         if (read === undefined) {
           return;
         }
-        const found = encryptedFields.sealClear(this.definition, read.value);
+        const found = encryptedFields.reseal(this.definition, read.value);
         unsure = found.unsure;
-        if (found.sealed.length === 0) {
+        if (found.sealed.length + found.rebound.length + found.indexed.length === 0) {
           return;
         }
         const next: EntityDocument = {
@@ -5432,7 +5470,8 @@ export abstract class Repo<
 
   /**
    * The ids a search text matches, best first, from the hook that answers searches.
-   * @throws {FilterFieldError} for an entity without `@Search` fields; {DeveloperError}
+   * @throws {FilterFieldError} for an entity without `@Search` fields, and for a caller with hidden
+   * fields whose answer does not say it was narrowed (`isNarrowed`); {DeveloperError}
    * `leyyo.entity.no-search` when no hook answers.
    */
   private async _searchIds(
@@ -5454,6 +5493,19 @@ export abstract class Repo<
       limit: SEARCH_IDS_MAX,
       ...(hidden.length === 0 ? {} : { hidden }),
     });
+    // An answerer that ignored the hidden paths may find a record by them (entity-731).
+    if (hidden.length > 0 && result.isNarrowed !== true) {
+      developerWarnings.warn(
+        'leyyo.entity.search.not.narrowed',
+        `The search hook of ${def.fqn} answered a caller with hidden fields without isNarrowed; the search is refused`,
+        {
+          entity: def.fqn,
+          hint: 'A caller who may not see some fields must not find a record by their texts; only the answerer knows whether it kept the search outside them.',
+          fix: 'Answer searchIds with isNarrowed: true after leaving the hidden paths of the request out (searchIndexHook does), or answer no ids for such a request.',
+        },
+      );
+      throw new FilterFieldError({ entity: def.fqn, field: 'query', use: 'search' });
+    }
     return [...result.ids];
   }
 
@@ -7297,7 +7349,22 @@ export abstract class Repo<
     name: string,
     op: FilterOp,
     values: readonly unknown[] | undefined,
+    iso?: readonly string[],
   ): StoreWhere {
+    const def = this.definition;
+    if (
+      def.fields.get(name)?.flags.isEncryptedSearchable === true &&
+      !op.endsWith('null') &&
+      !op.endsWith('undefined')
+    ) {
+      // A searchable encrypted field is found by its blind index, in the caller's isolation.
+      const where =
+        iso === undefined ? undefined : encryptedFields.blindWhere(def, iso, name, op, values);
+      if (where === undefined) {
+        throw new FilterFieldError({ entity: def.fqn, field: name, use: 'filter' });
+      }
+      return where;
+    }
     return this._nestedCondition(name, op, values, this._isRegexField(name));
   }
 
@@ -7382,6 +7449,8 @@ export abstract class Repo<
     const flags = this.definition.fields.get(root)?.flags;
     const ok =
       ALWAYS_LISTABLE.includes(path) ||
+      // Found by equality through its blind index (`_conditionOf`), never sorted or grouped.
+      (use === 'filter' && path === root && flags?.isEncryptedSearchable === true) ||
       (use === 'filter' && SYS_USER_PATHS.has(path)) ||
       (use === 'sort' ? flags?.isSortable : flags?.isFilterable) === true;
     // A date's parts are hidden with the date.

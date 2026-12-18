@@ -38,6 +38,7 @@ export {
   type EnumOptions,
   type ExchangeOptions,
   type UnitsOptions,
+  type EncryptedOptions,
   type FilterableOptions,
   type PolymorphicOptions,
   type FileRelationOptions,
@@ -54,6 +55,20 @@ export type {
   RecordHooks,
   RecordWriteHookContext,
 } from './record-hooks.ts';
+export {
+  EntityNotification,
+  type NotificationChannel,
+  type NotificationContent,
+  type NotificationDelivery,
+  type NotificationRecipient,
+} from './entity-notification.ts';
+export { notifier, NOTIFICATION_TOPIC, type Notifier } from './notifier.ts';
+export {
+  InboxNotificationChannel,
+  type InboxNotification,
+  type InboxNotificationChannelOptions,
+  type InboxWindow,
+} from './inbox-notification-channel.ts';
 export { SysUserDto } from './sys-user.dto.ts';
 export {
   entityContext,

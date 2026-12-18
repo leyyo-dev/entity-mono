@@ -1444,6 +1444,128 @@ kind (`values`), at fixed factors, on every write of the field. The kinds `weigh
 
 **entity-u952** entity-t948, entity-t949, entity-t950, entity-t951
 
+## Entities on SQLite, with no server (2026-12-18, todo entity-551)
+
+**Situation.** A tutorial, a tool or a small service of one process wants entities (refs, trash,
+history, unique keys) but no database server: no container to start, no password to set. The
+rentals tutorial of the site used plain `@leyyo/sql-sqlite` with migrations for lack of a store.
+
+**In NestJS.** TypeORM or Prisma on SQLite, with an entity class per table and migrations for its
+columns; the repository logic (soft delete, revisions, outbox) is the application's own.
+
+**What Leyyo offers.** `@leyyo/record-sqlite` (leyyo/record-mono): the record store on SQLite over
+`@leyyo/sql-sqlite`, the built-in `node:sqlite`, so nothing native to install.
+`SqlSqlite.create('main').configure({ file: './data/app.db' }).attach()` and
+`SqliteRecordStore.create().attach()` are the whole setup; a test takes `':memory:'`. A collection
+is a table `(key, value JSON text, cas)`; conditions, orders and groups run in SQLite's JSON
+functions; unique keys are expression indexes; a transaction holds the one connection, so the
+repository's write, its unique keys, trash and outbox event go in together.
+
+**What it brings.**
+
+- The same entities and repositories as on PostgreSQL, so an application moves to a server store by
+  changing two lines of setup.
+- Tests of the repositories without a container: the shared record suites and the repository tests
+  of `@leyyo/entity` pass on a database in memory.
+- Its limits are stated, not hidden: one process writes at a time (a transaction holds the
+  database), claims take the CAS loop, and a list index makes nothing.
+
+**entity-u953** record-t22, record-t23, record-t24, record-t25, record-t26, record-t27
+
+## An encrypted value that cannot be moved to another record (2026-12-18, todo protect-5)
+
+**Situation.** A clinic keeps the IBAN of each patient encrypted. Someone with write access to the
+database (a support tool, a leaked replica credential) copies the payload of a rich patient's IBAN
+into their own record of the same clinic, so refunds go to that account; the payload is genuine,
+so it decrypts.
+
+**In NestJS.** Column encryption (TypeORM transformers, Prisma middleware) encrypts the value
+alone; nothing ties it to its row, so a copied cipher text decrypts anywhere the key is.
+
+**What Leyyo offers.** The payload of an `@Encrypted` field is bound to its record: the record id
+is the last purpose of its chain, after the entity, the field and the isolation values, so a copy
+in another record fails with `ProtectedPayloadInvalidError`. Records written before are read as
+they are; their next write, or one run of `encryptStored` after the deploy, binds them.
+
+**What it brings.**
+
+- A payload is good for one field of one record of one tenant, and nowhere else.
+- The migration is the job the application already runs for encrypted fields, in place, under
+  the CAS of each record, without hooks and without moving `updatedAt`.
+
+**entity-u960** entity-t955, entity-t956, entity-t910, entity-t911
+
+## Finding a record by a value that is stored encrypted (2026-12-18, todo protect-45)
+
+**Situation.** A CRM keeps a customer's e-mail address encrypted, but the support desk types an
+address to find the customer, and an import looks up the existing customer by it.
+
+**In NestJS.** Either the address is kept in clear next to the cipher text, or the application
+adds a hash column by hand, often an unkeyed SHA-256 that anyone with the table reverses by
+hashing the addresses they know, and keeps it in step with the key rotation itself.
+
+**What Leyyo offers.** `@Encrypted({ isSearchable: true })`: every write keeps a blind index of
+the value (an HMAC under a key of the same ring, narrowed by the entity, the field and the
+tenant), and a list filter `eq`, `in`, `not-eq` or `not-in` of the field is turned into a filter
+of the index under every key not revoked, so a record indexed before a rotation is still found.
+`encryptStored` adds the index to records written before the field became searchable.
+
+**What it brings.**
+
+- Exact search on a value the store never holds in clear; a stolen table alone gives no address
+  back, since an index cannot be tried without the data key.
+- The same keys, rotation and revocation as the payload; no second secret to keep.
+- Its limits are stated: equal values show as equal, other operators and sorting are refused,
+  and the application stores one spelling of a value.
+
+**entity-u961** entity-t957, entity-t958, entity-t959
+
+## Telling a customer that the order shipped, on the channels they chose (2026-12-18, todo entity-23)
+
+**Situation.** When an order ships, its customer gets a notice in the app's inbox and, if they
+turned it on, a mail; the shop's staff get a mail. The notice must go when the order really
+shipped (not for a write that rolled back) and must not be lost when the mail server is down.
+
+**In NestJS.** No notification system: an event emitter or a queue job is fired after the save,
+outside its transaction, so a crash in between loses it, and each channel and the user's choice
+of channels are written by hand.
+
+**What Leyyo offers.** A class per notification (`EntityNotification`, as Laravel's) with its
+channels and its content per channel; `ctx.notify(recipients, notification)` from a record hook
+writes one delivery per recipient and chosen channel into the outbox, in the write's transaction
+from a `before*` hook. `notifier` hands each delivery to its channel at least once, each with an
+id to send it once; `InboxNotificationChannel` keeps an inbox in the record store with paging,
+unread counts and read marks, and mail, SMS or websocket packages add their channels.
+
+**What it brings.**
+
+- A notice goes only for a committed write, and survives a crash or a channel that is down.
+- One channel that fails holds back only its own deliveries.
+- The recipient chooses the channels; the notification decides what each one shows.
+
+**entity-u967** entity-t963, entity-t964, entity-t965, entity-t966
+
+## A search server that ignores the hidden fields of a caller (2026-12-18, todo entity-731)
+
+**Situation.** HR staff may not see the salary band of an employee, but they search the employee
+list by text. The search is answered by a server of another team, which may not know of the hidden
+fields: if it searched the band too, the records it returned for "platinum" would tell the band.
+
+**In NestJS.** Field rules and the search engine are separate; nothing makes sure the search kept
+out what the caller may not see.
+
+**What Leyyo offers.** The repository hands the search the hidden paths and takes its ids only
+when the answer says it kept the search outside them (`isNarrowed: true`, which the built-in
+`searchIndexHook` sets); otherwise the search is refused as a search the caller may not make, and
+a developer warning names the entity.
+
+**What it brings.**
+
+- A search answerer that is not up to date fails closed, never shows a hidden value.
+- Works through a transport, since the promise travels in the answer.
+
+**entity-u969** entity-t968, entity-t723
+
 ## At parity with NestJS
 
 - Named connections opened and closed by the lifecycle, with typed lazy injection: what

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.121 (2026-12-18)
+
+entity: record-bound encryption (protect-5), searchable encrypted fields (protect-45), notifications (entity-23), narrowed search answers (entity-731)
+
 ## 2.0.120 (2026-12-18)
 
 Raise the floors of the new exports

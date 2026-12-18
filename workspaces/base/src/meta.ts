@@ -48,6 +48,8 @@ export interface FieldFlags {
   readonly isImmutable: boolean;
   /** Stored encrypted by `@leyyo/protect` (`@Encrypted`). */
   readonly isEncrypted: boolean;
+  /** Found by equality through a blind index (`@Encrypted({ isSearchable: true })`). */
+  readonly isEncryptedSearchable: boolean;
 }
 
 /** A relation field, resolved. */
@@ -901,6 +903,7 @@ class EntityMetaImpl implements EntityMeta {
       ...Object.fromEntries(Object.entries(FLAG_DEFS).map(([flag, def]) => [flag, has(def)])),
       isRegexFilterable: options(defs.filterable)?.isRegex === true,
       isFavoriteFilter: options(defs.filterable)?.isFavorite === true,
+      isEncryptedSearchable: options(defs.encrypted)?.isSearchable === true,
     } as unknown as FieldFlags;
     const mode = (given: RefMode | undefined): RefMode => {
       const resolved = given ?? entityMode;

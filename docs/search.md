@@ -78,6 +78,7 @@ interface EntityIdSearch {
 interface EntityIdSearchResult {
   readonly ids: readonly string[]; // best first
   readonly more: boolean;
+  readonly isNarrowed?: boolean; // the search was kept outside `hidden` (entity-731)
 }
 
 interface EntityAnnounced {
@@ -183,7 +184,12 @@ hook fails), next to today's fire-and-forget `emit`.
   `level`; `text`), written while a security package is installed and removed with the record;
   such a search asks it with `paths not-intersects hidden` (and `level in [high, middle]` for a
   lookup search), so every word of the text stands in one field. `repo.reindex()` writes the
-  fields of the records indexed before (entity-t723, entity-t724).
+  fields of the records indexed before (entity-t723, entity-t724). The answerer says it narrowed
+  with `isNarrowed: true` (2026-12-18, entity-731); the repository refuses the ids of a search
+  with hidden paths whose answer does not, since it cannot see what an answerer did with
+  `hidden` (`FilterFieldError` of the `query`, developer warning
+  `leyyo.entity.search.not.narrowed`, entity-t968). A server behind a transport sets the field in
+  its answer to `entity.search-ids`.
 - `repo.list({ query })` asks for up to 1000 ids, then reads the records by id with the filters;
   without `orderBy` the order of the ids is kept. The lookup route passes `scope: 'suggest'`.
   `repo.reindex()`, `repo.searchDocument(doc)` and `repo.searchLookup(isolation, id)` are public.
