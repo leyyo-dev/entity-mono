@@ -1,6 +1,17 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { AUTH_CLAIMS, CALL_REQUEST, Field, Fqn, provider, settings } from '@leyyo/core';
+import {
+  AUTH_CLAIMS,
+  CALL_REQUEST,
+  defineCheck,
+  defineInterceptor,
+  Field,
+  ForbiddenError,
+  Fqn,
+  provider,
+  settings,
+  type HandlerContext,
+} from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { HttpApi, routesOf } from '@leyyo/common-http';
 import { MemoryRecordStore } from '@leyyo/record/testing';
@@ -76,6 +87,50 @@ class OwnShopApi extends EntityApi(Shop) {}
 @Controller()
 @Authenticate()
 class OwnShopController extends EntityController(OwnShopApi, Shop) {
+  override patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
+    return super.patch(input);
+  }
+}
+
+/** What the interceptor of the checked route saw: the class name of each input. */
+const seen: string[] = [];
+
+/** An input-stage check of the checked route: no operation on `/name`. */
+const notNameDef = defineCheck({
+  fqn: 'test.jpatch.NotName',
+  contexts: ['http'],
+  stage: 'input',
+  failure: ForbiddenError,
+  callback: (ctx: HandlerContext): boolean => {
+    const operations = (ctx.input as { operations?: unknown } | undefined)?.operations;
+    return (
+      !Array.isArray(operations) ||
+      operations.every((o) => (o as { path?: unknown }).path !== '/name')
+    );
+  },
+});
+const NotName = notNameDef.factory(() => notNameDef.decorate(undefined));
+
+/** A handler-scope interceptor of the checked route: records the class of the input. */
+const recordInputDef = defineInterceptor({
+  fqn: 'test.jpatch.RecordInput',
+  contexts: ['http'],
+  callback: (ctx: HandlerContext, _options: undefined, call: () => Promise<unknown>) => {
+    seen.push((ctx.input as object).constructor.name);
+    return call();
+  },
+});
+const RecordInput = recordInputDef.factory(() => recordInputDef.decorate(undefined));
+
+/** The same routes with an input-stage check and an interceptor on `patch`. */
+@HttpApi('/checked-shops')
+class CheckedShopApi extends EntityApi(Shop) {}
+
+@Controller()
+@Authenticate()
+class CheckedShopController extends EntityController(CheckedShopApi, Shop) {
+  @NotName()
+  @RecordInput()
   override patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
     return super.patch(input);
   }
@@ -161,7 +216,7 @@ beforeAll(async () => {
   entityContext.use({ user: () => 'u1' });
   shops = new ShopRepo();
   http = MemoryHttpProvider.create().http({}).attach();
-  httpServer.mount({ controllers: [ShopController, OwnShopController] });
+  httpServer.mount({ controllers: [ShopController, OwnShopController, CheckedShopController] });
 });
 
 afterAll(() => {
@@ -286,6 +341,26 @@ describe('JSON Patch', () => {
     ]);
     assert.equal(own.status, 200);
     testMatch.same(own.body['hours'], { close: '18' });
+  });
+
+  test('[entity-t971] a JSON Patch goes through the input-stage checks and the interceptors of the route with its own input type', async () => {
+    await shopOf('j9');
+    seen.length = 0;
+    const refused = await sendTo('/checked-shops', 'PATCH', '/j9', JSON_PATCH, [
+      { op: 'replace', path: '/name', value: 'X' },
+    ]);
+    assert.equal(refused.status, 403);
+    assert.equal((await shops.get('j9'))['name'], 'Velo');
+    const taken = await sendTo('/checked-shops', 'PATCH', '/j9?revision=1', JSON_PATCH, [
+      { op: 'replace', path: '/note', value: 'x' },
+    ]);
+    assert.equal(taken.status, 200);
+    assert.equal(taken.body['note'], 'x');
+    const merged = await sendTo('/checked-shops', 'PATCH', '/j9', 'application/merge-patch+json', {
+      memo: 'y',
+    });
+    assert.equal(merged.status, 200);
+    testMatch.same(seen, ['JsonPatchInputDto', 'Change']);
   });
 
   test('[entity-t925] a JSON Patch longer than PatchSettings.maxOperations is 413 before it is read', async () => {

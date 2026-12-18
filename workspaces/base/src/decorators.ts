@@ -1,4 +1,5 @@
 import {
+  ENTITY_TAG,
   builtin,
   DeveloperError,
   Field,
@@ -395,6 +396,7 @@ const entityDef = builtin('leyyo.entity.Entity', () =>
     fqn: 'leyyo.entity.Entity',
     targets: ['class'],
     category: 'entity',
+    tags: [ENTITY_TAG],
     inherit: 'none',
     validate: checkEntity,
   }),

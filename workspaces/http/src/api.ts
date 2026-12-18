@@ -6,6 +6,7 @@ import {
   fieldsOf,
   getFqn,
   Input,
+  InputFor,
   OmitType,
   Output,
   MergePatchType,
@@ -19,6 +20,7 @@ import {
   type UniversalDecorator,
 } from '@leyyo/core';
 import {
+  Body,
   contract,
   HttpList,
   Delete,
@@ -279,10 +281,9 @@ setFqn(IdOnlyDto, 'leyyo.entity.http.IdOnlyDto');
 /**
  * The id of a record and the revision of its delete: `?revision` (a stale one is 409) or the
  * `If-Match` header (412), as for `PUT` and `PATCH`. Shared by every entity, so a document has it
- * once; the JSON Patch path of `PATCH` reads its id and revision with it too.
- * @internal
+ * once; the JSON Patch input of `PATCH` extends it.
  */
-export class IfMatchDto extends IdOnlyDto {
+class IfMatchDto extends IdOnlyDto {
   @Query()
   @Field('leyyo.core.Integer | undefined')
   revision?: number;
@@ -291,6 +292,22 @@ export class IfMatchDto extends IdOnlyDto {
   ifMatch?: string;
 }
 setFqn(IfMatchDto, 'leyyo.entity.http.IfMatchDto');
+
+/**
+ * The input of a `PATCH` with `Content-Type: application/json-patch+json` (`@InputFor`,
+ * common-1987): the id, `?revision` and `If-Match` as for every write, and the whole body, a JSON
+ * Patch (RFC 6902). The operations are checked by `PatchMediaCheck` before the input is read (a
+ * malformed one is 400) and by the repository when they run; here they are only the array the
+ * input pipeline takes, so the input-stage checks, the enrichers and the interceptors of the route
+ * run for a JSON Patch as for any other body. Shared by every entity, so a document has it once.
+ * @see RFC 6902
+ */
+class JsonPatchInputDto extends IfMatchDto {
+  @Body({ whole: true })
+  @Field('unknown[]')
+  operations!: unknown[];
+}
+setFqn(JsonPatchInputDto, 'leyyo.entity.http.JsonPatchInputDto');
 
 /**
  * The id of a record, how its answer is cut and the tag the caller holds (`GET /:id`). Shared by
@@ -1107,7 +1124,14 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
      * otherwise).
      * @see RFC 9110
      */
-    @On('patch', Patch('/:id'), Input(inputs.patch), Output(view), patchDoc)
+    @On(
+      'patch',
+      Patch('/:id'),
+      Input(inputs.patch),
+      InputFor('application/json-patch+json', JsonPatchInputDto),
+      Output(view),
+      patchDoc,
+    )
     patch(input: RevisionInput & EntityDocument): Promise<EntityDocument> {
       return contract(input);
     }

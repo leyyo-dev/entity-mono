@@ -140,15 +140,12 @@ Every view carries the system fields (`createdAt`, `createdBy`, `updatedAt`, `up
     `{ "leyyo.entity.http.PatchSettings": { "maxOperations": 100 } }`, checked before the
     operations are read.
 
-    The input type of the route is an object (below), and the input pipeline of `@leyyo/core`
-    refuses an array before the handler runs. The route therefore carries an interceptor
-    (`leyyo.entity.http.JsonPatchCall`) around the whole call: the security of the route and the
-    media type check run as for every call, and when the input pipeline then refuses the array of
-    a JSON Patch, the interceptor reads the id, `?revision` and `If-Match` with their own input
-    type and calls the route's handler, which takes the operations from the call. Input checks and
-    enrichers and the handler interceptors of the route do not run for a JSON Patch; the
-    repository checks the write itself. A remote (`BikeRemote extends BikeApi`) sends no JSON
-    Patch: its `patch` sends the input as an object.
+    A JSON Patch has an input type of its own (`@InputFor('application/json-patch+json', ...)` of
+    `@leyyo/core`): the id from the path, `?revision`, `If-Match` and the whole body as the
+    array of operations. So it goes through the whole input pipeline of the route like a merge
+    patch: the security and the media type check, then the input-stage checks and enrichers and
+    the handler interceptors of the route, then the handler. A remote (`BikeRemote extends
+BikeApi`) sends no JSON Patch: its `patch` sends the input as an object.
 
   - Anything else (forms, text, XML) is 415, `PatchMediaTypeError`, with
     `Accept-Patch: application/merge-patch+json, application/json-patch+json, application/json`,

@@ -1,18 +1,6 @@
-import {
-  asl,
-  container,
-  defineCheck,
-  defineInterceptor,
-  parseInput,
-  settings,
-  token,
-  ValidationError,
-  type AnyClass,
-  type HandlerContext,
-} from '@leyyo/core';
+import { asl, defineCheck, settings, token, type HandlerContext } from '@leyyo/core';
 import { HTTP_REQUEST, HTTP_RESPONSE } from '@leyyo/common-http';
 import { jsonPatch, mergePatch, type JsonPatchOperation } from '@leyyo/entity';
-import { IfMatchDto } from './api.ts';
 import { JsonPatchTooLongError } from './json-patch-too-long.error.ts';
 import { PatchMediaTypeError } from './patch-media-type.error.ts';
 import { PatchSettings } from './patch.settings.ts';
@@ -143,8 +131,10 @@ export const patchMedia: PatchMedia = new PatchMediaImpl();
 
 /**
  * Refuses a `PATCH` body of a media type the route does not take with `PatchMediaTypeError`
- * (415) and `Accept-Patch`, before the input is read: a JSON Patch array would otherwise end as a
- * 422 of the input type, which tells the client nothing of the media type (RFC 5789 2.2). Keeps
+ * (415) and `Accept-Patch`, before the input is read: a body of another media type would otherwise
+ * end as a 422 of the merge patch type, which tells the client nothing of the media type
+ * (RFC 5789 2.2). A JSON Patch is counted and checked here (`JsonPatchTooLongError`,
+ * `JsonPatchMalformedError`) and read with its own input type (`@InputFor` of the route). Keeps
  * what the body is in the call's context for the handler.
  */
 const patchMediaDef = defineCheck({
@@ -154,9 +144,6 @@ const patchMediaDef = defineCheck({
   callback: (ctx: HandlerContext): boolean => {
     const body = patchMedia.bodyOf(ctx);
     ctx.set(PATCH_BODY, body);
-    if (body.kind === 'json-patch') {
-      ctx.setLocal(JSON_PATCH_CHECKED, true);
-    }
     return true;
   },
 });
@@ -166,89 +153,3 @@ const patchMediaDef = defineCheck({
  * @internal
  */
 export const PatchMediaCheck = patchMediaDef.factory(() => patchMediaDef.decorate(undefined));
-
-/**
- * Set in the handler context (never the call scope) by `PatchMediaCheck` for a JSON Patch body:
- * the request checks of the call ran up to it.
- */
-const JSON_PATCH_CHECKED = token<boolean>('leyyo.entity.http.JsonPatchChecked');
-
-/**
- * The instances of the controllers `EntityController` made, by their class (the class a route is
- * mounted with), for `JsonPatchCallInterceptor`.
- * @internal
- */
-export const entityControllers = new WeakMap<AnyClass, object>();
-
-/**
- * Takes a JSON Patch body past the input type of the `PATCH` route. The input type is a merge
- * patch of the entity (an object) and the input pipeline of `@leyyo/core` refuses an array at `$`
- * before the handler runs, with no way for a route to take a second input type per media type.
- * This interceptor wraps the whole call: the request checks (the security of the route, then
- * `PatchMediaCheck`, which checks the operations) run as for any call; when the input pipeline
- * then refuses the array of a JSON Patch, it reads the id, `?revision` and `If-Match` through
- * their own input type and calls the handler of the route with them, which takes the operations
- * from the call (`patchMedia.bodyOf`). Every other call and error passes as it is. The input
- * checks and enrichers and the handler interceptors of the route are not run for a JSON Patch;
- * the repository checks the write itself (types, field rules, hooks, revision).
- */
-const jsonPatchCallDef = defineInterceptor({
-  fqn: 'leyyo.entity.http.JsonPatchCall',
-  contexts: ['http'],
-  wraps: 'call',
-  callback: async (
-    ctx: HandlerContext,
-    _options: undefined,
-    call: () => Promise<unknown>,
-  ): Promise<unknown> => {
-    try {
-      return await call();
-    } catch (e) {
-      // Only the refusal of the input pipeline: every request check ran (they run before it).
-      if (
-        !(e instanceof ValidationError) ||
-        ctx.hasInput ||
-        ctx.find(JSON_PATCH_CHECKED) !== true ||
-        patchMedia.bodyOf(ctx).kind !== 'json-patch'
-      ) {
-        throw e;
-      }
-      // The instance the handler runs on; the core makes it only after the input pipeline, so a
-      // first call finds none yet and takes it from the container.
-      const controller = entityControllers.get(ctx.host) ?? (container.get(ctx.host) as object);
-      const handler: unknown = Reflect.get(controller, ctx.member);
-      if (typeof handler !== 'function') {
-        throw e;
-      }
-      const request = ctx.get(HTTP_REQUEST);
-      const input = parseInput(
-        {
-          id: request.params['id'],
-          ...(request.query['revision'] === undefined
-            ? {}
-            : { revision: request.query['revision'] }),
-          ...(request.headers['if-match'] === undefined
-            ? {}
-            : { ifMatch: request.headers['if-match'] }),
-        },
-        IfMatchDto,
-      );
-      if (ctx.isValidateOnly) {
-        return undefined;
-      }
-      return (handler as (input: unknown, ctx: HandlerContext) => Promise<unknown>).call(
-        controller,
-        input,
-        ctx,
-      );
-    }
-  },
-});
-
-/**
- * The JSON Patch path of the `PATCH` route of `EntityController`.
- * @internal
- */
-export const JsonPatchCallInterceptor = jsonPatchCallDef.factory(() =>
-  jsonPatchCallDef.decorate(undefined),
-);

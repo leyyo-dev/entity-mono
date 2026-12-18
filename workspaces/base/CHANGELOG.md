@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.122 (2026-12-19)
+
+entity-http: JSON Patch through @InputFor, JsonPatchCall removed (common-1987); @Entity carries ENTITY_TAG (server-24)
+
 ## 2.0.121 (2026-12-18)
 
 entity: record-bound encryption (protect-5), searchable encrypted fields (protect-45), notifications (entity-23), narrowed search answers (entity-731)

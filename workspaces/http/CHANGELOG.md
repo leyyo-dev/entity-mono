@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.72 (2026-12-19)
+
+entity-http: JSON Patch through @InputFor, JsonPatchCall removed (common-1987); @Entity carries ENTITY_TAG (server-24)
+
 ## 2.0.71 (2026-12-18)
 
 Page tokens in GraphQL, count=false on reports, @Units (entity-943, entity-654)
