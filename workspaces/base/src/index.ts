@@ -246,7 +246,14 @@ export {
   type EntityRelationInfo,
   type EntitySearchDocument,
 } from './search.ts';
-export { searchIndexHook, type SearchIndexHookOptions } from './search-index-hook.ts';
+export {
+  searchIndexHook,
+  type SearchIndexHook,
+  type SearchIndexHookOptions,
+  type SearchTombstonePurgeOptions,
+  type SearchTombstones,
+  type SearchWriteTurn,
+} from './search-index-hook.ts';
 export { TrashSettings } from './trash.settings.ts';
 export { RevisionSettings } from './revision.settings.ts';
 export { WorkerSettings } from './worker.settings.ts';

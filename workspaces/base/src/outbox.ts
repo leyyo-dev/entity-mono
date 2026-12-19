@@ -30,8 +30,9 @@ export const ENTITY_TOPICS = Object.freeze({
  * The value of an `@InHistory` field in a lifecycle event: what was written (`after`) and, in
  * `record-updated`, what it replaced (`before`); a missing side had no value. The value of a
  * `@Pii` or `@Encrypted` field is a payload of `@leyyo/protect` (`isProtected`): the JSON text
- * of the value protected with the purpose `entity.history.<FQN>.<field>` and one nested purpose
- * per isolation value (`tenant=t1`), so only a service with the key ring reads it.
+ * of the value protected with the nested purposes `entity`, `history`, the FQN and the field, and
+ * one more per isolation value (`tenant=t1`; `tenant#sha256=<hex>` when `tenant=<value>` passes
+ * 256 characters), so only a service with the key ring reads it.
  */
 export interface HistoryValue {
   readonly before?: unknown;

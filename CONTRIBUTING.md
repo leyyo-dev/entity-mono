@@ -6,15 +6,16 @@ decisions are in `docs/design.md`, the later phases in `docs/todo.md` of leyyo/c
 (version, commit, publish, banner) come from the global leyyo CLI (`npm i -g @leyyo/cli-runner`);
 nothing a CI runs needs it.
 
-| Folder                  | Package                    | Role                                                       |
-| ----------------------- | -------------------------- | ---------------------------------------------------------- |
-| `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends             |
-| `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories, cache-aside              |
-| `workspaces/testing`    | `@leyyo/entity-testing`    | the shared repository suite, on Vitest (a dev dependency)  |
-| `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract          |
-| `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on the repositories  |
-| `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                   |
-| `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica on ClickHouse, fed from the outbox (design 12.1) |
+| Folder                  | Package                    | Role                                                                             |
+| ----------------------- | -------------------------- | -------------------------------------------------------------------------------- |
+| `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends                                   |
+| `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories, cache-aside                                    |
+| `workspaces/testing`    | `@leyyo/entity-testing`    | the shared repository suite, on Vitest (a dev dependency)                        |
+| `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract                                |
+| `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on the repositories                        |
+| `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                                         |
+| `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica on ClickHouse, fed from the outbox (design 12.1)                       |
+| `workspaces/trash`      | `@leyyo/entity-trash`      | the trash loop, the search tombstones and the turn of a search write (entity-24) |
 
 ## Dependencies
 
@@ -61,6 +62,12 @@ nothing a CI runs needs it.
   (`Symbol.for('@leyyo/file/hooks')`) and calls a hook by its shape (`EntityFileHook`), so the key
   and the shape of `lookups`, `claim` and `release` change together in both repositories. It is a
   dev dependency of `workspaces/base` for the tests of `@FileRelation` (`FileHookMemory`).
+- `@leyyo/entity-trash` (entity-24, 2026-12-19) builds on `@leyyo/entity` (linked with `"*"`, a
+  peer dependency): `EntityTrash` calls `repo.purgeTrash` and `purgeTombstones` of the hooks of
+  `searchIndexHook` (`SearchTombstones`), so the tombstone index and its spec stay in the base and
+  both change together. `@leyyo/lock` (leyyo/lock-mono, from the registry) is an optional peer of
+  it: only the subpath `@leyyo/entity-trash/lock` imports it (`searchWriteTurn`), so an
+  application without the turn loads nothing of it.
 - There is no `entity-contracts`.
 - Inside this repository packages resolve to their source through the `@leyyo/entity-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
@@ -151,7 +158,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   | `FIRESTORE_EMULATOR_HOST`                                           | the Firestore emulator | a project id                                          |
   | `DOCUMENT_DYNAMODB_ENDPOINT`                                        | DynamoDB Local         | a table prefix                                        |
   | `DOCUMENT_COSMOS_ENDPOINT`, `_KEY`, `_DATABASE`                     | Cosmos DB              | a container in `leyyo_test`                           |
+  | `SQL_SQLITE_FILE` (`:memory:`, or the path of a file)               | SQLite                 | a database in memory, or a file `<path>.<run>`        |
 
+  SQLite needs no server and no container (`@leyyo/record-sqlite` on the built-in `node:sqlite`,
+  entity-954): `SQL_SQLITE_FILE=:memory: npm test -w workspaces/base` runs the repository tests on
+  it, each test file on a database of its own.
   ClickHouse (`COLUMNAR_CLICKHOUSE_URL`, `_USER`, `_PASSWORD`, `_DATABASE`) runs only the tests of
   `workspaces/clickhouse`. With `CACHE_REDIS_URL` the cache is Redis, with a key prefix of its own.
   The local servers are the containers of the leyyo catalog (`test-containers/README.md` of

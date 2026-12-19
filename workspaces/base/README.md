@@ -390,8 +390,13 @@ them; keeping the history is not this package's job.
   revision of the write left out); `record-created` and `record-updated` carry the values of the
   `@InHistory` fields (`values`: `{ status: { before: 'open', after: 'in-progress' } }`).
 - The values of a `@Pii` (of `@leyyo/core`) or `@Encrypted` field go as payloads of
-  `@leyyo/protect` (`isProtected: true`; purpose `entity.history.<entity FQN>.<field>` and one
-  nested purpose per isolation value). Without data protection such an `@InHistory` field is the
+  `@leyyo/protect` (`isProtected: true`). A reader with the key ring builds the purposes as a
+  chain: `entity`, `history`, the entity's FQN, the field, then one per isolation value in the
+  order of the event (`tenant=t1`; `tenant#sha256=<hex of the value>` when `tenant=<value>` passes
+  256 characters): `dataProtection.forPurpose('entity').forPurpose('history').forPurpose(fqn)
+.forPurpose(field).forPurpose('tenant=t1')`. A value written before 2026-12-19 has the one text
+  `entity.history.<entity FQN>.<field>` in place of the first four; a reader that keeps old
+  events tries it for a payload the chain does not open (`ProtectedPayloadInvalidError`). Without data protection such an `@InHistory` field is the
   developer error `leyyo.entity.history-without-protection` at the repository's first use.
 - One outbox row per record write, written by every path (`insert`, `update`, `replace`,
   `upsert`, `setInternal`, the bulk jobs, cascades, `trash`, `recover`, `remove`, `purgeTrash`).
@@ -976,8 +981,10 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
   narrowing a filter; the ref of a grouped relation in a report leaves the hidden fields of its
   entity out (entity-t594, entity-t595). A search text (`query`) finds a record only by the fields the caller may see
   (entity-t723): the search gets the hidden paths (`EntityIdSearch.hidden`), and
-  `searchIndexHook` answers from the texts by field (`{index}_fields`), where every word of the
-  text stands in one field; a record indexed before the security package was installed is found
+  `searchIndexHook` answers from the texts by field (`{index}_fields`); the words of a text may
+  stand in different fields the caller sees, never in a hidden one (entity-t974; each word is
+  searched on its own there, so each is taken as a prefix, and a text of more than eight
+  different words by its first eight); a record indexed before the security package was installed is found
   by such a caller after `repo.reindex()` (entity-t724). The answerer says that it kept the
   search outside the hidden paths (`isNarrowed: true` of `EntityIdSearchResult`, as
   `searchIndexHook` does); an answer of such a search that does not say so (a hook of the
@@ -1009,6 +1016,11 @@ class Order { ... }
 ["number"] } } } } }`. The later layer wins: the class, the settings, the hub. A view whose field
   a list cannot read, or sort by (`@Sortable`), is skipped with a warning; the last good one of its
   name stays.
+- At start the service names its entities and its views to the hub in `entity.declared`:
+  `{ entities: ['sales.Order', ...], views: { ... } }`, the FQNs of its repositories sorted (a lazy
+  repository is made first) and the views of `@EntityView` as written (`views` left out when there
+  is none; entity-t972). A central application knows from it which entity lives in which service;
+  the list `history.entities` of leyyo/history-mono is made of it.
 - `entityViews.find(fqn, name)` gives the view in force, `entityViews.of(fqn)` every view of the
   entity, `repo.checkView(spec)` the problems of a view.
 
@@ -1092,6 +1104,16 @@ out at any depth (found by the declared types), the embedded ref of a remote rel
 its class's, and a related record whose lookup name is such a field is named by its id
 (entity-t672, entity-t673, entity-t674). The design is in
 [`docs/search.md`](../../docs/search.md).
+
+- A record that left search leaves a tombstone in `{index}_tombstone`, so a late document does not
+  bring it back. `hook.purgeTombstones(before)` of the hook of `searchIndexHook` deletes those
+  older than a time, of every entity (entity-t975); `EntityTrash` of `@leyyo/entity-trash` calls
+  it at intervals.
+- `searchIndexHook(engine, { writeTurn })` runs every write of a record in a turn: `writeTurn(key,
+write)` is called with a key of the index and the record and resolves when the write did
+  (entity-t976). `searchWriteTurn()` of `@leyyo/entity-trash/lock` gives the turn on a lock of
+  `@leyyo/lock`, so two processes never write one record at the same moment; without it the writes
+  of a record take turns in the process only.
 
 ## Editor support
 

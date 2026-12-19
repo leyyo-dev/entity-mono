@@ -39,15 +39,16 @@ stores of leyyo/record-mono, the ClickHouse replica on leyyo/columnar-mono, the 
 The design is in [`docs/design.md`](docs/design.md), the later phases in
 `docs/todo.md` of leyyo/common-mono.
 
-| Workspace  | Folder                  | Package                    | What it is                                                             |
-| ---------- | ----------------------- | -------------------------- | ---------------------------------------------------------------------- |
-| types      | `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends                         |
-| base       | `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories and cache-aside                       |
-| testing    | `workspaces/testing`    | `@leyyo/entity-testing`    | the shared repository tests, on Vitest; a dev dependency of tests only |
-| http       | `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract                      |
-| security   | `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on repositories                  |
-| graphql    | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                               |
-| clickhouse | `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica of the records on ClickHouse, fed from the outbox (CDC)      |
+| Workspace  | Folder                  | Package                    | What it is                                                                       |
+| ---------- | ----------------------- | -------------------------- | -------------------------------------------------------------------------------- |
+| types      | `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends                                   |
+| base       | `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories and cache-aside                                 |
+| testing    | `workspaces/testing`    | `@leyyo/entity-testing`    | the shared repository tests, on Vitest; a dev dependency of tests only           |
+| http       | `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract                                |
+| security   | `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on repositories                            |
+| graphql    | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                                         |
+| clickhouse | `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica of the records on ClickHouse, fed from the outbox (CDC)                |
+| trash      | `workspaces/trash`      | `@leyyo/entity-trash`      | the trash loop: expired trash, old search tombstones, the turn of a search write |
 
 ## Commands
 

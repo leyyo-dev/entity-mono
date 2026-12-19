@@ -121,9 +121,11 @@ export interface EncryptedFields {
   assertHistoryProtection(cls: AnyClass, def: EntityDefinition): void;
   /**
    * The value of an `@InHistory` field as a lifecycle event carries it: the JSON text of the value
-   * protected with the purpose `entity.history.<FQN>.<field>` and one nested purpose per isolation
-   * value (`tenant=t1`; a value too long for a purpose as `tenant#sha256=<digest>`). The readers
-   * of the events build this purpose, so it stays one text.
+   * protected with the nested purposes `entity`, `history`, the FQN and the field, and one more per
+   * isolation value (`tenant=t1`; a value too long for a purpose as `tenant#sha256=<digest>`). The
+   * readers of the events build this chain; until 2026-12-19 it was the one text
+   * `entity.history.<FQN>.<field>`, which they still read for the values written before
+   * (entity-715).
    */
   protectHistory(
     def: EntityDefinition,
@@ -585,8 +587,9 @@ class EncryptedFieldsImpl implements EncryptedFields {
   /**
    * The protector of a field: of its record (the chain `entity`, `record`, FQN, field; the
    * isolation values and the record id follow), of its blind index (`entity`, `blind`, FQN,
-   * field), of its history values (`entity.history.<FQN>.<field>`) or of a record payload written
-   * before 2026-12-02 (`entity.<FQN>.<field>`, read only).
+   * field), of its history values (`entity`, `history`, FQN, field; the isolation values follow)
+   * or of a record payload written before 2026-12-02 (the one text `entity.<FQN>.<field>`, read
+   * only).
    */
   private _base(
     def: EntityDefinition,
@@ -613,11 +616,9 @@ class EncryptedFieldsImpl implements EncryptedFields {
         );
       }
       found =
-        kind === 'record' || kind === 'blind'
-          ? protection.forPurpose('entity').forPurpose(kind).forPurpose(def.fqn).forPurpose(field)
-          : protection.forPurpose(
-              `${kind === 'history' ? 'entity.history.' : 'entity.'}${def.fqn}.${field}`,
-            );
+        kind === 'legacy'
+          ? protection.forPurpose(`entity.${def.fqn}.${field}`)
+          : protection.forPurpose('entity').forPurpose(kind).forPurpose(def.fqn).forPurpose(field);
       this._protectors.set(key, found);
     }
     return found;

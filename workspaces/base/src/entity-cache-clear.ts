@@ -118,10 +118,20 @@ const isOn = (): boolean => settings.get(EntityCacheSettings).canClearFromHub;
 const canChangeViews = (): boolean => settings.get(EntityViewSettings).canChangeFromHub;
 hub.area({
   name: 'entity',
-  // The views of `@EntityView` go up, so a central product shows and overrides them (entity-765).
+  // What goes up: the entities of the service, so a central application knows which entity lives
+  // where (the list `history.entities` of leyyo/history-mono is made of them, entity-962), and the
+  // views of `@EntityView`, so a central product shows and overrides them (entity-765).
   declare: () => {
+    // A lazy repository is made first, so its entity is in the list too.
+    repositories.makeDeclared();
+    const entities = repositories
+      .list()
+      .map((r) => r.definition.fqn)
+      .sort();
     const views = entityViews.declared();
-    return Object.keys(views).length === 0 ? undefined : { views };
+    return entities.length === 0 && Object.keys(views).length === 0
+      ? undefined
+      : { entities, ...(Object.keys(views).length === 0 ? {} : { views }) };
   },
   resync: {
     channel: 'entity.views',

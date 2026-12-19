@@ -1,0 +1,84 @@
+{
+  "name": "@leyyo/entity-trash",
+  "version": "0.1.0",
+  "description": "The trash of the entities of @leyyo/entity as a loop of its own: expired trash removed for good, the search tombstones purged by their age, and a turn per record for the search writes of several processes",
+  "keywords": [
+    "leyyo",
+    "entity",
+    "trash",
+    "search",
+    "experimental",
+    "typescript",
+    "x-be-component",
+    "x-mr-child"
+  ],
+  "homepage": "https://github.com/leyyo-dev/entity-mono#readme",
+  "bugs": {
+    "url": "https://github.com/leyyo-dev/entity-mono/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leyyo-dev/entity-mono.git",
+    "directory": "workspaces/trash"
+  },
+  "license": "ISC",
+  "author": {
+    "name": "Mustafa Yelmer"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "@leyyo/entity-mono": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./lock": {
+      "@leyyo/entity-mono": "./src/lock/index.ts",
+      "types": "./dist/lock/index.d.ts",
+      "default": "./dist/lock/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "test:fix": "vitest run --update",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "npm run x:type && npm run lint && npm run format && npm run test",
+    "fix": "npm run format:fix && npm run lint:fix",
+    "clean": "rimraf dist",
+    "clean:all": "rimraf dist",
+    "x:type": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@leyyo/core": "^2.0.263",
+    "@leyyo/entity": "^2.0.123",
+    "@leyyo/lock": "^2.0.5"
+  },
+  "peerDependenciesMeta": {
+    "@leyyo/lock": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@leyyo/cache": "^2.0.34",
+    "@leyyo/core": "^2.0.263",
+    "@leyyo/entity": "*",
+    "@leyyo/lock": "^2.0.5",
+    "@leyyo/record": "^0.1.8",
+    "@leyyo/search": "^2.0.0",
+    "@leyyo/test": "^2.0.0",
+    "vitest": "^5.0.5"
+  }
+}

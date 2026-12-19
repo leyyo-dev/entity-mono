@@ -5,13 +5,15 @@
  * `leyyo_test`), DOCUMENT_MONGODB_URL (a replica set, with DOCUMENT_MONGODB_DATABASE, `leyyo_test`),
  * SQL_POSTGRES_HOST, SQL_MYSQL_HOST, SQL_MSSQL_HOST, SQL_ORACLE_HOST (each with the other
  * SQL_{DRIVER}_* keys: PORT, DATABASE, USER, PASSWORD), FIRESTORE_EMULATOR_HOST,
- * DOCUMENT_DYNAMODB_ENDPOINT or DOCUMENT_COSMOS_ENDPOINT (with DOCUMENT_COSMOS_KEY), through its
- * adapter; otherwise the memory store. Each run gets a place of its own (a Couchbase scope, a MongoDB
+ * DOCUMENT_DYNAMODB_ENDPOINT, DOCUMENT_COSMOS_ENDPOINT (with DOCUMENT_COSMOS_KEY) or SQL_SQLITE_FILE
+ * (`:memory:`, or the path of a file each run adds its name to; no server), through its adapter;
+ * otherwise the memory store. Each run gets a place of its own (a Couchbase scope, a MongoDB
  * database, a PostgreSQL schema, a MySQL database, a SQL Server schema, an Oracle schema, a Firestore
- * project, a DynamoDB table prefix, a Cosmos DB container), removed when closed. The cache is Redis
+ * project, a DynamoDB table prefix, a Cosmos DB container, a SQLite database), removed when closed. The cache is Redis
  * when CACHE_REDIS_URL is set, with a key prefix of its own; otherwise it lives in memory. Only the
  * driver of the chosen store is loaded.
  */
+import { rm } from 'node:fs/promises';
 import { testTool } from '@leyyo/core/testing';
 import type { SqlServerOptions } from '@leyyo/sql';
 import { cache, type CacheBase } from '@leyyo/cache';
@@ -26,6 +28,7 @@ const mongo = testTool.envOf('DOCUMENT_MONGODB');
 const firestore = testTool.envOf('FIRESTORE_EMULATOR');
 const dynamo = testTool.envOf('DOCUMENT_DYNAMODB');
 const cosmos = testTool.envOf('DOCUMENT_COSMOS');
+const sqlite = testTool.envOf('SQL_SQLITE');
 const redis = testTool.envOf('CACHE_REDIS');
 
 /** The options of a SQL server, from the `{prefix}_*` keys of its driver's config. */
@@ -294,6 +297,36 @@ const openCosmos: StoreOpener = async (collections, run) => {
   return close;
 };
 
+const openSqlite: StoreOpener = async (collections, run) => {
+  const { SqlSqlite } = await import('@leyyo/sql-sqlite');
+  const { SqliteRecordStore } = await import('@leyyo/record-sqlite');
+  const path = sqlite['file'] ?? ':memory:';
+  // A file is shared by the test files of a run, which work at once: each takes a file of its own.
+  const file = path === ':memory:' ? path : `${path}.${run}`;
+  const database = SqlSqlite.create('entity-test').configure({ file }).attach();
+  await database.connect();
+  const close = async (): Promise<void> => {
+    await database.close();
+    if (file !== ':memory:') {
+      // The database, its journal and the files of the write-ahead log.
+      for (const suffix of ['', '-journal', '-wal', '-shm']) {
+        await rm(`${file}${suffix}`, { force: true });
+      }
+    }
+  };
+  try {
+    const store = SqliteRecordStore.create().database(database).attach();
+    await store.connect();
+    for (const name of collections) {
+      await store.collection(name).ensureCollection();
+    }
+  } catch (e) {
+    await close();
+    throw e;
+  }
+  return close;
+};
+
 // The store of the tests: the first whose variable is set.
 const opener: StoreOpener =
   couchbase['url'] !== undefined
@@ -314,7 +347,9 @@ const opener: StoreOpener =
                   ? openDynamo
                   : cosmos['endpoint'] !== undefined
                     ? openCosmos
-                    : openMemory;
+                    : sqlite['file'] !== undefined
+                      ? openSqlite
+                      : openMemory;
 
 /**
  * Opens a cache connection: Redis when CACHE_REDIS_URL is set, with the prefix and the run (so a

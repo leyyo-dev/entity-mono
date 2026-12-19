@@ -1116,7 +1116,7 @@ transaction of the write: `{entity}.record-created`, `.record-updated`, `.record
 (`[client, user, actor]`) and whether the system wrote it (the workers' jobs, cascades, the trash
 purge). `record-updated` names the fields that changed; `record-created` and `record-updated`
 carry the values of the `@InHistory` fields, before and after. A `@Pii` or `@Encrypted` value
-goes as a payload of `@leyyo/protect` (purpose `entity.history.<FQN>.<field>` and the isolation),
+goes as a payload of `@leyyo/protect` (the purposes `entity`, `history`, the FQN, the field and the isolation values, a chain),
 so only a service with the key ring reads it; without data protection such a field is a developer
 error at the first use. Keeping the history is not the entity layer's job: a history service
 listens to the topics.
@@ -1197,13 +1197,54 @@ write and key records in the given isolation, through every await; outside it no
 
 **entity-u587** entity-t586
 
-## A trash component (planned, todo [24])
+## A trash component (2026-12-19, todo entity-24)
 
-**What Leyyo plans.** A workspace of its own for the trash (decided 2026-11-16), which also
-purges the search tombstones by age and orders the search writes of one record across processes
-(external versioning per engine or a lock per record).
+**Situation.** A bike shop removes a few thousand records a day. Each leaves a tombstone in the
+search index, so a late document of the record does not bring it back; nothing ever deleted the
+tombstones, and after a year the tombstone index was larger than the index of the bikes. The trash
+itself was purged by the worker of the relations, so a service with no relations to follow had to
+run a worker only for that.
 
-**entity-u75**
+**In NestJS.** Soft delete is a column of the ORM (`@DeleteDateColumn`); what removes old rows for
+good, and what cleans a search index after them, is a cron job each project writes.
+
+**What Leyyo offers.** `@leyyo/entity-trash`, a workspace of its own: `EntityTrash` is a loop the
+lifecycle starts (`entityLoops.add(new EntityTrash({ tombstones: [search] }))`). Every round it
+removes the trash that waited its retention (`repo.purgeTrash()` of every repository) and deletes
+the tombstones older than `SearchTombstoneSettings.retentionDays` (7 days), of entities with and
+without a trash, through `purgeTombstones` of the hook of `searchIndexHook`.
+
+**What it brings.**
+
+- The tombstone index stays as large as a week of removals, not as the life of the service.
+- A tombstone lives by its own age: long enough for an event delivered again, whatever the
+  retention of the trash is.
+- The trash has a loop of its own; a worker is for the relations.
+- `trash.tick(deadline)` does the same at a platform cron, without timers.
+
+**entity-u75** entity-t975, entity-t977, entity-t978, entity-t979, entity-t980
+
+## Two pods never write one record to search at the same moment (2026-12-19, todo entity-24)
+
+**Situation.** Two pods feed the search index. One reads the stored document of a bike for
+revision 7 and is paused; the other writes revision 8; the first wakes up and writes revision 7
+over it. The bike is found under its old name until its next change.
+
+**In NestJS.** The search write is the application's code; ordering it across pods needs a lock or
+the versioning of one engine, written per project.
+
+**What Leyyo offers.** `searchIndexHook(engine, { writeTurn: searchWriteTurn() })`, with
+`searchWriteTurn` of `@leyyo/entity-trash/lock`: the read of the stored revision and the write of
+a record run under a lock of `@leyyo/lock` per record, on any lock store and any of the search
+engines. A write that cannot get its turn in time fails, and its event is tried again.
+
+**What it brings.**
+
+- The same on every search engine: no engine needs conditional writes.
+- Opt-in: a service with one feeder pays nothing.
+- The base package knows a function, not the lock package.
+
+**entity-u986** entity-t976, entity-t981, entity-t982
 
 ## A stored record with its system fields typed: `Stored<T>` (2026-11-26)
 
@@ -1565,6 +1606,66 @@ a developer warning names the entity.
 - Works through a transport, since the promise travels in the answer.
 
 **entity-u969** entity-t968, entity-t723
+
+## A search of several words by a caller with hidden fields (2026-12-19, todo entity-731)
+
+**Situation.** HR staff may not see the notes of an employee. They search "ela gold": Ela's name
+is in one field, her band `gold` in another, both fields they see. The search found nothing: for
+such a caller the texts are kept field by field, so the hidden ones can be left out, and no single
+field held both words. A caller who sees every field found her.
+
+**In NestJS.** The search engine and the field rules do not know each other; a search that honours
+hidden fields is written by hand.
+
+**What Leyyo offers.** `searchIndexHook` searches such a text word by word: the records of the
+rarest word, kept while every other word stands in a field of theirs the caller sees. "ela gold"
+finds Ela; "ela falcon", where `falcon` stands only in her hidden note, finds nothing.
+
+**What it brings.**
+
+- A caller with hidden fields searches like everybody else, on the fields left to them.
+- A hidden field still never answers: a word found only there does not count.
+- It needs nothing of the engine, so it is the same on every one of them.
+
+**entity-u983** entity-t974
+
+## The central application knows which entity lives where (2026-12-19, todo entity-962)
+
+**Situation.** A history service follows the entities a central application names. The central
+application had no list to name them from: a service declared its views, not its entities.
+
+**What Leyyo offers.** At start every service sends `entity.declared` with `entities`, the FQNs of
+its repositories, next to its views. The central application makes the list `history.entities`
+of leyyo/history-mono of it, and tells `history.entity-appeared` when a service comes with a new
+one.
+
+**What it brings.**
+
+- A new entity is followed by the history without a deploy of the history service or a change of
+  `HISTORY_ENTITIES`.
+- One declaration for every central product that needs to know the entities of a service.
+
+**entity-u984** entity-t972
+
+## A history value cannot be read as a record value (2026-12-19, todo entity-715)
+
+**Situation.** The email of a customer goes into the history protected. Its purpose was the one
+text `entity.history.<FQN>.email`, which the record payload of an entity named `history.<FQN>`
+also had before the purposes became a chain; someone who may write the store could move a payload
+from one to the other and have it opened there.
+
+**What Leyyo offers.** A history value is protected with a chain of purposes of its own: `entity`,
+`history`, the FQN, the field, then the isolation values. `@leyyo/protect` keeps the parts of a
+chain apart, so no FQN with dots makes the purposes of another kind of payload. The history
+service of leyyo/history-mono opens the values of today with the chain and the values kept before
+with the old text.
+
+**What it brings.**
+
+- A value written today shares its purposes with no other kind of payload.
+- The history kept before stays readable.
+
+**entity-u985** entity-t973, history-t58
 
 ## At parity with NestJS
 

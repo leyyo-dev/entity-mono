@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, settings, testResets } from '@leyyo/core';
-import { testMatch } from '@leyyo/core/testing';
+import { Field, hub, settings, testResets } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Entity,
   EntityView,
@@ -128,5 +128,21 @@ describe('views of an entity', () => {
       card: { fields: ['number', 'total'], orderBy: [{ name: 'number', direction: 'desc' }] },
       short: { fields: ['number'] },
     });
+  });
+
+  test('[entity-t972] the entities of the service go up in entity.declared, with the views', async () => {
+    const transport = testTool.transport();
+    hub.use(transport);
+    await hub.start();
+    try {
+      const declared = transport.sent.find((e) => e.channel === 'entity.declared')?.data;
+      testMatch.like(declared, {
+        entities: [ORDER],
+        views: { [ORDER]: { short: { fields: ['number'] } } },
+      });
+    } finally {
+      await hub.stop();
+      hub.$testReset();
+    }
   });
 });

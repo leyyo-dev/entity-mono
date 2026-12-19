@@ -427,9 +427,9 @@ describe('documents', () => {
       high: ['name'],
       middle: [],
     };
-    await hook.documentUpserted?.({ ...base, revision: 2, data: { name: 'New' } });
-    await hook.documentUpserted?.({ ...base, revision: 1, data: { name: 'Old' } });
-    const result = await hook.searchIds?.({
+    await hook.documentUpserted({ ...base, revision: 2, data: { name: 'New' } });
+    await hook.documentUpserted({ ...base, revision: 1, data: { name: 'Old' } });
+    const result = await hook.searchIds({
       entity: base.entity,
       isolation: base.isolation,
       query: 'new',
@@ -452,29 +452,29 @@ describe('documents', () => {
     });
     const ids = async (query: string) =>
       (
-        await hook.searchIds?.({
+        await hook.searchIds({
           entity: key.entity,
           isolation: key.isolation,
           query,
           scope: 'all',
           limit: 10,
         })
-      )?.ids;
+      ).ids;
     const before = new Date(Date.now() - 60_000).toISOString();
-    await hook.documentUpserted?.(document(2, 'Buried', before));
-    await hook.documentDeleted?.({ ...key, revision: 3 });
+    await hook.documentUpserted(document(2, 'Buried', before));
+    await hook.documentDeleted({ ...key, revision: 3 });
     testMatch.same(await ids('buried'), []);
     // A document read before the record left comes late (a redelivery, another feeder).
-    await hook.documentUpserted?.(document(2, 'Buried', before));
-    await hook.documentUpserted?.(document(3, 'Buried', before));
+    await hook.documentUpserted(document(2, 'Buried', before));
+    await hook.documentUpserted(document(3, 'Buried', before));
     testMatch.same(await ids('buried'), []);
     // Recovered: a newer revision.
-    await hook.documentUpserted?.(document(4, 'Risen', new Date().toISOString()));
+    await hook.documentUpserted(document(4, 'Risen', new Date().toISOString()));
     testMatch.same(await ids('risen'), ['p2']);
     // Removed, then inserted again with its id: revision 1, written after it left.
-    await hook.documentDeleted?.({ ...key, revision: 5 });
+    await hook.documentDeleted({ ...key, revision: 5 });
     testMatch.same(await ids('risen'), []);
-    await hook.documentUpserted?.(document(1, 'Reborn', new Date(Date.now() + 1000).toISOString()));
+    await hook.documentUpserted(document(1, 'Reborn', new Date(Date.now() + 1000).toISOString()));
     testMatch.same(await ids('reborn'), ['p2']);
   });
 
@@ -498,12 +498,12 @@ describe('documents', () => {
       await slow;
       return get(index, ids);
     });
-    const older = hook.documentUpserted?.({ ...base, revision: 1, data: { name: 'Older' } });
-    const newer = hook.documentUpserted?.({ ...base, revision: 2, data: { name: 'Newer' } });
+    const older = hook.documentUpserted({ ...base, revision: 1, data: { name: 'Older' } });
+    const newer = hook.documentUpserted({ ...base, revision: 2, data: { name: 'Newer' } });
     setTimeout(release, 50);
     await Promise.all([older, newer]);
     spy.mockRestore();
-    const result = await hook.searchIds?.({
+    const result = await hook.searchIds({
       entity: base.entity,
       isolation: base.isolation,
       query: 'newer',
@@ -511,6 +511,68 @@ describe('documents', () => {
       limit: 10,
     });
     testMatch.same(result, { ids: ['p3'], more: false });
+  });
+
+  test('[entity-t975] the tombstones older than a time are purged by their own age, of every entity; the newer ones stay', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    const hook = searchIndexHook(engine, { index: 'entity_search_purge' });
+    const key = (entity: string, id: string) => ({ entity, id, isolation: { tenant: 't1' } });
+    await hook.documentDeleted({ ...key('test.search.Product', 'p7'), revision: 3 });
+    await hook.documentDeleted({ ...key('test.search.Tag', 'g1'), revision: 1 });
+    const left = Date.now();
+    const count = async (): Promise<number> =>
+      (await engine.search('entity_search_purge_tombstone', { limit: 1 })).total;
+    assert.equal(await count(), 2);
+    // Younger than the time: both stay.
+    assert.equal(await hook.purgeTombstones(new Date(left - 60_000)), 0);
+    assert.equal(await count(), 2);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await hook.documentDeleted({ ...key('test.search.Product', 'p8'), revision: 2 });
+    // The two that left before the time go, whatever their entity; the third stays.
+    assert.equal(await hook.purgeTombstones(new Date(left + 15)), 2);
+    assert.equal(await count(), 1);
+    // An aborted purge deletes nothing more.
+    const stopper = new AbortController();
+    stopper.abort();
+    const later = new Date(Date.now() + 60_000);
+    assert.equal(await hook.purgeTombstones(later, { signal: stopper.signal }), 0);
+    assert.equal(await hook.purgeTombstones(later), 1);
+    assert.equal(await hook.purgeTombstones(later), 0);
+  });
+
+  test('[entity-t976] writeTurn runs every write of a record in its turn, by a key of the index and the record; a turn refused fails the write', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    const turns: string[] = [];
+    let isRefused = false;
+    const hook = searchIndexHook(engine, {
+      index: 'entity_search_turns',
+      writeTurn: async (turn, write) => {
+        if (isRefused) {
+          throw new RecordBehindError({ entity: 'test.search.Product', id: 'p9' });
+        }
+        turns.push(`in ${turn}`);
+        await write();
+        turns.push(`out ${turn}`);
+      },
+    });
+    const key = { entity: 'test.search.Product', id: 'p9', isolation: { tenant: 't1' } };
+    const document = { ...key, revision: 1, high: ['name'], middle: [], data: { name: 'Turn' } };
+    await Promise.all([
+      hook.documentUpserted(document),
+      hook.documentUpserted({ ...document, revision: 2 }),
+      hook.documentDeleted({ ...key, revision: 3 }),
+    ]);
+    // One key for the three writes, each inside its turn, never two at once.
+    const [first] = turns;
+    assert.match(first ?? '', /^in entity_search_turns:[0-9a-f]{40}$/);
+    const turn = (first ?? '').slice(3);
+    testMatch.same(
+      turns,
+      [1, 2, 3].flatMap(() => [`in ${turn}`, `out ${turn}`]),
+    );
+    isRefused = true;
+    const error = await testTool.rejectionOf(hook.documentUpserted(document));
+    assert.ok(error instanceof RecordBehindError);
   });
 });
 
@@ -763,6 +825,59 @@ describe('field rules of the caller', () => {
     const page = await asl.run('http', () => employees.list({ query: 'platinum' }));
     testMatch.same(page.items, []);
     testMatch.same(asked.at(-1), undefined);
+  });
+
+  test('[entity-t974] the words of a text may stand in different fields the caller sees, never in a hidden one', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    entities.hook(searchIndexHook(engine, { index: 'entity_search_words' }));
+    const local = EntityOutbox.create('relay-5')
+      .configure({ handlers: [new EntitySearchFeeder()] })
+      .attach();
+    const employees = repositories.find(Employee) ?? repo(Employee, 'products');
+    fieldGuard.$testReset();
+    fieldGuard.use({
+      viewerOf: (cls) => (field) => !isRestricted || !(cls === Employee && field === 'note'),
+      mayHide: () => true,
+    });
+    const zenith = await brands.insert({ name: 'Zenith' });
+    const ela = await employees.insert({
+      name: 'Ela Demir',
+      salaryBand: 'gold',
+      note: 'falcon',
+      employer: { id: zenith['id'] },
+    });
+    const can = await employees.insert({ name: 'Can Gold', salaryBand: 'silver', note: 'demir' });
+    await drainOutbox(local);
+    const asCaller = (
+      restricted: boolean,
+      query: string,
+      scope?: 'suggest',
+    ): Promise<unknown[]> => {
+      isRestricted = restricted;
+      return asl.run('http', async () => {
+        const page = await employees.list({ query }, scope === undefined ? {} : { scope });
+        return page.items.map((e) => e['id']).sort();
+      });
+    };
+    // The name and the band, the band and the name of the employer: two fields of one record.
+    testMatch.same(await asCaller(true, 'ela gold'), [ela['id']]);
+    testMatch.same(await asCaller(true, 'gold  zenith'), [ela['id']]);
+    testMatch.same(await asCaller(true, 'ela gold', 'suggest'), [ela['id']]);
+    testMatch.same(await asCaller(true, 'demir gold zenith ela'), [ela['id']]);
+    // One word of the text only in the hidden note: nothing, though the other caller finds it.
+    testMatch.same(await asCaller(true, 'ela falcon'), []);
+    testMatch.same(await asCaller(false, 'ela falcon'), [ela['id']]);
+    testMatch.same(await asCaller(true, 'can demir'), []);
+    testMatch.same(await asCaller(false, 'can demir'), [can['id']]);
+    // A word no visible field has, and words of two records.
+    testMatch.same(await asCaller(true, 'ela platinum'), []);
+    testMatch.same(await asCaller(true, 'ela silver'), []);
+    testMatch.same(await asCaller(true, 'gold'), [can['id'], ela['id']].sort());
+    isRestricted = false;
+    await employees.remove(ela['id'] as string);
+    await employees.remove(can['id'] as string);
+    await brands.remove(zenith['id'] as string);
+    await drainOutbox(local);
   });
 });
 

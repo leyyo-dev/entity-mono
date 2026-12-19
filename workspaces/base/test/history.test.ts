@@ -114,7 +114,10 @@ async function newTicket(): Promise<Record<string, unknown>> {
 /** The clear value of a protected history value of the ticket's field in a branch. */
 function opened(field: string, payload: unknown, at = branch): unknown {
   const protector = dataProtection
-    .forPurpose(`entity.history.${veloFqns.repairTicket}.${field}`)
+    .forPurpose('entity')
+    .forPurpose('history')
+    .forPurpose(veloFqns.repairTicket)
+    .forPurpose(field)
     .forPurpose(`branch=${at}`);
   return JSON.parse(protector.unprotect(String(payload))) as unknown;
 }
@@ -180,6 +183,38 @@ describe('lifecycle events', () => {
       (await waiting()).filter((e) => e.topic === 'velo.catalog.bike.record-created').length,
       1,
     );
+  });
+
+  test('[entity-t973] a protected history value has purposes of its own, a chain: neither the one text of before nor a record payload opens it', async () => {
+    await clear();
+    await newTicket();
+    const [created] = await ticketEvents('record-created');
+    const payload = String(created?.values?.['customerEmail']?.after);
+    assert.equal(opened('customerEmail', payload), customer?.email);
+    const fqn = veloFqns.repairTicket;
+    const strangers = [
+      // The one text of the history values until 2026-12-19, also the purpose of a record payload
+      // of an entity `history.<FQN>` before 2026-12-02 (entity-715).
+      dataProtection.forPurpose(`entity.history.${fqn}.customerEmail`),
+      // The chain of the record's own field.
+      dataProtection
+        .forPurpose('entity')
+        .forPurpose('record')
+        .forPurpose(fqn)
+        .forPurpose('customerEmail'),
+      // The chain of a record of an entity named `history.<FQN>`.
+      dataProtection
+        .forPurpose('entity')
+        .forPurpose('record')
+        .forPurpose(`history.${fqn}`)
+        .forPurpose('customerEmail'),
+    ];
+    for (const stranger of strangers) {
+      assert.throws(
+        () => stranger.forPurpose(`branch=${branch}`).unprotect(payload),
+        (e) => e instanceof Error && e.name === 'ProtectedPayloadInvalidError',
+      );
+    }
   });
 
   test('[entity-t171] an update writes record-updated with the changed fields and the old and new values of the @InHistory ones', async () => {

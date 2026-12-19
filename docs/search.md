@@ -128,7 +128,13 @@ Search documents must not be lost, so they don't take the best-effort path of th
    in the process, so two documents in flight never overtake each other there. `@leyyo/search` has
    no conditional write, so two processes writing one record at the same moment can still land out
    of order; the shared consumer group of the feeder and the claims of the outbox relay make that
-   rare. The tombstones of removed records stay in the index.
+   rare, and `writeTurn` closes it: the read of the stored revision and the write of a record run
+   in a turn among the processes (`searchWriteTurn()` of `@leyyo/entity-trash/lock`, a lock of
+   `@leyyo/lock` per record; entity-24, 2026-12-19, entity-t976, entity-t981). The tombstones are
+   deleted by their own age: `purgeTombstones(before)` of the hook, which `EntityTrash` of
+   `@leyyo/entity-trash` calls at intervals with `SearchTombstoneSettings.retentionDays` (7 days,
+   above the longest redelivery of an event), for entities with and without a trash
+   (entity-t975, entity-t977).
 
 This needs an awaited emit in core's `HookSet` (`$leyyo.deliver(event, data)`, rejecting when a
 hook fails), next to today's fire-and-forget `emit`.
@@ -183,7 +189,17 @@ hook fails), next to today's fire-and-forget `emit`.
   one document per field of a record (`paths`: the field and, below an object, `field.key`;
   `level`; `text`), written while a security package is installed and removed with the record;
   such a search asks it with `paths not-intersects hidden` (and `level in [high, middle]` for a
-  lookup search), so every word of the text stands in one field. `repo.reindex()` writes the
+  lookup search). A document there holds one field, so a text of one word is one search; a text
+  of several words is searched word by word (2026-12-19, entity-731 part 1, entity-t974): the
+  field documents of each word are counted, the records of the rarest word are read (the first
+  1000 documents) and kept while every other word stands in a visible field of theirs too
+  (`rid in [...]`, 100 records at a time). So the words of a text may stand in different fields
+  the caller sees, as they may for a caller who sees every field, and never in a hidden one.
+  Each word is asked on its own, so the engine takes each as a prefix, not only the last one
+  (the result is never narrower than the other caller's on the visible fields); the order is the
+  rarest word's; a text of more than eight different words is searched by its first eight. An
+  engine that limits a query to some fields would do it in one search; `@leyyo/search` has no
+  such option on its eighteen engines, so it is done here. `repo.reindex()` writes the
   fields of the records indexed before (entity-t723, entity-t724). The answerer says it narrowed
   with `isNarrowed: true` (2026-12-18, entity-731); the repository refuses the ids of a search
   with hidden paths whose answer does not, since it cannot see what an answerer did with
