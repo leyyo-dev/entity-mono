@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.133 (2026-12-23)
+
+tests: the conflict retries really set in the concurrent-writer tests (core floor with the $testSet fix)
+
 ## 2.0.132 (2026-12-23)
 
 test: a wide time bound for the regex run under coverage

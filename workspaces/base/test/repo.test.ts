@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi, type MockInstance } from 'vitest';
 import { strict as assert } from 'node:assert';
 import {
   asl,
@@ -2159,7 +2159,8 @@ describe('unconditional writes', () => {
       settings.$testReset();
     }
     assert.equal((await products.get(id))._revision, (item._revision ?? 0) + 20);
-  });
+    // One writer lands per round, so 20 writers are about 200 writes: seconds on a real server.
+  }, 120_000);
 
   test('[entity-t866] concurrent changes worked out from the record all land; compute runs again on the newer record', async () => {
     const item = await products.insert({ name: 'Stock', code: 'STK' });
@@ -2201,7 +2202,7 @@ describe('unconditional writes', () => {
     const before = await products.get(id);
     const same = await products.change(id, () => undefined);
     assert.equal(same._revision, before._revision);
-  });
+  }, 120_000);
 
   test('[entity-t786] a write that names its revision fails at once on a conflict; without tries left an unconditional one fails too', async () => {
     const item = await products.insert({ name: 'Stale', code: 'STL' });
@@ -2228,6 +2229,110 @@ describe('unconditional writes', () => {
     } finally {
       settings.$testReset();
     }
+  });
+
+  /**
+   * Lets the next `conflicts` writes of a change of `products` meet a write of the store
+   * (`StoreChangedError`, through the repository's own mapping); returns the spy, whose calls are
+   * the tries.
+   */
+  type GuardedWrite = (id: string | number, write: () => Promise<void>) => Promise<void>;
+  const conflicting = (conflicts: number): MockInstance<GuardedWrite> => {
+    const inner = products as unknown as { _changeGuarded: GuardedWrite };
+    const guarded = inner._changeGuarded.bind(products);
+    let left = conflicts;
+    return vi.spyOn(inner, '_changeGuarded').mockImplementation((id, write) => {
+      if (left <= 0) {
+        return guarded(id, write);
+      }
+      left--;
+      return guarded(id, () =>
+        Promise.reject(new StoreChangedError({ key: 'k', collection: 'products' })),
+      );
+    });
+  };
+
+  test('[entity-t1064] a change gets every try of conflictRetries, also when the settings were set before their first read', async () => {
+    const item = await products.insert({ name: 'Budget', code: 'BD1' });
+    const id = item['id'] as string;
+    // As the test before left them: nothing loaded yet, so the first read loads the settings.
+    settings.$testReset();
+    settings.$testSet(RevisionSettings, {
+      conflictRetries: 12,
+      retryDelayMs: 0,
+      maxRetryDelayMs: 0,
+    });
+    // More conflicts than the 5 tries of the default: only the configured 12 get through.
+    const tries = conflicting(8);
+    let runs = 0;
+    try {
+      const changed = await products.change(id, () => {
+        runs++;
+        return { label: 'landed' };
+      });
+      assert.equal(changed['label'], 'landed');
+      assert.equal(changed._revision, (item._revision ?? 0) + 1);
+      assert.equal(tries.mock.calls.length, 9);
+      assert.equal(runs, 9);
+    } finally {
+      tries.mockRestore();
+      settings.$testReset();
+    }
+  });
+
+  test('[entity-t1065] update, merge, patch and replace without a revision get every try of conflictRetries too', async () => {
+    const item = await products.insert({ name: 'Budget', code: 'BD2' });
+    const id = item['id'] as string;
+    const writes: readonly (() => Promise<unknown>)[] = [
+      () => products.update(id, { label: 'u' }),
+      () => products.merge(id, { label: 'm' }),
+      () => products.patch(id, [{ op: 'replace', path: '/label', value: 'p' }]),
+      () => products.replace(id, { name: 'Budget', code: 'BD2', label: 'r' }),
+    ];
+    for (const write of writes) {
+      settings.$testReset();
+      settings.$testSet(RevisionSettings, {
+        conflictRetries: 12,
+        retryDelayMs: 0,
+        maxRetryDelayMs: 0,
+      });
+      const tries = conflicting(8);
+      try {
+        await write();
+        assert.equal(tries.mock.calls.length, 9);
+      } finally {
+        tries.mockRestore();
+        settings.$testReset();
+      }
+    }
+    assert.equal((await products.get(id))['label'], 'r');
+    assert.equal((await products.get(id))._revision, (item._revision ?? 0) + 4);
+  });
+
+  test('[entity-t1066] the tries are counted per call: every caller that gives up had conflictRetries tries after its first', async () => {
+    const item = await products.insert({ name: 'Budget', code: 'BD3' });
+    const id = item['id'] as string;
+    settings.$testReset();
+    settings.$testSet(RevisionSettings, {
+      conflictRetries: 3,
+      retryDelayMs: 0,
+      maxRetryDelayMs: 0,
+    });
+    const tries = conflicting(Number.POSITIVE_INFINITY);
+    try {
+      const results = await Promise.allSettled(
+        Array.from({ length: 4 }, () => products.change(id, () => ({ label: 'never' }))),
+      );
+      assert.ok(
+        results.every((r) => r.status === 'rejected' && r.reason instanceof RevisionConflictError),
+      );
+      // Four callers, each its first try and its own three more: no caller uses up another's.
+      assert.equal(tries.mock.calls.length, 16);
+    } finally {
+      tries.mockRestore();
+      settings.$testReset();
+    }
+    assert.equal((await products.get(id))._revision, item._revision);
   });
 });
 

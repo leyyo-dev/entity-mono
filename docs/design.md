@@ -977,6 +977,33 @@ one record store, and `repo.updateMany(filter, patch)` as a bulk job with one ev
   (`UPDATE ... WHERE`) would skip all of that. It is atomic only inside
   `repositories.transaction`. An empty filter is refused.
 
+### 11.5 The tries of a conflict are those of the settings (2026-12-23)
+
+Seen on real stores on 2026-12-23: 20 concurrent `change` calls of one record ended in
+`RevisionConflictError` on SQL Server (1 of 20) and on the Firestore emulator (13 of 20) although
+the test had set `conflictRetries` to 50 (entity-t866).
+
+- The cause was not in the repository: the loop of `update`, `change`, `merge`, `patch`, `trash`
+  and `remove` (`retryTool.run`) counts per call, shares nothing between callers, and every store
+  reports a write that came between as `StoreChangedError`, which `_changeGuarded` turns into the
+  `RevisionConflictError` the loop tries again. The calls had the 5 tries of the default: with
+  `@leyyo/core` before 2.0.265, `settings.$testSet` on settings not loaded yet (after a
+  `settings.$testReset()` of the test before) was dropped by the first `settings.get`, which loads
+  the settings and builds every section anew. Five tries settle 20 writers on the memory store,
+  not on a server that lets one writer land per round. Only tests were affected (`$testSet` is
+  test-only); an application reads `RevisionSettings` from its files and layers.
+- The fix (Claude's decision): the workspaces whose tests set settings (`base`, `http`, `trash`,
+  `graphql`) need `@leyyo/core` `^2.0.265`, whose `$testSet` loads first (common-2024). No change
+  in `src`.
+- entity-t1064 to entity-t1066 hold it on every store, with a store that reports a set number of
+  conflicts: a call gets every try of `conflictRetries` also when the settings were set before
+  their first read (8 conflicts pass with 12 tries, never with the default 5), for `change`,
+  `update`, `merge`, `patch` and `replace`, and four callers that give up each had their own tries.
+- One writer lands per round, so 20 writers of one record are about 200 reads and writes: 8 to 14 s
+  on the Firestore emulator, which lets the writers of one document in one after the other.
+  entity-t785 and entity-t866 therefore have a timeout of their own (120 s, Claude's decision);
+  what they assert is unchanged.
+
 ## 12. Record stores
 
 What `@leyyo/entity` needs from an adapter (`RecordStore` and `StoreCollection` of the base):
