@@ -199,7 +199,7 @@ let blue: EntityDocument;
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['countries', 'brands', 'tags', 'products', 'notes', 'zones', 'trashes', 'outbox'],
+    ['countries', 'brands', 'tags', 'products', 'notes', 'zones', 'outbox'],
     'relations',
   );
   entityContext.use({
@@ -1082,13 +1082,13 @@ describe('the shared lookup cache and lookup events', () => {
     }
   });
 
-  test('[entity-t876] a record that is gone is kept as "not found" locally and shared, and read once; a recover brings it back', async () => {
+  test('[entity-t876] a record that is gone is kept as "not found" locally and shared, and read once', async () => {
     settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups', lookupEvents: false });
     const gone = await brands.insert({ name: 'Gone' });
     const id = gone['id'] as string;
     const owner = await products.insert({ name: 'G', brand: { id } });
     const goneKey = `test.relations.brand:t1:lookup:${id}`;
-    const trashId = await brands.trash(id);
+    await brands.trash(id);
     // The trash retired the key, closed to readers for a while; past that time:
     await lookups.delete([goneKey]);
     const reads = vi.spyOn(Repo.prototype, 'lookups');
@@ -1107,17 +1107,12 @@ describe('the shared lookup cache and lookup events', () => {
       await forgetLocal('test.relations.Brand', id, { tenant: 't1' });
       assert.equal(await name(), `?${id}`);
       assert.equal(sourceReads(), 1);
-      // The recover forgets it in this pod and retires the shared key.
-      await brands.recover(trashId);
-      assert.equal(await lookups.get(goneKey), undefined);
-      assert.equal(await name(), 'Gone');
-      assert.equal(sourceReads(), 2);
     } finally {
       reads.mockRestore();
     }
   });
 
-  test('[entity-t877] an insert of a given id and a recover clear "not found" everywhere: they write lookup-changed, an insert of a uuid does not', async () => {
+  test('[entity-t877] an insert of a given id clears "not found" everywhere: it writes lookup-changed, an insert of a uuid does not', async () => {
     settings.$testSet(RelationSettings, { sharedLookupCache: 'lookups', lookupEvents: true });
     const relay = EntityOutbox.create('relay-876')
       .configure({ handlers: [{ handle: () => Promise.resolve() }] })
@@ -1152,9 +1147,7 @@ describe('the shared lookup cache and lookup events', () => {
       testMatch.same(await changed('test.relations.country.lookup-changed'), [code]);
       assert.equal(await lookups.get(countryKey), undefined);
       assert.equal(await name(), 'Zed again');
-      const trashId = await brands.trash(brand['id'] as string);
-      await changed('test.relations.brand.lookup-changed');
-      await brands.recover(trashId);
+      await brands.trash(brand['id'] as string);
       testMatch.same(await changed('test.relations.brand.lookup-changed'), [brand['id']]);
     } finally {
       settings.$testSet(RelationSettings, { lookupEvents: false });

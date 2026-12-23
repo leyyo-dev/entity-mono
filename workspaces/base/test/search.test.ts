@@ -257,10 +257,7 @@ async function openEngine(engine: SearchBase): Promise<SearchBase> {
 }
 
 beforeAll(async () => {
-  closeStores = await openStores(
-    ['brands', 'products', 'tags', 'trashes', 'outbox', 'members'],
-    'search',
-  );
+  closeStores = await openStores(['brands', 'products', 'tags', 'outbox', 'members'], 'search');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   entityContext.use({ user: () => 'u-1', isolation: { tenant: () => tenant } });
@@ -325,7 +322,7 @@ describe('model', () => {
   });
 });
 
-/** The flow of a search index: writes, searches, isolation, trash, recover, remove, reindex. */
+/** The flow of a search index: writes, searches, isolation, trash, remove, reindex. */
 function searchFlow(prefix: string, makeEngine: () => SearchBase): void {
   test(`[entity-t370] writes reach the index through the outbox and are found by their texts`, async () => {
     const engine = await openEngine(makeEngine());
@@ -358,12 +355,9 @@ function searchFlow(prefix: string, makeEngine: () => SearchBase): void {
     testMatch.same(await found('watch'), [phone['id']]);
     testMatch.same(await found('phone'), [case_['id']]);
 
-    const trashId = await products.trash(case_['id'] as string);
+    await products.trash(case_['id'] as string);
     await settle();
     testMatch.same(await found('leather'), []);
-    await products.recover(trashId);
-    await settle();
-    testMatch.same(await found('leather'), [case_['id']]);
     await products.remove(case_['id'] as string);
     await settle();
     testMatch.same(await found('leather'), []);
@@ -974,19 +968,15 @@ describe('relations of a search document', () => {
 });
 
 describe('late events', () => {
-  test('[entity-t382] a record-trashed that comes again after the recover leaves the live record in search', async () => {
+  test('[entity-t382] a record-trashed that comes for a record the store holds live leaves it in search', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
     entities.hook(searchIndexHook(engine, { index: 'entity_search_late' }));
     const product = await products.insert({ name: 'Late anvil' });
     const id = product['id'] as string;
     await settle();
-    const trashId = await products.trash(id);
-    await settle();
-    testMatch.same(await found('anvil'), []);
-    await products.recover(trashId);
-    await settle();
     testMatch.same(await found('anvil'), [id]);
-    // The trash event once more, late (a redelivery): the record is live, so it stays.
+    const trashId = 'trash-of-an-earlier-record';
+    // A late trash event (of an earlier record with this id): the record is live, so it stays.
     await feeder.handle('test.search.product.record-trashed', {
       entity: 'test.search.Product',
       id,

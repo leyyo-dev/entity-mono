@@ -14,7 +14,7 @@ import { repositories } from './repositories.ts';
 import { entities } from './search.ts';
 
 /** The events of an entity whose records change in search, besides `entity.record-written`. */
-const EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-recovered', 'record-removed'];
+const EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-removed'];
 
 const log = logger.named('leyyo.entity.EntitySearchFeeder');
 
@@ -22,15 +22,15 @@ const log = logger.named('leyyo.entity.EntitySearchFeeder');
  * Keeps the search documents of the records current (`docs/search.md`, section 4): for every
  * write it reads the current record, builds its document and hands it to the hooks that take
  * documents (`entities.hook(...)`), awaited; trashed and removed records leave search, unless the
- * store holds them live again (a late event after a recover). A failure
+ * store holds them live again (a late event after an insert of the same id). A failure
  * rejects, so the broker retries the event and sends it to its dead letter topic at last; events of
  * one record keep their order. The record is read from the store, never from the cache
  * (`Repo.readIn`). An event older than the stored record is skipped: a later one carries the
  * change; a store behind the event (`RecordBehindError`) rejects it, so it comes again.
  *
  * It needs its topics from the hub of `@leyyo/core` (`hub.need('entity', ...)`, mode `shared`: one
- * pod of the service takes each event): `entity.record-written` and the `{entity}.record-trashed`,
- * `.record-recovered` and `.record-removed` of every entity of this service with search fields,
+ * pod of the service takes each event): `entity.record-written` and the `{entity}.record-trashed`
+ * and `.record-removed` of every entity of this service with search fields,
  * also of the repositories made after `start`. The application gives the hub where topics are
  * heard (`hub.useTopics(brokerHubTopics(broker))`).
  *
@@ -157,7 +157,7 @@ export class EntitySearchFeeder implements OutboxHandler, EntityLoop {
       ...(data.isolation === undefined ? {} : { isolation }),
     };
     if (event === 'record-trashed' || event === 'record-removed') {
-      // A record live again (recovered, or inserted again with its id) stays in search: its
+      // A record live again (inserted again with its id) stays in search: its
       // later event put it back, and a late delete must not take it out.
       const state = await repo.stateIn(isolation, data.id);
       if (state !== undefined && state.trashId === undefined) {

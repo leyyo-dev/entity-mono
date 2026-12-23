@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-23)
+
+recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)
+
 ## 0.1.1 (2026-12-23)
 
 entity: on an isolate host started loops run only through tick, which every EntityLoop now has (entity-648)

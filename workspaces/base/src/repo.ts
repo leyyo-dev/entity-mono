@@ -103,7 +103,6 @@ import { RawDeniedError } from './errors/raw-denied.error.ts';
 import { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 import { ReportSyntaxError } from './errors/report-syntax.error.ts';
 import { RevisionConflictError } from './errors/revision-conflict.error.ts';
-import { TrashDeniedError } from './errors/trash-denied.error.ts';
 import { BulkStalledError } from './errors/bulk-stalled.error.ts';
 import { RecordBehindError } from './errors/record-behind.error.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
@@ -198,8 +197,6 @@ export interface RepoOptions {
   readonly store?: string;
   /** The collection of the records. */
   readonly collection: string;
-  /** The collection of the trash records; `trashes` when missing. */
-  readonly trashCollection?: string;
   /** The collection of outbox events; `outbox` when missing (`EntityOutbox` of `@leyyo/entity/outbox` reads it). */
   readonly outboxCollection?: string;
   /** The cache connection, by name; no cache when missing. */
@@ -226,14 +223,12 @@ export interface RepoOptions {
   readonly leyyoOwned?: boolean;
 }
 
-/** Where a repository keeps its records, its trash records and its events, defaults filled in. */
+/** Where a repository keeps its records and its events, defaults filled in. */
 export interface RepoStorage {
   /** The record store, by name. */
   readonly store: string;
   /** The collection of the records (with their unique key documents and id counters). */
   readonly collection: string;
-  /** The collection of the trash records. */
-  readonly trashCollection: string;
   /** The collection of outbox events. */
   readonly outboxCollection: string;
 }
@@ -297,27 +292,6 @@ export interface InternalCondition {
 export interface SetInternalOptions {
   /** The revision the caller read; another one is `RevisionConflictError`. */
   readonly revision?: number;
-}
-
-/**
- * A record in the trash, as `listTrash` gives it: the record (upgraded, as `list` reads it), the
- * trash id that `recover` takes, when it was moved to the trash and by whom (its `updatedAt` and
- * `updatedBy`, which no later job changes).
- */
-export interface TrashedRecord<S> {
-  /** The id of the `trash` call that moved it; `recover` takes it. */
-  readonly trashId: string;
-  /** When it was moved to the trash (ISO 8601, UTC). */
-  readonly deletedAt: string;
-  /** Who moved it to the trash, as stored. */
-  readonly deletedBy: SysUser;
-  /**
-   * It went to the trash with another record (a cascade of `onDelete: 'cascade'`): it comes back
-   * when that record is recovered, and `recover` of its trash id does not find it here.
-   */
-  readonly isCascaded: boolean;
-  /** The record as it was when it was moved. */
-  readonly record: S;
 }
 
 /** Options of `trash` and `remove`. */
@@ -504,12 +478,8 @@ interface DerivedNeeds {
   readonly hasAll: boolean;
 }
 
-/** The lifecycle events of a deletion and of its undoing: what marks, cascades and feeds act on. */
-const DELETE_LIFECYCLE: readonly LifecycleEvent[] = [
-  'record-trashed',
-  'record-recovered',
-  'record-removed',
-];
+/** The lifecycle events of a deletion: what marks, cascades and feeds act on. */
+const DELETE_LIFECYCLE: readonly LifecycleEvent[] = ['record-trashed', 'record-removed'];
 
 /** Every lifecycle event. */
 const LIFECYCLE_EVENTS: readonly LifecycleEvent[] = [
@@ -531,9 +501,6 @@ interface CallerViewer {
   /** Whether the caller sees a field of a class. */
   sees(cls: AnyClass, field: string): boolean;
 }
-
-/** A record `recover` brought back: its id, its new revision, its unique keys and the record. */
-type RestoredRecord = [string, number, UniqueEntry[], EntityDocument];
 
 /** A trash or a remove that was written, for its cache and its `after*` hooks. */
 interface HookedWrite {
@@ -738,13 +705,12 @@ export abstract class Repo<
     return entityMeta.of(this.cls);
   }
 
-  /** Where the records, trash records and events are kept; `entitySchema` plans from it. */
+  /** Where the records and events are kept; `entitySchema` plans from it. */
   get storage(): RepoStorage {
     const o = this._options;
     return {
       store: o.store ?? RECORD_DEFAULT_NAME,
       collection: o.collection,
-      trashCollection: o.trashCollection ?? 'trashes',
       outboxCollection: o.outboxCollection ?? 'outbox',
     };
   }
@@ -1232,17 +1198,15 @@ export abstract class Repo<
   }
 
   /**
-   * A page of the records under `base` (the isolation, or the scope of a view, and "not trashed";
-   * the trash for `listTrash`); see `list`. `iso` is the caller's isolation, which a search text
-   * needs; `undefined` across isolations, where the isolation fields are read with `select` too.
-   * `order` is the sort when the request gives none.
+   * A page of the records under `base` (the isolation, or the scope of a view, and "not
+   * trashed"); see `list`. `iso` is the caller's isolation, which a search text needs; `undefined`
+   * across isolations, where the isolation fields are read with `select` too.
    */
   private async _list(
     base: StoreWhere[],
     request: FilterRequest,
     window: ListWindow,
     iso: readonly string[] | undefined,
-    order: readonly StoreOrder[] = [],
   ): Promise<ListResponse<T>> {
     const where: StoreWhere[] = base;
     const query = (request.query ?? '').trim();
@@ -1265,7 +1229,7 @@ export abstract class Repo<
       return { path: o.name, direction: o.direction };
     });
     const { pageToken } = window;
-    const sorted: StoreOrder[] = asked.length === 0 ? [...order] : asked;
+    const sorted: StoreOrder[] = asked;
     const { limit, offset } = this._window(window);
     const fqn = this.definition.fqn;
     if (pageToken !== undefined) {
@@ -2828,8 +2792,10 @@ export abstract class Repo<
   }
 
   /**
-   * Moves a live record to the trash; returns the trash id, which `recover` takes. Its unique values
-   * become free. A record the query filter of the call (`write`) hides is not found.
+   * Marks a live record deleted (soft delete): no read finds it any more, and `purgeTrash` removes
+   * it for good after the wait of `TrashSettings`. Nothing here brings it back (`prd.11.5`).
+   * Returns the trash id, the id of this delete: the records cascaded with it and the marks in
+   * their owners carry it, and so do the events. Its unique values become free. A record the query filter of the call (`write`) hides is not found.
    * With `options.revision`, a record at another revision is not moved.
    * @throws {RecordNotFoundError}; {RecordActionDeniedError} when the record's state does not allow
    * `delete` (`actionsOf`); {RevisionConflictError} when `options.revision` is not the record's;
@@ -2903,129 +2869,6 @@ export abstract class Repo<
         });
       },
     });
-  }
-
-  /**
-   * Brings back what one `trash` call moved; records trashed by other calls stay. Returns how many
-   * came back.
-   * @throws {RecordNotFoundError} For an unknown trash id, or one with a record the query filter of
-   * the call (`write`) hides (nothing comes back then); {UniqueConflictError} when a unique value
-   * was taken meanwhile (nothing comes back then).
-   */
-  async recover(trashId: string): Promise<number> {
-    this._checkId(trashId, 'trash');
-    const iso = this._iso();
-    const filter = await this._filter('write');
-    const trashCol = this._trashCollection();
-    const trashKey = this._docKey(iso, trashId);
-    let count = 0;
-    const restored: RestoredRecord[] = [];
-    await this._transaction(async (tx) => {
-      const trashRecord = await tx.get(trashCol, trashKey);
-      if (trashRecord?.value['entity'] !== this.definition.fqn) {
-        throw new RecordNotFoundError({ entity: 'trash', id: trashId });
-      }
-      for (const id of trashRecord.value['ids'] as string[]) {
-        const done = await this._recoverOne(tx, iso, id, trashId, false, filter);
-        if (done !== undefined) {
-          restored.push(done);
-          count++;
-        }
-      }
-      await tx.remove(trashCol, trashRecord);
-    });
-    for (const [id, revision, uniques] of restored) {
-      await this._invalidate(iso, id, revision, uniques);
-    }
-    await this._afterRecover(restored, false, trashId);
-    return count;
-  }
-
-  /**
-   * The trash id of a record while it is in the trash, which `recover` takes: a caller that knows
-   * only the record (`POST /:id/recover` of `@leyyo/entity-http`) brings back what the `trash`
-   * call that moved it moved. `undefined` for a live or missing record, and for one the query
-   * filter of the call (`write`) hides, so a hidden record does not show its trash id.
-   */
-  async findTrashId(id: string | number): Promise<string | undefined> {
-    if (!this._isId(String(id))) {
-      return undefined;
-    }
-    const filter = await this._filter('write');
-    const found = await this._recordAt(this._docKey(this._iso(), String(id)));
-    const trashId = found?.value['_trashId'];
-    if (found === undefined || typeof trashId !== 'string') {
-      return undefined;
-    }
-    return this._readable(filter, this._live(found.value)) === undefined ? undefined : trashId;
-  }
-
-  /**
-   * A page of the records in the trash of the caller's isolation, the last trashed first unless
-   * the request sorts otherwise: each with its trash id (which `recover` takes), when and by whom
-   * it was moved (`TrashedRecord`). The filter and the sort take the fields `list` takes; a search
-   * text is refused (the search holds live records only). The query filter of the call (`list`)
-   * applies as in `list`. The trash holds deleted records, so it needs the permission `trash` of the
-   * entity (`<entity FQN>:trash`, no fallback: without a security hook it is refused), like `raw`.
-   * An entity without a trash (`softDelete: false`) has an empty one.
-   * @throws {TrashDeniedError} Without the permission; {InvalidFilterError}, {FilterFieldError} as
-   * in `list`, and for a search text.
-   */
-  async listTrash(
-    request: FilterRequest = {},
-    window: Omit<ListWindow, 'select' | 'scope'> = {},
-  ): Promise<ListResponse<TrashedRecord<StoredRecord<E, T>>>> {
-    const def = this.definition;
-    if (!permissionCheck.has('trash', def.fqn, { fallback: false })) {
-      throw new TrashDeniedError({ entity: def.fqn, permission: `${def.fqn}:trash` });
-    }
-    filterCheck.request(def.fqn, request, this._fieldPolicy());
-    if ((request.query ?? '').trim() !== '') {
-      throw new FilterFieldError({ entity: def.fqn, field: 'query', use: 'search' });
-    }
-    if (!def.hasSoftDelete) {
-      const { limit, offset } = this._window(window);
-      return { items: [], pagination: { limit, offset, total: 0 } };
-    }
-    const iso = this._iso();
-    const base: StoreWhere[] = [
-      ...def.isolation.map((name, i): StoreCondition => ({
-        path: `${name}.id`,
-        op: 'eq',
-        values: [iso[i] ?? ''],
-      })),
-      { path: '_revision', op: 'not-undefined' },
-      { path: '_trashId', op: 'not-undefined' },
-    ];
-    // A trash moves `updatedAt`, so the last trashed come first; `id` keeps the order stable.
-    const page = await this._list(base, request, window, iso, [
-      { path: 'updatedAt', direction: 'desc' },
-      { path: 'id', direction: 'asc' },
-    ]);
-    // The trash records of the page: a record trashed with another one has none of its own here.
-    const trashIds = [...new Set(page.items.map((d) => String(d['_trashId'])))];
-    const found = await this._trashCollection().getMany(trashIds.map((t) => this._docKey(iso, t)));
-    const own = new Map<string, readonly string[]>();
-    found.forEach((r, i) => {
-      const trashId = trashIds[i];
-      if (r !== undefined && trashId !== undefined && r.value['entity'] === def.fqn) {
-        own.set(trashId, (r.value['ids'] as unknown[]).map(String));
-      }
-    });
-    return {
-      items: page.items.map((doc) => {
-        const trashId = String(doc['_trashId']);
-        const id = scalar(doc['id']);
-        return {
-          trashId,
-          deletedAt: String(doc['updatedAt']),
-          deletedBy: doc['updatedBy'] ?? {},
-          isCascaded: own.get(trashId)?.includes(id) !== true,
-          record: this._stored(doc),
-        };
-      }),
-      pagination: page.pagination,
-    };
   }
 
   /**
@@ -3709,70 +3552,53 @@ export abstract class Repo<
   }
 
   /**
-   * Removes for good the records trashed before `before` (by default the retention of the
-   * entity, else of `TrashSettings`), in every isolation, with their trash records; records
-   * cascaded with them follow through `entity.record-removed`. A record recovered or trashed again
-   * since stays. `EntityWorker` runs it at intervals. Returns how many trash records it purged.
-   * It has no offset: every round reads the oldest trash records again and removes what it read,
-   * so a trash record another pod purges meanwhile moves none out of reach.
+   * Removes for good the records marked deleted before `before` (by default the wait of the
+   * entity, `trashRetentionMs`, else of `TrashSettings`), in every isolation: each by its own
+   * time of deletion (`updatedAt`, which the mark writes and no later write of a marked record
+   * moves), a cascaded record too. The owners of a removed record follow through
+   * `{entity}.record-removed`. `EntityWorker` and `EntityTrash` run it at intervals. Returns how
+   * many records it removed. It has no offset: every round reads the marked records again and
+   * removes what it read, so a record another pod purges meanwhile moves none out of reach.
    */
   async purgeTrash(before?: Date | string, options: BulkOptions = {}): Promise<number> {
     const def = this.definition;
     if (!def.hasSoftDelete) {
       return 0;
     }
-    const days = def.trashRetentionDays ?? settings.get(TrashSettings).retentionDays;
+    const waitMs = Math.max(0, def.trashRetentionMs ?? settings.get(TrashSettings).retentionMs);
     const cutoff =
       before === undefined
-        ? new Date(Date.now() - days * 86_400_000).toISOString()
+        ? new Date(Date.now() - waitMs).toISOString()
         : new Date(before).toISOString();
-    const col = this._trashCollection();
-    let count = 0;
-    for (;;) {
-      this._checkStop(options);
-      const records = await col.find({
-        where: [
-          { path: 'entity', op: 'eq', values: [def.fqn] },
-          { path: 'createdAt', op: 'lt', values: [cutoff] },
-        ],
-        orderBy: [{ path: 'createdAt', direction: 'asc' }],
-        limit: options.batchSize ?? 500,
-        isConsistent: true,
-      });
-      if (records.length === 0) {
-        return count;
-      }
-      for (const r of records) {
-        this._checkStop(options);
-        const iso = this._isoOf(r.value);
-        const trashId = scalar(r.value['id']);
-        for (const id of r.value['ids'] as string[]) {
-          await this._removeIn(iso, id, trashId, true);
-        }
-        await col.remove(r.key).catch((e: unknown) => {
-          // Another worker purged it meanwhile.
-          if (!(e instanceof StoreMissingError)) {
-            throw e;
-          }
-        });
-        count++;
-      }
-      await this._pause(options);
-    }
+    return this._bulk(
+      [
+        { path: '_trashId', op: 'not-undefined' },
+        { path: 'updatedAt', op: 'lt', values: [cutoff] },
+      ],
+      options,
+      async (r) =>
+        // Only while it is in the trash it was read in.
+        (await this._removeIn(
+          this._isoOf(r.value),
+          scalar(r.value['id']),
+          scalar(r.value['_trashId']),
+          true,
+        ))
+          ? 'done'
+          : 'skip',
+    );
   }
 
   /**
    * A bulk job of `EntityWorker` for a relation with `onDelete: 'mark'`: gives the ref at
-   * `field` of every owner the source's trash id, or takes it away again (`isMarked` false, after a
-   * recover); in a list (a `many` relation) only the refs of the source. Returns how many
-   * owners changed.
+   * `field` of every owner the source's trash id; in a list (a `many` relation) only the refs of
+   * the source. Returns how many owners changed.
    */
   async markOwners(
     field: string,
     sourceId: string,
     isolation: EntityIsolation,
     trashId: string,
-    isMarked: boolean,
     options: BulkOptions = {},
   ): Promise<number> {
     const hops = [{ field, isMany: this.definition.fields.get(field)?.relation?.isMany === true }];
@@ -3781,31 +3607,19 @@ export abstract class Repo<
         ...this._isoConditions(isolation),
         ...this._nest(hops, (at) => [
           { path: at('id'), op: 'eq', values: [sourceId] },
-          isMarked
-            ? { path: at('_trashId'), op: 'undefined' }
-            : { path: at('_trashId'), op: 'eq', values: [trashId] },
+          { path: at('_trashId'), op: 'undefined' },
         ]),
       ],
       options,
-      (r) =>
-        this._rewrite(r, hops, sourceId, (current) => {
-          const next = { ...current };
-          if (isMarked) {
-            next['_trashId'] = trashId;
-          } else if (next['_trashId'] === trashId) {
-            delete next['_trashId'];
-          }
-          return next;
-        }),
+      (r) => this._rewrite(r, hops, sourceId, (current) => ({ ...current, _trashId: trashId })),
     );
   }
 
   /**
    * A bulk job of `EntityWorker` for a relation with `onDelete: 'cascade'`: the owners whose
-   * `field` is the source go to the trash with the source's trash id, come back with it, or are
-   * deleted for good with it. Each owner writes its own events, so a cascade goes on down the
-   * graph. An owner that cannot come back (a unique value taken meanwhile) stays in the trash and
-   * is logged. For a polymorphic parent (entity-827) `sourceId` is the URN of the source
+   * `field` is the source go to the trash with the source's trash id, or are deleted for good
+   * with it. Each owner writes its own events, so a cascade goes on down the graph. For a
+   * polymorphic parent (entity-827) `sourceId` is the URN of the source
    * (`polymorphicParents.urnOf`) and the owners are those whose `field` equals it. Returns how many
    * owners changed.
    */
@@ -3832,43 +3646,12 @@ export abstract class Repo<
     if (trashId === undefined) {
       return 0;
     }
-    if (action === 'trash') {
-      where.push({ path: '_trashId', op: 'undefined' });
-      return this._bulk(where, options, async (r) =>
-        (await this._trashIn(this._isoOf(r.value), scalar(r.value['id']), trashId, false))
-          ? 'done'
-          : 'skip',
-      );
-    }
-    where.push({ path: '_trashId', op: 'eq', values: [trashId] });
-    return this._bulk(where, options, async (r) => {
-      const iso = this._isoOf(r.value);
-      const id = scalar(r.value['id']);
-      let done: RestoredRecord | undefined;
-      try {
-        await this._transaction(async (tx) => {
-          done = await this._recoverOne(tx, iso, id, trashId, true);
-        });
-      } catch (e) {
-        if (e instanceof UniqueConflictError) {
-          log.warn('a cascaded record stays in the trash', {
-            entity: this.definition.fqn,
-            id,
-            trashId,
-          });
-          return 'skip';
-        }
-        throw e;
-      }
-      const restored: RestoredRecord | undefined = done;
-      if (restored === undefined) {
-        return 'skip';
-      }
-      const [restoredId, revision, uniques] = restored;
-      await this._invalidate(iso, restoredId, revision, uniques);
-      await this._afterRecover([restored], true, trashId);
-      return 'done';
-    });
+    where.push({ path: '_trashId', op: 'undefined' });
+    return this._bulk(where, options, async (r) =>
+      (await this._trashIn(this._isoOf(r.value), scalar(r.value['id']), trashId, false))
+        ? 'done'
+        : 'skip',
+    );
   }
 
   // endregion
@@ -4675,12 +4458,6 @@ export abstract class Repo<
   /** Runs after a record was moved to the trash, with the record as trashed. */
   protected afterTrash?(doc: T, ctx: RecordHookContext): void | Promise<void>;
 
-  /** Runs in the transaction of a recover, with a copy of the trashed record; may throw. */
-  protected beforeRecover?(doc: T, ctx: RecordBeforeHookContext): void | Promise<void>;
-
-  /** Runs after a record came back from the trash, with the record as live again. */
-  protected afterRecover?(doc: T, ctx: RecordHookContext): void | Promise<void>;
-
   /** Runs in the transaction of a remove, with a copy of the record; may throw to refuse it. */
   protected beforeRemove?(doc: T, ctx: RecordBeforeHookContext): void | Promise<void>;
 
@@ -4844,18 +4621,6 @@ export abstract class Repo<
     }
   }
 
-  /** Runs `afterRecover` for the records a recover brought back. */
-  private async _afterRecover(
-    restored: readonly RestoredRecord[],
-    isSystem: boolean,
-    trashId: string,
-  ): Promise<void> {
-    const ctx = this._afterContext(isSystem, trashId);
-    for (const [id, , , record] of restored) {
-      await this._after('afterRecover', id, (h) => h.afterRecover?.(record as T, ctx));
-    }
-  }
-
   /** The relations and enums of the entity, each with the ref shape below it. */
   private _ownShape(): RefShape {
     const shape: Record<string, RefNode> = {};
@@ -4928,8 +4693,8 @@ export abstract class Repo<
   }
 
   /**
-   * Moves a live record to the trash in a transaction of its own; `isFirst` writes the trash record
-   * (a cascaded record shares its source's). Returns false when there is no live record, or the
+   * Marks a live record deleted in a transaction of its own; `isFirst` for the record of the call
+   * (a cascaded record carries its source's trash id and is the system's write). Returns false when there is no live record, or the
    * query filter's answer (`filter`, a caller's trash) hides it. An `expected` revision other than
    * the record's is `RevisionConflictError`.
    */
@@ -4942,7 +4707,6 @@ export abstract class Repo<
     action?: string,
     expected?: number,
   ): Promise<boolean> {
-    const def = this.definition;
     const col = this._collection();
     const now = new Date().toISOString();
     const user = this._user();
@@ -4978,18 +4742,6 @@ export abstract class Repo<
       this._writeParts(next);
       await tx.replace(col, read, this._sealed(next));
       await this._removeKeys(tx, uniques);
-      if (isFirst) {
-        const record: EntityDocument = {
-          id: trashId,
-          entity: def.fqn,
-          ids: [id],
-          count: 1,
-          createdAt: now,
-          createdBy: user,
-        };
-        def.isolation.forEach((name, i) => (record[name] = { id: iso[i] }));
-        await tx.insert(this._trashCollection(), this._docKey(iso, trashId), record);
-      }
       const emit = this._emitter(tx, iso, revision);
       await emit(this._lifecycle('record-trashed', iso, next, { trashId, isSystem: !isFirst }));
       await emit(this._lookupEvent(iso, { ...current, _revision: revision }));
@@ -5004,55 +4756,6 @@ export abstract class Repo<
     const afterCtx = this._afterContext(done.isSystem, trashId);
     await this._after('afterTrash', id, (h) => h.afterTrash?.(done.record as T, afterCtx));
     return true;
-  }
-
-  /**
-   * Brings one record of the trash id back, inside the caller's transaction; `isSystem` for a
-   * cascade.
-   * @throws {RecordNotFoundError} of the trash id when the query filter's answer (`filter`, a
-   * caller's recover) hides the record, so the transaction brings nothing back.
-   */
-  private async _recoverOne(
-    tx: StoreTransaction,
-    iso: readonly string[],
-    id: string,
-    trashId: string,
-    isSystem: boolean,
-    filter?: QueryFilterAnswer,
-  ): Promise<RestoredRecord | undefined> {
-    const col = this._collection();
-    const read = await tx.get(col, this._docKey(iso, id));
-    if (read?.value['_trashId'] !== trashId) {
-      return undefined;
-    }
-    const next: EntityDocument = { ...this._live(read.value) };
-    if (this._readable(filter, next as T) === undefined) {
-      throw new RecordNotFoundError({ entity: 'trash', id: trashId });
-    }
-    const [ctx, works] = this._beforeContext(isSystem, trashId);
-    if (this._hasHook('beforeRecover')) {
-      const copy = structuredClone(next) as T;
-      await this._before((h) => h.beforeRecover?.(copy, ctx));
-    }
-    delete next['_trashId'];
-    const revision = (next['_revision'] as number) + 1;
-    Object.assign(next, {
-      updatedAt: new Date().toISOString(),
-      updatedBy: this._user(),
-      _revision: revision,
-    });
-    this._writeParts(next);
-    await tx.replace(col, read, this._sealed(next));
-    const uniques = this._uniques(next, iso);
-    for (const u of this._keyed(uniques)) {
-      await this._claim(tx, col, u.key, { id }, u.field);
-    }
-    const emit = this._emitter(tx, iso, revision);
-    await emit(this._lifecycle('record-recovered', iso, next, { trashId, isSystem }));
-    // Its lookup is back: a pod or a service that kept it as "not found" forgets that (entity-26).
-    await emit(this._lookupEvent(iso, next));
-    await this._runWorks(tx, works);
-    return [id, revision, uniques, next];
   }
 
   /**
@@ -5103,14 +4806,14 @@ export abstract class Repo<
           'record-removed',
           iso,
           { ...read.value, _revision: revision },
-          { isSystem },
+          { isSystem, isStored: true },
         ),
       );
       // A record that was in the trash has no lookup any more.
       if (read.value['_trashId'] === undefined) {
         await emit(this._lookupEvent(iso, { ...read.value, _revision: revision }));
       }
-      // Its files go with it; a trashed record kept them, so it can be recovered.
+      // Its files go with it; a trashed record kept them until now.
       await emit(
         this._filesEvent(
           iso,
@@ -5811,7 +5514,7 @@ export abstract class Repo<
 
   /**
    * `{entity}.lookup-changed` about a record (an update that changes its lookup, a trash, a remove,
-   * a recover, an insert of a given id: entity-26) when `RelationSettings.lookupEvents` is on (off by default), so every pod of every
+   * an insert of a given id: entity-26) when `RelationSettings.lookupEvents` is on (off by default), so every pod of every
    * service holding its lookups clears its local and shared lookup cache for it
    * (`EntityLookupListener`); else `undefined`. Keyed by the record's URN, like every event.
    */
@@ -5858,10 +5561,11 @@ export abstract class Repo<
 
   /**
    * A lifecycle event of a record (`{entity}.record-created`, `.record-updated`, `.record-trashed`,
-   * `.record-recovered`, `.record-removed`): its identity and revision, when, who, whether the
-   * system wrote it, and for a create or an update the `@InHistory` values (`_historyValues`); an
-   * update also names the fields that changed from `before`. `doc` and `before` are the record as
-   * the code sees it (encrypted fields in clear). `undefined` when nothing reads the event
+   * `.record-removed`): its identity and revision, when, who, whether the system wrote it, and the
+   * `@InHistory` values (`_historyValues`): of a create those written, of an update those changed,
+   * of a trash and a remove those the record held. An update also names the fields that changed
+   * from `before`. `doc` and `before` are the record as the code sees it (encrypted fields in
+   * clear); `isStored` for a `doc` as stored, which is opened only when its values go. `undefined` when nothing reads the event
    * (`hasLifecycle`), and for an entity a leyyo package ships (`leyyoOwned`): a broker refuses
    * its `leyyo.` topics. The values only when a reader keeps a history
    * (`entities.hook({ lifecycle: { hasValues: true } })`).
@@ -5876,6 +5580,7 @@ export abstract class Repo<
       readonly isSystem: boolean;
       readonly before?: EntityDocument;
       readonly trashId?: string;
+      readonly isStored?: boolean;
     },
   ): OutboxDraft | undefined {
     // Without a reader nothing is written, compared, copied or protected (`hasLifecycle`).
@@ -5888,8 +5593,11 @@ export abstract class Repo<
         ? this._changedFields(before, doc)
         : undefined;
     // The values only for a reader that keeps a history.
+    const isDelete = event === 'record-trashed' || event === 'record-removed';
     const hasValues =
-      (event === 'record-created' || (event === 'record-updated' && before !== undefined)) &&
+      (event === 'record-created' ||
+        (event === 'record-updated' && before !== undefined) ||
+        isDelete) &&
       entities.$leyyo.hasHistory(this.definition.fqn);
     if (hasValues) {
       this._assertHistory();
@@ -5898,7 +5606,15 @@ export abstract class Repo<
       ? undefined
       : event === 'record-created'
         ? this._historyValues(iso, undefined, doc, undefined)
-        : this._historyValues(iso, before, doc, fields);
+        : isDelete
+          ? // What the record held when it went, so a reader may keep what was deleted.
+            this._historyValues(
+              iso,
+              options.isStored === true ? this._opened(doc) : doc,
+              undefined,
+              undefined,
+            )
+          : this._historyValues(iso, before, doc, fields);
     const rollupOwners = this._rollupOwners(doc, before);
     return this._event(this._eventTopic(event), iso, doc, {
       ...(trashId === undefined ? {} : { trashId }),
@@ -6041,21 +5757,24 @@ export abstract class Repo<
   }
 
   /**
-   * The values of the `@InHistory` fields a lifecycle event carries: of a create those written, of
-   * an update those among `changed`, before and after. A `@Pii` or `@Encrypted` field's values go
+   * The values of the `@InHistory` fields a lifecycle event carries: of a create those written
+   * (`after`), of an update those among `changed`, before and after, of a trash and a remove
+   * (no `after`) those the record held (`before`). A `@Pii` or `@Encrypted` field's values go
    * as payloads of `@leyyo/protect` (`encryptedFields.protectHistory`).
    */
   private _historyValues(
     iso: readonly string[],
     before: EntityDocument | undefined,
-    after: EntityDocument,
+    after: EntityDocument | undefined,
     changed: readonly string[] | undefined,
   ): Record<string, HistoryValue> {
     const def = this.definition;
     const { names, protectedNames } = encryptedFields.historyOf(this.cls, def);
     const out: Record<string, HistoryValue> = {};
     for (const name of names) {
-      if (changed !== undefined ? !changed.includes(name) : after[name] === undefined) {
+      if (
+        changed !== undefined ? !changed.includes(name) : (after ?? before)?.[name] === undefined
+      ) {
         continue;
       }
       const isProtected = protectedNames.has(name);
@@ -6064,7 +5783,7 @@ export abstract class Repo<
           ? encryptedFields.protectHistory(def, iso, name, value)
           : structuredClone(value);
       const old = before?.[name];
-      const now = after[name];
+      const now = after?.[name];
       out[name] = {
         ...(old === undefined ? {} : { before: carry(old) }),
         ...(now === undefined ? {} : { after: carry(now) }),
@@ -6150,7 +5869,7 @@ export abstract class Repo<
 
   /**
    * The document store; checked once per store that it has transactions, since records are
-   * written with their unique keys, trash records and outbox events in one.
+   * written with their unique keys and outbox events in one.
    * @throws {DeveloperError} `leyyo.entity.no-transactions` when the store has none.
    */
   private _store(): RecordStore {
@@ -6166,7 +5885,7 @@ export abstract class Repo<
             entity: this.definition.fqn,
             store: store.name,
             driver: store.tech,
-            hint: 'A write keeps the record, its unique keys, trash records and outbox events together in one transaction.',
+            hint: 'A write keeps the record, its unique keys and outbox events together in one transaction.',
             fix: 'Point the repository (its store option) at a record store whose driver has transactions; the README of the driver says which have them.',
           },
         );
@@ -6179,10 +5898,6 @@ export abstract class Repo<
   private _collection(): StoreCollection {
     this._verify();
     return this._store().collection(this._options.collection);
-  }
-
-  private _trashCollection(): StoreCollection {
-    return this._store().collection(this._options.trashCollection ?? 'trashes');
   }
 
   private _cache(): CacheBase | undefined {
@@ -8137,7 +7852,7 @@ export abstract class Repo<
   ): [T | undefined, Promise<void>] {
     const key = this._cacheKey(iso, '@', id);
     if (record === undefined || record.value['_trashId'] !== undefined) {
-      // Under the revision read (0 for none), like a record: an insert or a recover that
+      // Under the revision read (0 for none), like a record: an insert that
       // retired the key meanwhile wins, so "not found" never outlives the record's arrival.
       const revision = record === undefined ? 0 : (record.value['_revision'] as number);
       return [undefined, this._cacheGuarded(key, NEGATIVE, revision, NEGATIVE_TTL)];

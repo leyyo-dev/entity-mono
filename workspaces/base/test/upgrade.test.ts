@@ -101,7 +101,7 @@ async function settle(): Promise<void> {
 }
 
 beforeAll(async () => {
-  closeStores = await openStores(['items', 'notes', 'memos', 'outbox', 'trashes'], 'upgrade');
+  closeStores = await openStores(['items', 'notes', 'memos', 'outbox'], 'upgrade');
   col = recordStores.get().collection('items');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
@@ -132,7 +132,8 @@ afterAll(async () => {
 
 describe('upgrade of stored records', () => {
   test('[entity-t406] a worker that starts asks for it, and a worker of the group upgrades every isolation', async () => {
-    const worker = new EntityWorker({ batchSize: 2 });
+    // Without its purge: the stored records are of January, long past the wait of a marked one.
+    const worker = new EntityWorker({ batchSize: 2, purgesTrash: false });
     await worker.start();
     await settle();
     await worker.stop();

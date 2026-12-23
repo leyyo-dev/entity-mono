@@ -49,7 +49,6 @@ class SuiteBasketRepo extends Repo {
     super(SuiteBasket, {
       store: col.store.name,
       collection: col.name,
-      trashCollection: col.name,
       outboxCollection: col.name,
       leyyoOwned: true,
     });
@@ -96,7 +95,6 @@ class SuiteAlbumRepo extends Repo {
     super(SuiteAlbum, {
       store: col.store.name,
       collection: col.name,
-      trashCollection: col.name,
       outboxCollection: col.name,
       leyyoOwned: true,
     });

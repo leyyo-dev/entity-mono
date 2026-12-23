@@ -83,7 +83,7 @@ async function settle(): Promise<void> {
 }
 
 beforeAll(async () => {
-  closeStores = await openStores(['sales', 'baskets', 'basket_items', 'outbox', 'trashes'], 'refs');
+  closeStores = await openStores(['sales', 'baskets', 'basket_items', 'outbox'], 'refs');
   col = recordStores.get().collection('sales');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
@@ -295,46 +295,36 @@ describe('trash purge', () => {
     await settle();
     const items = recordStores.get().collection('basket_items');
     assert.notEqual((await items.get('t1::i1'))?.value['_trashId'], undefined);
-    // Within the retention (30 days) nothing goes.
+    // Within the wait (5 minutes) nothing goes.
     assert.equal(await baskets.purgeTrash(), 0);
     assert.equal(await baskets.purgeTrash(new Date(Date.now() + 1000)), 1);
     await settle();
     assert.equal(await recordStores.get().collection('baskets').get('t1::b1'), undefined);
     assert.equal(await items.get('t1::i1'), undefined);
-    assert.equal(
-      await recordStores.get().collection('trashes').count([], { isConsistent: true }),
-      0,
-    );
     await worker.stop();
   });
 
-  test('[entity-t246] a record recovered or trashed again since stays', async () => {
+  test('[entity-t246] a record marked after the cutoff stays; each goes by its own time of deletion', async () => {
     await baskets.insert({ id: 'b2' });
-    const first = await baskets.trash('b2');
-    await baskets.recover(first);
+    await baskets.trash('b2');
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await baskets.insert({ id: 'b3' });
     await baskets.trash('b3');
-    const later = new Date(Date.now() + 1000);
-    // A trash record whose record moved on to another trash.
-    await recordStores
-      .get()
-      .collection('trashes')
-      .insert('t1::old', {
-        id: 'old',
-        entity: 'test.refs.Basket',
-        ids: ['b3'],
-        count: 1,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        tenant: { id: 't1' },
-      });
-    assert.equal(await baskets.purgeTrash('2026-02-01T00:00:00.000Z'), 1);
-    assert.equal((await baskets.find('b2'))?.['id'], 'b2');
-    assert.notEqual(await recordStores.get().collection('baskets').get('t1::b3'), undefined);
+    const col = recordStores.get().collection('baskets');
+    // Both were marked after the cutoff.
+    assert.equal(await baskets.purgeTrash('2026-02-01T00:00:00.000Z'), 0);
+    assert.notEqual(await col.get('t1::b2'), undefined);
     const worker = new EntityWorker();
     await worker.start();
     await worker.stop();
     assert.equal(await worker.purgeTrash(), 0);
-    assert.equal(await baskets.purgeTrash(later), 1);
-    assert.equal(await recordStores.get().collection('baskets').get('t1::b3'), undefined);
+    // A cutoff between the two marks takes the first only.
+    const between = String((await col.get('t1::b3'))?.value['updatedAt']);
+    assert.notEqual((await col.get('t1::b2'))?.value['updatedAt'], between);
+    assert.equal(await baskets.purgeTrash(between), 1);
+    assert.equal(await col.get('t1::b2'), undefined);
+    assert.notEqual(await col.get('t1::b3'), undefined);
+    assert.equal(await baskets.purgeTrash(new Date(Date.now() + 1000)), 1);
+    assert.equal(await col.get('t1::b3'), undefined);
   });
 });

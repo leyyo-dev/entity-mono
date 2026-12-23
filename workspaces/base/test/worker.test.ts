@@ -6,7 +6,6 @@ import {
   hub,
   isolateBackgroundWorkHost,
   nodeBackgroundWorkHost,
-  permissionCheck,
   settings,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -191,17 +190,7 @@ let worker: EntityWorker;
 
 beforeAll(async () => {
   closeStores = await openStores(
-    [
-      'countries',
-      'brands',
-      'products',
-      'orders',
-      'order_lines',
-      'shops',
-      'malls',
-      'trashes',
-      'outbox',
-    ],
+    ['countries', 'brands', 'products', 'orders', 'order_lines', 'shops', 'malls', 'outbox'],
     'worker',
   );
   broker = BrokerMemory.create().configure({}).attach();
@@ -264,7 +253,7 @@ describe('propagation', () => {
 });
 
 describe('mark', () => {
-  test('[entity-t412] a trashed source marks its owners, and recover takes the mark away', async () => {
+  test('[entity-t412] a trashed source marks its owners', async () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
@@ -274,11 +263,6 @@ describe('mark', () => {
       id: brand['id'],
       _trashId: trashId,
     });
-
-    await brands.recover(trashId);
-    await settle(broker);
-    const after = await products.get(product['id'] as string);
-    testMatch.same(after['brand'], { id: brand['id'], country: brand['country'] });
   });
 });
 
@@ -298,7 +282,7 @@ describe('cascade', () => {
     testMatch.like(await lines.find(line['id'] as string), { code: 'L-iso' });
   });
 
-  test('[entity-t413] the lines follow their order to the trash, back, and away', async () => {
+  test('[entity-t413] the lines follow their order to the trash and away', async () => {
     tenant = 't1';
     const order = await orders.insert({});
     const made: EntityDocument[] = [];
@@ -313,50 +297,22 @@ describe('cascade', () => {
       await lines.getMany(ids),
       ids.map(() => undefined),
     );
+    // Marked with the trash id of their order, each still stored.
+    for (const id of ids) {
+      testMatch.like(await lines.stateIn({ tenant: 't1' }, id), { trashId });
+    }
     // Their unique values are free while they are in the trash.
     const other = await orders.insert({});
     const taken = await lines.insert({ code: 'L-0', order: { id: other['id'] } });
 
-    await orders.recover(trashId);
-    await settle(broker);
-    const back = await lines.getMany(ids);
-    testMatch.same(
-      back.map((l) => l?.['id']),
-      [undefined, ...ids.slice(1)],
-    );
-
-    await lines.remove(taken['id'] as string);
     await orders.remove(order['id'] as string);
     await settle(broker);
-    assert.equal(await lines.find(ids[1] ?? ''), undefined);
-    await assert.rejects(lines.recover(trashId));
-  });
-
-  test("[entity-t784] the trash of the lines lists those an order took with it as cascaded, under the order's trash id", async () => {
-    tenant = 't1';
-    permissionCheck.use((action) => action === 'trash');
-    try {
-      const order = await orders.insert({});
-      const line = await lines.insert({ code: 'L-listed', order: { id: order['id'] } });
-      const trashId = await orders.trash(order['id'] as string);
-      await settle(broker);
-      const byId = (id: unknown): { where: { name: string; op: 'eq'; values: string[] }[] } => ({
-        where: [{ name: 'id', op: 'eq', values: [String(id)] }],
-      });
-      testMatch.like((await orders.listTrash(byId(order['id']), { isConsistent: true })).items, [
-        { trashId, isCascaded: false, record: { id: order['id'] } },
-      ]);
-      testMatch.like((await lines.listTrash(byId(line['id']), { isConsistent: true })).items, [
-        { trashId, isCascaded: true, record: { id: line['id'], code: 'L-listed' } },
-      ]);
-      // It comes back with its order, not by its own trash id.
-      await assert.rejects(lines.recover(trashId));
-      await orders.recover(trashId);
-      await settle(broker);
-      testMatch.like(await lines.find(line['id'] as string), { code: 'L-listed' });
-    } finally {
-      permissionCheck.$testReset();
+    for (const id of ids) {
+      assert.equal(await lines.stateIn({ tenant: 't1' }, id), undefined);
     }
+    // The line of another order stays.
+    testMatch.like(await lines.find(taken['id'] as string), { code: 'L-0' });
+    await lines.remove(taken['id'] as string);
   });
 });
 
@@ -385,19 +341,14 @@ describe('lists', () => {
     ]);
   });
 
-  test('[entity-t415] a trashed source marks only its own element of a list, and recover unmarks it', async () => {
+  test('[entity-t415] a trashed source marks only its own element of a list', async () => {
     tenant = 't1';
-    const shop = await shops.insert({ countries: [{ id: 'FR' }, { id: 'DE' }] });
-    const trashId = await countries.trash('FR');
+    await countries.insert({ id: 'IT', region: { id: 'europe' } });
+    const shop = await shops.insert({ countries: [{ id: 'IT' }, { id: 'DE' }] });
+    const trashId = await countries.trash('IT');
     await settle(broker);
     testMatch.same((await shops.get(shop['id'] as string))['countries'], [
-      { id: 'FR', region: { id: 'europe' }, _trashId: trashId },
-      { id: 'DE', region: { id: 'asia' } },
-    ]);
-    await countries.recover(trashId);
-    await settle(broker);
-    testMatch.same((await shops.get(shop['id'] as string))['countries'], [
-      { id: 'FR', region: { id: 'europe' } },
+      { id: 'IT', region: { id: 'europe' }, _trashId: trashId },
       { id: 'DE', region: { id: 'asia' } },
     ]);
   });
@@ -446,7 +397,7 @@ describe('topics', () => {
       assert.ok(topics.includes(`test.worker.${source}.ref-changed`));
     }
     for (const source of ['country', 'brand', 'order']) {
-      for (const event of ['record-trashed', 'record-recovered', 'record-removed']) {
+      for (const event of ['record-trashed', 'record-removed']) {
         assert.ok(topics.includes(`test.worker.${source}.${event}`));
       }
     }
@@ -475,26 +426,92 @@ describe('topics', () => {
 });
 
 describe('stale events, stalls and stops', () => {
-  test('[entity-t418] a record-trashed that comes again after the recover leaves the owners unmarked', async () => {
+  test('[entity-t418] a record-trashed that comes for a source the store holds live leaves the owners unmarked', async () => {
     tenant = 't1';
     const brand = await brands.insert({ country: { id: 'TR' } });
     const product = await products.insert({ brand: { id: brand['id'] } });
-    const trashId = await brands.trash(brand['id'] as string);
     await settle(broker);
-    await brands.recover(trashId);
-    await settle(broker);
-    // The trash event once more, late (a redelivery): the brand is live, so nothing is marked.
+    // A late trash event (of an earlier record with this id): the brand is live, so nothing is marked.
     await worker.handle('test.worker.brand.record-trashed', {
       entity: 'test.worker.Brand',
       id: brand['id'] as string,
       revision: 2,
       isolation: { tenant: 't1' },
-      trashId,
+      trashId: 'trash-of-an-earlier-record',
     });
     testMatch.same((await products.get(product['id'] as string))['brand'], {
       id: brand['id'],
       country: brand['country'],
     });
+  });
+
+  test('[entity-t1053] a purge that removes the source before its trash event was handled still marks the owners; the mark stays after the remove', async () => {
+    tenant = 't1';
+    const brand = await brands.insert({ country: { id: 'TR' } });
+    const product = await products.insert({ brand: { id: brand['id'] } });
+    await settle(broker);
+    const trashId = await brands.trash(brand['id'] as string);
+    // The wait of the purge is minutes: it may come before the worker took the event.
+    assert.ok((await brands.purgeTrash(new Date(Date.now() + 60_000))) >= 1);
+    assert.equal(await brands.stateIn({ tenant: 't1' }, brand['id'] as string), undefined);
+    testMatch.same((await products.get(product['id'] as string))['brand'], {
+      id: brand['id'],
+      country: brand['country'],
+    });
+    // record-trashed, then record-removed, in the order they were written.
+    await settle(broker);
+    testMatch.like((await products.get(product['id'] as string))['brand'], {
+      id: brand['id'],
+      _trashId: trashId,
+    });
+  });
+
+  test('[entity-t1054] a purge that removes the source before its trash event was handled still cascades: the owners are trashed, then removed', async () => {
+    tenant = 't1';
+    const order = await orders.insert({});
+    const line = await lines.insert({ code: 'L-early', order: { id: order['id'] } });
+    await settle(broker);
+    const trashId = await orders.trash(order['id'] as string);
+    assert.ok((await orders.purgeTrash(new Date(Date.now() + 60_000))) >= 1);
+    // The order is gone, its line still live: no job ran yet.
+    assert.equal(await orders.stateIn({ tenant: 't1' }, order['id'] as string), undefined);
+    testMatch.like(await lines.find(line['id'] as string), { code: 'L-early' });
+    // The trash event alone: the line is marked with the order's trash id, though the order is gone.
+    await worker.handle('test.worker.order.record-trashed', {
+      entity: 'test.worker.Order',
+      id: order['id'] as string,
+      revision: 2,
+      isolation: { tenant: 't1' },
+      trashId,
+    });
+    testMatch.like(await lines.stateIn({ tenant: 't1' }, line['id'] as string), { trashId });
+    // The remove event that follows it takes the line away.
+    await settle(broker);
+    assert.equal(await lines.stateIn({ tenant: 't1' }, line['id'] as string), undefined);
+  });
+
+  test('[entity-t1055] a marked record waits 5 minutes by default, a round comes every minute; the wait is a setting', async () => {
+    tenant = 't1';
+    testMatch.like(settings.get(TrashSettings), { retentionMs: 300_000, intervalMs: 60_000 });
+    const order = await orders.insert({});
+    const id = order['id'] as string;
+    await orders.trash(id);
+    await settle(broker);
+    await testTool.settle(5);
+    assert.equal(await orders.purgeTrash(), 0);
+    assert.notEqual(await orders.stateIn({ tenant: 't1' }, id), undefined);
+    settings.$testSet(TrashSettings, { retentionMs: 3_600_000 });
+    try {
+      // Marked less than an hour ago, though past the default.
+      assert.equal(await orders.purgeTrash(new Date(Date.now() - 3_600_000)), 0);
+      assert.equal(await orders.purgeTrash(), 0);
+      settings.$testSet(TrashSettings, { retentionMs: 0 });
+      assert.ok((await orders.purgeTrash()) >= 1);
+      assert.equal(await orders.stateIn({ tenant: 't1' }, id), undefined);
+    } finally {
+      settings.$testReset();
+    }
+    await settle(broker);
   });
 
   test('[entity-t419] a bulk job that only meets concurrent writes fails with BulkStalledError, without the store key', async () => {
@@ -503,7 +520,7 @@ describe('stale events, stalls and stops', () => {
     const product = await products.insert({ brand: { id: brand['id'] } });
     const restore = conflictOn(() => true);
     const error = await testTool.rejectionOf(
-      products.markOwners('brand', brand['id'] as string, { tenant: 't1' }, 'trash-x', true, {
+      products.markOwners('brand', brand['id'] as string, { tenant: 't1' }, 'trash-x', {
         batchSize: 1,
       }),
     );
@@ -519,25 +536,28 @@ describe('stale events, stalls and stops', () => {
     for (let i = 0; i < 3; i++) {
       await orders.trash((await orders.insert({}))['id'] as string);
     }
-    const trash = recordStores.get().collection('trashes');
+    const marked = recordStores.get().collection('orders');
     const waiting = (): Promise<number> =>
-      trash.count([{ path: 'entity', op: 'eq', values: ['test.worker.Order'] }]);
+      marked.count([{ path: '_trashId', op: 'not-undefined' }], { isConsistent: true });
     const before = await waiting();
-    settings.$testSet(TrashSettings, { retentionDays: 0 });
-    // The cutoff is `createdAt < now`: let the clock pass the last trash record.
+    settings.$testSet(TrashSettings, { retentionMs: 0 });
+    // The cutoff is `updatedAt < now`: let the clock pass the last mark.
     await testTool.settle(5);
     const stopping = new EntityWorker({ purgesTrash: false, batchSize: 1 });
     let stopped: Promise<void> | undefined;
-    // The worker stops at its first removal (in a store that removes through the collection, the
-    // removal itself is skipped, as after a crash).
-    vi.spyOn(StoreCollection.prototype, 'remove').mockImplementationOnce(() => {
+    // The worker stops while the purge reads its first batch: nothing after that read is removed.
+    vi.spyOn(StoreCollection.prototype, 'find').mockImplementationOnce(function (
+      this: StoreCollection,
+      ...args: Parameters<StoreCollection['find']>
+    ) {
       stopped = stopping.stop();
-      return Promise.resolve();
+      // The implementation was taken once: this is the collection's own read.
+      return this.find(...args);
     });
     try {
       await assert.rejects(stopping.purgeTrash(), WorkerStoppedError);
       await stopped;
-      // At most the first trash record went; the others wait.
+      // At most the first marked record went; the others wait.
       assert.ok(before - (await waiting()) <= 1);
     } finally {
       settings.$testReset();
@@ -549,11 +569,11 @@ describe('stale events, stalls and stops', () => {
     for (let i = 0; i < 2; i++) {
       await orders.trash((await orders.insert({}))['id'] as string);
     }
-    const trash = recordStores.get().collection('trashes');
+    const marked = recordStores.get().collection('orders');
     const waiting = (): Promise<number> =>
-      trash.count([{ path: 'entity', op: 'eq', values: ['test.worker.Order'] }]);
-    settings.$testSet(TrashSettings, { retentionDays: 0, intervalMs: 3_600_000 });
-    // The cutoff is `createdAt < now`: let the clock pass the last trash record.
+      marked.count([{ path: '_trashId', op: 'not-undefined' }], { isConsistent: true });
+    settings.$testSet(TrashSettings, { retentionMs: 0, intervalMs: 3_600_000 });
+    // The cutoff is `updatedAt < now`: let the clock pass the last mark.
     await testTool.settle(5);
     const ticking = new EntityWorker();
     try {
@@ -578,11 +598,11 @@ describe('stale events, stalls and stops', () => {
     for (let i = 0; i < 2; i++) {
       await orders.trash((await orders.insert({}))['id'] as string);
     }
-    const trash = recordStores.get().collection('trashes');
+    const marked = recordStores.get().collection('orders');
     const waiting = (): Promise<number> =>
-      trash.count([{ path: 'entity', op: 'eq', values: ['test.worker.Order'] }]);
-    settings.$testSet(TrashSettings, { retentionDays: 0, intervalMs: 0 });
-    // The cutoff is `createdAt < now`: let the clock pass the last trash record.
+      marked.count([{ path: '_trashId', op: 'not-undefined' }], { isConsistent: true });
+    settings.$testSet(TrashSettings, { retentionMs: 0, intervalMs: 0 });
+    // The cutoff is `updatedAt < now`: let the clock pass the last mark.
     await testTool.settle(5);
     const waits = vi.spyOn(backgroundWork, 'retryLater');
     const edge = new EntityWorker();

@@ -440,28 +440,6 @@
         }
       }
     },
-    "leyyo.entity.TrashItem": {
-      "params": [
-        "T"
-      ],
-      "fields": {
-        "trashId": {
-          "type": "string"
-        },
-        "deletedAt": {
-          "type": "string"
-        },
-        "deletedBy": {
-          "type": "leyyo.entity.SysUserView | undefined"
-        },
-        "isCascaded": {
-          "type": "boolean"
-        },
-        "record": {
-          "type": "T"
-        }
-      }
-    },
     "leyyo.entity.UnitDimension": {
       "params": [
         "U"

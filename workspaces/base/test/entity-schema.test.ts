@@ -149,21 +149,15 @@ describe('the plan', () => {
         'main/countries',
         'main/outbox',
         'main/brands',
-        'main/trashes',
         'main/products',
         `main/${LONG}`,
         'archive/notes',
-        'archive/trashes',
         'archive/outbox',
       ],
     );
-    testMatch.same(planned(plan, 'main', 'trashes'), {
-      store: 'main',
-      tech: 'memory',
-      collection: 'trashes',
-      entities: ['test.schema.Brand', 'test.schema.Product'],
-      indexes: [{ name: 'ix_trashes_entity_created_at', fields: ['entity', 'createdAt'] }],
-    });
+    // No collection of trash records: the purge pages the marked records themselves.
+    assert.equal(planned(plan, 'main', 'trashes'), undefined);
+    assert.equal(planned(plan, 'archive', 'trashes'), undefined);
     assert.equal(planned(plan, 'main', 'outbox')?.entities.length, 4);
     testMatch.same(planned(plan, 'main', 'outbox')?.indexes, [
       { name: 'ix_outbox_created_at_revision_seq', fields: ['createdAt', 'revision', 'seq'] },
@@ -171,7 +165,7 @@ describe('the plan', () => {
     ]);
   });
 
-  test('[entity-t141] a record collection gets unique, filter, related id and trash indexes, isolation first', () => {
+  test('[entity-t141] a record collection gets unique, filter and related id indexes, isolation first, and the purge index of the marked records across isolations', () => {
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'main', 'brands')?.indexes, [
       {
@@ -182,10 +176,9 @@ describe('the plan', () => {
       },
       { name: 'ix_brands_tenant_id_country_id', fields: ['tenant.id', 'country.id'] },
       { name: 'ix_brands_country_id', fields: ['country.id'] },
-      { name: 'ix_brands_trash_id', fields: ['_trashId'] },
       {
-        name: 'ix_brands_tenant_id_updated_at_id',
-        fields: ['tenant.id', 'updatedAt', 'id'],
+        name: 'ix_brands_updated_at_id',
+        fields: ['updatedAt', 'id'],
         where: [{ path: '_trashId', op: 'not-undefined' }],
       },
     ]);
@@ -198,10 +191,9 @@ describe('the plan', () => {
       },
       { name: 'ix_products_tenant_id_name', fields: ['tenant.id', 'name'] },
       { name: 'ix_products_brand_id', fields: ['brand.id'] },
-      { name: 'ix_products_trash_id', fields: ['_trashId'] },
       {
-        name: 'ix_products_tenant_id_updated_at_id',
-        fields: ['tenant.id', 'updatedAt', 'id'],
+        name: 'ix_products_updated_at_id',
+        fields: ['updatedAt', 'id'],
         where: [{ path: '_trashId', op: 'not-undefined' }],
       },
     ]);
@@ -213,7 +205,6 @@ describe('the plan', () => {
   test('[entity-t142] a store without unique indexes gets none; the repository keeps key documents', () => {
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'archive', 'notes')?.indexes, [
-      { name: 'ix_notes_trash_id', fields: ['_trashId'] },
       {
         name: 'ix_notes_updated_at_id',
         fields: ['updatedAt', 'id'],
@@ -245,7 +236,7 @@ describe('the plan', () => {
   test('[entity-t144] stores limit the plan', () => {
     testMatch.same(
       entitySchema.plan({ stores: ['archive'] }).map((c) => c.collection),
-      ['notes', 'trashes', 'outbox'],
+      ['notes', 'outbox'],
     );
     testMatch.same(entitySchema.plan({ stores: ['none'] }), []);
   });
@@ -253,12 +244,15 @@ describe('the plan', () => {
   test('[entity-t145] reads as lines per store, collection and index', () => {
     const text = entitySchema.format(entitySchema.plan({ stores: ['main'] }));
     assert.ok(text.includes('store main (memory)\n'));
-    assert.ok(text.includes('  collection trashes  [test.schema.Brand, test.schema.Product]\n'));
+    assert.ok(!text.includes('collection trashes'));
     assert.match(
       text,
       /\n {4}ux_brands_tenant_id_code +unique \(tenant\.id, code\) where _trashId undefined\n/,
     );
-    assert.match(text, /\n {4}ix_brands_trash_id +\(_trashId\)\n/);
+    assert.match(
+      text,
+      /\n {4}ix_brands_updated_at_id +\(updatedAt, id\) where _trashId not-undefined\n/,
+    );
     assert.ok(!text.includes('archive'));
     assert.equal(entitySchema.format([]), 'No collections: no repository is declared.\n');
   });
@@ -291,7 +285,7 @@ describe('the task', () => {
     assert.ok(!out.includes('archive'));
     testMatch.same(
       [...main.native.keys()],
-      testMatch.someOf(['countries', 'outbox', 'brands', 'trashes', 'products', LONG]),
+      testMatch.someOf(['countries', 'outbox', 'brands', 'products', LONG]),
     );
     testMatch.same([...main.uniques('brands').keys()], ['ux_brands_tenant_id_code']);
     assert.equal(archive.native.has('notes'), false);
@@ -400,7 +394,6 @@ describe('list paths', () => {
     entitySchema.useListPaths('test.other', ['_auth.allowTokens']);
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'archive', 'notes')?.indexes, [
-      { name: 'ix_notes_trash_id', fields: ['_trashId'] },
       {
         name: 'ix_notes_updated_at_id',
         fields: ['updatedAt', 'id'],
@@ -410,7 +403,7 @@ describe('list paths', () => {
       { name: 'ix_notes_auth_deny_tokens', fields: ['_auth.denyTokens'], isList: true },
     ]);
     assert.equal(
-      planned(plan, 'main', 'trashes')?.indexes.some((i) => i.isList === true),
+      planned(plan, 'main', 'outbox')?.indexes.some((i) => i.isList === true),
       false,
     );
     assert.match(
@@ -426,7 +419,6 @@ describe('list paths', () => {
     ]);
     const plan = entitySchema.plan();
     testMatch.same(planned(plan, 'archive', 'notes')?.indexes, [
-      { name: 'ix_notes_trash_id', fields: ['_trashId'] },
       {
         name: 'ix_notes_updated_at_id',
         fields: ['updatedAt', 'id'],

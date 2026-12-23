@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.45 (2026-12-23)
+
+recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)
+
 ## 2.0.44 (2026-12-23)
 
 lifecycle events only for a reader: no outbox row, diff, transaction or history values without one (prd.11)

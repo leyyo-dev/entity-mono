@@ -63,7 +63,7 @@ async function settle(calls: readonly Promise<unknown>[]): Promise<[number, unkn
 }
 
 beforeAll(async () => {
-  closeStores = await openStores(['meters', 'valves', 'trashes', 'outbox'], 'plain');
+  closeStores = await openStores(['meters', 'valves', 'outbox'], 'plain');
   store = recordStores.get();
   entityContext.use({
     client: () => 'aqua-field',

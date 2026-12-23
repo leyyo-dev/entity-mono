@@ -113,14 +113,13 @@ describe('keys that start with the isolation (hasIsolationKeys)', () => {
     assert.equal((await countries.findBy('code', 'TR'))?.['id'], country['id']);
   });
 
-  test('[entity-t182] the trash record and the outbox events start with the isolation; recover and the relay find them', async () => {
+  test('[entity-t182] the outbox events start with the isolation; the relay finds them', async () => {
     // The lifecycle events of the earlier writes go first.
     for (const key of keysOf('outbox')) {
       await store.collection('outbox').remove(key);
     }
     const item = await items.insert({ code: 'B' });
-    const trashId = await items.trash(item['id'] as number);
-    testMatch.same(keysOf('trashes'), [`t1::eu::${trashId}`]);
+    await items.trash(item['id'] as number);
     // Its record-created and its record-trashed.
     const events = keysOf('outbox');
     assert.equal(events.length, 2);
@@ -129,8 +128,6 @@ describe('keys that start with the isolation (hasIsolationKeys)', () => {
       const id = (store.docs('outbox').get(key)?.value as unknown as OutboxEvent).id;
       assert.equal(key, `t1::eu::${id}`);
     }
-    assert.equal(await items.recover(trashId), 1);
-    testMatch.same(keysOf('trashes'), []);
     const country = await countries.get((await countries.findBy('code', 'TR'))?.['id'] as string);
     await countries.trash(country['id'] as string);
     assert.equal(keysOf('outbox').filter((k) => k.startsWith('_::')).length, 1);
@@ -144,11 +141,11 @@ describe('keys that start with the isolation (hasIsolationKeys)', () => {
     const relay = EntityOutbox.create('relay-1')
       .configure({ handlers: [handler] })
       .attach();
-    // One round takes the due events of each record in order: the three of the item, the one of
+    // One round takes the due events of each record in order: the two of the item, the one of
     // the country.
-    assert.equal(await relay.runOnce(), 4);
+    assert.equal(await relay.runOnce(), 3);
     await drainOutbox(relay);
-    assert.equal(seen.length, 4);
+    assert.equal(seen.length, 3);
     testMatch.same(keysOf('outbox'), []);
   });
 

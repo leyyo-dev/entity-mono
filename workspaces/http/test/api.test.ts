@@ -227,14 +227,12 @@ describe('contract', () => {
         'POST /products/rollups',
         'POST /products/filter',
         'POST /products/report',
-        'GET /products/trash',
         'GET /products',
         'POST /products',
         'GET /products/:id',
         'PUT /products/:id',
         'PATCH /products/:id',
         'DELETE /products/:id',
-        'POST /products/:id/recover',
         'POST /products/:id/clone',
         'GET /products/:id/raw',
       ],
@@ -621,37 +619,49 @@ describe('records', () => {
     assert.equal((await write('DELETE', `/strict-products/${product}?revision=3`)).status, 204);
   });
 
-  test('[entity-t637] recovers a deleted record by its id with 204; a live or missing one is 404', async () => {
+  test('[entity-t637] a deleted record is 404 from then on, and no route brings it back', async () => {
     const created = await call('POST', '', { name: 'Desk', code: 'D1' });
     const desk = created.body['id'] as string;
-    assert.equal((await call('POST', `/${desk}/recover`)).status, 404);
     assert.equal((await call('DELETE', `/${desk}`)).status, 204);
-    assert.equal((await call('POST', `/${desk}/recover`)).status, 204);
     testMatch.like(await call('GET', `/${desk}`), {
-      status: 200,
-      body: { name: 'Desk', code: 'D1' },
-    });
-    testMatch.like(await call('POST', '/nope/recover'), {
       status: 404,
       body: { name: 'leyyo.entity.RecordNotFoundError' },
     });
-    // Back to the trash, so the lists below count what they did.
-    assert.equal((await call('DELETE', `/${desk}`)).status, 204);
+    assert.equal((await call('DELETE', `/${desk}`)).status, 404);
+    // Neither the recover nor the trash list is served any more.
+    assert.ok([404, 405].includes((await call('POST', `/${desk}/recover`)).status));
+    assert.equal((await call('GET', `/${desk}`)).status, 404);
   });
 
-  test('[entity-t638] an entity without a trash serves no recover, and refuses it in routes', () => {
+  test('[entity-t638] no entity serves a trash list or a recover, with or without soft delete; neither is a standard route', () => {
     @Entity('test.http.Burnt', { mode: 'current', softDelete: false })
     class Burnt {
       @Field('leyyo.core.PlainText')
       id!: string;
     }
-    const paths = routesOf(EntityApi(Burnt), '/burnt').map((r) => `${r.method} ${r.path}`);
-    assert.ok(paths.includes('DELETE /burnt/:id'));
-    assert.ok(!paths.includes('POST /burnt/:id/recover'));
-    assert.throws(() => EntityApi(Burnt, { routes: ['one', 'recover'] }), DeveloperError);
+    @Entity('test.http.Kept', { mode: 'current' })
+    class Kept {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+    }
+    for (const [cls, path] of [
+      [Burnt, '/burnt'],
+      [Kept, '/kept'],
+    ] as const) {
+      const paths = routesOf(EntityApi(cls), path).map((r) => `${r.method} ${r.path}`);
+      assert.ok(paths.includes(`DELETE ${path}/:id`));
+      assert.ok(!paths.includes(`POST ${path}/:id/recover`));
+      assert.ok(!paths.includes(`GET ${path}/trash`));
+    }
+    for (const gone of ['recover', 'trash']) {
+      assert.equal(
+        testTool.codeOf(() => EntityApi(Kept, { routes: ['one', gone as 'list'] })),
+        'leyyo.entity.http.invalid-routes',
+      );
+    }
   });
 
-  test('[entity-t841] an immutable entity serves no PUT, PATCH, DELETE or trash, and refuses them in routes', () => {
+  test('[entity-t841] an immutable entity serves no PUT, PATCH or DELETE, and refuses them in routes', () => {
     @Entity('test.http.Ledger', { traits: ['immutable'] })
     class Ledger {
       @Field('leyyo.core.PlainText')
@@ -660,12 +670,7 @@ describe('records', () => {
     const paths = routesOf(EntityApi(Ledger), '/ledger').map((r) => `${r.method} ${r.path}`);
     assert.ok(paths.includes('POST /ledger'));
     assert.ok(paths.includes('GET /ledger/:id'));
-    for (const write of [
-      'PUT /ledger/:id',
-      'PATCH /ledger/:id',
-      'DELETE /ledger/:id',
-      'GET /ledger/trash',
-    ]) {
+    for (const write of ['PUT /ledger/:id', 'PATCH /ledger/:id', 'DELETE /ledger/:id']) {
       assert.ok(!paths.includes(write), write);
     }
     assert.equal(
@@ -1098,10 +1103,8 @@ describe('route subsets', () => {
         'rollupsOf',
         'filter',
         'report',
-        'trash',
         'list',
         'one',
-        'recover',
         'raw',
       ],
     );

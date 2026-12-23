@@ -9,11 +9,11 @@ export interface RecordHookContext {
   readonly entity: string;
   /**
    * Whether the repository writes on its own, not for a caller: a cascade of `onDelete: 'cascade'`
-   * (the trash, recover or remove of an owner) and the trash purge. The same flag as `isSystem` of
+   * (the trash or remove of an owner) and the trash purge. The same flag as `isSystem` of
    * the lifecycle event of the write.
    */
   readonly isSystem: boolean;
-  /** The trash id of a `trash`, a `recover` and the `remove` of a record in the trash. */
+  /** The trash id of a `trash` and of the `remove` of a record in the trash. */
   readonly trashId?: string;
   /**
    * Sends a notification to its recipients (entity-23), on the channels each one takes
@@ -60,7 +60,7 @@ export interface RecordWriteHookContext extends RecordBeforeHookContext {
  *
  * - A `before*` hook runs inside the write: it may refuse it by throwing (the error reaches the
  *   caller as it is and nothing is written), and `beforeInsert` and `beforeUpdate` may change the
- *   record, which is then what is checked and stored. `beforeTrash`, `beforeRecover` and
+ *   record, which is then what is checked and stored. `beforeTrash` and
  *   `beforeRemove` run in the store's transaction, on the record read there, and get a copy:
  *   a change of it is not stored. A write tried again (an unconditional `update` or delete that met
  *   another write) runs it again.
@@ -90,10 +90,6 @@ export interface RecordHooks<T extends object = EntityDocument> {
   beforeTrash?(record: T, ctx: RecordBeforeHookContext): void | Promise<void>;
   /** After a record was moved to the trash, with the record as trashed. */
   afterTrash?(record: T, ctx: RecordHookContext): void | Promise<void>;
-  /** Before a record comes back from the trash, with the record as trashed; may throw. */
-  beforeRecover?(record: T, ctx: RecordBeforeHookContext): void | Promise<void>;
-  /** After a record came back from the trash, with the record as live again. */
-  afterRecover?(record: T, ctx: RecordHookContext): void | Promise<void>;
   /** Before a record is deleted for good, live or trashed, with the record as stored; may throw. */
   beforeRemove?(record: T, ctx: RecordBeforeHookContext): void | Promise<void>;
   /** After a record was deleted for good, with the record as it was. */

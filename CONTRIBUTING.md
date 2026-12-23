@@ -15,7 +15,7 @@ nothing a CI runs needs it.
 | `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on the repositories                        |
 | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                                         |
 | `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica on ClickHouse, fed from the outbox (design 12.1)                       |
-| `workspaces/trash`      | `@leyyo/entity-trash`      | the trash loop, the search tombstones and the turn of a search write (entity-24) |
+| `workspaces/trash`      | `@leyyo/entity-trash`      | the purge loop, the search tombstones and the turn of a search write (entity-24) |
 
 ## Dependencies
 
@@ -102,7 +102,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   service's own shared lookup cache; services never share a cache prefix for lookups.
 - The events of an entity go on topics of their entity too: `{entity}.ref-changed` and the
   lifecycle of every record, `{entity}.record-created`, `.record-updated`, `.record-trashed`,
-  `.record-recovered`, `.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal
+  `.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal
   `EntityEvent`; since 2026-12-23 a write leaves its lifecycle event only when something reads
   it: a relation that marks or cascades, a feed, a stored rollup, or a declared reader,
   `entities.hook({ lifecycle })`; design 4.3.5);

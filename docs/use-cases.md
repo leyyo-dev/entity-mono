@@ -153,18 +153,18 @@ stores, and for a soft delete, nothing marks or cascades; it is written by hand.
 
 **What Leyyo offers.** `onDelete` sits on the edge: `keep` (default, nothing is written), `mark`
 (the owner's ref gets the source's trash id, `brand: { id: 'b1', _trashId: 't-42' }`) or
-`cascade` (owners go to the same trash and come back with it). `entityMeta.graph()` builds the
+`cascade` (owners are marked deleted with the same trash id, and removed with it). `entityMeta.graph()` builds the
 dependency graph that every cross-entity feature reads.
 
 **What it brings.**
 
-- `recover` brings back exactly what the delete took, cascades and marks included.
+- One delete is named once: the record, its cascaded owners and the marks carry one trash id.
 - Lists can filter or show "brand deleted" (`brand._trashId`) without reading the brand.
 - Misuse fails at definition: `mark` on a historical edge, `cascade` on a many relation, or a
   cascade into an entity without a trash are developer errors.
 
 **Why it is shaped this way.** `restrict` and `detach` are left out: the first makes a delete
-depend on millions of owners, the second loses data that `recover` cannot bring back.
+depend on millions of owners, the second loses data for good.
 
 **entity-u43**
 
@@ -332,39 +332,47 @@ partition. Built offline; it has not been run on a Cosmos DB account yet (todo [
 
 **entity-u49**
 
-## Trash as an operation, with recover and purge (2026-11-01, purge 2026-11-06)
+## Soft delete with a short purge; the trash is the product's (2026-11-01, changed 2026-12-23)
 
-**Situation.** "Undo delete" must bring back exactly what one delete removed, children included,
-and not the records someone else deleted last week. Unique values of deleted records must not
-block new ones, and old trash must go away by itself.
+**Situation.** A delete must take a record out of every read at once, free its unique values and
+clear its caches, and the marked records must go away by themselves. Some products also want an
+"undo delete" or a trash screen; most do not, and those that do want it their own way (who may
+restore, for how long, with which approvals).
 
 **In NestJS.** TypeORM's `@DeleteDateColumn` with `softRemove` and `restore`, Prisma extensions,
-or a Mongoose plugin. They mark records with a date, so a restore cannot tell which delete a
-record belongs to, and unique indexes and caches are left to the team.
+or a Mongoose plugin. They mark records with a date; unique indexes, caches and what removes old
+rows for good are left to the team.
 
-**What Leyyo offers.** `repo.trash(id)` gives the record and its cascaded owners one trash id
-(`_trashId`) and returns it; `repo.recover(trashId)` brings back exactly those records, after
-checking their unique values; `EntityWorker` purges expired trash every hour
-(`TrashSettings.retentionDays`, 30, or `trashRetentionDays` of the entity).
+**What Leyyo offers.** `repo.trash(id)` marks the record deleted (`_trashId`, the id of that
+delete, shared by its cascaded owners) and returns the id. `repo.purgeTrash()` removes the marked
+records from their store after a short wait, `TrashSettings.retentionMs` (5 minutes, or
+`trashRetentionMs` of the entity), in rounds of `TrashSettings.intervalMs` (a minute) of
+`EntityWorker` or `EntityTrash`. Keeping deleted records, listing them and restoring them is not
+in the entity layer (until 2026-12-23 `recover`, `listTrash` and their routes were): a product
+that wants it reads `record-trashed` and `record-removed`, which carry the `@InHistory` values of
+the record for a reader that declared `hasValues`, keeps them where it likes and restores a
+record by writing it again.
 
 ```ts
 const trashId = await orders.trash(orderId); // the order and its lines (onDelete: 'cascade')
-await orders.recover(trashId); // the same records, nothing more
+// a product that keeps what was deleted:
+entities.hook({ lifecycle: { events: ['record-trashed', 'record-removed'], hasValues: true } });
 ```
-
-Over HTTP, `POST /orders/:id/recover` of `@leyyo/entity-http` takes the record's id, finds its
-trash (`repo.findTrashId(id)`) and recovers it: 204, or 404 when the record is not in the trash.
-An entity without a trash serves no such route.
 
 **What it brings.**
 
-- Every read excludes trashed records natively (`_trashId` missing), next to the isolation.
-- Trashing clears the cache keys, links and unique keys; a trashed record never blocks a new one.
-- A recover that would break a unique value recovers nothing and reports the conflict.
-- A front end's "undo delete" needs only the id it already has; no route of its own and no read of
-  the trash state.
+- Every read excludes marked records natively (`_trashId` missing), next to the isolation.
+- Trashing clears the cache keys, links and unique keys; a marked record never blocks a new one.
+- The store holds deleted data for minutes, not for a month, and no application pays for a trash
+  it does not have: no trash record per delete, no trash collection, no trash routes.
+- A purge that comes before the worker handled the delete breaks nothing: the owners are still
+  marked or cascaded, then removed.
 
-**entity-u50** entity-t637, entity-t638
+**Why it is shaped this way.** The rule that a system with another side outside leyyo belongs to
+the product: marking and purging are the store's upkeep, a trash is a feature with its own rules.
+The wait is a setting, so a product may still let the marked records sit in the store.
+
+**entity-u50** entity-t637, entity-t638, entity-t1052, entity-t1053, entity-t1054, entity-t1055, entity-t1056, entity-t1057
 
 ## Unique fields on every store (2026-11-01, unique indexes 2026-11-12)
 
@@ -398,7 +406,7 @@ const bike = await bikes.findBy('code', 'foo'); // undefined when missing
   value, and a front end shows it under that field; no async validator (rule-mono's
   `CONTRIBUTING.md`, "Field rules are synchronous and pure").
 - `getBy` / `findBy` with a typed field name instead of generated `getByCode` methods.
-- A trashed record frees its value; a recover checks it again.
+- A trashed record frees its value.
 
 **entity-u51**
 
@@ -901,7 +909,6 @@ export class BikeController extends EntityController(BikeApi, Bike) {}
 
 - One contract for server, client and API document; routes subsets with `{ routes }` or
   `{ except }`.
-- `POST /:id/recover` brings a deleted record back by its id, on every entity with a trash.
 - Bodies are checked against the entity's `@Field`s before the repository sees them.
 - The ref routes take machine tokens only.
 
@@ -1093,7 +1100,7 @@ hand-written over a mailer package.
 **What Leyyo does.** Hooks `beforeInsert` to `afterRemove` (`RecordHooks`) on the repository (its
 protected methods) and in observer classes (`@EntityObserver(Order)`, made by the container, so
 they inject services). A `before*` hook runs inside the write and may refuse it or change the
-record, which is then checked and stored; the trash, recover and remove ones run in the store's
+record, which is then checked and stored; the trash and remove ones run in the store's
 transaction, and `ctx.alongside` adds work that commits with the write. An `after*` hook runs after
 the commit, so it never sees a rolled-back record, and its error is logged without failing the
 write. Cascades and the trash purge run the hooks with `ctx.isSystem`; the repository's upkeep
@@ -1121,8 +1128,8 @@ which writes its rows outside the transaction of the change or in the same datab
 records.
 
 **What Leyyo offers.** A write leaves a lifecycle event in the outbox, in the transaction of the
-write, when something reads it: `{entity}.record-created`, `.record-updated`, `.record-trashed`,
-`.record-recovered` and `.record-removed`. leyyo's own readers are derived (a relation that marks
+write, when something reads it: `{entity}.record-created`, `.record-updated`, `.record-trashed`
+and `.record-removed`. leyyo's own readers are derived (a relation that marks
 or cascades, a feed, a stored rollup); any other is declared once, where the application is set
 up: `entities.hook({ lifecycle: { events, hasValues } }, { models })`. Without a reader a write is
 its record alone and the application has no outbox collection (the rule that a feature of an
@@ -1130,7 +1137,7 @@ outside product is without effect until a hook is defined). Each event says whic
 (`[client, user, actor]`) and whether the system wrote it (the workers' jobs, cascades, the trash
 purge). `record-updated` names the fields that changed; for a reader that keeps a history
 (`hasValues: true`) `record-created` and `record-updated` carry the values of the `@InHistory`
-fields, before and after; for any other reader no value is copied. A `@Pii` or `@Encrypted` value
+fields, before and after, and `record-trashed` and `record-removed` those the record held; for any other reader no value is copied. A `@Pii` or `@Encrypted` value
 goes as a payload of `@leyyo/protect` (the purposes `entity`, `history`, the FQN, the field and the isolation values, a chain),
 so only a service with the key ring reads it; with a history reader attached and no data
 protection such a field is a developer error at the first use (without such a reader it is none).
@@ -1234,7 +1241,7 @@ good, and what cleans a search index after them, is a cron job each project writ
 
 **What Leyyo offers.** `@leyyo/entity-trash`, a workspace of its own: `EntityTrash` is a loop the
 lifecycle starts (`entityLoops.add(new EntityTrash({ tombstones: [search] }))`). Every round it
-removes the trash that waited its retention (`repo.purgeTrash()` of every repository) and deletes
+removes the records marked deleted that waited their time (`repo.purgeTrash()` of every repository) and deletes
 the tombstones older than `SearchTombstoneSettings.retentionDays` (7 days), of entities with and
 without a trash, through `purgeTombstones` of the hook of `searchIndexHook`.
 
@@ -1242,7 +1249,7 @@ without a trash, through `purgeTombstones` of the hook of `searchIndexHook`.
 
 - The tombstone index stays as large as a week of removals, not as the life of the service.
 - A tombstone lives by its own age: long enough for an event delivered again, whatever the
-  retention of the trash is.
+  wait of the purge is.
 - The trash has a loop of its own; a worker is for the relations.
 - `trash.tick(deadline)` does the same at a platform cron, without timers.
 
@@ -1370,7 +1377,7 @@ import './catalog/brand.repo'; // without it the start fails with leyyo.entity.n
 ## The outbox relay and the trash purge on a platform cron (2026-11-28)
 
 **Situation.** A service runs on an edge runtime (Cloudflare Workers) or as a Kubernetes CronJob:
-nothing runs between two calls, so the relay's loop and the hourly trash purge never come round,
+nothing runs between two calls, so the relay's loop and the trash purge never come round,
 and the outbox fills while the trash is never emptied.
 
 **In NestJS.** `@nestjs/schedule` runs `@Cron` and `@Interval` methods on timers of a long-lived
@@ -1481,7 +1488,7 @@ Schema next to the kind.
 
 - Ownership is said once, by name; the delete and follow behaviour come with it.
 - Documents and diagrams draw a part of a whole apart from an association.
-- A tree is a plain relation: trashing a node trashes its subtree and recovers it, with no tree
+- A tree is a plain relation: trashing a node trashes its subtree, with no tree
   tables.
 
 **entity-u668** entity-t663, entity-t664, entity-t665, entity-t666

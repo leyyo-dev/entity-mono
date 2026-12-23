@@ -9,7 +9,7 @@ export interface SecurityEntity {
    * Sets the query filter of the repositories, once at startup: in a call with `@AuthorizeQuery`
    * lists and reports read only the records the caller may act on (conditions of the query, so
    * paging stays right); with `@AuthorizeRecord` reads by id or key find only those, and the
-   * writes of the call (`update`, `replace`, `upsert`, `setInternal`, `trash`, `recover`,
+   * writes of the call (`update`, `replace`, `upsert`, `setInternal`, `trash`,
    * `remove`) find only those and store only such records (`insert`, `update`). It also gives
    * `entitySchema` the four token lists of the record ACL (`RecordAccessConfig`: `allowTokens`,
    * `denyTokens`, `inheritLineage`, `lineage`), so `entity.schema` makes a list index per list on

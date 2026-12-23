@@ -28,7 +28,7 @@ export interface EntityTrashOptions {
 
 /** What one round of `EntityTrash` removed. */
 export interface EntityTrashRound {
-  /** The trash records that expired and went, with their records. */
+  /** The records marked deleted that waited their time and went. */
   readonly records: number;
   /** The search tombstones that went. */
   readonly tombstones: number;
@@ -37,9 +37,9 @@ export interface EntityTrashRound {
 const log = logger.named(FQN.of('EntityTrash'));
 
 /**
- * The trash of the entities as a loop of its own (entity-24): at the start and every
- * `TrashSettings.intervalMs` it removes for good the trash that waited its retention
- * (`repo.purgeTrash` of every repository, as `EntityWorker` does; a second loop or pod finds
+ * The purge of the entities as a loop of its own (entity-24): at the start and every
+ * `TrashSettings.intervalMs` (a minute) it removes for good the records marked deleted that
+ * waited `TrashSettings.retentionMs` (5 minutes; `repo.purgeTrash` of every repository, as `EntityWorker` does; a second loop or pod finds
  * nothing to do) and deletes the search tombstones older than
  * `SearchTombstoneSettings.retentionDays`, of every entity, with or without a trash.
  *

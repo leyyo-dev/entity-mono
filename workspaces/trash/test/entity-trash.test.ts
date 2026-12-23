@@ -88,10 +88,10 @@ describe('a round', () => {
     const trash = new EntityTrash({ tombstones: [search] });
     const tombstones = async (): Promise<number> =>
       (await engine.search(`${INDEX}_tombstone`, { limit: 1 })).total;
-    // The defaults: 30 days in the trash, 7 days as a tombstone. Nothing is that old.
+    // The defaults: 5 minutes marked deleted, 7 days as a tombstone. Nothing is that old.
     testMatch.same(await trash.purge(), { records: 0, tombstones: 0 });
     // The trash retention alone: the record goes, its tombstone stays.
-    settings.$testSet(TrashSettings, { retentionDays: 0 });
+    settings.$testSet(TrashSettings, { retentionMs: 0 });
     await new Promise((resolve) => setTimeout(resolve, 5));
     testMatch.same(await trash.purge(), { records: 1, tombstones: 0 });
     assert.equal(await recordStores.get().collection('notes').get('n1'), undefined);
@@ -104,7 +104,7 @@ describe('a round', () => {
   });
 
   test('[entity-t978] a keeper that fails is skipped and the others still run; purgesRecords: false leaves the trash to another loop', async () => {
-    settings.$testSet(TrashSettings, { retentionDays: 0 });
+    settings.$testSet(TrashSettings, { retentionMs: 0 });
     await notes.insert({ id: 'n2', text: 'kept' });
     await notes.trash('n2');
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -147,7 +147,7 @@ describe('the loop', () => {
     const none = { records: 0, tombstones: 0 };
     testMatch.same(await trash.tick(new Date(Date.now() - 1)), none);
     testMatch.same(await trash.tick(new Date(Date.now() + 60_000)), { records: 0, tombstones: 1 });
-    // Within the interval (an hour by default): nothing.
+    // Within the interval (a minute by default): nothing.
     testMatch.same(await trash.tick(), none);
     settings.$testSet(TrashSettings, { intervalMs: 0 });
     testMatch.same(await trash.tick(), { records: 0, tombstones: 1 });

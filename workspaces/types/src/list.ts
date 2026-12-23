@@ -1,4 +1,3 @@
-import type { SysUserView } from './entity.ts';
 import type { FilterOp } from './filter-op.ts';
 
 /**
@@ -59,24 +58,4 @@ export interface Pagination {
 export interface ListResponse<T> {
   items: T[];
   pagination: Pagination;
-}
-
-/**
- * A record in the trash, as `GET .../trash` sends it (a page of them, `ListResponse<TrashItem<T>>`):
- * the trash id, when it was moved to the trash and by whom, and the record as it was.
- */
-export interface TrashItem<T> {
-  /** The id of the delete that moved it; `POST .../:id/recover` brings back what it moved. */
-  trashId: string;
-  /** When it was moved to the trash (ISO 8601, UTC). */
-  deletedAt: string;
-  /** Who moved it to the trash. */
-  deletedBy?: SysUserView;
-  /**
-   * It went to the trash with another record (a cascade): it comes back when that record is
-   * recovered, not by its own recover.
-   */
-  isCascaded: boolean;
-  /** The record as it was when it was moved. */
-  record: T;
 }

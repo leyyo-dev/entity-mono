@@ -235,7 +235,6 @@ const LIFECYCLE: readonly LifecycleEvent[] = [
   'record-created',
   'record-updated',
   'record-trashed',
-  'record-recovered',
   'record-removed',
 ];
 

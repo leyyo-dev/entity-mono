@@ -37,7 +37,7 @@ const ids = ['d1', 'd2', 'd3', 'd4', 'd5'];
 let closeStores: () => Promise<void>;
 
 beforeAll(async () => {
-  closeStores = await openStores(['docks', 'trashes', 'outbox'], 'paged');
+  closeStores = await openStores(['docks', 'outbox'], 'paged');
   entityContext.use({
     client: () => 'velo-ops',
     user: () => 'arjun-mehta',

@@ -62,7 +62,7 @@ export class BikeResolver extends EntityResolver(Bike) {}
 | `create`    | `createProduct(...)`                                                  | inserts                                |
 | `replace`   | `replaceProduct(id, revision, ...)`                                   | replaces the declared fields           |
 | `patch`     | `patchProduct(id, revision, ...)`                                     | a JSON Merge Patch (RFC 7396), below   |
-| `remove`    | `removeProduct(id, revision)`                                         | to the trash, or for good without one  |
+| `remove`    | `removeProduct(id, revision)`                                         | marked deleted, or for good without it |
 | `clone`     | `cloneProduct(id, ...)`                                               | the clonable fields and the given ones |
 
 - `bikes` and `bikesFilter` page by page tokens, as Google's AIP-158 says (the leyyo rule

@@ -33,8 +33,6 @@ import type {
   Pagination,
   ReportRequest,
   ReportRow,
-  SysUserView,
-  TrashItem,
 } from '@leyyo/entity-types';
 import type {
   CodesInput,
@@ -49,7 +47,6 @@ import type {
   LookupNodesInput,
   LookupSearchInput,
   RevisionInput,
-  TrashInput,
   ViewInput,
 } from './api.ts';
 import { lookupOptionNames, revisionRoutes, servedRoutes, treeParentOf } from './api.ts';
@@ -185,8 +182,7 @@ function tagAnswer(ctx: HandlerContext | undefined, record: EntityDocument): str
 
 /**
  * Serves an entity's contract from its repository: views and lookups out, lists with their paging,
- * 201 on create and clone, 204 on delete (to the trash, or for good without one) and on recover
- * (back from the trash by the record's id).
+ * 201 on create and clone, 204 on delete (marked deleted, or for good without soft delete).
  *
  * A single record's answer (`GET /:id`, create, replace, patch, clone) carries the strong `ETag`
  * of its revision, `"rev-<n>"`; `GET /:id` with an `If-None-Match` that names it is 304 without a
@@ -347,7 +343,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         ? ['create']
         : [];
   /**
-   * The paging of a route that pages by offset only, the lookups (`pag.5`) and the trash: without
+   * The paging of a route that pages by offset only, the lookups (`pag.5`): without
    * the token of the next page, which it does not take back.
    */
   const offsetPaging = (pagination: Pagination): Pagination => {
@@ -556,35 +552,6 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         await viewsOf(r, page.items, select, rules),
         page.pagination,
         listActionsOf(r, input),
-      );
-    }
-
-    /**
-     * The trash: the repository's `listTrash` (it checks the permission `trash`), each record a
-     * view cut by `fields`, who deleted it a `SysUserView` like `updatedBy` of a view.
-     */
-    override async trash(input: TrashInput): Promise<HttpList<TrashItem<EntityDocument>>> {
-      const r = repo();
-      const select = r.selectOf(input.fields, 'list');
-      const page = await r.listTrash({}, { limit: input.limit, offset: input.offset });
-      const docs = page.items.map((i) => i.record);
-      // One pass of views for the records and for who deleted them, so each lookup is read once.
-      const views = await r.views([
-        ...docs.map((d) => r.pick(d, select)),
-        ...page.items.map((i) => ({ id: i.record['id'], updatedBy: i.deletedBy })),
-      ]);
-      return HttpList.of(
-        page.items.map((item, index) => {
-          const deletedBy = views[docs.length + index]?.['updatedBy'] as SysUserView | undefined;
-          return {
-            trashId: item.trashId,
-            deletedAt: item.deletedAt,
-            ...(deletedBy === undefined ? {} : { deletedBy }),
-            isCascaded: item.isCascaded,
-            record: views[index] ?? {},
-          };
-        }),
-        offsetPaging(page.pagination),
       );
     }
 
@@ -816,16 +783,6 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
         tagAnswer(ctx, { _revision: revision });
       }
       return revision;
-    }
-
-    /** Finds the trash of the record, then brings back what it holds. */
-    override async recover(input: IdInput): Promise<void> {
-      const r = repo();
-      const trashId = await r.findTrashId(input.id);
-      if (trashId === undefined) {
-        throw new RecordNotFoundError({ entity: r.definition.fqn, id: input.id });
-      }
-      await r.recover(trashId);
     }
 
     /** The record as stored; the repository checks the permission `raw`. */

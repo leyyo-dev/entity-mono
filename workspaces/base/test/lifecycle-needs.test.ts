@@ -104,10 +104,9 @@ const ALL: readonly LifecycleEvent[] = [
   'record-created',
   'record-updated',
   'record-trashed',
-  'record-recovered',
   'record-removed',
 ];
-const DELETES: readonly LifecycleEvent[] = ['record-trashed', 'record-recovered', 'record-removed'];
+const DELETES: readonly LifecycleEvent[] = ['record-trashed', 'record-removed'];
 
 let store: MemoryRecordStore;
 let notes: Repo;
@@ -146,13 +145,12 @@ async function lifecycleOf(fqn: string): Promise<LifecycleEvent[]> {
   });
 }
 
-/** One of each write of a record of the repository: insert, update, trash, recover, remove. */
+/** One of each write of a record of the repository: insert, update, trash, remove. */
 async function everyWrite(repo: Repo, more: Record<string, unknown>): Promise<string> {
   const id = `r${String(++nextId)}`;
   await repo.insert({ id, ...more });
   await repo.setInternal(id, '_mark', nextId);
-  const trashId = await repo.trash(id);
-  await repo.recover(trashId);
+  await repo.trash(id);
   await repo.remove(id);
   return id;
 }
@@ -198,12 +196,11 @@ describe('a write nothing reads the events of', () => {
     assert.equal(stored['text'], 'third');
     assert.equal(stored['author'], undefined);
     assert.equal(stored._revision, 4);
-    // A trash keeps its trash record with the record, a recover and a remove read and write in
-    // one: the transaction each would open anyway, and nothing more.
-    const trashId = await notes.trash('n1');
-    await notes.recover(trashId);
+    // A trash and a remove read and write in one: the transaction each would open anyway, and
+    // nothing more.
+    await notes.trash('n1');
     await notes.remove('n1');
-    assert.equal(transaction.mock.calls.length, 3);
+    assert.equal(transaction.mock.calls.length, 2);
     testMatch.same(await waiting(), []);
     assert.equal((await store.collection('notes').find({ isConsistent: true })).length, 0);
     assert.equal(
@@ -391,6 +388,52 @@ describe('a declared reader', () => {
     await sales.remove('h2');
   });
 
+  test('[entity-t1056] record-trashed and record-removed carry the values only for a reader that keeps a history; with another reader nothing is copied or protected', async () => {
+    // Events on, no history: the delete events say which record, never what it held; the @Pii
+    // field without data protection is no error.
+    entities.hook({ lifecycle: {} }, { models: [Note] });
+    await notes.insert({ id: 'd1', text: 'one', author: 'defne' });
+    await clear();
+    await notes.trash('d1');
+    await notes.remove('d1');
+    const plain = (await waiting()).map((e) => e.data as EntityEventData);
+    testMatch.same(
+      (await waiting()).map((e) => entityNames.eventOf(e.topic)),
+      ['record-trashed', 'record-removed'],
+    );
+    testMatch.same(
+      plain.map((d) => d.values),
+      [undefined, undefined],
+    );
+    await clear();
+    // A reader that keeps a history: what the record held, as `before`.
+    entities.hook({ lifecycle: { hasValues: true } }, { models: [Sale] });
+    await sales.insert({ id: 'd2', total: 7 });
+    await clear();
+    await sales.trash('d2');
+    assert.equal(await sales.purgeTrash(new Date(Date.now() + 60_000)), 1);
+    testMatch.same(
+      (await waiting()).map((e) => [
+        entityNames.eventOf(e.topic),
+        (e.data as EntityEventData).isSystem,
+        (e.data as EntityEventData).values,
+      ]),
+      [
+        ['record-trashed', false, { total: { before: 7 } }],
+        ['record-removed', true, { total: { before: 7 } }],
+      ],
+    );
+    // Such a reader of the notes needs data protection for their @Pii field: the delete is
+    // refused, the record stays live.
+    await notes.insert({ id: 'd3', text: 'one', author: 'defne' });
+    entities.hook({ lifecycle: { hasValues: true } }, { models: [Note] });
+    const error = await testTool.rejectionOf(notes.trash('d3'));
+    assert.equal((error as DeveloperError).code, 'leyyo.entity.history-without-protection');
+    assert.equal((await notes.get('d3'))['text'], 'one');
+    entities.$testReset();
+    await notes.remove('d3');
+  });
+
   test('[entity-t1041] a reader attached later gets the events from then on; the writes made before left none and get none afterwards', async () => {
     await notes.insert({ id: 'late', text: 'one' });
     await notes.update('late', { text: 'two' });
@@ -423,7 +466,7 @@ describe('the schema step', () => {
     try {
       notes = repoOf(Note, { collection: 'notes', ids: 'given' });
       sales = repoOf(Sale, { collection: 'sales', ids: 'given' });
-      testMatch.same(collections(), ['notes', 'trashes', 'sales']);
+      testMatch.same(collections(), ['notes', 'sales']);
       await entitySchema.apply();
       entities.hook({ lifecycle: { events: ['record-removed'] } }, { models: [Sale] });
       testMatch.same(entitiesOf(), ['test.inert.Sale']);

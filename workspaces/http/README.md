@@ -39,7 +39,7 @@ Stability: stable — follows semantic versioning from 1.0.
 # @leyyo/entity-http
 
 The standard routes of a Leyyo entity as an HTTP contract of `@leyyo/common-http`: views, lists,
-filters, lookups, refs, create, replace, patch, delete, recover and clone, served from the
+filters, lookups, refs, create, replace, patch, delete and clone, served from the
 entity's repository.
 
 ```bash
@@ -67,14 +67,12 @@ export class BikeRemote extends BikeApi {}
 | `POST /refs/find`                                          | `refsByCode`  | the refs of the codes in the body; for services                                                                                                |
 | `GET /refs/:id`                                            | `ref`         | one ref; for services                                                                                                                          |
 | `POST /filter?limit&offset&pageToken&count&fields&actions` | `filter`      | a page of views that match the filter in the body                                                                                              |
-| `GET /trash?limit&offset&fields`                           | `trash`       | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; with a trash                                                          |
 | `GET ?limit&offset&pageToken&count&fields&actions`         | `list`        | a page of views                                                                                                                                |
 | `POST`                                                     | `create`      | inserts; 201                                                                                                                                   |
 | `GET /:id?fields&actions`                                  | `one`         | one view with its `ETag`; 304 for an `If-None-Match` that names it                                                                             |
 | `PUT /:id?revision`                                        | `replace`     | replaces the declared fields; `If-Match`                                                                                                       |
 | `PATCH /:id?revision`                                      | `patch`       | changes the given fields (a JSON Merge Patch with `application/merge-patch+json`, a JSON Patch with `application/json-patch+json`); `If-Match` |
-| `DELETE /:id?revision`                                     | `remove`      | to the trash, or for good without one; 204; `If-Match`                                                                                         |
-| `POST /:id/recover`                                        | `recover`     | back from the trash with what its delete moved; 204; only with a trash                                                                         |
+| `DELETE /:id?revision`                                     | `remove`      | marks it deleted, or for good without soft delete; 204                                                                                         |
 | `POST /:id/clone`                                          | `clone`       | the clonable fields plus the body; 201                                                                                                         |
 | `GET /:id/raw`                                             | `raw`         | the record as stored, personal and secret values included; needs `<entity FQN>:raw`                                                            |
 
@@ -183,16 +181,14 @@ BikeApi`) sends no JSON Patch: its `patch` sends the input as an object.
 - The input DTOs come from the entity class, so its `@Field`s are checked before the repository
   sees them; relations and enums need `@Field('object')` (or `'object[]'`) too.
 - Own routes go on the subclass; override a method to change a standard route.
-- `POST /:id/recover` takes the record's id: it finds the trash the record is in
-  (`repo.findTrashId(id)`) and brings back what the `DELETE` that moved it moved, the records its
-  delete cascaded with it included (`repo.recover(trashId)`). A record that is live, missing or
-  hidden by the query filter of the call (`write`) is 404 (`RecordNotFoundError`); a recover whose
-  unique values were taken since recovers nothing and reports the conflict, as `repo.recover`
-  does. An entity without a trash (`softDelete: false`) serves no `recover`, and naming it in
-  `routes` is `leyyo.entity.http.invalid-routes`. An application that lists its routes with
-  `except` serves `recover` too unless it adds it there.
+- `DELETE /:id` marks the record deleted (`repo.trash`); from then on it is 404, and the
+  repository removes it for good after the wait of `TrashSettings` (5 minutes). No route lists
+  deleted records or brings one back (the rule `prd.11.5`, 2026-12-23: `GET /trash` and
+  `POST /:id/recover` are gone, with `TrashItem` and the permission `<entity FQN>:trash`;
+  entity-t637, entity-t638). An application that keeps deleted records serves its own routes
+  for them, from what it kept of `record-trashed` and `record-removed`.
 - An immutable entity (`@Entity({ traits: ['immutable'] })`, entity-825) serves no `PUT`,
-  `PATCH`, `DELETE`, trash or recover route, and naming one in `routes` is
+  `PATCH` or `DELETE` route, and naming one in `routes` is
   `leyyo.entity.http.invalid-routes`; its records are inserted and read only.
 - `GET` and `POST /filter` page by page tokens, as Google's AIP-158 says (the leyyo rule
   `pag.7`, entity-36): every answer that has more records gives `pagination.nextPageToken`,
@@ -203,18 +199,10 @@ BikeApi`) sends no JSON Patch: its `patch` sends the input as an object.
   answer is an `HttpList`, whose `HttpPagination` has `nextPageToken`. A token that is not one,
   one of another sort, of other filters or another search, or one with an offset is 400
   (`InvalidPageTokenError`); see "Lists" of `@leyyo/entity` (entity-t935, entity-t936,
-  entity-t937). The lookups and the trash page by offset and answer no token (entity-t942). A
+  entity-t937). The lookups page by offset and answer no token (entity-t942). A
   remote of the API passes them as fields of its input (`PageTokenInput`). `POST /report` takes
   `?count=false` too (`pagination: { limit, offset, more }`, entity-t947), but no page token: a
   report pages by offset.
-- `GET /trash?limit&offset&fields` lists the trash (`repo.listTrash`), the last deleted first, as
-  `{ items, pagination }` of `TrashItem` (`@leyyo/entity-types`): `trashId`, `deletedAt`,
-  `deletedBy` (a `SysUserView`, like `updatedBy` of a view), `isCascaded` (it went with another
-  record, so `POST /:id/recover` of its id finds nothing: it comes back with that record) and
-  `record`, a view cut by `fields` like a list (the `@InList` fields without it). Like `raw` it
-  needs the permission `<entity FQN>:trash` (403 `TrashDeniedError` without it, also without a
-  security hook); the query filter of the call (`list`) applies. An entity without a trash serves
-  no `trash`, and naming it in `routes` is `leyyo.entity.http.invalid-routes` (entity-t787).
 - A write without a condition (no `If-Match`, no `?revision`) is taken; the repository reads the
   record again and tries again when another write came first, so concurrent unconditional writes
   all land, the last one winning (`RevisionSettings` of `@leyyo/entity`). A write that names a

@@ -28,16 +28,14 @@
     "cascade": "Delete too"
   },
   "leyyo.entity.CascadeAction": {
-    "trash": "Move to the trash",
-    "recover": "Bring back",
+    "trash": "Mark as deleted",
     "remove": "Delete for good"
   },
   "leyyo.entity.EntityEvent": {
     "ref-changed": "BaseRef changed",
     "record-created": "Created",
     "record-updated": "Changed",
-    "record-trashed": "Moved to the trash",
-    "record-recovered": "Brought back",
+    "record-trashed": "Marked as deleted",
     "record-removed": "Deleted for good"
   },
   "leyyo.entity.error": {
@@ -49,7 +47,6 @@
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",
     "RevisionRequiredError": "A write of {{entity}} {{id}} must name the revision it read",
-    "TrashDeniedError": "Listing the trash of {{entity}} needs the permission {{permission}}",
     "RelationNotFoundError": "{{entity}}.{{field}} refers to a missing record {{id}}",
     "InvalidRefError": "{{entity}}.{{field}} is not a valid ref",
     "InvalidCodeError": "{{entity}}.{{field}} has the form of an id",

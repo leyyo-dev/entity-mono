@@ -195,8 +195,8 @@ export interface EntityDefinition {
   readonly code: string | undefined;
   /** The date fields whose parts are stored, `@DateParts` fields and system dates. */
   readonly dateParts: readonly string[];
-  /** Days a trashed record waits before it is removed; `undefined` for the settings' value. */
-  readonly trashRetentionDays: number | undefined;
+  /** Milliseconds a marked record waits before it is removed; `undefined` for the settings' value. */
+  readonly trashRetentionMs: number | undefined;
   /** The writes of callers must name the revision they read (`@Entity({ requireRevision })`). */
   readonly isRevisionRequired: boolean;
   /**
@@ -435,7 +435,7 @@ class EntityMetaImpl implements EntityMeta {
         ...[...fields.values()].filter((f) => f.hasDateParts).map((f) => f.name),
         ...(options.dateParts ?? []),
       ],
-      trashRetentionDays: options.trashRetentionDays,
+      trashRetentionMs: options.trashRetentionMs,
       isRevisionRequired: options.requireRevision === true,
       search: this._search(fields),
     };
@@ -1228,7 +1228,7 @@ class EntityMetaImpl implements EntityMeta {
         `${params.entity}.${name}: onDelete cascade moves owners to the trash; the owner entity needs softDelete`,
         {
           ...params,
-          hint: 'A cascade only trashes owners, so they can be restored with their source; an entity without trash cannot take them.',
+          hint: 'A cascade marks the owners deleted with their source, as one delete; an entity without soft delete cannot take the mark.',
           fix: "Remove softDelete: false from the owner's @Entity, or use onDelete: 'keep' or 'mark'.",
         },
       );

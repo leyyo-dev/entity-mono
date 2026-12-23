@@ -23,8 +23,8 @@ import {
 import { ClickhouseRecordStore, type ClickhouseStoreCollection } from './clickhouse-store.ts';
 import { clickhouseColumns } from './columns.ts';
 
-/** The events of an entity whose records leave the mirror or come back, besides `entity.record-written`. */
-const EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-recovered', 'record-removed'];
+/** The events of an entity whose records leave the mirror, besides `entity.record-written`. */
+const EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-removed'];
 
 /** A live record: written by a repository (it has a revision) and not in the trash. */
 const LIVE: readonly StoreWhere[] = [
@@ -58,7 +58,7 @@ export interface ClickhouseCopyOptions {
  * collections and the records the same keys and bodies.
  *
  * At `start` it follows the entities (`recordFeeds.follow`), so their writes leave
- * `entity.record-written` in the outbox in the record's transaction, and trash, recover and remove
+ * `entity.record-written` in the outbox in the record's transaction, and trash and remove
  * leave their events; it needs these topics from the hub of `@leyyo/core` (mode `shared`: one pod
  * of the service takes each event). For each event it reads the stored record by its key and
  * writes it into ClickHouse, or removes it there when it is no longer live; a failure rejects, so

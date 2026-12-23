@@ -58,7 +58,7 @@ const upload = (name: string, text: string): Promise<FileLookup> =>
 const ownerOf = (id: string): { urn: string; id: string } => ({ urn: 'test.files.Bike:t1', id });
 
 beforeAll(async () => {
-  close = await openStores(['bikes', 'trashes', 'outbox'], 'files');
+  close = await openStores(['bikes', 'outbox'], 'files');
   entityContext.use({ user: () => 'u-1', isolation: { tenant: () => 't1' } });
   hook = FileHookMemory.create().attach();
   bikes = new BikeRepo();
@@ -152,11 +152,10 @@ describe('files through the memory hook', () => {
         custom: { caption: 'Service manual' },
       },
     });
-    // A trashed record may come back: its files stay claimed.
-    const trashId = await bikes.trash(id);
+    // A record marked deleted keeps its files until it is removed for good.
+    await bikes.trash(id);
     await drainOutbox(relay);
     assert.equal(await hook.exists(cover.id), true);
-    await bikes.recover(trashId);
     await bikes.remove(id);
     await drainOutbox(relay);
     testMatch.like(hook.calls.at(-1), { op: 'release', files: [], owner: ownerOf(id) });

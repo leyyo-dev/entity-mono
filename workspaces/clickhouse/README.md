@@ -73,7 +73,7 @@ currencies)`: the date parts (`sale_date_year`, `created_at_date_key`, ...) and 
 - `stop()` ends the feed, not the entity's events: the entities are no longer followed, so a write
   leaves no `entity.record-written` and the copy stays as it was until `copyAll()` or the next
   `start()`. While it runs the mirror is a reader of the delete events of the entities it follows
-  (`record-trashed`, `record-recovered`, `record-removed`); after `stop()` they are written only
+  (`record-trashed`, `record-removed`); after `stop()` they are written only
   for another reader. The mirror takes no copy from a
   `record-created` or `record-updated` it is handed (entity-t432).
 - `copyAll()` reads the source by keyset (after the isolation ids and the id of the last record

@@ -3,7 +3,7 @@ import { testResets } from '@leyyo/core';
 /**
  * The entities whose records a feed besides search copies elsewhere (the ClickHouse mirror of
  * `@leyyo/entity-clickhouse`): a write of such a record leaves `entity.record-written` in the
- * outbox, in the record's transaction, and a trash, recover or remove its event, as for a searched
+ * outbox, in the record's transaction, and a trash or remove its event, as for a searched
  * entity (`docs/search.md`, section 4).
  */
 export interface RecordFeeds {

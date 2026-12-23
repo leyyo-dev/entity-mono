@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.36 (2026-12-23)
+
+recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)
+
 ## 2.0.35 (2026-12-23)
 
 loops over a set that changes page by keyset: reindex, updateMany, ACL moves, the mirror copy, the key list; page tokens are total across isolations (record-60)

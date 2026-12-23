@@ -111,12 +111,6 @@ class TicketObserver implements RecordHooks<Ticket> {
   afterTrash(ticket: Ticket, ctx: RecordHookContext): void {
     this._hear('afterTrash', ticket, ctx);
   }
-  beforeRecover(ticket: Ticket, ctx: RecordBeforeHookContext): void {
-    this._hear('beforeRecover', ticket, ctx);
-  }
-  afterRecover(ticket: Ticket, ctx: RecordHookContext): void {
-    this._hear('afterRecover', ticket, ctx);
-  }
   beforeRemove(ticket: Ticket, ctx: RecordBeforeHookContext): void {
     this._hear('beforeRemove', ticket, ctx);
   }
@@ -180,7 +174,7 @@ beforeAll(async () => {
   // A reader of the lifecycle events, as an application attaches one: without it no write
   // leaves one (prd.11).
   entities.hook({ lifecycle: {} });
-  closeStores = await openStores(['tickets', 'trashes', 'outbox', 'hook_marks'], 'hooks');
+  closeStores = await openStores(['tickets', 'outbox', 'hook_marks'], 'hooks');
   entityContext.use({ user: () => 'u1' });
   tickets = new TicketRepo();
   await applySchema();
@@ -304,7 +298,7 @@ describe('insert and update hooks', () => {
   });
 });
 
-describe('trash, recover and remove hooks', () => {
+describe('trash and remove hooks', () => {
   test('[entity-t905] beforeTrash runs in the transaction: a refusal keeps the record live with no event; a change of its copy is not stored', async () => {
     const closed = await tickets.insert({ title: 'Done', status: 'closed' });
     heard.length = 0;
@@ -323,28 +317,7 @@ describe('trash, recover and remove hooks', () => {
     assert.equal(find('observer.beforeTrash')?.record['_trashId'], undefined);
     testMatch.like(find('observer.afterTrash')?.record, { _trashId: trashId, title: 'Open' });
     assert.ok((await markCol.get(`trash-${open.id}`)) !== undefined);
-    assert.equal(await tickets.findTrashId(open.id), trashId);
-  });
-
-  test('[entity-t906] recover hooks get the trashed record before and the live one after', async () => {
-    const ticket = await tickets.insert({ title: 'Back again' });
-    const trashId = await tickets.trash(ticket.id);
-    heard.length = 0;
-    assert.equal(await tickets.recover(trashId), 1);
-    testMatch.same(names(), ['observer.beforeRecover', 'observer.afterRecover']);
-    testMatch.like(find('observer.beforeRecover')?.record, { _trashId: trashId });
-    testMatch.like(find('observer.beforeRecover')?.ctx, { isSystem: false, trashId });
-    assert.equal(find('observer.afterRecover')?.record['_trashId'], undefined);
-  });
-
-  test('[entity-t907] a refused recover brings nothing back', async () => {
-    const ticket = await tickets.insert({ title: 'Stays away' });
-    const trashId = await tickets.trash(ticket.id);
-    throwing.add('beforeRecover');
-    const error = await testTool.rejectionOf(tickets.recover(trashId));
-    assert.ok(error instanceof TicketClosedError);
-    assert.equal(await tickets.findTrashId(ticket.id), trashId);
-    assert.ok(!names().includes('observer.afterRecover'));
+    assert.equal(await tickets.find(open.id), undefined);
   });
 
   test('[entity-t908] remove hooks run for a caller and, as the system, for the trash purge', async () => {

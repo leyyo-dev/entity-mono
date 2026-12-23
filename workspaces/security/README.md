@@ -97,8 +97,8 @@ class VoucherApi {
 - `@AuthorizeRecord(action)`: `find`, `get`, `getMany`, `findBy`, `getBy` and `exists` of the call
   find only the records that match them.
 - `@AuthorizeRecord(action)` on a write route (`@AuthorizeRecord('update')` on `PATCH`, `'delete'`
-  on `DELETE`, `'create'` on `POST`): `update`, `replace`, `upsert`, `setInternal`, `trash`,
-  `recover` and `remove` of the call find only those records (another one is
+  on `DELETE`, `'create'` on `POST`): `update`, `replace`, `upsert`, `setInternal`, `trash`
+  and `remove` of the call find only those records (another one is
   `RecordNotFoundError`, 404, like a missing one), and `insert` and `update` refuse a record that
   would not match as it is stored (`RecordOutOfReachError`, 403): outside the caller's boundaries
   or classifications. Needs `@leyyo/entity` with the `write` use of its query filter (4.1.104 and

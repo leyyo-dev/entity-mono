@@ -43,18 +43,11 @@ export interface EntityWorkerOptions extends BulkOptions {
 const log = logger.named('leyyo.entity.EntityWorker');
 
 /** The events of a source whose deletes owners act on (`onDelete` other than `keep`). */
-const DELETE_EVENTS: readonly EntityEvent[] = [
-  'record-trashed',
-  'record-recovered',
-  'record-removed',
-];
+const DELETE_EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-removed'];
 
 /** The cascade action of each delete event. */
-const DELETE_ACTIONS: Readonly<
-  Record<'record-trashed' | 'record-recovered' | 'record-removed', CascadeAction>
-> = {
+const DELETE_ACTIONS: Readonly<Record<'record-trashed' | 'record-removed', CascadeAction>> = {
   'record-trashed': 'trash',
-  'record-recovered': 'recover',
   'record-removed': 'remove',
 };
 
@@ -69,7 +62,7 @@ const DELETE_ACTIONS: Readonly<
  * again and moves it to its dead letters at last). The application gives the hub where topics are
  * heard (`hub.useTopics(brokerHubTopics(broker))`). The topics are the shared ones of
  * `ENTITY_TOPICS`, the `{entity}.ref-changed` of every entity another one follows through a
- * `current` ref path, and the `{entity}.record-trashed`, `.record-recovered` and
+ * `current` ref path, and the `{entity}.record-trashed` and
  * `.record-removed` of every entity a relation with an `onDelete` other than `keep` points to,
  * and of every entity a polymorphic parent that cascades may name (its closed targets, else every
  * entity the service knows: its repositories and its remotes, also those added after `start`).
@@ -160,7 +153,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     }
   }
 
-  /** Removes expired trash of every repository once; returns how many trash records went. */
+  /** Removes expired trash of every repository once; returns how many records went. */
   async purgeTrash(): Promise<number> {
     return this._purge(undefined);
   }
@@ -168,7 +161,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
   /**
    * Removes expired trash (`purgeTrash`) when `TrashSettings.intervalMs` passed since the last
    * tick that did, without a loop of its own; for a platform cron (`entityLoops.tick`). No
-   * repository is started after `deadline`. Returns how many trash records went; does nothing
+   * repository is started after `deadline`. Returns how many records went; does nothing
    * with `purgesTrash: false` or while the worker runs its own purge loop (`start` on Node.js;
    * under `isolateBackgroundWorkHost` a started worker has none and purges here). The events
    * still come from the hub (`start`) or the outbox relay.
@@ -413,7 +406,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       this._rollupOwners()
         .flatMap((o) => o.targets)
         .find((c) => entityMeta.of(c).fqn === data.entity);
-    if (event === 'record-trashed' || event === 'record-recovered' || event === 'record-removed') {
+    if (event === 'record-trashed' || event === 'record-removed') {
       await this._parentDeleted(source, data, DELETE_ACTIONS[event]);
     }
     if (source === undefined) {
@@ -429,9 +422,6 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
         return;
       case 'record-trashed':
         await this._deleted(source, data, 'trash');
-        return;
-      case 'record-recovered':
-        await this._deleted(source, data, 'recover');
         return;
       case 'record-removed':
         await this._deleted(source, data, 'remove');
@@ -577,14 +567,13 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
           data.trashId,
           this._bulk(),
         );
-      } else if (action !== 'remove' && data.trashId !== undefined) {
+      } else if (action === 'trash' && data.trashId !== undefined) {
         // A remove keeps the marks its trash wrote.
         count = await owner.markOwners(
           edge.field,
           data.id,
           data.isolation ?? {},
           data.trashId,
-          action === 'trash',
           this._bulk(),
         );
       }
@@ -677,9 +666,11 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
 
   /**
    * Whether the source's current state no longer fits the event, read from the store: a trash
-   * whose record is live again or in another trash, a recover whose record is gone or in the
-   * trash again, a remove whose record exists again. The later write's own event does what is
-   * needed. A source without a repository in this service cannot be read; its event is acted on.
+   * whose record is live again (inserted again with its id) or in another trash, a remove whose
+   * record exists again. The later write's own event does what is needed. A trash whose record is
+   * gone is acted on: the purge may remove a marked record before its event is handled (the wait
+   * of `TrashSettings` is minutes), and its owners are still marked or cascaded, then removed by
+   * the remove event that follows. A source without a repository in this service cannot be read; its event is acted on.
    */
   private async _isStale(
     source: AnyClass,
@@ -694,8 +685,6 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     switch (action) {
       case 'trash':
         return state !== undefined && state.trashId !== data.trashId;
-      case 'recover':
-        return state === undefined || state.trashId !== undefined;
       case 'remove':
         return state !== undefined;
     }

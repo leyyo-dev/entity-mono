@@ -266,16 +266,6 @@ describe('query filters on writes', () => {
     testMatch.like(await notes.find('n1'), { owner: 'u1', size: 10 });
   });
 
-  test('[entity-t257] recover of a trash whose record the call may not write is not found', async () => {
-    const trashId = await notes.trash('n2');
-    answer = [{ path: 'owner', op: 'eq', values: ['u1'] }];
-    await assert.rejects(notes.recover(trashId), RecordNotFoundError);
-    answer = undefined;
-    assert.equal(await notes.find('n2'), undefined);
-    assert.equal(await notes.recover(trashId), 1);
-    testMatch.like(await notes.find('n2'), { id: 'n2' });
-  });
-
   test('[entity-t757] a bulk job of the workers is the system: it never asks the filter', async () => {
     await notes.insert({ id: 'n7', owner: 'u3', shared: false, size: 7 });
     await notes.trash('n7');

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-trash",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The trash of the entities of @leyyo/entity as a loop of its own: expired trash removed for good, the search tombstones purged by their age, and a turn per record for the search writes of several processes",
   "keywords": [
     "leyyo",

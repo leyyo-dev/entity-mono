@@ -141,10 +141,7 @@ async function stored(tenant: string, id: string, doc: EntityDocument): Promise<
 }
 
 beforeAll(async () => {
-  closeStores = await openStores(
-    ['countries', 'brands', 'products', 'items', 'trashes', 'outbox'],
-    'feeds',
-  );
+  closeStores = await openStores(['countries', 'brands', 'products', 'items', 'outbox'], 'feeds');
   entityContext.use({
     user: () => 'u-1',
     isolation: { tenant: () => 't1' },
@@ -217,17 +214,12 @@ describe('the bulk writes of the workers, for a followed entity', () => {
     testMatch.same(written.find((d) => d.id === 'p1')?.isolation, { tenant: 't1' });
   });
 
-  test('[entity-t160] a mark and its removal leave one event per owner of the source', async () => {
+  test('[entity-t160] a mark leaves one event per owner of the source', async () => {
     follow(Product);
     const trashId = await brands.trash('b1');
     await settle();
     testMatch.same(writtenIds('test.feeds.Product'), ['p1', 'p2', 'p3']);
     assert.equal(((await products.get('p2'))['brand'] as EntityDocument)['_trashId'], trashId);
-    written.length = 0;
-    await brands.recover(trashId);
-    await settle();
-    testMatch.same(writtenIds('test.feeds.Product'), ['p1', 'p2', 'p3']);
-    assert.equal(((await products.get('p2'))['brand'] as EntityDocument)['_trashId'], undefined);
   });
 
   test('[entity-t161] an exchange fill leaves one event per filled record', async () => {

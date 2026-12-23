@@ -4,8 +4,7 @@ import type { EntityEvent } from './entity-event.ts';
 /**
  * The shared topics of entity events, by what happened. The events of an entity have a topic per
  * entity instead: `{entity}.ref-changed`, the lifecycle of every record
- * (`{entity}.record-created`, `.record-updated`, `.record-trashed`, `.record-recovered`,
- * `.record-removed`; `entityNames.eventTopic(fqn, event)`, `EntityEventItems`), and a record's
+ * (`{entity}.record-created`, `.record-updated`, `.record-trashed`, `.record-removed`; `entityNames.eventTopic(fqn, event)`, `EntityEventItems`), and a record's
  * lookup change `{entity}.lookup-changed` (`entityNames.lookupTopic(fqn)`).
  */
 export const ENTITY_TOPICS = Object.freeze({
@@ -64,8 +63,8 @@ export interface HistoryValue {
 /**
  * What an entity event says: which record (its identity, `{ entity, id }` plus `isolation` for an
  * isolated entity) at which revision. The event's key is the record's URN, a derived key. The
- * lifecycle events (`record-created`, `record-updated`, `record-trashed`, `record-recovered`,
- * `record-removed`) also say when, who and whether the system wrote it.
+ * lifecycle events (`record-created`, `record-updated`, `record-trashed`, `record-removed`)
+ * also say when, who and whether the system wrote it.
  */
 export interface EntityEventData {
   readonly entity: string;
@@ -73,7 +72,7 @@ export interface EntityEventData {
   readonly revision: number;
   /** The isolation values of the record, by name; missing for a global entity. */
   readonly isolation?: Readonly<Record<string, string>>;
-  /** The trash id, for trash and recover events. */
+  /** The trash id (the id of the delete that marked the record), in `record-trashed`. */
   readonly trashId?: string;
   /**
    * The fields that changed: the ref fields of a ref event, the stored fields of a
@@ -94,9 +93,10 @@ export interface EntityEventData {
    */
   readonly isSystem?: boolean;
   /**
-   * The `@InHistory` fields, in `record-created` (their values) and `record-updated` (the changed
-   * ones, before and after), when a reader keeps a history (`EntityLifecycleNeed.hasValues`);
-   * missing otherwise.
+   * The `@InHistory` fields, in `record-created` (their values, `after`), `record-updated` (the
+   * changed ones, `before` and `after`) and `record-trashed` and `record-removed` (those the
+   * record held when it went, `before`), when a reader keeps a history
+   * (`EntityLifecycleNeed.hasValues`); missing otherwise.
    */
   readonly values?: Readonly<Record<string, HistoryValue>>;
   /**

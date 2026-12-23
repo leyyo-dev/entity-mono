@@ -37,5 +37,4 @@ export type {
   FilterWhere,
   ListResponse,
   Pagination,
-  TrashItem,
 } from './list.ts';

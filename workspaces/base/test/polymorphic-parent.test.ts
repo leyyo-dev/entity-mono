@@ -98,7 +98,7 @@ async function stored(id: string): Promise<EntityDocument | undefined> {
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['orders', 'products', 'zones', 'comments', 'reviews', 'outbox', 'trashes'],
+    ['orders', 'products', 'zones', 'comments', 'reviews', 'outbox'],
     'parents',
   );
   broker = BrokerMemory.create().configure({}).attach();
@@ -223,7 +223,7 @@ describe('polymorphic parents', () => {
     ]);
   });
 
-  test('[entity-t850] the children follow the trash, the recover and the remove of their parent; keep leaves them', async () => {
+  test('[entity-t850] the children follow the trash and the remove of their parent; keep leaves them', async () => {
     const order = await orders.insert({ number: 'ORD-9' });
     const urn = urnTool.of('test.parents.Order', String(order['id']));
     await comments.insert({ id: 'c9', text: 'Gone with it', parent: urn });
@@ -235,17 +235,11 @@ describe('polymorphic parents', () => {
     const trashId = await orders.trash(String(order['id']));
     await settle();
     assert.equal((await stored('c9'))?.['_trashId'], trashId);
-    await orders.recover(trashId);
-    await settle();
-    assert.equal((await stored('c9'))?.['_trashId'], undefined);
-    assert.equal((await comments.find('c9'))?.['id'], 'c9');
     // A global parent: its children in every isolation; a review keeps.
     await products.trash('p9');
     await settle();
     assert.notEqual((await stored('c10'))?.['_trashId'], undefined);
     assert.equal((await reviews.find('r9'))?.['id'], 'r9');
-    await orders.trash(String(order['id']));
-    await settle();
     await orders.purgeTrash(new Date(Date.now() + 1000));
     await settle();
     assert.equal(await stored('c9'), undefined);

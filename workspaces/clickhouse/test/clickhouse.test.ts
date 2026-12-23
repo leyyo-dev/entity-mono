@@ -312,14 +312,21 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
     assert.equal((await rows())[0]?.['created_at_year'], new Date().getUTCFullYear());
   }, 60_000);
 
-  test('[entity-t431] an update is copied again, a trash removes the copy, a recover brings it back', async () => {
+  test('[entity-t431] an update is copied again, a trash removes the copy, a record written again with the id is copied again', async () => {
     await sales.update('s1', { note: 'second' });
     await drainOutbox(relay);
     assert.equal((await rows())[0]?.['note'], 'second');
-    const trashId = await sales.trash('s1');
+    await sales.trash('s1');
     await drainOutbox(relay);
     testMatch.same(await rows(), []);
-    await sales.recover(trashId);
+    // Nothing brings a marked record back here; removed for good, its id is free again.
+    await sales.remove('s1');
+    await sales.insert({
+      id: 's1',
+      saleDate: '2026-11-06T09:30:00.000Z',
+      total: { currency: { id: 'usd' }, amount: 100 },
+      note: 'second',
+    });
     await drainOutbox(relay);
     testMatch.same(
       (await rows()).map((r) => r['key']),

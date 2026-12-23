@@ -54,7 +54,6 @@ import type {
   ReportRequest,
   ReportRow,
   ReportValue,
-  TrashItem,
 } from '@leyyo/entity-types';
 import { EntityRouteItems, type EntityRoute } from './entity-route.ts';
 
@@ -116,11 +115,6 @@ export interface ViewInput {
 export interface PageTokenInput {
   pageToken?: string;
   count?: boolean;
-}
-
-/** A page of the trash and how its records are cut (`fields`, as for a list). */
-export interface TrashInput extends PageInput {
-  fields?: string;
 }
 
 /**
@@ -347,14 +341,6 @@ class ViewQueryDto extends PageQuery {
 }
 setFqn(ViewQueryDto, 'leyyo.entity.http.ViewQueryDto');
 
-/** A page of the trash and how its records are cut. Shared by every entity, so a document has it once. */
-class TrashQueryDto extends PageQuery {
-  @Query()
-  @Field('leyyo.core.PlainText | undefined')
-  fields?: string;
-}
-setFqn(TrashQueryDto, 'leyyo.entity.http.TrashQueryDto');
-
 /**
  * A page of lookups and the text searched: the input of `GET .../lookups` of every entity without
  * options of its own, and the base of the options of one (`lookupOptions`), whose own fields are
@@ -546,14 +532,12 @@ export interface ReportInput extends PageInput, ReportRequest, Pick<PageTokenInp
  * | `ref` | `GET /refs/:id` | one ref; services only |
  * | `filter` | `POST /filter?limit&offset&pageToken&count` | a page of views that match the filter in the body |
  * | `report` | `POST /report?limit&offset&count` | a page of the groups of the report in the body |
- * | `trash` | `GET /trash?limit&offset&fields` | a page of the trash, the last deleted first; needs `<entity FQN>:trash`; only with a trash |
  * | `list` | `GET ?limit&offset&pageToken&count` | a page of views |
  * | `create` | `POST` | inserts; 201 |
  * | `one` | `GET /:id` | one view, with its `ETag`; `If-None-Match` with it is 304 |
  * | `replace` | `PUT /:id?revision` | replaces the declared fields; `If-Match` |
  * | `patch` | `PATCH /:id?revision` | changes the given fields: a JSON Merge Patch with `application/merge-patch+json`; `If-Match` |
- * | `remove` | `DELETE /:id?revision` | to the trash (hard delete without one); 204; `If-Match` |
- * | `recover` | `POST /:id/recover` | back from the trash with what its delete moved; 204; only with a trash |
+ * | `remove` | `DELETE /:id?revision` | marks the record deleted (hard delete without soft delete); 204; `If-Match` |
  * | `clone` | `POST /:id/clone` | a new record from the clonable fields and the body; 201 |
  * | `raw` | `GET /:id/raw` | the record as stored; needs `<entity FQN>:raw` |
  */
@@ -578,22 +562,19 @@ export interface EntityApiShape {
   rollupsOf(input: RollupRequest): Promise<HttpList<RollupValue>>;
   filter(input: FilterInput): Promise<HttpList<EntityDocument>>;
   report(input: ReportInput): Promise<HttpList<ReportRow>>;
-  /** `GET /trash`: a page of the records in the trash, with who deleted each and when. */
-  trash(input: TrashInput): Promise<HttpList<TrashItem<EntityDocument>>>;
   list(input: PageInput & ViewInput & PageTokenInput): Promise<HttpList<EntityDocument>>;
   create(input: EntityDocument): Promise<EntityDocument>;
   one(input: IdInput & ViewInput & IfNoneMatchInput): Promise<EntityDocument>;
   replace(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   patch(input: RevisionInput & EntityDocument): Promise<EntityDocument>;
   remove(input: RevisionInput): Promise<void>;
-  recover(input: IdInput): Promise<void>;
   clone(input: IdInput & EntityDocument): Promise<EntityDocument>;
   raw(input: IdInput): Promise<EntityDocument>;
 }
 
 /**
- * Which standard routes an entity serves; every one by default (`recover` and `trash` only for an
- * entity with a trash). Give either `routes` or `except`, not both.
+ * Which standard routes an entity serves; every one by default. Give either `routes` or `except`,
+ * not both.
  */
 export interface EntityApiOptions {
   /** Only these routes: `{ routes: ['lookups', 'lookupsOf', 'lookup', 'list', 'one'] }`. */
@@ -623,13 +604,7 @@ export interface EntityApiOptions {
 export type EntityApiClass = new () => EntityApiShape;
 
 /** The routes an immutable entity never serves: they change or delete a record (entity-825). */
-const IMMUTABLE_DROPS: ReadonlySet<EntityRoute> = new Set([
-  'replace',
-  'patch',
-  'remove',
-  'trash',
-  'recover',
-]);
+const IMMUTABLE_DROPS: ReadonlySet<EntityRoute> = new Set(['replace', 'patch', 'remove']);
 
 /**
  * The routes an entity serves, from `EntityApiOptions`.
@@ -638,7 +613,6 @@ const IMMUTABLE_DROPS: ReadonlySet<EntityRoute> = new Set([
 function routesOn(
   fqn: string,
   options: EntityApiOptions,
-  hasTrash: boolean,
   isTree: boolean,
   isImmutable: boolean,
 ): ReadonlySet<EntityRoute> {
@@ -670,19 +644,6 @@ function routesOn(
       },
     );
   }
-  const trashOnly = named.filter((r) => r === 'recover' || r === 'trash');
-  if (!hasTrash && routes !== undefined && trashOnly.length > 0) {
-    throw new DeveloperError(
-      'leyyo.entity.http.invalid-routes',
-      `${fqn}: ${trashOnly.join(', ')} needs the trash, and the entity has none`,
-      {
-        entity: fqn,
-        routes: trashOnly,
-        hint: 'An entity declared with softDelete: false deletes for good, so nothing is in a trash or comes back.',
-        fix: `Leave ${trashOnly.join(' and ')} out of routes, or remove softDelete: false from its @Entity.`,
-      },
-    );
-  }
   const writes = named.filter((r) => IMMUTABLE_DROPS.has(r));
   if (isImmutable && routes !== undefined && writes.length > 0) {
     throw new DeveloperError(
@@ -691,7 +652,7 @@ function routesOn(
       {
         entity: fqn,
         routes: writes,
-        hint: "An entity with traits: ['immutable'] keeps every record as it was inserted: no PUT, PATCH, DELETE and no trash (entity-825).",
+        hint: "An entity with traits: ['immutable'] keeps every record as it was inserted: no PUT, PATCH and DELETE (entity-825).",
         fix: `Leave ${writes.join(', ')} out of routes, or remove immutable from the traits of its @Entity.`,
       },
     );
@@ -709,13 +670,10 @@ function routesOn(
     );
   }
   const served = routes ?? EntityRouteItems.filter((r) => !named.includes(r));
-  // Without a trash there is nothing to list or bring back; without a tree no nodes.
+  // Without a tree no nodes.
   return new Set(
     served.filter(
-      (r) =>
-        (hasTrash || (r !== 'recover' && r !== 'trash')) &&
-        (isTree || r !== 'lookupNodes') &&
-        !(isImmutable && IMMUTABLE_DROPS.has(r)),
+      (r) => (isTree || r !== 'lookupNodes') && !(isImmutable && IMMUTABLE_DROPS.has(r)),
     ),
   );
 }
@@ -930,26 +888,9 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
       'The body is a JSON Merge Patch (RFC 7396) with `Content-Type: application/merge-patch+json`: `null` clears a field (removed when it is optional, `null` when it is nullable, a 422 when it is required), an object merges into the stored one member by member, and an array or a scalar replaces the value; a relation is replaced whole. With `application/json-patch+json` the body is a JSON Patch (RFC 6902) instead: an array of operations (`add`, `remove`, `replace`, `move`, `copy`, `test`) with JSON Pointers (RFC 6901), applied in order to the record, all or none; a malformed one is 400, a missing location 422, a failing `test` 409, a pointer into a system field 400. With `application/json` each given field replaces its value whole and `null` stores `null` only on a nullable field (the input type drops it elsewhere). Any other media type is 415 with `Accept-Patch`.',
     bodyMediaTypes: ['application/merge-patch+json', 'application/json'],
   });
-  // A record of the trash: who deleted it, when, and the record as it was.
-  class TrashView {
-    @Field('leyyo.core.PlainText')
-    trashId!: string;
-    @Field('leyyo.core.PlainText')
-    deletedAt!: string;
-    @Field(sysUserView)
-    deletedBy?: unknown;
-    @Field('boolean')
-    isCascaded!: boolean;
-    @Field(toNode(View))
-    record!: EntityDocument;
-  }
-  // Its component is `velo.orders.OrderTrashItem`.
-  entityNames.nameType(TrashView, entity, 'TrashItem', 'EntityApi');
-  const trashItems = HttpList.type(TrashView);
   const served = routesOn(
     fqn,
     options,
-    entityMeta.of(entity).hasSoftDelete,
     treeParentOf(entity) !== undefined,
     entityMeta.of(entity).isImmutable,
   );
@@ -1067,17 +1008,6 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     }
 
     /**
-     * A page of the records in the trash, the last deleted first: each with its trash id, when and
-     * by whom it was deleted, whether it went with another record (`isCascaded`: it comes back with
-     * that one) and the record, cut by `fields` like a list. Like `raw`, it needs the permission
-     * `<entity FQN>:trash`. Only for an entity with a trash.
-     */
-    @On('trash', Get('/trash'), Input(TrashQueryDto), Output(trashItems))
-    trash(input: TrashInput): Promise<HttpList<TrashItem<EntityDocument>>> {
-      return contract(input);
-    }
-
-    /**
      *
      */
     @On('list', Get(), Input(ViewQueryDto), Output(views))
@@ -1137,22 +1067,12 @@ export function EntityApi(entity: AnyClass, options: EntityApiOptions = {}): Ent
     }
 
     /**
-     * To the trash, or for good without one; with `If-Match` only while the record is at that
+     * Marks the record deleted, or deletes it for good without soft delete; with `If-Match` only while the record is at that
      * revision (412 otherwise), with `?revision` only at that revision (409 otherwise).
      * @see RFC 9110
      */
     @On('remove', Delete('/:id'), Input(IfMatchDto), Output('undefined'))
     remove(input: RevisionInput): Promise<void> {
-      return contract(input);
-    }
-
-    /**
-     * Brings the record back from the trash, with what the `DELETE` that moved it moved (the
-     * records its delete trashed with it); a record that is not in the trash is 404. Only for an
-     * entity with a trash.
-     */
-    @On('recover', Post('/:id/recover'), Input(IdOnlyDto), Output('undefined'))
-    recover(input: IdInput): Promise<void> {
       return contract(input);
     }
 

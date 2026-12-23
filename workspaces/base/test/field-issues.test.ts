@@ -90,7 +90,7 @@ const itemsOf = (e: unknown): { path: unknown; name: string }[] => {
 };
 
 beforeAll(async () => {
-  closeStores = await openStores(['baskets', 'trashes', 'outbox'], 'issues');
+  closeStores = await openStores(['baskets', 'outbox'], 'issues');
   entityContext.use({ user: () => 'u1' });
   baskets = new BasketRepo();
 }, 60_000);

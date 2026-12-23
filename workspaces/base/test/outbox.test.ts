@@ -227,7 +227,7 @@ describe('writes', () => {
     );
   });
 
-  test('[entity-t211] insert, trash and recover write their lifecycle events', async () => {
+  test('[entity-t211] insert, trash and remove write their lifecycle events', async () => {
     await clear();
     const brand = await brands.insert({ name: 'Acme', country: { id: 'TR' } });
     testMatch.same(
@@ -236,20 +236,20 @@ describe('writes', () => {
     );
     await clear();
     const trashId = await brands.trash(brand['id'] as string);
-    await brands.recover(trashId);
+    await brands.remove(brand['id'] as string);
     const events = await waiting();
     // Each on a topic of its entity, `entityNames.eventTopic(fqn, event)`.
     testMatch.same(
       events.map((e) => e.topic),
       [
         entityNames.eventTopic('test.outbox.Brand', 'record-trashed'),
-        entityNames.eventTopic('test.outbox.Brand', 'record-recovered'),
+        entityNames.eventTopic('test.outbox.Brand', 'record-removed'),
       ],
     );
     assert.equal(events[0]?.topic, 'test.outbox.brand.record-trashed');
     testMatch.same(
       events.map((e) => (e.data as EntityEventData).trashId),
-      [trashId, trashId],
+      [trashId, undefined],
     );
     testMatch.same((events[0].data as EntityEventData | undefined)?.isolation, { tenant: 't1' });
   });
@@ -276,7 +276,7 @@ describe('relay', () => {
         'test.outbox.country.ref-changed',
         'test.outbox.country.record-updated',
         'test.outbox.brand.record-trashed',
-        'test.outbox.brand.record-recovered',
+        'test.outbox.brand.record-removed',
       ],
       purpose: 'outbox-test',
       fromBeginning: true,
@@ -287,8 +287,8 @@ describe('relay', () => {
     });
     const brand = await brands.insert({ name: 'Bolt', country: { id: 'TR' } });
     await clear();
-    const trashId = await brands.trash(brand['id'] as string);
-    await brands.recover(trashId);
+    await brands.trash(brand['id'] as string);
+    await brands.remove(brand['id'] as string);
     await countries.update('TR', { region: { id: 'europe' } });
 
     // A round takes the due events of a record in order, up to its batch: the brand's two and the
@@ -303,7 +303,7 @@ describe('relay', () => {
       received.map((m) => [m.data.id, m.topic]),
       [
         [brand['id'], 'test.outbox.brand.record-trashed'],
-        [brand['id'], 'test.outbox.brand.record-recovered'],
+        [brand['id'], 'test.outbox.brand.record-removed'],
         ['TR', 'test.outbox.country.record-updated'],
         ['TR', 'test.outbox.country.ref-changed'],
       ],
@@ -415,10 +415,10 @@ describe('relay without a broker', () => {
     const poisonId = brand['id'] as string;
     const other = await brands.insert({ name: 'Fine', country: { id: 'TR' } });
     await clear();
-    const poisonTrash = await brands.trash(poisonId);
+    await brands.trash(poisonId);
     await brands.trash(other['id'] as string);
     // A second event of the failing record, after it.
-    await brands.recover(poisonTrash);
+    await brands.remove(poisonId);
     const got: string[] = [];
     const relay = relayOf({
       handlers: [
@@ -442,7 +442,7 @@ describe('relay without a broker', () => {
       left.map((e) => [e.topic, e.attempts, e.failure]),
       [
         ['test.outbox.brand.record-trashed', 1, 'TypeError'],
-        ['test.outbox.brand.record-recovered', undefined, undefined],
+        ['test.outbox.brand.record-removed', undefined, undefined],
       ],
     );
     assert.ok(Date.parse(left[0]?.retryAt ?? '') > Date.now() + 50_000);
@@ -456,8 +456,8 @@ describe('relay without a broker', () => {
     const brand = await brands.insert({ name: 'Doomed', country: { id: 'TR' } });
     const id = brand['id'] as string;
     await clear();
-    const trashId = await brands.trash(id);
-    await brands.recover(trashId);
+    await brands.trash(id);
+    await brands.remove(id);
     const got: string[] = [];
     const relay = relayOf({
       handlers: [
@@ -500,8 +500,8 @@ describe('relay without a broker', () => {
     await clear();
     const first = await brands.insert({ name: 'Twin', country: { id: 'TR' } });
     const firstId = first['id'] as string;
-    const trashId = await brands.trash(firstId);
-    await brands.recover(trashId);
+    await brands.trash(firstId);
+    await brands.remove(firstId);
     for (let i = 0; i < 5; i++) {
       const other = await brands.insert({ name: `Twin ${String(i)}`, country: { id: 'TR' } });
       await brands.trash(other['id'] as string);
@@ -529,7 +529,7 @@ describe('relay without a broker', () => {
       [
         `${firstId} test.outbox.brand.record-created`,
         `${firstId} test.outbox.brand.record-trashed`,
-        `${firstId} test.outbox.brand.record-recovered`,
+        `${firstId} test.outbox.brand.record-removed`,
       ],
     );
   });

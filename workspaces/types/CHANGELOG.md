@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.33 (2026-12-23)
+
+recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)
+
 ## 2.0.32 (2026-12-18)
 
 Page tokens in GraphQL, count=false on reports, @Units (entity-943, entity-654)

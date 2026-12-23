@@ -7,7 +7,6 @@ import {
   Entity,
   entityContext,
   entitySchema,
-  RecordNotFoundError,
   repositories,
   Unique,
   UniqueConflictError,
@@ -134,17 +133,15 @@ function suite(_section: number, m: (typeof MODES)[number]): void {
       await items.insert({ code: 'C4' });
     });
 
-    test(`[entity-t403] the trash frees a value; a recover meets the taker, then comes back once it is gone`, async () => {
+    test(`[entity-t403] the trash frees a value: another record takes it, and the purge of the marked one leaves it`, async () => {
       const lamp = await items.insert({ code: 'L1' });
-      const trashId = await items.trash(lamp['id'] as string);
+      await items.trash(lamp['id'] as string);
       assert.equal(await items.findBy('code', 'L1'), undefined);
       const taker = await items.insert({ code: 'L1' });
-      assert.equal(await conflict(items.recover(trashId)), 'code');
       assert.equal(await items.find(lamp['id'] as string), undefined);
+      assert.ok((await items.purgeTrash(new Date(Date.now() + 60_000))) >= 1);
+      assert.equal((await items.findBy('code', 'L1'))?.['id'], taker['id']);
       await items.remove(taker['id'] as string);
-      assert.equal(await items.recover(trashId), 1);
-      assert.equal((await items.findBy('code', 'L1'))?.['id'], lamp['id']);
-      await assert.rejects(items.recover(trashId), RecordNotFoundError);
     });
 
     test(`[entity-t404] a removed record frees its values`, async () => {

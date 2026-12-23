@@ -48,7 +48,7 @@ The design is in [`docs/design.md`](docs/design.md), the later phases in
 | security   | `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on repositories                            |
 | graphql    | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                                         |
 | clickhouse | `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica of the records on ClickHouse, fed from the outbox (CDC)                |
-| trash      | `workspaces/trash`      | `@leyyo/entity-trash`      | the trash loop: expired trash, old search tombstones, the turn of a search write |
+| trash      | `workspaces/trash`      | `@leyyo/entity-trash`      | the purge loop: records marked deleted, search tombstones, a search write's turn |
 
 ## Commands
 

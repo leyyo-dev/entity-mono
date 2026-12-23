@@ -31,7 +31,7 @@ export interface EntitySchemaCollection {
   readonly tech: string;
   /** The collection (a table, a container). */
   readonly collection: string;
-  /** The entities whose records, trash records or events it holds, by FQN. */
+  /** The entities whose records or events it holds, by FQN. */
   readonly entities: readonly string[];
   /** Its indexes, unique ones first. */
   readonly indexes: readonly StoreIndex[];
@@ -65,11 +65,9 @@ export interface EntitySchemaOptions {
  * - The record collection of each repository: a unique index per `@Unique` field when the store
  *   enforces them (`capabilities.hasUniqueIndexes`; isolation, the field and its `with` fields,
  *   partial on "not trashed"), an index per filterable or sortable field (isolation first), one
- *   per related id the workers look records up by (`brand.id`), and for an entity with a trash
- *   one on `_trashId` and one for its trash list (isolation, `updatedAt`, `id`, partial on the
- *   trashed records).
- * - The trash collection (`trashes`) of entities with a trash, by entity and time. Collections
- *   shared by several entities appear once.
+ *   per related id the workers look records up by (`brand.id`), and for an entity with soft
+ *   delete one for the purge (`updatedAt`, `id`, partial on the records marked deleted).
+ *   Collections shared by several entities appear once.
  * - The outbox collection (`outbox`) by time and by record key, only where something writes events
  *   by what is declared and attached when the plan is made: a repository whose writes may leave an
  *   event (`repo.hasEvents`), or an outbox relay attached to the collection (`useOutbox`,
@@ -283,12 +281,6 @@ class EntitySchemaImpl implements EntitySchema {
       this._records(def, storage.collection).forEach((index) => {
         this._add(records, index);
       });
-      if (def.hasSoftDelete) {
-        this._add(
-          at(storage.trashCollection),
-          this._index(storage.trashCollection, ['entity', 'createdAt']),
-        );
-      }
       // No outbox for a repository nothing is known to write events of (prd.11).
       if (repo.hasEvents || this._outboxes.has(`${store.name}\u0000${storage.outboxCollection}`)) {
         this._outbox(at(storage.outboxCollection));
@@ -530,7 +522,7 @@ class EntitySchemaImpl implements EntitySchema {
 
   /**
    * The ordinary indexes of a record collection: per filterable or sortable field and per nested
-   * ref whose hops are all filterable (isolation first), per related id a worker looks up, the trash id and the trash list; the isolation alone
+   * ref whose hops are all filterable (isolation first), per related id a worker looks up and the purge of marked records; the isolation alone
    * when nothing else starts with it.
    */
   private _records(def: EntityDefinition, collection: string): StoreIndex[] {
@@ -570,11 +562,11 @@ class EntitySchemaImpl implements EntitySchema {
       out.push(this._index(collection, [field.name]));
     }
     if (def.hasSoftDelete) {
-      out.push(this._index(collection, ['_trashId']));
-      // The trash list (`listTrash`): the trashed records of an isolation, the last trashed first,
-      // partial on the trashed ones so the live records never weigh on it (entity-791).
+      // The purge (`purgeTrash`): the records marked deleted by the time of their mark, across
+      // isolations, partial on the marked ones so the live records never weigh on it. No index
+      // on `_trashId` alone: since recovery left (prd.11.5) nothing looks a record up by it.
       out.push({
-        ...this._index(collection, [...iso, 'updatedAt', 'id']),
+        ...this._index(collection, ['updatedAt', 'id']),
         where: [{ path: '_trashId', op: 'not-undefined' }],
       });
     }

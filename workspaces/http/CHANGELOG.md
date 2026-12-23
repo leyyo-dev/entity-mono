@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.73 (2026-12-23)
+
+recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)
+
 ## 2.0.72 (2026-12-19)
 
 entity-http: JSON Patch through @InputFor, JsonPatchCall removed (common-1987); @Entity carries ENTITY_TAG (server-24)

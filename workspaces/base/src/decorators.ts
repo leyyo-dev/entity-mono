@@ -88,10 +88,10 @@ export interface EntityOptions {
    */
   readonly dateParts?: readonly ('createdAt' | 'updatedAt')[];
   /**
-   * Days a trashed record waits before it is removed for good; `TrashSettings.retentionDays` (30)
-   * when missing.
+   * Milliseconds a record marked deleted waits before `purgeTrash` removes it for good;
+   * `TrashSettings.retentionMs` (300000, 5 minutes) when missing.
    */
-  readonly trashRetentionDays?: number;
+  readonly trashRetentionMs?: number;
   /**
    * The writes of callers must name the revision they read: `PUT`, `PATCH` and `DELETE` of
    * `@leyyo/entity-http` without `If-Match` (other than `*`) or `?revision` are 428
@@ -195,7 +195,7 @@ export interface PolymorphicOptions {
    */
   readonly targets?: () => readonly (AnyClass | string)[];
   /**
-   * What the deletion of a `parent` does to this record: `cascade` (by default) trashes, recovers
+   * What the deletion of a `parent` does to this record: `cascade` (by default) trashes
    * and removes it with its parent, `keep` leaves it. Only on a `parent`; `mark` is not taken: the
    * URN is a text with no place for the trash mark, and a view names a gone parent anyway.
    */
@@ -348,15 +348,15 @@ function checkEntity(options: EntityOptions): void {
       );
     }
   }
-  const days = options.trashRetentionDays;
-  if (days !== undefined && (!Number.isSafeInteger(days) || days < 0)) {
+  const waitMs = options.trashRetentionMs;
+  if (waitMs !== undefined && (!Number.isSafeInteger(waitMs) || waitMs < 0)) {
     throw new DeveloperError(
       'leyyo.entity.invalid-trash-retention',
-      'trashRetentionDays is a non-negative integer',
+      'trashRetentionMs is a non-negative integer',
       {
-        trashRetentionDays: days,
-        hint: 'trashRetentionDays counts whole days a trashed record waits before it is removed for good.',
-        fix: 'Set a whole number of days, e.g. trashRetentionDays: 30, or leave it out to take TrashSettings.retentionDays.',
+        trashRetentionMs: waitMs,
+        hint: 'trashRetentionMs counts the milliseconds a record marked deleted waits before it is removed for good.',
+        fix: 'Set a whole number of milliseconds, e.g. trashRetentionMs: 300000, or leave it out to take TrashSettings.retentionMs.',
       },
     );
   }

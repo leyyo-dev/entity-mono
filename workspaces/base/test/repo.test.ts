@@ -45,7 +45,6 @@ import {
   RevisionConflictError,
   RevisionSettings,
   Sortable,
-  TrashDeniedError,
   Unique,
   UniqueConflictError,
   UnknownFieldError,
@@ -237,7 +236,6 @@ beforeAll(async () => {
       'brands',
       'products',
       'notes',
-      'trashes',
       'outbox',
       'accounts',
       'orders',
@@ -248,6 +246,7 @@ beforeAll(async () => {
       'saddles',
       'gauges',
       'cycles',
+      'flashes',
     ],
     'test',
   );
@@ -528,17 +527,19 @@ describe('refs', () => {
 });
 
 describe('trash', () => {
-  test('[entity-t306] trashes, frees the unique value and recovers when it is free again', async () => {
+  test('[entity-t306] trashes and frees the unique value: no read finds the record, another takes its value', async () => {
     const item = await products.insert({ name: 'Lamp', code: 'L1' });
     const trashId = await products.trash(item['id'] as string);
+    assert.equal(typeof trashId, 'string');
     assert.equal(await products.find(item['id'] as string), undefined);
+    assert.equal(await products.findBy('code', 'L1'), undefined);
     const taker = await products.insert({ name: 'Other lamp', code: 'L1' });
-    await assert.rejects(products.recover(trashId), UniqueConflictError);
-    assert.equal(await products.find(item['id'] as string), undefined);
+    assert.equal((await products.findBy('code', 'L1'))?.['id'], taker['id']);
+    // A marked record is not trashed twice.
+    await assert.rejects(products.trash(item['id'] as string), RecordNotFoundError);
     await products.remove(taker['id'] as string);
-    assert.equal(await products.recover(trashId), 1);
-    assert.equal((await products.findBy('code', 'L1'))?.['id'], item['id']);
-    await assert.rejects(products.recover(trashId), RecordNotFoundError);
+    // The lists below read a live lamp.
+    await products.insert({ name: 'Lamp', code: 'L1' });
   });
 });
 
@@ -2034,67 +2035,6 @@ describe('invalidations lost while the cache is down', () => {
   });
 });
 
-describe('trash list', () => {
-  test('[entity-t783] lists the trash of the tenant, the last trashed first, with when, who and the trash id recover takes', async () => {
-    const asked = (): Promise<unknown> => products.listTrash({}, { isConsistent: true });
-    // A sensitive read like raw: no permission, and no fallback without a security hook.
-    assert.ok((await testTool.rejectionOf(asked())) instanceof TrashDeniedError);
-    permissionCheck.use(
-      (action, resource) => action === 'trash' && resource === 'test.repo.Product',
-    );
-    try {
-      const first = await products.insert({ name: 'Trash A', code: 'TA' });
-      const second = await products.insert({ name: 'Trash B', code: 'TB' });
-      const firstTrash = await products.trash(first['id'] as string);
-      await new Promise((r) => setTimeout(r, 5));
-      const secondTrash = await products.trash(second['id'] as string);
-      // Another tenant's trash is not listed.
-      await inTenant('t2', async () => {
-        const other = await products.insert({ name: 'Trash C', code: 'TC' });
-        await products.trash(other['id'] as string);
-      });
-      const mine = { where: [{ name: 'name', op: 'starts' as const, values: ['Trash '] }] };
-      const page = await products.listTrash(mine, { isConsistent: true });
-      testMatch.same(page.pagination, { limit: 20, offset: 0, total: 2 });
-      testMatch.like(page.items, [
-        {
-          trashId: secondTrash,
-          deletedBy: { user: 'u1' },
-          isCascaded: false,
-          record: { id: second['id'], name: 'Trash B' },
-        },
-        {
-          trashId: firstTrash,
-          deletedBy: { user: 'u1' },
-          isCascaded: false,
-          record: { id: first['id'], name: 'Trash A' },
-        },
-      ]);
-      assert.equal(page.items[0]?.deletedAt, page.items[0]?.record.updatedAt);
-      const paged = await products.listTrash(mine, { limit: 1, offset: 1, isConsistent: true });
-      testMatch.same(
-        paged.items.map((i) => i.trashId),
-        [firstTrash],
-      );
-      testMatch.same(paged.pagination, { limit: 1, offset: 1, total: 2 });
-      // A search text is refused: the search holds live records only.
-      assert.ok(
-        (await testTool.rejectionOf(products.listTrash({ query: 'Trash' }))) instanceof
-          FilterFieldError,
-      );
-      assert.equal(await products.recover(firstTrash), 1);
-      testMatch.same(
-        (await products.listTrash(mine, { isConsistent: true })).items.map((i) => i.trashId),
-        [secondTrash],
-      );
-      permissionCheck.$testReset();
-      assert.ok((await testTool.rejectionOf(asked())) instanceof TrashDeniedError);
-    } finally {
-      permissionCheck.$testReset();
-    }
-  });
-});
-
 describe('work of the caller in the transaction of a write', () => {
   test("[entity-t809] alongside writes an area's records with the record, all or none, also when nothing changed", async () => {
     // The table prefix of a record collection is read from the config.
@@ -2287,6 +2227,47 @@ describe('unconditional writes', () => {
       );
     } finally {
       settings.$testReset();
+    }
+  });
+});
+
+// A record of it is removed at the next round once it is marked deleted.
+@Entity('test.repo.Flash', { mode: 'current', trashRetentionMs: 0 })
+class Flash {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
+class FlashRepo extends Repo {
+  constructor() {
+    super(Flash, { collection: 'flashes', ids: 'given' });
+  }
+}
+
+describe('the wait of the purge', () => {
+  test('[entity-t1057] trashRetentionMs of an entity goes before the setting; a wrong one is a developer error', async () => {
+    const flashes = repositories.find(Flash) ?? new FlashRepo();
+    assert.equal(flashes.definition.trashRetentionMs, 0);
+    assert.equal(products.definition.trashRetentionMs, undefined);
+    await flashes.insert({ id: 'f1' });
+    await flashes.trash('f1');
+    const gone = await products.insert({ name: 'Flash twin', code: 'FT' });
+    await products.trash(gone['id'] as string);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The product waits the 5 minutes of the settings, the flash none.
+    assert.equal(await products.purgeTrash(), 0);
+    assert.equal(await flashes.purgeTrash(), 1);
+    assert.equal(await flashes.stateIn({}, 'f1'), undefined);
+    assert.notEqual(await products.stateIn({ tenant: 't1' }, gone['id'] as string), undefined);
+    for (const wrong of [-1, 1.5, Number.NaN]) {
+      assert.equal(
+        testTool.codeOf(() => {
+          @Entity('test.repo.BadFlash', { mode: 'current', trashRetentionMs: wrong })
+          class BadFlash {}
+          return BadFlash;
+        }),
+        'leyyo.entity.invalid-trash-retention',
+      );
     }
   });
 });

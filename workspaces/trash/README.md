@@ -37,8 +37,8 @@ Stability: experimental, no stability promise yet.
 
 # @leyyo/entity-trash
 
-The trash of the entities of `@leyyo/entity` as a loop of its own: it removes for good the trash
-that waited its retention, deletes the tombstones of the records that left search once they are
+The purge of the entities of `@leyyo/entity` as a loop of its own: it removes for good the records
+marked deleted (soft delete) that waited their time, deletes the tombstones of the records that left search once they are
 old enough, and gives the search writes of one record a turn among several processes.
 
 ```bash
@@ -59,12 +59,12 @@ entityLoops.add(new EntityTrash({ tombstones: [search] }));
 ```
 
 `EntityLoopHost` of `@leyyo/entity` starts the loop when the application is ready and stops it at
-the drain. At the start and every `TrashSettings.intervalMs` (an hour) a round does two things:
+the drain. At the start and every `TrashSettings.intervalMs` (a minute) a round does two things:
 
-| Step       | What goes                                                                                    | How old                                                                             |
-| ---------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| records    | the trash records that expired, with their records (`repo.purgeTrash()` of every repository) | `trashRetentionDays` of the entity, else `TrashSettings.retentionDays` (30 days)    |
-| tombstones | the tombstones of the records that left search (`purgeTombstones` of every keeper given)     | `SearchTombstoneSettings.retentionDays` (7 days), counted from when the record left |
+| Step       | What goes                                                                                | How old                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| records    | the records marked deleted (`repo.purgeTrash()` of every repository)                     | `trashRetentionMs` of the entity, else `TrashSettings.retentionMs` (5 minutes)      |
+| tombstones | the tombstones of the records that left search (`purgeTombstones` of every keeper given) | `SearchTombstoneSettings.retentionDays` (7 days), counted from when the record left |
 
 - `purgesRecords: false` leaves the records to another loop (an `EntityWorker` with its own
   purge, the default of a worker). Two loops, or the loops of two pods, may both purge: the second
@@ -89,8 +89,8 @@ Nothing deleted them: an index grew by one small document per removed record, fo
 A tombstone only has to outlive the late documents of its record: the longest time an event of
 the record may still be delivered again (the retries of the broker, a dead letter topic played
 again by hand). That is why it has an age of its own, `SearchTombstoneSettings.retentionDays`,
-and does not follow the retention of the trash: a record removed for good today still needs its
-tombstone for a while, a record that sits in the trash for 30 days does not need it that long,
+and does not follow the wait of the purge: a record removed for good today still needs its
+tombstone for a while, long after the 5 minutes it was marked deleted,
 and an entity declared with `softDelete: false` has no trash at all but leaves tombstones too.
 
 ```json

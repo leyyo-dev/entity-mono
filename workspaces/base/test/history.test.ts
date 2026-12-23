@@ -90,8 +90,7 @@ async function clear(): Promise<void> {
 
 /** The data of the waiting events of a topic of the ticket entity. */
 async function ticketEvents(
-  event:
-    'record-created' | 'record-updated' | 'record-trashed' | 'record-recovered' | 'record-removed',
+  event: 'record-created' | 'record-updated' | 'record-trashed' | 'record-removed',
 ): Promise<EntityEventData[]> {
   const topic = entityNames.eventTopic(veloFqns.repairTicket, event);
   return (await waiting()).filter((e) => e.topic === topic).map((e) => e.data as EntityEventData);
@@ -247,26 +246,53 @@ describe('lifecycle events', () => {
     assert.equal(updated?.values?.['customerEmail'], undefined);
   });
 
-  test('[entity-t172] trash, recover and remove write their events as the caller', async () => {
+  test('[entity-t172] trash and remove write their events as the caller', async () => {
     const ticket = await newTicket();
     const id = ticket['id'] as string;
     await clear();
     const trashId = await tickets.trash(id);
-    await tickets.recover(trashId);
     await tickets.remove(id);
-    for (const event of ['record-trashed', 'record-recovered', 'record-removed'] as const) {
+    for (const event of ['record-trashed', 'record-removed'] as const) {
       const [data] = await ticketEvents(event);
       testMatch.like(
         data,
         { id, isSystem: false, by: { user: 'defne-yildirim', client: 'velo-web' } },
         event,
       );
-      assert.equal(data?.values, undefined, event);
     }
     testMatch.same(
       (await ticketEvents('record-trashed')).map((d) => d.trashId),
       [trashId],
     );
+  });
+
+  test('[entity-t1052] record-trashed and record-removed carry what the record held: the @InHistory fields as before, a protected one as a payload', async () => {
+    const ticket = await newTicket();
+    const id = ticket['id'] as string;
+    const [created] = await ticketEvents('record-created');
+    await clear();
+    await tickets.trash(id);
+    const [trashed] = await ticketEvents('record-trashed');
+    // The same fields a create carries, each as `before`, never `after`.
+    const held = trashed?.values ?? {};
+    testMatch.same(Object.keys(held).sort(), Object.keys(created?.values ?? {}).sort());
+    assert.ok(Object.keys(held).length > 0);
+    for (const value of Object.values(held)) {
+      assert.notEqual(value.before, undefined);
+      assert.equal(value.after, undefined);
+    }
+    testMatch.same(held['status'], { before: 'open' });
+    assert.equal(held['customerEmail']?.isProtected, true);
+    assert.notEqual(held['customerEmail'].before, ticket['customerEmail']);
+    await clear();
+    // The purge reads the record as stored: its values are opened for the event.
+    assert.equal(await tickets.purgeTrash(new Date(Date.now() + 60_000)), 1);
+    const [removed] = await ticketEvents('record-removed');
+    testMatch.like(removed, { id, isSystem: true });
+    const gone = removed?.values ?? {};
+    testMatch.same(gone['status'], { before: 'open' });
+    testMatch.same(Object.keys(gone).sort(), Object.keys(held).sort());
+    assert.equal(gone['customerEmail']?.isProtected, true);
   });
 
   test('[entity-t173] a cascade and the trash purge write their events as the system', async () => {
@@ -291,7 +317,7 @@ describe('lifecycle events', () => {
     });
     assert.equal(typeof cascaded?.trashId, 'string');
     await clear();
-    // Purged: the bike's trash record goes with the bike; the ticket follows its remove event.
+    // Purged: the bike goes; the ticket follows its remove event.
     assert.equal(await bikes.purgeTrash(new Date(Date.now() + 60_000)), 1);
     const [removed] = (await waiting()).filter(
       (e) => e.topic === 'velo.catalog.bike.record-removed',
@@ -316,7 +342,7 @@ describe('lifecycle events', () => {
     await clear();
     // A mark job of a relation (here called by hand): the owner's ref gets the trash id.
     const bikeId = (ticket['bike'] as { id: string }).id;
-    assert.equal(await tickets.markOwners('bike', bikeId, { branch }, 'trash-velo-1', true), 1);
+    assert.equal(await tickets.markOwners('bike', bikeId, { branch }, 'trash-velo-1'), 1);
     const [updated] = await ticketEvents('record-updated');
     testMatch.like(updated, { id: ticket['id'], fields: ['bike'], isSystem: true });
   });

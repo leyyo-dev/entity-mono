@@ -122,8 +122,7 @@ Search documents must not be lost, so they don't take the best-effort path of th
    2026-11-15). `searchIndexHook` keeps it as a tombstone in `{index}_tombstone` (the revision and
    when the record left) before it deletes the documents, and refuses a later document of that
    revision or an older one written before the record left: a document the feeder read just
-   before the trash and wrote just after it no longer brings the record back. A record recovered
-   comes back with a newer revision; one removed and inserted again with its id starts at revision
+   before the trash and wrote just after it no longer brings the record back. A record removed and inserted again with its id starts at revision
    1 with a later `updatedAt`, and comes back too. The writes of one record run one after another
    in the process, so two documents in flight never overtake each other there. `@leyyo/search` has
    no conditional write, so two processes writing one record at the same moment can still land out
@@ -170,9 +169,9 @@ hook fails), next to today's fire-and-forget `emit`.
   `entity.record-written` in the record's transaction on insert and update, and on the bulk
   writes of the workers (ref refresh, marks, schema upgrades, exchange fills) and `setInternal`
   (built on 2026-11-13: one event per changed live record, each record in a transaction of its
-  own); trash, recover and remove write their events for it too.
-- `EntitySearchFeeder` needs `entity.record-written` and the `{entity}.record-trashed`,
-  `.record-recovered` and `.record-removed` topics of the entities with search fields from the hub
+  own); trash and remove write their events for it too.
+- `EntitySearchFeeder` needs `entity.record-written` and the `{entity}.record-trashed`
+  and `.record-removed` topics of the entities with search fields from the hub
   of `@leyyo/core` (`shared` mode, since 2026-11-10; it consumed four shared topics in the group
   `entity-search` before) and delivers through the awaited `deliver` of core's `HookSet`. It is started by
   the application, like `EntityWorker` (not by a host). Without a broker the outbox relay hands the events to the feeder in the process (`EntityOutbox.create().configure({ handlers: [new EntitySearchFeeder()] }).attach()`); a rejected event stays in the outbox and is tried again in the next round, in order (2026-11-08).

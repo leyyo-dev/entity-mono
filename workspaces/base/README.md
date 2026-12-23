@@ -100,7 +100,7 @@ stripeCustomerId!: string;
   service with its own prefix:
   `{ "leyyo.entity.RelationSettings": { "sharedLookupCache": "lookups", "lookupEvents": true } }`, with
   `CacheRedis.create('lookups').configure({ url })`. The writer retires its shared key; with
-  `lookupEvents` (off by default) an update of the lookup, a trash, a remove, a recover and an
+  `lookupEvents` (off by default) an update of the lookup, a trash, a remove and an
   insert of a given id leave
   `{entity}.lookup-changed` (`velo.catalog.brand.lookup-changed`) in the outbox, and
   `new EntityLookupListener().start()` (it needs the lookup topics of every local and remote lookup
@@ -109,8 +109,7 @@ stripeCustomerId!: string;
   the service's own shared cache in every pod.
 - A record the source does not answer (removed, trashed) is kept as "not found" in both lookup
   caches for `lookupMissTtlMs` (5 minutes; 0 keeps none), so a view naming it reads the source once
-  (entity-t876, entity-t878); its recover, or an insert of an entity with given ids, clears it
-  (entity-t877).
+  (entity-t876, entity-t878); an insert of an entity with given ids clears it (entity-t877).
 - `repo.clearCache({ isolation, ids })` clears cached records by hand: the ids with their links, or
   every record of the entity (of one isolation) where the cache can list its keys (Redis alone or
   a cluster). The central application sends it on the hub's `entity.clear-cache`
@@ -126,15 +125,15 @@ stripeCustomerId!: string;
 - `new EntityWorker().start()` runs the bulk jobs of the events that records of other entities act
   on, each on a topic of its entity (`entityNames.eventTopic(fqn, event)`):
   `{entity}.ref-changed` refreshes the refs of the owners that follow it, and
-  `{entity}.record-trashed`, `.record-recovered` and `.record-removed` mark or cascade the owners
+  `{entity}.record-trashed` and `.record-removed` mark or cascade the owners
   of a relation with `onDelete` `mark` or `cascade`; the shared `entity.schema-outdated` and
   `entity.exchange-outdated` upgrade stored records. It needs these topics from the hub of
   `@leyyo/core` in its `shared` mode (one pod of the service takes each event; a failed job is
   tried again by the broker), only for the entities its graph needs them for; `EntitySearchFeeder`
   does the same for the searched entities. Without a broker both are handlers of the outbox
   (`EntityOutbox.create().configure({ handlers: [feeder, worker] }).attach()`). Both read the source from the store, never
-  from the cache (`repo.readIn`), and skip an event a later write made stale (a trash that comes
-  after the recover); a store behind the event fails it with `RecordBehindError`, so it comes
+  from the cache (`repo.readIn`), and skip an event a later write made stale (a trash event of a
+  record that is live again under its id); a store behind the event fails it with `RecordBehindError`, so it comes
   again (entity-t421, entity-t418). `stop()` ends
   a running job between two records with `WorkerStoppedError`, so its event is tried again; a job
   that cannot go on fails with `BulkStalledError`.
@@ -382,7 +381,7 @@ await comments.list({ where: [{ name: 'parent', op: 'eq', values: ['velo:shop:Or
   field, as a relation is); it is stored with the id. Any other text, a URN of an entity outside the
   targets or of another isolation, is `InvalidRefError` (422); a missing record is
   `RelationNotFoundError` (entity-t849).
-- `onDelete` is `cascade` by default (the owner entity needs `softDelete`): the trash, the recover and
+- `onDelete` is `cascade` by default (the owner entity needs `softDelete`): the trash and
   the remove of the parent reach the children through `EntityWorker`, which needs the delete topics
   of every target (entity-t850, entity-t851). `keep` leaves them; listen to the target's
   `{entity}.record-trashed` and `.record-removed` for anything else. `mark` is refused: a URN text has
@@ -395,7 +394,7 @@ await comments.list({ where: [{ name: 'parent', op: 'eq', values: ['velo:shop:Or
 
 A write leaves an event in the outbox, in the transaction of the write, on a topic of its entity
 (`entityNames.eventTopic(fqn, event)`), only when something reads it: `{entity}.record-created`,
-`.record-updated`, `.record-trashed`, `.record-recovered` and `.record-removed`
+`.record-updated`, `.record-trashed` and `.record-removed`
 (`velo.workshop.repair-ticket.record-updated`). Without a reader a write is its record alone: no
 outbox document, nothing compared or copied for one, no transaction opened for one, and no outbox
 collection in the schema (since 2026-12-23; until then every write of every entity left its
@@ -412,11 +411,11 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
 - Who reads. leyyo's own readers are found by themselves, from what is declared and attached in
   the process: a relation to the entity with `onDelete: 'mark'` or `'cascade'` (and a polymorphic
   parent that may name it) and a feed (`@Search` fields with a hook that takes documents, the
-  ClickHouse mirror) turn on `record-trashed`, `record-recovered` and `record-removed`; a stored
-  rollup turns on all five events of the entity it counts. Every other reader is declared with
+  ClickHouse mirror) turn on `record-trashed` and `record-removed`; a stored
+  rollup turns on all four events of the entity it counts. Every other reader is declared with
   `entities.hook({ lifecycle })`: a consumer of the broker, a handler of the relay, a history
   consumer, and a reader in another service (an owner that cascades there, a stored rollup there),
-  which the writing service cannot know. `events` names the events (all five when missing),
+  which the writing service cannot know. `events` names the events (all four when missing),
   `{ models }` the entities (every entity when missing); needs add up. A transport attached to the
   entity hooks and an attached `EntityOutbox` declare nothing. `repo.hasLifecycle(event)` says
   whether an event is written now.
@@ -432,8 +431,11 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
 - `record-updated` names the stored fields that changed (`fields`; the dates, the users and the
   revision of the write left out). For a reader that keeps a history (`hasValues: true`)
   `record-created` and `record-updated` carry the values of the `@InHistory` fields (`values`:
-  `{ status: { before: 'open', after: 'in-progress' } }`); without such a reader no value is
-  copied or protected and the events carry none.
+  `{ status: { before: 'open', after: 'in-progress' } }`), and `record-trashed` and
+  `record-removed` those the record held when it went, each as `before`
+  (`{ status: { before: 'open' } }`; entity-t1052), so a product that keeps deleted records has
+  what was deleted: the `@InHistory` fields and no other. Without such a reader no value is
+  copied or protected and the events carry none (entity-t1056).
 - The values of a `@Pii` (of `@leyyo/core`) or `@Encrypted` field go as payloads of
   `@leyyo/protect` (`isProtected: true`). A reader with the key ring builds the purposes as a
   chain: `entity`, `history`, the entity's FQN, the field, then one per isolation value in the
@@ -441,10 +443,10 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
   256 characters): `dataProtection.forPurpose('entity').forPurpose('history').forPurpose(fqn)
 .forPurpose(field).forPurpose('tenant=t1')`. With a reader that keeps a history and without data
   protection such an `@InHistory` field is the developer error
-  `leyyo.entity.history-without-protection`: at the repository's first use, or at the first create
-  or update after a reader attached later. Without such a reader it is no error.
+  `leyyo.entity.history-without-protection`: at the repository's first use, or at the first create,
+  update or delete after a reader attached later. Without such a reader it is no error.
 - One outbox row per event something reads, written by every path (`insert`, `update`, `replace`,
-  `upsert`, `setInternal`, the bulk jobs, cascades, `trash`, `recover`, `remove`, `purgeTrash`).
+  `upsert`, `setInternal`, the bulk jobs, cascades, `trash`, `remove`, `purgeTrash`).
   Consumers subscribe to the topics they need: `EntityWorker`, `EntitySearchFeeder`, the lookup
   listener and the ClickHouse mirror skip `record-created` and `record-updated`.
 - Handlers check the shape of an event's data first (`entityEventCheck`); data of another shape
@@ -519,7 +521,7 @@ const count = await bikes.updateMany(
 
 Code that runs around a record's life, like the model events and observers of Laravel:
 `beforeInsert`, `afterInsert`, `beforeUpdate`, `afterUpdate`, `beforeTrash`, `afterTrash`,
-`beforeRecover`, `afterRecover`, `beforeRemove` and `afterRemove` (`RecordHooks<T>`). They are
+`beforeRemove` and `afterRemove` (`RecordHooks<T>`). They are
 written in two places, and both run, the repository first:
 
 - on the repository, as protected methods of the same names (`protected override
@@ -570,7 +572,7 @@ as it is, and nothing is written (no record, no event, no work of `alongside`).
   the pipeline refused is left out (`ctx.issues.has('$.qty')`). `update`, `replace`, `change`,
   `merge` and the `upsert` of a record that is there run the update hooks; the `upsert` of a new
   one runs the insert hooks.
-- `beforeTrash`, `beforeRecover` and `beforeRemove` run in the store's transaction, on the record
+- `beforeTrash` and `beforeRemove` run in the store's transaction, on the record
   read there, after the query filter, the state (`actionsOf`) and the revision were checked. They
   get a copy: a change of it is not stored.
 - `ctx.alongside((tx) => ...)` adds work to the write's transaction, after the record and its
@@ -579,7 +581,7 @@ as it is, and nothing is written (no record, no event, no work of `alongside`).
   runs its `before*` hooks again; they hold no outside work that must happen once.
 
 **`after*` hooks** run once the write is committed and the cache is cleared, so they never see a
-write that rolled back. `afterInsert`, `afterUpdate`, `afterRecover` and `afterTrash` get the
+write that rolled back. `afterInsert`, `afterUpdate` and `afterTrash` get the
 record as stored (`_revision`, `_trashId`); `afterRemove` the record as it was. An error is logged
 (`an after hook of a record failed; the write stays`, with the entity, the id, the hook and who
 threw) and never fails the write; the other hooks still run. `afterUpdate` is not called for an
@@ -641,23 +643,22 @@ notifier.listen(); // with a broker: the deliveries come from the hub
 
 **Which writes run them.** The hooks follow the life of a record, not the repository's upkeep:
 
-| Path                                                                                | Hooks                           | `ctx.isSystem`  |
-| ----------------------------------------------------------------------------------- | ------------------------------- | --------------- |
-| `insert`, `upsert` of a new record                                                  | `beforeInsert`, `afterInsert`   | `false`         |
-| `update`, `replace`, `change`, `merge`, `upsert` of a record                        | `beforeUpdate`, `afterUpdate`   | `false`         |
-| `trash`; a cascade of `onDelete: 'cascade'`                                         | `beforeTrash`, `afterTrash`     | `false`; `true` |
-| `recover`; a cascade                                                                | `beforeRecover`, `afterRecover` | `false`; `true` |
-| `remove`; a cascade, `purgeTrash`                                                   | `beforeRemove`, `afterRemove`   | `false`; `true` |
-| `setInternal`, ref refreshes, owner marks, rollups, exchange fills, schema upgrades | none                            |                 |
-| `encryptStored`                                                                     | none                            |                 |
+| Path                                                                                | Hooks                         | `ctx.isSystem`  |
+| ----------------------------------------------------------------------------------- | ----------------------------- | --------------- |
+| `insert`, `upsert` of a new record                                                  | `beforeInsert`, `afterInsert` | `false`         |
+| `update`, `replace`, `change`, `merge`, `upsert` of a record                        | `beforeUpdate`, `afterUpdate` | `false`         |
+| `trash`; a cascade of `onDelete: 'cascade'`                                         | `beforeTrash`, `afterTrash`   | `false`; `true` |
+| `remove`; a cascade, `purgeTrash`                                                   | `beforeRemove`, `afterRemove` | `false`; `true` |
+| `setInternal`, ref refreshes, owner marks, rollups, exchange fills, schema upgrades | none                          |                 |
+| `encryptStored`                                                                     | none                          |                 |
 
 The writes without hooks change no field of the record's own: they keep what the repository
 derives (refs, rollups, exchange values, the schema shape, the protection of a value) or a field of another package
 (`_auth`); a hook could not refuse them without leaving the data stale. They still leave their
-`record-updated` event (`isSystem: true`). The trash, recover and remove of a cascade or the purge
+`record-updated` event (`isSystem: true`). The trash and remove of a cascade or the purge
 run their hooks per record; one that refuses them fails the job, which the worker tries again, so
-a hook that guards callers checks `ctx.isSystem`. `ctx.trashId` names the trash of a `trash`, a
-`recover` and the `remove` of a trashed record.
+a hook that guards callers checks `ctx.isSystem`. `ctx.trashId` names the trash of a `trash` and of
+the `remove` of a trashed record.
 
 ## Reads across isolations
 
@@ -965,10 +966,10 @@ leyyo run entity.schema --store main  # only that record store (repeatable)
   isolation first (not for lists and `@I18n` fields), and per nested ref whose every hop is
   `@Filterable` (`brand.country.id` when `Product.brand` and `Brand.country` both are, the
   country in the brand's ref; entity-t884); one per related id the workers look owners
-  up by (`brand.id`); one on `_trashId` for an entity with a trash, and one for its trash list
-  (`listTrash`: the isolation, `updatedAt`, `id`, partial on the trashed records; entity-791).
-- The trash collection (`trashes`) by entity and time, the outbox (`outbox`) by time; a collection
-  shared by several entities appears once.
+  up by (`brand.id`); and for an entity with soft delete one for the purge (`purgeTrash`:
+  `updatedAt`, `id`, across isolations, partial on the records marked deleted).
+- The outbox (`outbox`) by time; a collection shared by several entities appears once. There is
+  no collection of trash records (until 2026-12-23 `trashes`, which may be dropped).
 - Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` in snake_case
   (`ux_products_tenant_id_code`); a name over 63 characters is cut and ends with a hash of the
   whole, so it never changes (entity-t143). An existing index is left as it is.
@@ -1155,27 +1156,31 @@ it does not restrict the call.
   right; each store runs them natively.
 - `find`, `get`, `getMany`, `findBy`, `getBy` and `exists` leave out a record that does not match
   (`get` fails with `RecordNotFoundError`, so a hidden record looks like a missing one).
-- Writes ask with `write`. `update`, `replace`, `upsert`, `setInternal`, `trash`, `recover` and
+- Writes ask with `write`. `update`, `replace`, `upsert`, `setInternal`, `trash` and
   `remove` treat a record that does not match as missing (`RecordNotFoundError`, before the
   revision is compared), so a hidden record is never changed and looks like a missing one (entity-t252, entity-t253);
   `insert` and `update` refuse a record that would not match as it is stored
   (`RecordOutOfReachError`, 403): a record planted outside the caller's boundaries or
   classifications, or moved out of them. The bulk jobs of the workers (refs, cascades,
   upgrades, exchange amounts, trash purges) are the system's and never ask (entity-t757).
-- `repo.findTrashId(id)` gives the trash id of a record in the trash, which `recover` takes
-  (`POST /:id/recover` of `@leyyo/entity-http` uses it); it asks with `write` and answers
-  `undefined` for a live, missing or hidden record, so a hidden record shows no trash id.
-- `repo.listTrash(request?, { limit, offset })` lists the trash of the caller's isolation as
-  `{ items, pagination }`, the last trashed first (`updatedAt` descending, then `id`) unless the
-  request sorts otherwise. Each item is a `TrashedRecord`: `trashId` (which `recover` takes),
-  `deletedAt` and `deletedBy` (the record's `updatedAt` and `updatedBy`, which no later job
-  changes), `isCascaded` (it went with another record and comes back with that one's recover) and
-  the `record`. The filter and the sort take the fields of `list`; a search text is refused
-  (`FilterFieldError`: the search holds live records only). It asks with `list`, like `list`.
-  Deleted records are sensitive, so it needs the permission `trash` of the entity
-  (`<entity FQN>:trash`, no fallback; `TrashDeniedError`, 403), like `raw`. It reads the records
-  (`_trashId` set) through the store's own query, so it works on every record store
-  (entity-t783, entity-t784). An entity without a trash has an empty one.
+- **Soft delete.** `repo.trash(id)` marks a record deleted (`_trashId`, the id of that delete,
+  which it returns): no read, list, lookup or unique value finds it any more. That, and removing
+  such records from their own store, is all the repository does with them: nothing here lists
+  them or brings one back (the rule `prd.11.5`, 2026-12-23; `recover`, `listTrash`,
+  `findTrashId` and the permission `<entity FQN>:trash` are gone). An application that keeps
+  deleted records, lists them and restores them builds that outside, from the events: it
+  declares a reader with `entities.hook({ lifecycle: { events: ['record-trashed',
+'record-removed'], hasValues: true } })` and gets the `@InHistory` values of every deleted
+  record, and it restores one with an `insert`.
+- `repo.purgeTrash()` removes the marked records for good once they waited
+  `TrashSettings.retentionMs` (5 minutes; `trashRetentionMs` of `@Entity` for one entity,
+  entity-t1057), each by the time of its own mark, in every isolation; `EntityWorker` and
+  `EntityTrash` run it every `TrashSettings.intervalMs` (a minute), so a marked record is gone
+  after 5 to 6 minutes (entity-t1055). `0` removes at the next round; a longer wait is a
+  setting: `{ "leyyo.entity.TrashSettings": { "retentionMs": 86400000 } }`. A purge that removes
+  a record before the worker handled its `record-trashed` breaks nothing: the owners are still
+  marked or cascaded by that event, then removed by the `record-removed` that follows it
+  (entity-t1053, entity-t1054).
 - What records show of their targets is not filtered: the relations of writes, views, lookups,
   refs and report columns.
 
