@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.41 (2026-12-23)
+
+tests: real-run records in the remaining suites, a describe per server, targets that name the sandbox (site-33)
+
 ## 2.0.40 (2026-12-23)
 
 entity: on an isolate host started loops run only through tick, which every EntityLoop now has (entity-648)

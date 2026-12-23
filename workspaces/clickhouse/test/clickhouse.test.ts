@@ -30,6 +30,7 @@ import {
 } from '@leyyo/entity-clickhouse';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against a real server when COLUMNAR_CLICKHOUSE_URL is set, with the other
 // COLUMNAR_CLICKHOUSE_* keys of @leyyo/columnar-clickhouse's config (ly-clickhouse); skipped
@@ -61,6 +62,11 @@ const create: RecordStoreSuiteFactory = async (name) => {
 };
 
 describe.skipIf(!isSet)('clickhouse', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/entity-clickhouse',
+    target: 'ClickHouse 25.8 (clickhouse/clickhouse-server:25.8)',
+    kind: 'container',
+  });
   recordStoreSuite(2, create);
   recordStoreUniqueSuite(2, 5, create);
 });
@@ -160,6 +166,11 @@ describe('plain columns of an entity', () => {
 });
 
 describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/entity-clickhouse',
+    target: 'ClickHouse 25.8 (clickhouse/clickhouse-server:25.8)',
+    kind: 'container',
+  });
   const table = `sales_${String(process.pid)}_${String(Date.now())}`;
   let database: ColumnarClickhouse;
   let sales: Repo;

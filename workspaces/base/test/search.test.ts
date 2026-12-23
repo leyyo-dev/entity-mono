@@ -41,6 +41,7 @@ import { openStores } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
+import { vitestKit } from '@leyyo/test/vitest';
 
 @Entity('test.search.Brand', { isolation: ['tenant'], mode: 'current' })
 class Brand {
@@ -592,6 +593,11 @@ describe('documents', () => {
 const meili = testTool.envOf('SEARCH_MEILI');
 
 describe.skipIf(meili['url'] === undefined)('Meilisearch', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/entity',
+    target: 'Meilisearch (getmeili/meilisearch:latest)',
+    kind: 'container',
+  });
   searchFlow('14.4', () =>
     SearchMeili.create()
       .configure({ url: meili['url'] ?? '', apiKey: meili['apiKey'] })

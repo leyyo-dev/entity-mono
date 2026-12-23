@@ -137,6 +137,11 @@ standard TC39 decorators, `@leyyo/core` imported first.
   sources, `codeOf` / `rejectionOf`, `settle`, `lifecycle`, `envOf` for the server keys),
   `guardSuite` of `@leyyo/test/vitest` for every `guard.test.ts` and `testKit.tempFolder` of
   `@leyyo/test`.
+- A suite gated on a real server says what it runs against, first in its `describe`:
+  `vitestKit.useRealRun({ package, target, kind })` of `@leyyo/test/vitest`. A full run with the
+  server keys set and `LEYYO_REAL_RUNS=1` (`LEYYO_REAL_RUNS=1 npm test`) records it in
+  `docs/real-runs.json`; never with a filter (`-t`, one file), which would be recorded as the run
+  of the package.
 - Every workspace is a Vitest project of its own (the root config runs them all), so each has its
   own resolve conditions: the repository tests on DynamoDB Local run without `module`, which the
   AWS SDK cannot load under Node.

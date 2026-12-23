@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.127 (2026-12-23)
+
+tests: real-run records in the remaining suites, a describe per server, targets that name the sandbox (site-33)
+
 ## 2.0.126 (2026-12-23)
 
 entity: the outbox relay hands an in-process handler the event id (entity-1014)
