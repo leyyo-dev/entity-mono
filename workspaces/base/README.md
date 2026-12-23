@@ -237,6 +237,13 @@ stripeCustomerId!: string;
   (`RecordOutboxEvent`): `repo.update(id, changes, { revision, events: [{ topic:
 'velo.sales.place-order.completed', data }] })`, the same for `insert`. A topic a broker
   refuses (not dotted kebab-case, `leyyo.`, `.dlq`) is `leyyo.entity.invalid-event-topic`.
+  Such an event, and a notification of a hook (`ctx.notify`), is not known to the schema step: the
+  outbox collection is made for an attached relay (`EntityOutbox...attach()`), which the
+  application needs anyway to send them. On a store that makes nothing by itself (a SQL database)
+  a call that brings one without that collection is refused before it writes, with the developer
+  error `leyyo.entity.outbox.no-collection`: it names the event, the store and whether a relay is
+  attached, and its `fix` says what to attach and to run the schema step (entity-t1080,
+  entity-t1081, entity-t1086). A table is never made by a write.
 - An area writes its own records with the record, all or none, through `alongside`: work of
   the caller run in the write's transaction, after the record and its events. It joins with a
   `RecordCollection` of the same record store: `orders.insert(order, { alongside: (tx) =>
@@ -281,7 +288,17 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   random time up to `retryDelayMs` (20 ms) doubled per try, at most `maxRetryDelayMs` (500 ms), so
   20 concurrent `PATCH`es without a revision all land, the last one winning (nvl-t716, nvl-t719;
   entity-t785). A conflict comes out only after the last try. A write with a revision is never
-  tried again: a stale one is 409 at once (entity-t786).
+  tried again for a conflict: a stale one is 409 at once (entity-t786).
+  The store's own abort of a write is tried again the same way, with or without a revision: a
+  deadlock or a serialization failure of a SQL database (`SqlDeadlockError` of `@leyyo/sql`:
+  PostgreSQL 40001 and 40P01, MySQL 1213, SQL Server 1205, Oracle ORA-00060) and an aborted
+  transaction of a document store (`DocumentConflictError` of `@leyyo/document`: Firestore
+  `ABORTED`, a transaction conflict of DynamoDB or Cosmos DB). The database wrote nothing and says
+  nothing about the record, so `update`, `change`, `merge`, `patch`, `replace`, `trash` and
+  `remove` run again, up to `conflictRetries` more times; after the last try the driver's error
+  comes out as it is, a 409 (entity-t1082 to entity-t1084; two writers in a real deadlock on
+  PostgreSQL and MySQL both land, entity-t1085). An `insert` and a transaction of the call
+  (`repositories.transaction`) are not tried again: the caller decides.
   `trash` and `remove` without a revision are tried the same way when another write changed the
   record in the store's transaction (a write conflict of MongoDB, the store's CAS); with a
   revision such a conflict is `RevisionConflictError` at once (entity-t883).
@@ -947,6 +964,12 @@ task of `@leyyo/core`; the application starts with its connections open, nothing
 stores for what every repository needs. Run it as a deploy step, before the new version writes.
 In `development` and `test` the start runs it too, after the stores opened (`EntitySchemaHost`;
 `ENTITY_SCHEMA_ON_START`, else `SCHEMA_ON_START` of `@leyyo/core`; entity-t559).
+A record store attached, or a repository made, in a later bootstrap hook or in a ready hook gets
+its schema in a late pass of the same start (at `ready` and at `verify`, only what no pass before
+made); a repository whose store is still not attached at `verify` stops the start
+(`leyyo.record.store.not-found`). What comes while the application runs gets no schema: its
+first use logs the developer warning `leyyo.entity.schema.late-source`, whose `fix` is
+`await entitySchema.apply({ stores: ['archive'], onlyNew: true })` after the attach (entity-t1087).
 
 - Every entity with a repository is planned, also when nothing has asked for its repository yet:
   `plan` first makes every `@Injectable` subclass of `Repo` the container has not made

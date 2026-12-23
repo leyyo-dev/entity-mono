@@ -123,6 +123,7 @@ import {
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
 import { entitySchema } from './entity-schema.ts';
+import { storeAborts } from './store-aborts.ts';
 import { entityNames } from './entity-names.ts';
 import { encryptedFields } from './encrypted-fields.ts';
 import type { EntityNotification, NotificationRecipient } from './entity-notification.ts';
@@ -680,6 +681,8 @@ export abstract class Repo<
   private readonly _batches = new Map<string, ReadBatch>();
   private _isVerified = false;
   private _checkedStore: RecordStore | undefined;
+  // The store whose outbox collection was found for the events a call brings (`_needOutbox`).
+  private _outboxStore: RecordStore | undefined;
   private _usedCache: CacheBase | undefined;
   // The keys a running transaction inserts, with the field each one claims.
   private readonly _claims = new WeakMap<StoreTransaction, Map<string, string>>();
@@ -1937,6 +1940,7 @@ export abstract class Repo<
     options.events?.forEach((e) => {
       entityNames.assertEventTopic(e.topic);
     });
+    await this._needOutbox(options.events?.[0]?.topic);
     const iso = this._iso();
     const filter = await this._filter('write');
     const isGivenId = (this._options.ids ?? 'uuid') === 'given';
@@ -2068,6 +2072,9 @@ export abstract class Repo<
    * (`RevisionSettings`), so concurrent unconditional writes all land, the last one winning; a
    * conflict is thrown only after the last try. With `options.revision` a conflict is
    * `RevisionConflictError` at once: the caller decides what to do with a record it did not see.
+   * The store's own abort of the write (a deadlock, a serialization failure, an aborted
+   * transaction; `storeAborts`) is tried again the same way, with or without a revision, and
+   * comes out as the driver reported it after the last try.
    */
   async update(
     id: string | number,
@@ -2075,25 +2082,12 @@ export abstract class Repo<
     options: UpdateOptions = {},
   ): Promise<StoredRecord<E, T>> {
     this._refuseImmutable('update');
-    if (options.revision !== undefined) {
-      return this._updateOnce(id, changes, options);
-    }
-    const retry = settings.get(RevisionSettings);
-    return retryTool.run(() => this._updateOnce(id, changes, options), {
-      times: this._conflictRetries(retry.conflictRetries),
-      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
-      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
-      jitter: 'full',
-      isRetryable: (e) => e instanceof RevisionConflictError,
-      onRetry: ({ attempt, delayMs }) => {
-        log.debug('an unconditional update met another write; it is tried again', {
-          entity: this.definition.fqn,
-          id,
-          attempt,
-          delayMs,
-        });
-      },
-    });
+    return this._retried(
+      id,
+      options.revision !== undefined,
+      'an unconditional update met another write; it is tried again',
+      () => this._updateOnce(id, changes, options),
+    );
   }
 
   /**
@@ -2116,8 +2110,10 @@ export abstract class Repo<
     options: Omit<UpdateOptions, 'revision'> = {},
   ): Promise<StoredRecord<E, T>> {
     this._refuseImmutable('update');
-    const retry = settings.get(RevisionSettings);
-    return retryTool.run(
+    return this._retried(
+      id,
+      false,
+      'a change met another write; it is worked out again',
       async () => {
         const current = await this._current(id);
         const changes = await compute(this._stored(current as T));
@@ -2128,21 +2124,6 @@ export abstract class Repo<
           ...options,
           revision: current['_revision'] as number,
         });
-      },
-      {
-        times: this._conflictRetries(retry.conflictRetries),
-        delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
-        maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
-        jitter: 'full',
-        isRetryable: (e) => e instanceof RevisionConflictError,
-        onRetry: ({ attempt, delayMs }) => {
-          log.debug('a change met another write; it is worked out again', {
-            entity: this.definition.fqn,
-            id,
-            attempt,
-            delayMs,
-          });
-        },
       },
     );
   }
@@ -2184,25 +2165,12 @@ export abstract class Repo<
         revision: options.revision ?? (current['_revision'] as number),
       });
     };
-    if (options.revision !== undefined) {
-      return once();
-    }
-    const retry = settings.get(RevisionSettings);
-    return retryTool.run(once, {
-      times: this._conflictRetries(retry.conflictRetries),
-      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
-      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
-      jitter: 'full',
-      isRetryable: (e) => e instanceof RevisionConflictError,
-      onRetry: ({ attempt, delayMs }) => {
-        log.debug('a merge patch met another write; it is merged again', {
-          entity: this.definition.fqn,
-          id,
-          attempt,
-          delayMs,
-        });
-      },
-    });
+    return this._retried(
+      id,
+      options.revision !== undefined,
+      'a merge patch met another write; it is merged again',
+      once,
+    );
   }
 
   /**
@@ -2260,25 +2228,12 @@ export abstract class Repo<
         revision: options.revision ?? (current['_revision'] as number),
       });
     };
-    if (options.revision !== undefined) {
-      return once();
-    }
-    const retry = settings.get(RevisionSettings);
-    return retryTool.run(once, {
-      times: this._conflictRetries(retry.conflictRetries),
-      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
-      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
-      jitter: 'full',
-      isRetryable: (e) => e instanceof RevisionConflictError,
-      onRetry: ({ attempt, delayMs }) => {
-        log.debug('a JSON Patch met another write; it is applied again', {
-          entity: this.definition.fqn,
-          id,
-          attempt,
-          delayMs,
-        });
-      },
-    });
+    return this._retried(
+      id,
+      options.revision !== undefined,
+      'a JSON Patch met another write; it is applied again',
+      once,
+    );
   }
 
   /**
@@ -2445,6 +2400,7 @@ export abstract class Repo<
     options.events?.forEach((e) => {
       entityNames.assertEventTopic(e.topic);
     });
+    await this._needOutbox(options.events?.[0]?.topic);
     const iso = this._iso();
     const key = this._docKey(iso, String(id));
     const filter = await this._filter('write');
@@ -2850,7 +2806,8 @@ export abstract class Repo<
    * transaction meanwhile (`StoreChangedError`, a write conflict of MongoDB) is
    * `RevisionConflictError`; without a revision the delete reads the record again and is tried
    * again, a few times with a random wait (`RevisionSettings`), as `update` is (entity-792). With
-   * a revision it fails at once.
+   * a revision it fails at once. The store's own abort (`storeAborts`) is tried again with or
+   * without a revision.
    * @throws {RevisionConflictError} With a revision, or after the last try.
    */
   private async _deleteRetried<R>(
@@ -2869,25 +2826,12 @@ export abstract class Repo<
         throw e;
       }
     };
-    if (revision !== undefined) {
-      return guarded();
-    }
-    const retry = settings.get(RevisionSettings);
-    return retryTool.run(guarded, {
-      times: this._conflictRetries(retry.conflictRetries),
-      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
-      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
-      jitter: 'full',
-      isRetryable: (e) => e instanceof RevisionConflictError,
-      onRetry: ({ attempt, delayMs }) => {
-        log.debug(`an unconditional ${verb} met another write; it is tried again`, {
-          entity: this.definition.fqn,
-          id,
-          attempt,
-          delayMs,
-        });
-      },
-    });
+    return this._retried(
+      id,
+      revision !== undefined,
+      `an unconditional ${verb} met another write; it is tried again`,
+      guarded,
+    );
   }
 
   /**
@@ -4575,15 +4519,15 @@ export abstract class Repo<
         works.push(work);
       },
       // Rendered now; written with the record, in its transaction.
-      notify: (recipients, notification) => {
+      notify: async (recipients, notification) => {
         const events = this._notificationEvents(recipients, notification);
+        await this._needOutbox(events[0]?.topic);
         const col = this._outboxCollection();
         works.push(async (tx) => {
           for (const event of events) {
             await tx.insert(col, this._eventKey([], event.id), event as unknown as EntityDocument);
           }
         });
-        return Promise.resolve();
       },
     };
     return [ctx, works];
@@ -4597,8 +4541,10 @@ export abstract class Repo<
       ...(trashId === undefined ? {} : { trashId }),
       // After the commit: written on their own.
       notify: async (recipients, notification) => {
+        const events = this._notificationEvents(recipients, notification);
+        await this._needOutbox(events[0]?.topic);
         const col = this._outboxCollection();
-        for (const event of this._notificationEvents(recipients, notification)) {
+        for (const event of events) {
           await col.insert(this._eventKey([], event.id), event as unknown as EntityDocument);
         }
       },
@@ -5885,6 +5831,50 @@ export abstract class Repo<
     return this._store().collection(this._options.outboxCollection ?? 'outbox');
   }
 
+  /**
+   * Checks, before an event only a call brings is written (`events` of a write, `ctx.notify`), that
+   * its outbox collection exists: the schema step makes it only for a writer of events it knows of
+   * or for an attached relay (`hasEvents`, `entitySchema.useOutbox`), and a write never makes a
+   * table. Asked from the store's catalog (`StoreCollection.inspect`) until it is found once per
+   * store; a store that makes a collection on first use, or cannot tell, passes.
+   * @param topic The topic of the first event of the call; nothing is checked without one.
+   * @throws {DeveloperError} `leyyo.entity.outbox.no-collection`.
+   */
+  private async _needOutbox(topic: string | undefined): Promise<void> {
+    if (topic === undefined) {
+      return;
+    }
+    const store = this._store();
+    if (store === this._outboxStore) {
+      return;
+    }
+    const collection = this._options.outboxCollection ?? 'outbox';
+    const state = await store.collection(collection).inspect();
+    if (state === undefined || state.hasCollection) {
+      this._outboxStore = store;
+      return;
+    }
+    const hasRelay = entitySchema.hasOutbox(store.name, collection);
+    const step =
+      'leyyo run entity.schema (in development and test the start makes the schema: start again)';
+    throw new DeveloperError(
+      'leyyo.entity.outbox.no-collection',
+      `The event ${topic} of ${this.definition.fqn} cannot be written: the record store ${store.name} (${store.tech}) has no outbox collection ${collection}${hasRelay ? '' : ', and no outbox relay is attached to it'}`,
+      {
+        entity: this.definition.fqn,
+        topic,
+        store: store.name,
+        driver: store.tech,
+        collection,
+        hasRelay,
+        hint: 'An event a call brings (events of a write, ctx.notify of a hook) waits in the outbox collection for the relay that sends it. The schema step makes that collection only for an attached relay or for a writer of events it knows of; a write never makes a table.',
+        fix: hasRelay
+          ? `The relay is attached, the collection is not made yet. Run the schema step: ${step}.`
+          : `Attach the relay where the application starts (src/main.ts), then run the schema step: ${step}.\nEntityOutbox.create().configure({ broker: 'main' }).attach()\nWithout a broker, to handlers of the process: EntityOutbox.create().configure({ handlers: [...] }).attach()`,
+      },
+    );
+  }
+
   /** A record as it was read or written: its system fields typed (`StoredRecord`). */
   private _stored(doc: T): StoredRecord<E, T>;
   private _stored(doc: T | undefined): StoredRecord<E, T> | undefined;
@@ -5923,6 +5913,8 @@ export abstract class Repo<
         );
       }
       this._checkedStore = store;
+      // A collection the start made no schema for (a store or a repository that came after it).
+      entitySchema.warnLate(this);
     }
     return store;
   }
@@ -7718,6 +7710,41 @@ export abstract class Repo<
     const col = this._collection();
     const unit = this._unit();
     return unit === undefined ? col.get(key) : unit.tx.get(col, key);
+  }
+
+  /**
+   * Runs a write of one record with the tries of `RevisionSettings`, a random wait between them.
+   * Two failures are tried again: another write that came between the read and the write
+   * (`RevisionConflictError`), unless the caller named the revision it read (`isConditional`: the
+   * conflict is the answer then), and the store's own abort of the write (`storeAborts`: a
+   * deadlock, a serialization failure, an aborted transaction), also for a write with a revision,
+   * since the abort says nothing about the record. After the last try the error comes out as it
+   * is: a `RevisionConflictError`, or the abort as the driver reported it.
+   */
+  private _retried<R>(
+    id: string | number,
+    isConditional: boolean,
+    message: string,
+    once: () => Promise<R>,
+  ): Promise<R> {
+    const retry = settings.get(RevisionSettings);
+    return retryTool.run(once, {
+      times: this._conflictRetries(retry.conflictRetries),
+      delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
+      maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
+      jitter: 'full',
+      isRetryable: (e) =>
+        storeAborts.is(e) || (!isConditional && e instanceof RevisionConflictError),
+      onRetry: ({ attempt, delayMs, error }) => {
+        log.debug(message, {
+          entity: this.definition.fqn,
+          id,
+          attempt,
+          delayMs,
+          isAbort: storeAborts.is(error),
+        });
+      },
+    });
   }
 
   /**

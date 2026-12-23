@@ -55,7 +55,6 @@ import {
 } from '@leyyo/entity';
 import { RecordCollection, recordStores, StoreChangedError, StoreCollection } from '@leyyo/record';
 import type { Stored } from '@leyyo/entity-types';
-import { retryTool } from '@leyyo/util-retry';
 import { applySchema, openStores } from './stores.ts';
 
 @Entity('test.repo.Country', { mode: 'current' })
@@ -2208,13 +2207,18 @@ describe('unconditional writes', () => {
     const item = await products.insert({ name: 'Stale', code: 'STL' });
     const id = item['id'] as string;
     await products.update(id, { label: 'a' });
-    const runs = vi.spyOn(retryTool, 'run');
+    // The loop still runs (it tries a store's own abort again, entity-t1083), but a conflict of a
+    // named revision is its answer: one try.
+    const runs = vi.spyOn(
+      products as unknown as { _updateOnce: () => Promise<unknown> },
+      '_updateOnce',
+    );
     try {
       await assert.rejects(
         products.update(id, { label: 'b' }, { revision: item._revision ?? 0 }),
         RevisionConflictError,
       );
-      assert.equal(runs.mock.calls.length, 0);
+      assert.equal(runs.mock.calls.length, 1);
     } finally {
       runs.mockRestore();
     }

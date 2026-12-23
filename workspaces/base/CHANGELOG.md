@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.135 (2026-12-23)
+
+a store's own abort is tried again by the conflict loop; a call event without its outbox collection is a clear developer error; the schema host makes a late pass (common-2070, record-39)
+
 ## 2.0.134 (2026-12-23)
 
 the stored-encryption job runs at ticks on an edge host and resumes by keyset; the ACL broadcast of forget is deferred work (entity-648)

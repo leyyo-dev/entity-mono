@@ -570,8 +570,12 @@ as a deploy step, with `--dry-run`.
 - Stable names (`ix_products_brand_id`), cut with a hash past PostgreSQL's 63 characters.
 - Packages add their own paths (`entitySchema.useListPaths`), as `@leyyo/security-entity` does for
   the record ACL.
+- A record store a later hook of the start attaches still gets its schema where the start makes
+  it (a late pass at `ready` and `verify`); one attached while the application runs is warned of
+  at its first use, with the call that makes its schema (`leyyo.entity.schema.late-source`,
+  2026-12-23).
 
-**entity-u57**
+**entity-u57** entity-t1087
 
 ## A transactional outbox (2026-11-02, claims 2026-11-15)
 
@@ -641,8 +645,11 @@ await runs.update(
 - The same relay, retries, parking and order as the record events.
 - A topic a broker would refuse fails the write at once (`leyyo.entity.invalid-event-topic`),
   never later in the relay.
+- An application that sends such events without the relay attached is told so at the first call,
+  not by a "table does not exist" of its SQL database: `leyyo.entity.outbox.no-collection` names
+  the event, the store and the missing relay, and says what to attach (2026-12-23).
 
-**entity-u59** entity-t228
+**entity-u59** entity-t228 entity-t1080 entity-t1081 entity-t1086
 
 **entity-e522** entity-t229, entity-t231
 

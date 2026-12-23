@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DeveloperError, logger, schemaSteps, tasks } from '@leyyo/core';
+import { DeveloperError, developerWarnings, logger, schemaSteps, tasks } from '@leyyo/core';
 import { retryTool } from '@leyyo/util-retry';
 import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
@@ -53,6 +53,17 @@ export interface InternalPathIndex {
 export interface EntitySchemaOptions {
   /** The record stores, by name; every store a repository uses when missing. */
   readonly stores?: readonly string[];
+  /**
+   * Leaves out the repositories whose record store is not attached (yet), instead of failing with
+   * `leyyo.record.store.not-found`: the passes of a start before its last one, since a later hook
+   * may still attach the store.
+   */
+  readonly attachedOnly?: boolean;
+  /**
+   * `apply` only: leaves out every collection and index an `apply` of this process ensured
+   * already, and returns only what it made now; the late passes of a start.
+   */
+  readonly onlyNew?: boolean;
 }
 
 /**
@@ -140,6 +151,29 @@ export interface EntitySchema {
    * `@leyyo/entity/outbox` calls it; calling it again for the same collection changes nothing.
    */
   useOutbox(store: string, collection: string): void;
+  /** Whether an outbox relay of this process sends from the collection (`useOutbox`). */
+  hasOutbox(store: string, collection: string): boolean;
+  /**
+   * A start that makes the schema begins: `apply` runs in passes (bootstrap, ready, verify), each
+   * for what was attached or made since the pass before. `EntitySchemaHost` calls it; never call
+   * it yourself.
+   */
+  beginStart(): void;
+  /** Whether a start that makes the schema began and its last pass has not run. */
+  readonly isStarting: boolean;
+  /**
+   * The last pass of the start ran: a record collection first used from now on that no `apply`
+   * ensured is warned of (`warnLate`). `EntitySchemaHost` calls it.
+   */
+  endStart(): void;
+  /**
+   * Warns, once the start that made the schema ended, of a repository whose record collection no
+   * `apply` of this process ensured: its record store was attached, or the repository made, while
+   * the application runs, so the start made nothing for it (the developer warning
+   * `leyyo.entity.schema.late-source`). Nothing in a process whose start makes no schema
+   * (`staging`, `production`, a task). The repository calls it at its first use of a store.
+   */
+  warnLate(repo: Repo): void;
   /**
    * Forgets the paths of `useListPaths` and `useInternalPaths`, the outboxes of `useOutbox` and
    * what `applyEarly` applied. Only for tests.
@@ -185,6 +219,10 @@ class EntitySchemaImpl implements EntitySchema {
   private readonly _outboxes = new Map<string, readonly [string, string]>();
   // What `applyEarly` applied, by the stores of the task, until the task takes it.
   private _early: { readonly key: string; readonly applied: EntitySchemaCollection[] } | undefined;
+  // What `apply` ensured in this process: `<store>\u0000<collection>`, with `\u0000<index>` for an index.
+  private readonly _made = new Set<string>();
+  // The start that makes the schema: begun, ended, or none (a task, staging, production, a test).
+  private _start: 'none' | 'running' | 'ended' = 'none';
 
   useInternalPaths(owner: string, paths: readonly (string | InternalPathIndex)[]): void {
     if (this._internals.has(owner)) {
@@ -237,11 +275,52 @@ class EntitySchemaImpl implements EntitySchema {
     this._outboxes.set(`${store}\u0000${collection}`, [store, collection]);
   }
 
+  hasOutbox(store: string, collection: string): boolean {
+    return this._outboxes.has(`${store}\u0000${collection}`);
+  }
+
+  beginStart(): void {
+    this._start = 'running';
+  }
+
+  get isStarting(): boolean {
+    return this._start === 'running';
+  }
+
+  endStart(): void {
+    this._start = 'ended';
+  }
+
+  warnLate(repo: Repo): void {
+    if (this._start !== 'ended') {
+      return;
+    }
+    const { store: name, collection } = repo.storage;
+    if (this._made.has(`${name}\u0000${collection}`)) {
+      return;
+    }
+    const tech = recordStores.find(name)?.tech ?? 'unknown';
+    developerWarnings.warn(
+      'leyyo.entity.schema.late-source',
+      `The collection ${collection} of ${repo.definition.fqn} on the record store ${name} (${tech}) was not made at the start: the store was attached, or the repository made, after it`,
+      {
+        entity: repo.definition.fqn,
+        store: name,
+        driver: tech,
+        collection,
+        hint: 'The start makes the collections and indexes (ENTITY_SCHEMA_ON_START, SCHEMA_ON_START) of the repositories and record stores it finds at bootstrap, in its ready hooks and at verify; what comes while the application runs gets none, and on a store that makes nothing by itself the first write meets a missing table.',
+        fix: `Call await entitySchema.apply({ stores: ['${name}'], onlyNew: true }) after the attach, or attach the record store and make the repository in a bootstrap or ready hook, where the start makes their schema.`,
+      },
+    );
+  }
+
   $testReset(): void {
     this._lists.clear();
     this._internals.clear();
     this._outboxes.clear();
     this._early = undefined;
+    this._made.clear();
+    this._start = 'none';
   }
 
   plan(options: EntitySchemaOptions = {}): EntitySchemaCollection[] {
@@ -250,6 +329,9 @@ class EntitySchemaImpl implements EntitySchema {
     for (const repo of repositories.list()) {
       const storage = repo.storage;
       if (options.stores !== undefined && !options.stores.includes(storage.store)) {
+        continue;
+      }
+      if (options.attachedOnly === true && recordStores.find(storage.store) === undefined) {
         continue;
       }
       const store = recordStores.get(storage.store);
@@ -328,20 +410,37 @@ class EntitySchemaImpl implements EntitySchema {
   }
 
   async apply(options: EntitySchemaOptions = {}): Promise<EntitySchemaCollection[]> {
-    const plan = this.plan(options);
-    for (const item of plan) {
+    const applied: EntitySchemaCollection[] = [];
+    for (const planned of this.plan(options)) {
+      const key = `${planned.store}\u0000${planned.collection}`;
+      const isNew = !this._made.has(key);
+      const item: EntitySchemaCollection =
+        options.onlyNew === true
+          ? {
+              ...planned,
+              indexes: planned.indexes.filter((i) => !this._made.has(`${key}\u0000${i.name}`)),
+            }
+          : planned;
+      if (options.onlyNew === true && !isNew && item.indexes.length === 0) {
+        continue;
+      }
       const collection = recordStores.get(item.store).collection(item.collection);
-      await this._ensure(item, 'collection', () => collection.ensureCollection());
+      if (options.onlyNew !== true || isNew) {
+        await this._ensure(item, 'collection', () => collection.ensureCollection());
+        this._made.add(key);
+      }
       for (const index of item.indexes) {
         await this._ensure(item, index.name, () => collection.ensureIndex(index));
+        this._made.add(`${key}\u0000${index.name}`);
       }
       log.info('collection ensured', {
         store: item.store,
         collection: item.collection,
         indexes: item.indexes.map((i) => i.name),
       });
+      applied.push(item);
     }
-    return plan;
+    return applied;
   }
 
   async applyEarly(): Promise<void> {

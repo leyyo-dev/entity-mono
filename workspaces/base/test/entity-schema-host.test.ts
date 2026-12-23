@@ -1,8 +1,54 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config } from '@leyyo/core';
-import { testTool } from '@leyyo/core/testing';
-import { entitySchema, EntitySchemaHost } from '@leyyo/entity';
+import { config, developerWarnings, Field, type DeveloperError, type HookCall } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import { cache } from '@leyyo/cache';
+import { CacheMemory } from '@leyyo/cache/testing';
+import { Entity, entitySchema, EntitySchemaHost, repositories } from '@leyyo/entity';
+import { repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { SqliteRecordStore } from '@leyyo/record-sqlite';
+import { SqlSqlite } from '@leyyo/sql-sqlite';
+
+// The rooms and the bookings of a clinic: the rooms in the store of the start, the bookings in an
+// archive store a later hook attaches, the visits in a repository made while the clinic runs.
+@Entity('test.schemahost.Room', { mode: 'current' })
+class Room {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
+@Entity('test.schemahost.Booking', { mode: 'current' })
+class Booking {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
+@Entity('test.schemahost.Visit', { mode: 'current' })
+class Visit {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
+/** A hook call of a stage, as the lifecycle gives it. */
+const callOf = (stage: HookCall['stage']): HookCall => ({
+  stage,
+  signal: new AbortController().signal,
+  timeoutMs: 60_000,
+});
+
+/** Attaches and opens a SQLite database in memory as a record store. */
+async function openStore(name: string): Promise<SqlSqlite> {
+  const database = SqlSqlite.create(`schema-host-${name}`).configure({ file: ':memory:' }).attach();
+  await database.connect();
+  await SqliteRecordStore.create(name).database(database).attach().connect();
+  return database;
+}
+
+/** Whether the collection exists in its store. */
+async function hasCollection(store: string, collection: string): Promise<boolean> {
+  return (await recordStores.get(store).collection(collection).inspect())?.hasCollection === true;
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,5 +80,68 @@ describe('the schema at start', () => {
       await appliedWith({ DEPLOY_ENV: 'development', ENTITY_SCHEMA_ON_START: 'false' }),
       false,
     );
+  });
+
+  test('[entity-t1087] a record store attached after the bootstrap hook gets its schema in the late pass, a missing one stops the start at verify, and what comes while the application runs is warned of', async () => {
+    config.$testReset();
+    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+    const databases = [await openStore('main')];
+    await CacheMemory.create('main').configure({ prefix: 'schema-host' }).attach().connect();
+    const warn = vi.spyOn(developerWarnings, 'warn');
+    const host = new EntitySchemaHost();
+    try {
+      repoOf(Room, { collection: 'rooms', ids: 'given' });
+      const bookings = repoOf(Booking, { collection: 'bookings', store: 'archive', ids: 'given' });
+      // Bootstrap: the store of the bookings is not attached yet; the pass leaves them out.
+      await host.apply();
+      assert.equal(await hasCollection('main', 'rooms'), true);
+      // A later hook attaches the archive; the pass at ready makes its schema, and only that.
+      databases.push(await openStore('archive'));
+      assert.equal(await hasCollection('archive', 'bookings'), false);
+      const ensured = vi.spyOn(entitySchema, 'apply');
+      await host.applyLate(callOf('ready'));
+      assert.equal(await hasCollection('archive', 'bookings'), true);
+      const late = (await ensured.mock.results[0]?.value) as { collection: string }[];
+      assert.deepEqual(
+        late.map((c) => c.collection),
+        ['bookings'],
+      );
+      ensured.mockRestore();
+      await bookings.insert({ id: 'b1' });
+      // A repository whose store nothing attached stops the start at verify.
+      repoOf(Visit, { collection: 'lost_visits', store: 'nowhere', ids: 'given' });
+      const refused = await testTool.rejectionOf(host.applyLate(callOf('verify')));
+      assert.equal((refused as DeveloperError).code, 'leyyo.record.store.not-found');
+      repositories.$testReset();
+      repoOf(Room, { collection: 'rooms', ids: 'given' });
+      // The last pass: nothing new, and the start has ended.
+      await host.applyLate(callOf('verify'));
+      assert.equal(entitySchema.isStarting, false);
+      assert.equal(warn.mock.calls.length, 0);
+      // While the application runs: a repository made now has no collection and is warned of once.
+      const visits = repoOf(Visit, { collection: 'visits', ids: 'given' });
+      assert.equal(await visits.find('v1').catch(() => undefined), undefined);
+      await visits.find('v2').catch(() => undefined);
+      const keys = warn.mock.calls.map((c) => c[0]);
+      assert.deepEqual(keys, ['leyyo.entity.schema.late-source']);
+      testMatch.like(warn.mock.calls[0]?.[2], {
+        entity: 'test.schemahost.Visit',
+        store: 'main',
+        driver: 'sqlite',
+        collection: 'visits',
+      });
+      // What its fix says: the schema of the late one, made by hand.
+      await entitySchema.apply({ stores: ['main'], onlyNew: true });
+      assert.equal(await hasCollection('main', 'visits'), true);
+    } finally {
+      entitySchema.$testReset();
+      repositories.$testReset();
+      await cache.find('main')?.close();
+      cache.$testReset();
+      for (const database of databases) {
+        await database.close();
+      }
+      recordStores.$testReset();
+    }
   });
 });
