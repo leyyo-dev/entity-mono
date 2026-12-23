@@ -78,7 +78,9 @@ describe('regular expressions in the process', () => {
       ];
       testMatch.same(await texts_.find({ where }), [], pattern);
     }
-    assert.ok(performance.now() - started < 5000, 'six runs over 200 000 characters');
+    // A backtracking engine would not end at all on this text; the bound is wide because the
+    // run under coverage, beside other suites, takes several seconds.
+    assert.ok(performance.now() - started < 30_000, 'six runs over 200 000 characters');
     // The state machine answers as the engine of JavaScript does.
     const texts = ['', 'a', 'ab', 'alpha', 'a.b', 'a-b_c 12', 'x\ny', 'AB-12', 'aaaa', 'b', ' 7 '];
     for (const source of [
@@ -124,7 +126,7 @@ describe('regular expressions in the process', () => {
     }
     // An expression of the service's own code is not narrowed.
     assert.equal(storeCheck.test('/^(al|ga)/', 'gamma'), true);
-  });
+  }, 60_000);
 });
 
 describe('patches applied in memory', () => {

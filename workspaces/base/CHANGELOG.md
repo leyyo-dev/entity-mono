@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.132 (2026-12-23)
+
+test: a wide time bound for the regex run under coverage
+
 ## 2.0.131 (2026-12-23)
 
 docs: four lifecycle events; no recover hook in the write steps
