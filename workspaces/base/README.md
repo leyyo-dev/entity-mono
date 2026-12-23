@@ -155,7 +155,8 @@ stripeCustomerId!: string;
   run between two calls) a started loop runs only through `tick`: `entityLoops.isTickOnly` is
   `true`, `worker.start()` still needs its topics and asks for the upgrades, but starts no purge
   loop and plans no wait, and the purge comes at the ticks below (entity-t1006, entity-t1008). On
-  Node.js nothing changes.
+  Node.js nothing changes. The job of `encryptsStored` is not started there either (a job nobody
+  awaits is frozen with the isolate): the ticks run it (entity-t1068).
 - Without a loop of its own, a platform cron runs the trash purge (and the relay through
   `outboxes.get('main').tick(deadline)` of `@leyyo/outbox`): `EntityLoopHost`
   adds the round `leyyo.entity.loops` to `scheduledRounds` of `@leyyo/core` at bootstrap (and
@@ -169,6 +170,13 @@ stripeCustomerId!: string;
     passed since the last tick that purged, starting no repository after the deadline; it does
     nothing with `purgesTrash: false`. The bulk jobs of the events still come from the hub
     (`worker.start()`) or from the relay, as its handler.
+  - With `encryptsStored: true`, `worker.tick(deadline)` then protects the stored clear values of
+    `@Encrypted` fields in the time left, unless the job of `start` runs (a started worker on
+    Node.js): repository by repository, none started after the deadline, the one running ended
+    between two records when it comes. The next tick goes on after the last record handled
+    (entity-t1071), and an entity done is not read again by that worker (entity-t1070). The place
+    is kept in memory only: a new process starts at the first record, where protected values are
+    read and left. The number `tick` returns stays the purge count.
   - `tick` is required on `EntityLoop`, also on a loop of the application. The feeder, the lookup
     listener and the text listener only take the events handed to them, so their `tick` resolves
     at once.
@@ -733,7 +741,11 @@ ProtectEntity.create().configure({ store: 'main' }).attach(); // @leyyo/protect,
   value, so the job reads every record with a value in such a field and no worker event asks
   for it: run it once after the deploy, or start the worker with
   `new EntityWorker({ encryptsStored: true })` for that deploy, which runs it in the background
-  in every pod that starts (entity-t913).
+  in every pod that starts (entity-t913), or at the worker's ticks on an edge host or under a
+  platform cron (entity-t1068). A job ended by its `signal` can be continued: give
+  `encryptStored({ signal, progress })` the same `BulkProgress` object (`{ count: 0 }` at first)
+  again and it reads on after the last record it handled, with `progress.count` the records
+  changed over every run (entity-t1069); `reindex` takes it too.
 - `@Encrypted({ isSearchable: true })` finds the field by equality without holding it in clear
   (protect-45): every write keeps a blind index of the value in the internal field
   `_blind.<field>` (an HMAC-SHA256 of its JSON text under a key of the ring, `Protector.blind`,

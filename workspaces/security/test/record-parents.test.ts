@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, Field, hub } from '@leyyo/core';
+import { backgroundWork, config, Field, hub } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Entity, entityContext, queryFilters, Repo, repositories } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
@@ -326,5 +326,27 @@ describe('recordTree and recordParents', () => {
     await recordAcls.set(folders, 'f3', { allowTokens: ['ro.viewer~us.ada'], denyTokens: [] });
     await testTool.flush();
     testMatch.like(await recordAcls.of(folders, 'f3'), { allowTokens: ['ro.viewer~us.ada'] });
+  });
+
+  test('[entity-t1072] the publish of an ACL write is deferred work: pending until it ends, so an edge call keeps it and the stop waits for it', async () => {
+    let finish: (() => void) | undefined;
+    recordParents.broadcast({
+      topic: 'security.record-acl-written',
+      publish: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    onTestFinished(() => {
+      recordParents.$testReset();
+      hub.$testReset();
+    });
+    const before = backgroundWork.pending;
+    recordParents.forget();
+    assert.equal(backgroundWork.pending, before + 1);
+    assert.equal(await backgroundWork.settleWithin(5), false);
+    finish?.();
+    await backgroundWork.settle();
+    assert.equal(backgroundWork.pending, before);
   });
 });

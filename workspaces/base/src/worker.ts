@@ -17,7 +17,7 @@ import {
   type FilesEventData,
 } from './outbox.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
-import type { BulkOptions, Repo } from './repo.ts';
+import type { BulkOptions, BulkProgress, Repo } from './repo.ts';
 import { polymorphicParents } from './polymorphic-parents.ts';
 import { lookupSources } from './relations.ts';
 import { repositories } from './repositories.ts';
@@ -35,7 +35,9 @@ export interface EntityWorkerOptions extends BulkOptions {
    * Whether `start` protects the clear values of `@Encrypted` fields of every repository in the
    * background (`encryptStored`): for the deploy that made a field encrypted. Every pod that starts
    * reads every record with a value in such a field, so it is turned off again after that deploy;
-   * `false` by default.
+   * `false` by default. Where the worker runs through `tick` (under `isolateBackgroundWorkHost`,
+   * or never started under a platform cron) the ticks do it instead, awaited and within their
+   * deadline, each going on where the one before ended.
    */
   readonly encryptsStored?: boolean;
 }
@@ -87,6 +89,12 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
   private _graphCache: EntityGraph | undefined;
   private _purging: Promise<void> | undefined;
   private _encrypting: Promise<void> | undefined;
+  /** The run of `encryptsStored` of a tick, so `stop` waits for it and no second tick joins it. */
+  private _encryptingTick: Promise<void> | undefined;
+  /** How far the ticks came with `encryptsStored`, by entity; in memory, for this worker only. */
+  private readonly _encryptProgress = new Map<string, BulkProgress>();
+  /** The entities whose stored values the ticks protected to the end. */
+  private readonly _encrypted = new Set<string>();
   private _wake: (() => void) | undefined;
   /** When the last purge of a tick began (`Date.now()`); a tick purges again after the interval. */
   private _purgedAt: number | undefined;
@@ -112,7 +120,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
    * Under `isolateBackgroundWorkHost` (`entityLoops.isTickOnly`) it starts no purge loop: the
    * purge runs only at `tick`.
    * With `encryptsStored` it protects the clear values of encrypted fields in the background
-   * (`encryptStored`).
+   * (`encryptStored`); under `isolateBackgroundWorkHost` it starts no such job either, since a
+   * job nobody awaits is frozen when the call that started the worker ends: the ticks run it.
    */
   async start(): Promise<void> {
     if (this._isStarted) {
@@ -138,7 +147,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
         log.info('stored exchange amounts lack a currency', { entity: repo.definition.fqn });
       }
     }
-    if (this._options.encryptsStored === true) {
+    // On an edge or function host a job that is not awaited is frozen midway: it comes at `tick`.
+    if (this._options.encryptsStored === true && !entityLoops.isTickOnly) {
       // Observed at once, like the purge loop.
       this._encrypting = this._encryptAll().catch((e: unknown) => {
         log.error('protecting the clear values of encrypted fields stopped with an error', e);
@@ -165,8 +175,22 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
    * with `purgesTrash: false` or while the worker runs its own purge loop (`start` on Node.js;
    * under `isolateBackgroundWorkHost` a started worker has none and purges here). The events
    * still come from the hub (`start`) or the outbox relay.
+   *
+   * With `encryptsStored` it then protects the clear values of encrypted fields
+   * (`encryptStored`) in the time left, unless the job of `start` runs or ran (Node.js): the
+   * repositories one by one, none started after `deadline` and the one running ended between two
+   * records when it comes; the next tick goes on after the last record handled (kept in memory,
+   * so a new process starts from the first record, where protected values are only read), and a
+   * repository done is not read again by this worker. Not counted in the number returned.
    */
   async tick(deadline?: Date): Promise<number> {
+    const purged = await this._purgeTick(deadline);
+    await this._encryptTick(deadline);
+    return purged;
+  }
+
+  /** The purge of a tick: once per `TrashSettings.intervalMs`, never beside the purge loop. */
+  private async _purgeTick(deadline: Date | undefined): Promise<number> {
     if (this._options.purgesTrash === false || this._purging !== undefined) {
       return 0;
     }
@@ -215,6 +239,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     this._purging = undefined;
     await this._encrypting;
     this._encrypting = undefined;
+    await this._encryptingTick;
     this._stopper = new AbortController();
     await hub.whenSynced();
   }
@@ -313,6 +338,67 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
         log.info('clear values of encrypted fields protected', {
           entity: repo.definition.fqn,
           count,
+        });
+      }
+    }
+  }
+
+  /**
+   * The `encryptsStored` of a tick; nothing while the job of `start` runs or ran, while another
+   * tick runs it, or once `deadline` passed. A failure is thrown to the tick (and logged there).
+   */
+  private async _encryptTick(deadline: Date | undefined): Promise<void> {
+    if (
+      this._options.encryptsStored !== true ||
+      this._encrypting !== undefined ||
+      this._encryptingTick !== undefined
+    ) {
+      return;
+    }
+    const run = this._encryptLeft(deadline);
+    // `stop` waits for it without taking its failure, which goes to the tick below.
+    this._encryptingTick = run.catch(() => undefined);
+    try {
+      await run;
+    } finally {
+      this._encryptingTick = undefined;
+    }
+  }
+
+  /** Protects the repositories not done yet, each from where the tick before left it. */
+  private async _encryptLeft(deadline: Date | undefined): Promise<void> {
+    for (const repo of repositories.list()) {
+      const { fqn } = repo.definition;
+      if (this._encrypted.has(fqn)) {
+        continue;
+      }
+      const leftMs = deadline === undefined ? undefined : deadline.getTime() - Date.now();
+      if (leftMs !== undefined && leftMs <= 0) {
+        return;
+      }
+      const bulk = this._bulk();
+      const progress = this._encryptProgress.get(fqn) ?? { count: 0 };
+      this._encryptProgress.set(fqn, progress);
+      const signals = [bulk.signal, leftMs === undefined ? undefined : AbortSignal.timeout(leftMs)];
+      try {
+        await repo.encryptStored({
+          ...bulk,
+          progress,
+          signal: AbortSignal.any(signals.filter((s) => s !== undefined)),
+        });
+      } catch (e) {
+        if (e instanceof WorkerStoppedError) {
+          // The deadline or `stop`: the next tick goes on after the last record handled.
+          return;
+        }
+        throw e;
+      }
+      this._encrypted.add(fqn);
+      this._encryptProgress.delete(fqn);
+      if (progress.count > 0) {
+        log.info('clear values of encrypted fields protected', {
+          entity: fqn,
+          count: progress.count,
         });
       }
     }

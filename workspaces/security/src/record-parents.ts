@@ -1,4 +1,12 @@
-import { config, DeveloperError, hub, logger, testResets, type AnyClass } from '@leyyo/core';
+import {
+  backgroundWork,
+  config,
+  DeveloperError,
+  hub,
+  logger,
+  testResets,
+  type AnyClass,
+} from '@leyyo/core';
 import { queryFilters, repositories, type InternalCondition, type Repo } from '@leyyo/entity';
 import { RecordAccessConfig } from '@leyyo/security';
 import { RecordAclConfig } from './record-acl.config.ts';
@@ -144,13 +152,17 @@ class RecordParentsImpl implements RecordParents {
     if (broadcast === undefined) {
       return;
     }
-    broadcast.publish(broadcast.topic, { reason: 'acl-written' }).catch((e: unknown) => {
-      log.warn(
-        'the other pods keep their parent records until they expire: the broadcast failed',
-        e,
-        { topic: broadcast.topic },
-      );
-    });
+    // Work a call leaves behind: an edge call hands it to its `waitUntil`, so the publish is not
+    // frozen with the isolate once the write answered; the application's stop waits for it.
+    backgroundWork.defer(
+      broadcast.publish(broadcast.topic, { reason: 'acl-written' }).catch((e: unknown) => {
+        log.warn(
+          'the other pods keep their parent records until they expire: the broadcast failed',
+          e,
+          { topic: broadcast.topic },
+        );
+      }),
+    );
   }
 
   broadcast(options: ParentsBroadcast): void {

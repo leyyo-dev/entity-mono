@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.134 (2026-12-23)
+
+the stored-encryption job runs at ticks on an edge host and resumes by keyset; the ACL broadcast of forget is deferred work (entity-648)
+
 ## 2.0.133 (2026-12-23)
 
 tests: the conflict retries really set in the concurrent-writer tests (core floor with the $testSet fix)

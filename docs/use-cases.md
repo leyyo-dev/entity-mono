@@ -1389,7 +1389,9 @@ of `@leyyo/core`; the platform's handler calls `scheduledRounds.run({ at, cron, 
 waitUntil })`, and every loop added with `entityLoops.add` is ticked once (`tick` is required on
 an `EntityLoop`): `relay.tick(deadline)` drains the outbox batch by batch, `worker.tick(deadline)`
 purges the trash at most once per `TrashSettings.intervalMs`. Under `isolateBackgroundWorkHost`
-the ticks are the only way the loops run: a started loop runs no round of its own there.
+the ticks are the only way the loops run: a started loop runs no round of its own there. The
+one-time job of `new EntityWorker({ encryptsStored: true })` runs at the ticks there too, within
+the deadline, each tick going on after the last record the one before handled.
 
 ```ts
 const worker = new EntityWorker();

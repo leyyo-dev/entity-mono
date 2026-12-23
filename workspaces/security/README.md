@@ -180,7 +180,9 @@ to 30 s. With more than one pod, give the parents a broadcast at startup: every 
 on the topic, and every pod hears it through the hub of `@leyyo/core` (area `security`) and drops
 its answers. Answers are then kept `SECURITY_RECORD_ACL_PARENTS_BROADCAST_TTL_MS` (10 min; one
 without parents at most 5 min, the `cas` rule); a failed publish is logged, and the other pods keep
-theirs until they expire.
+theirs until they expire. The publish is deferred work of `@leyyo/core` (`backgroundWork.defer`): the
+write does not wait for it, an edge call hands it to its `waitUntil`, and the application's stop
+waits for it (entity-t1072).
 
 ```ts
 hub.useTopics(brokerHubTopics(broker));

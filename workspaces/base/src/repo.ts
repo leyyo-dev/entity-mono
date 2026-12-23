@@ -189,6 +189,25 @@ export interface BulkOptions {
    * done and the rest is left for a later run (`EntityWorker.stop`).
    */
   readonly signal?: AbortSignal;
+  /**
+   * Where a job that pages through its records (`encryptStored`, `reindex`) goes on and how far
+   * it came: a job ended by its `signal` leaves the place of the last record it handled here, and
+   * a later run given the same object reads on after it instead of from the first record. Kept
+   * by the caller, in memory only; a job that finds its records by a condition its own writes
+   * close needs none and leaves it alone.
+   */
+  readonly progress?: BulkProgress;
+}
+
+/**
+ * How far a paged bulk job came (`BulkOptions.progress`): made empty by the caller
+ * (`{ count: 0 }`), written by the job.
+ */
+export interface BulkProgress {
+  /** The condition of the records after the last one handled; none before the first. */
+  after?: StoreWhere;
+  /** How many records the runs with this progress changed so far. */
+  count: number;
 }
 
 /** Where a repository keeps its records. */
@@ -5148,6 +5167,9 @@ export abstract class Repo<
    * pass a page's worth of them unhandled (an owner left with an old ref, a value left unprotected,
    * a record missing in the search index). A record that joins behind the place read is not
    * handled by this run; its own write did the work.
+   * With `options.progress` it starts after the place left there and keeps the place of every
+   * record handled, so a run ended by its signal (a tick's deadline on an edge host) is continued
+   * by the next one.
    * @throws {DeveloperError} `leyyo.entity.page.no-key` for a record without an isolation id or
    * an id, after which no page can be read.
    */
@@ -5164,8 +5186,9 @@ export abstract class Repo<
       })),
       { path: 'id', direction: 'asc' },
     ];
+    const { progress } = options;
     let count = 0;
-    let after: StoreWhere | undefined;
+    let after: StoreWhere | undefined = progress?.after;
     for (;;) {
       this._checkStop(options);
       const records = await this._collection().find({
@@ -5178,6 +5201,15 @@ export abstract class Repo<
         this._checkStop(options);
         if ((await this._retrying(r, options, handle)) === 'done') {
           count++;
+          if (progress !== undefined) {
+            progress.count++;
+          }
+        }
+        // A run ended by its signal goes on after this record (a record without a key keeps the
+        // place before it, and fails the page below).
+        const handled = progress === undefined ? undefined : listPageToken.after(orderBy, r.value);
+        if (progress !== undefined && handled !== undefined) {
+          progress.after = handled;
         }
       }
       const last = records.at(-1);

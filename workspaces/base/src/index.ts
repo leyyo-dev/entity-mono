@@ -174,6 +174,7 @@ export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
 export {
   Repo,
   type BulkOptions,
+  type BulkProgress,
   type AcrossOptions,
   type AcrossView,
   type CacheClearScope,

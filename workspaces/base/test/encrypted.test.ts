@@ -1,7 +1,16 @@
-import { afterAll, afterEach, beforeAll, describe, onTestFinished, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { createHash, randomBytes } from 'node:crypto';
-import { config, Field, logger, permissionCheck, settings } from '@leyyo/core';
+import {
+  backgroundWork,
+  config,
+  Field,
+  isolateBackgroundWorkHost,
+  logger,
+  nodeBackgroundWorkHost,
+  permissionCheck,
+  settings,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -18,11 +27,13 @@ import {
   Repo,
   repositories,
   Unique,
+  WorkerStoppedError,
+  type BulkProgress,
   type EntityDocument,
   type EntityEventData,
 } from '@leyyo/entity';
 import type { FilterRequest } from '@leyyo/entity-types';
-import { recordStores } from '@leyyo/record';
+import { recordStores, StoreCollection } from '@leyyo/record';
 import { repoOf } from '@leyyo/entity/testing';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
@@ -540,6 +551,150 @@ describe('protecting stored clear values', () => {
     }
     await worker.stop();
     assert.equal(chain('iban', 't1', id).unprotect(String(stored(id)['iban'])), '"TR-I"');
+  });
+
+  test('[entity-t1068] under the isolate host a started worker with encryptsStored starts no job nobody awaits; a tick protects the values and resolves when they are', async () => {
+    const id = await clear('Ivo', { iban: 'TR-I' });
+    const edge = new EntityWorker({ encryptsStored: true, purgesTrash: false });
+    backgroundWork.use(isolateBackgroundWorkHost);
+    try {
+      await edge.start();
+      await testTool.settle(20);
+      await backgroundWork.runDue(new Date(Date.now() + 3_600_000));
+      assert.equal(stored(id)['iban'], 'TR-I');
+      // Past its deadline a tick starts nothing.
+      await edge.tick(new Date(Date.now() - 1));
+      assert.equal(stored(id)['iban'], 'TR-I');
+      // The purge count only: the protected records are not trash that went.
+      assert.equal(await edge.tick(new Date(Date.now() + 60_000)), 0);
+      assert.equal(chain('iban', 't1', id).unprotect(String(stored(id)['iban'])), '"TR-I"');
+    } finally {
+      await edge.stop();
+      backgroundWork.use(nodeBackgroundWorkHost);
+    }
+  });
+
+  test('[entity-t1069] encryptStored with a progress goes on after the last record handled when its signal ended the run before', async () => {
+    const ids = [
+      await clear('Ada', { iban: 'TR-1' }),
+      await clear('Bob', { iban: 'TR-2' }),
+      await clear('Cem', { iban: 'TR-3' }),
+    ].sort();
+    const [first] = ids;
+    assert.ok(first !== undefined);
+    const progress: BulkProgress = { count: 0 };
+    const stopper = new AbortController();
+    const { value: find } = Object.getOwnPropertyDescriptor(StoreCollection.prototype, 'find') as {
+      value: StoreCollection['find'];
+    };
+    let finds = 0;
+    // Aborted while the second page is read: the first record is done, the second never begun.
+    const spy = vi.spyOn(StoreCollection.prototype, 'find').mockImplementation(function (
+      this: StoreCollection,
+      ...args
+    ) {
+      if (++finds === 2) {
+        stopper.abort();
+      }
+      return find.apply(this, args);
+    });
+    try {
+      assert.ok(
+        (await testTool.rejectionOf(
+          patients.encryptStored({ batchSize: 1, signal: stopper.signal, progress }),
+        )) instanceof WorkerStoppedError,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    assert.equal(progress.count, 1);
+    assert.ok(progress.after !== undefined);
+    assert.equal(
+      ids.filter((id) => String(stored(id)['iban']).startsWith('TR-')).length,
+      2,
+      'one record protected, two left',
+    );
+    // Put back in clear by hand: a run that went on after it never reads it again.
+    stored(first)['iban'] = 'TR-1';
+    assert.equal(await patients.encryptStored({ batchSize: 1, progress }), 2);
+    assert.equal(progress.count, 3);
+    assert.equal(stored(first)['iban'], 'TR-1');
+    // Without a progress a run starts at the first record.
+    assert.equal(await patients.encryptStored(), 1);
+  });
+
+  test('[entity-t1070] a worker never started protects at its ticks (a platform cron); an entity done is not read again, and a started worker on Node.js leaves it to the job of its start', async () => {
+    const id = await clear('Ivo', { iban: 'TR-I' });
+    const cron = new EntityWorker({ encryptsStored: true, purgesTrash: false });
+    await cron.tick(new Date(Date.now() - 1));
+    assert.equal(stored(id)['iban'], 'TR-I');
+    await cron.tick();
+    assert.equal(chain('iban', 't1', id).unprotect(String(stored(id)['iban'])), '"TR-I"');
+    stored(id)['iban'] = 'TR-I';
+    await cron.tick();
+    assert.equal(stored(id)['iban'], 'TR-I', 'done once per worker');
+    // Without the option a tick protects nothing.
+    await new EntityWorker({ purgesTrash: false }).tick();
+    assert.equal(stored(id)['iban'], 'TR-I');
+    // Started on Node.js: the job of the start does it, the tick does not run a second one.
+    const started = new EntityWorker({ encryptsStored: true, purgesTrash: false });
+    const runs = vi.spyOn(patients, 'encryptStored');
+    try {
+      await started.start();
+      await started.tick();
+      for (let round = 0; round < 100 && stored(id)['iban'] === 'TR-I'; round++) {
+        await testTool.settle(10);
+      }
+      assert.equal(runs.mock.calls.length, 1);
+    } finally {
+      await started.stop();
+      runs.mockRestore();
+    }
+    assert.equal(chain('iban', 't1', id).unprotect(String(stored(id)['iban'])), '"TR-I"');
+  });
+
+  test('[entity-t1071] a tick ended by its deadline between two records is continued by the next tick, after the last record handled', async () => {
+    const ids = [
+      await clear('Ada', { iban: 'TR-1' }),
+      await clear('Bob', { iban: 'TR-2' }),
+      await clear('Cem', { iban: 'TR-3' }),
+    ].sort();
+    const [first] = ids;
+    assert.ok(first !== undefined);
+    const cron = new EntityWorker({ encryptsStored: true, purgesTrash: false, batchSize: 1 });
+    const { value: find } = Object.getOwnPropertyDescriptor(StoreCollection.prototype, 'find') as {
+      value: StoreCollection['find'];
+    };
+    const deadline = new Date(Date.now() + 400);
+    let finds = 0;
+    // The read of the second page of the patients outlasts the deadline.
+    const spy = vi.spyOn(StoreCollection.prototype, 'find').mockImplementation(async function (
+      this: StoreCollection,
+      ...args
+    ) {
+      if (this.name === 'patients' && ++finds === 2) {
+        await testTool.settle(Math.max(0, deadline.getTime() - Date.now()) + 100);
+      }
+      return find.apply(this, args);
+    });
+    try {
+      await cron.tick(deadline);
+    } finally {
+      spy.mockRestore();
+    }
+    assert.equal(
+      ids.filter((id) => String(stored(id)['iban']).startsWith('TR-')).length,
+      2,
+      'the deadline ended the job after one record',
+    );
+    stored(first)['iban'] = 'TR-1';
+    await cron.tick();
+    assert.equal(stored(first)['iban'], 'TR-1', 'the next tick went on after the first record');
+    assert.equal(
+      ids.filter((id) => String(stored(id)['iban']).startsWith('TR-')).length,
+      1,
+      'the two left are protected',
+    );
   });
 
   test('[entity-t955] a payload is bound to its record: moved to another record of the same tenant it cannot be read', async () => {

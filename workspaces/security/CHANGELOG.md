@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-23)
+
+the stored-encryption job runs at ticks on an edge host and resumes by keyset; the ACL broadcast of forget is deferred work (entity-648)
+
 ## 2.0.36 (2026-12-23)
 
 recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)
