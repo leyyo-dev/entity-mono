@@ -1114,7 +1114,7 @@ write. Cascades and the trash purge run the hooks with `ctx.isSystem`; the repos
 - Work that must not be lost goes through the outbox (the lifecycle events, or `ctx.alongside`).
 
 **entity-u72** entity-t899, entity-t900, entity-t901, entity-t902, entity-t903, entity-t904,
-entity-t905, entity-t906, entity-t907, entity-t908, entity-t909
+entity-t905, entity-t908, entity-t909
 
 ## Lifecycle events for a reader the application attaches (2026-11-18, changed 2026-12-23)
 
