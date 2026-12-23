@@ -44,6 +44,7 @@ describe('entity shutdown', () => {
         events.push('stop loop');
         return Promise.resolve();
       },
+      tick: () => Promise.resolve(),
     });
 
     // A serve hook after the loops' fails: the loops started and are stopped first.
@@ -71,6 +72,7 @@ describe('entity shutdown', () => {
         events.push('start loop');
       },
       stop: () => Promise.resolve(),
+      tick: () => Promise.resolve(),
     });
 
     @Injectable()
@@ -98,6 +100,7 @@ describe('entity shutdown', () => {
         events.push('stop first');
         return Promise.resolve();
       },
+      tick: () => Promise.resolve(),
     });
     entityLoops.add({
       start: () => undefined,
@@ -105,6 +108,7 @@ describe('entity shutdown', () => {
         events.push('stop last');
         return gate.promise;
       },
+      tick: () => Promise.resolve(),
     });
     await host.start();
 

@@ -1,6 +1,7 @@
 import { hub, settings } from '@leyyo/core';
 import { entityEventCheck } from './entity-event-check.ts';
 import { entityNames } from './entity-names.ts';
+import type { EntityLoop } from './loop-host.ts';
 import type { OutboxEvent, OutboxHandler } from './outbox.ts';
 import { RelationSettings } from './relation.settings.ts';
 import { lookupCache, lookupSources, sharedLookupCache } from './relations.ts';
@@ -29,7 +30,7 @@ import { lookupCache, lookupSources, sharedLookupCache } from './relations.ts';
  * record whose isolation is unknown here (a remote given by its FQN only) is in neither lookup cache,
  * so its events are skipped.
  */
-export class EntityLookupListener implements OutboxHandler {
+export class EntityLookupListener implements OutboxHandler, EntityLoop {
   /** The needs of the hub, by topic. */
   private readonly _needs = new Map<string, () => void>();
   private _isStarted = false;
@@ -69,6 +70,14 @@ export class EntityLookupListener implements OutboxHandler {
     }
     this._needs.clear();
     await hub.whenSynced();
+  }
+
+  /**
+   * Nothing to do at a tick of a platform cron: it has no round of its own, only the events the
+   * hub (or the outbox relay) hands it, so it runs no timer on any host.
+   */
+  tick(): Promise<void> {
+    return Promise.resolve();
   }
 
   /**

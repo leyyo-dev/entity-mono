@@ -1,5 +1,6 @@
 import { hub, logger } from '@leyyo/core';
 import type { EntityEvent } from './entity-event.ts';
+import type { EntityLoop } from './loop-host.ts';
 import { entityEventCheck } from './entity-event-check.ts';
 import { entityNames } from './entity-names.ts';
 import {
@@ -42,7 +43,7 @@ const log = logger.named('leyyo.entity.EntitySearchFeeder');
  * EntityOutbox.create().configure({ handlers: [new EntitySearchFeeder()] }).attach();
  * ```
  */
-export class EntitySearchFeeder implements OutboxHandler {
+export class EntitySearchFeeder implements OutboxHandler, EntityLoop {
   /** The needs of the hub, by topic. */
   private readonly _needs = new Map<string, () => void>();
   private _isStarted = false;
@@ -76,6 +77,14 @@ export class EntitySearchFeeder implements OutboxHandler {
     }
     this._needs.clear();
     await hub.whenSynced();
+  }
+
+  /**
+   * Nothing to do at a tick of a platform cron: it has no round of its own, only the events the
+   * hub (or the outbox relay) hands it, so it runs no timer on any host.
+   */
+  tick(): Promise<void> {
+    return Promise.resolve();
   }
 
   /**

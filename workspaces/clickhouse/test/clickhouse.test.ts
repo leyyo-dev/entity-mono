@@ -5,7 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { columnars } from '@leyyo/columnar';
 import { ColumnarClickhouse, type ColumnarClickhouseOptions } from '@leyyo/columnar-clickhouse';
 import type { MoneyDimension } from '@leyyo/entity-types';
-import type { Repo } from '@leyyo/entity';
+import type { EntityLoop, Repo } from '@leyyo/entity';
 import {
   DateParts,
   Entity,
@@ -121,6 +121,12 @@ describe('setup without a server', () => {
     ]) {
       await assert.rejects(col.ensureColumns([column]), DeveloperError);
     }
+  });
+
+  test('[entity-t1009] the mirror is an entity loop whose tick has nothing to do: it only copies the events it is handed', async () => {
+    const mirror: EntityLoop = new ClickhouseEntityMirror({ store: 'analytics' });
+    assert.equal(await mirror.tick(new Date(Date.now() + 60_000)), undefined);
+    testMatch.same((mirror as ClickhouseEntityMirror).topics, []);
   });
 
   test('[entity-t425] a transaction is refused', async () => {

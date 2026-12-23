@@ -3,9 +3,12 @@ import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   asl,
+  backgroundWork,
   Field,
+  isolateBackgroundWorkHost,
   Logger,
   logger,
+  nodeBackgroundWorkHost,
   scheduledRounds,
   ServiceUnavailableError,
   settings,
@@ -34,6 +37,9 @@ import {
   type OutboxEvent,
   EntityLoopHost,
   entityLoops,
+  EntityLookupListener,
+  EntitySearchFeeder,
+  EntityTextListener,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 
@@ -598,6 +604,7 @@ describe('lifecycle', () => {
         events.push(`stop ${name}`);
         return Promise.resolve();
       },
+      tick: () => Promise.resolve(),
     });
     const worker = entityLoops.add(loop('worker'));
     entityLoops.add(worker);
@@ -616,11 +623,10 @@ describe('lifecycle', () => {
     entityLoops.$testReset();
   });
 
-  test('[entity-t647] the host adds the round of the loops to the scheduled entry point of core; a tick runs every loop with a tick, a failed one is logged', async () => {
+  test('[entity-t647] the host adds the round of the loops to the scheduled entry point of core; a tick runs every loop, a failed one is logged', async () => {
     entityLoops.$testReset();
     const deadlines: (Date | undefined)[] = [];
     const idle = { start: () => undefined, stop: () => Promise.resolve() };
-    entityLoops.add({ ...idle });
     entityLoops.add({
       ...idle,
       tick: () => Promise.reject(new ServiceUnavailableError('broker down')),
@@ -664,10 +670,12 @@ describe('lifecycle', () => {
         stopped.push('first');
         return Promise.resolve();
       },
+      tick: () => Promise.resolve(),
     });
     entityLoops.add({
       start: () => undefined,
       stop: () => Promise.reject(new ServiceUnavailableError('broker down')),
+      tick: () => Promise.resolve(),
     });
     const lines = logger.$testCapture();
     await entityLoops.startAll();
@@ -676,6 +684,33 @@ describe('lifecycle', () => {
     assert.ok(lines.some((l) => l.message === 'an entity loop failed to stop'));
     entityLoops.$testReset();
     logger.$testReset();
+  });
+
+  test('[entity-t1008] the loops are tick-only under the isolate host alone; the listeners of events have a tick with nothing to do', async () => {
+    entityLoops.$testReset();
+    assert.equal(entityLoops.isTickOnly, false);
+    backgroundWork.use(isolateBackgroundWorkHost);
+    try {
+      assert.equal(entityLoops.isTickOnly, true);
+    } finally {
+      backgroundWork.use(nodeBackgroundWorkHost);
+    }
+    assert.equal(entityLoops.isTickOnly, false);
+    const channel = { listenResources: () => Promise.resolve({ stop: () => Promise.resolve() }) };
+    // Not started: a tick needs no topic and starts nothing.
+    const feeder = entityLoops.add(new EntitySearchFeeder());
+    const listener = entityLoops.add(new EntityLookupListener());
+    entityLoops.add(new EntityTextListener({ channel }));
+    const lines = logger.$testCapture();
+    try {
+      await entityLoops.tick(new Date(Date.now() + 60_000));
+      testMatch.same(feeder.topics, []);
+      testMatch.same(listener.topics, []);
+      assert.ok(!lines.some((l) => l.message === 'an entity loop failed its tick'));
+    } finally {
+      entityLoops.$testReset();
+      logger.$testReset();
+    }
   });
 });
 

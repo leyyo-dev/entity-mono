@@ -1,5 +1,6 @@
 import { BaseError, logger, settings } from '@leyyo/core';
 import { RecordNotFoundError } from './errors/record-not-found.error.ts';
+import type { EntityLoop } from './loop-host.ts';
 import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { TextSettings } from './text.settings.ts';
@@ -58,7 +59,7 @@ const log = logger.named('leyyo.entity.EntityTextListener');
  * A removed resource (`{}`) leaves the record as it is; a resource of a record that does not exist
  * is skipped; a field that is not `@I18n` on the entity is left out.
  */
-export class EntityTextListener {
+export class EntityTextListener implements EntityLoop {
   private readonly _options: EntityTextListenerOptions;
   private readonly _listenings: { stop(): Promise<void> }[] = [];
   private readonly _entities = new Set<string>();
@@ -95,6 +96,14 @@ export class EntityTextListener {
     const listenings = this._listenings.splice(0);
     this._entities.clear();
     await Promise.all(listenings.map((l) => l.stop()));
+  }
+
+  /**
+   * Nothing to do at a tick of a platform cron: it has no round of its own, only the resource changes
+   * its channel hands it, so it runs no timer on any host.
+   */
+  tick(): Promise<void> {
+    return Promise.resolve();
   }
 
   /** Writes the changed resources of an entity into its records; the channel calls it. */

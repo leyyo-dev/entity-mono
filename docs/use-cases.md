@@ -1355,9 +1355,10 @@ hand, with no deadline and no shared order.
 
 **What Leyyo offers.** `EntityLoopHost` adds the round `leyyo.entity.loops` to `scheduledRounds`
 of `@leyyo/core`; the platform's handler calls `scheduledRounds.run({ at, cron, deadline,
-waitUntil })`, and every loop added with `entityLoops.add` that has a `tick` runs once:
-`relay.tick(deadline)` drains the outbox batch by batch, `worker.tick(deadline)` purges the trash
-at most once per `TrashSettings.intervalMs`.
+waitUntil })`, and every loop added with `entityLoops.add` is ticked once (`tick` is required on
+an `EntityLoop`): `relay.tick(deadline)` drains the outbox batch by batch, `worker.tick(deadline)`
+purges the trash at most once per `TrashSettings.intervalMs`. Under `isolateBackgroundWorkHost`
+the ticks are the only way the loops run: a started loop runs no round of its own there.
 
 ```ts
 const worker = new EntityWorker();

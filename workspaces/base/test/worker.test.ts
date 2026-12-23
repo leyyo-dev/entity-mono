@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, hub, permissionCheck, settings } from '@leyyo/core';
+import {
+  backgroundWork,
+  Field,
+  hub,
+  isolateBackgroundWorkHost,
+  nodeBackgroundWorkHost,
+  permissionCheck,
+  settings,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -561,6 +569,37 @@ describe('stale events, stalls and stops', () => {
       // Without the purge, neither.
       assert.equal(await new EntityWorker({ purgesTrash: false }).tick(), 0);
     } finally {
+      settings.$testReset();
+    }
+  });
+
+  test('[entity-t1006] under the isolate host a started worker runs no purge loop and plans no wait; the purge comes at a tick', async () => {
+    tenant = 't1';
+    for (let i = 0; i < 2; i++) {
+      await orders.trash((await orders.insert({}))['id'] as string);
+    }
+    const trash = recordStores.get().collection('trashes');
+    const waiting = (): Promise<number> =>
+      trash.count([{ path: 'entity', op: 'eq', values: ['test.worker.Order'] }]);
+    settings.$testSet(TrashSettings, { retentionDays: 0, intervalMs: 0 });
+    // The cutoff is `createdAt < now`: let the clock pass the last trash record.
+    await testTool.settle(5);
+    const waits = vi.spyOn(backgroundWork, 'retryLater');
+    const edge = new EntityWorker();
+    backgroundWork.use(isolateBackgroundWorkHost);
+    try {
+      await edge.start();
+      // Started, yet nothing purges: neither at once nor when the due work of the host runs.
+      await testTool.settle(20);
+      await backgroundWork.runDue(new Date(Date.now() + 3_600_000));
+      assert.ok((await waiting()) >= 2);
+      assert.ok(waits.mock.calls.every(([name]) => name !== 'leyyo.entity.EntityWorker.wait'));
+      assert.ok((await edge.tick(new Date(Date.now() + 60_000))) >= 2);
+      assert.equal(await waiting(), 0);
+    } finally {
+      await edge.stop();
+      backgroundWork.use(nodeBackgroundWorkHost);
+      waits.mockRestore();
       settings.$testReset();
     }
   });

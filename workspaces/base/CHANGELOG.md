@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.125 (2026-12-23)
+
+entity: on an isolate host started loops run only through tick, which every EntityLoop now has (entity-648)
+
 ## 2.0.124 (2026-12-23)
 
 entity: repositories.transaction writes several records all or none, repo.updateMany changes the records of a filter; the old one-text payload fallback is gone; one warning for a narrowed search over records without field texts (entity-778, entity-715, entity-731)

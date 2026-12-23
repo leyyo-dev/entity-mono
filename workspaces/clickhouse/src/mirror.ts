@@ -8,6 +8,7 @@ import {
   repositories,
   type EntityEvent,
   type EntityEventData,
+  type EntityLoop,
   type OutboxEvent,
   type OutboxHandler,
   type Repo,
@@ -75,7 +76,7 @@ export interface ClickhouseCopyOptions {
  * EntityOutbox.create().configure({ handlers: [mirror] }).attach(); // @leyyo/entity/outbox
  * ```
  */
-export class ClickhouseEntityMirror implements OutboxHandler {
+export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
   private readonly _store: string;
   private readonly _entities: readonly AnyClass[] | undefined;
   /** The needs of the hub, by topic. */
@@ -125,6 +126,14 @@ export class ClickhouseEntityMirror implements OutboxHandler {
     this._needs.clear();
     this._follows.clear();
     await hub.whenSynced();
+  }
+
+  /**
+   * Nothing to do at a tick of a platform cron: it has no round of its own, only the events the
+   * hub (or the outbox relay) hands it, so it runs no timer on any host.
+   */
+  tick(): Promise<void> {
+    return Promise.resolve();
   }
 
   /**

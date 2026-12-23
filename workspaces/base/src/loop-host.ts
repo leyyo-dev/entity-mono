@@ -1,6 +1,8 @@
 import {
+  backgroundWork,
   type HookCall,
   Injectable,
+  isolateBackgroundWorkHost,
   logger,
   OnBootstrap,
   OnDrain,
@@ -21,7 +23,11 @@ const DEFAULT_STOP_MS = 10_000;
  * `EntitySearchFeeder`, `EntityLookupListener`, or one of the application with the same shape.
  */
 export interface EntityLoop {
-  /** Starts the loop; it runs until `stop`. */
+  /**
+   * Starts the loop; it runs until `stop`. Under `isolateBackgroundWorkHost` of `@leyyo/core`
+   * (`entityLoops.isTickOnly`) it starts no round of its own and plans no wait: its work comes
+   * only through `tick`.
+   */
   start(): void | Promise<void>;
   /** Stops the loop and waits for its running round. */
   stop(): Promise<void>;
@@ -29,10 +35,11 @@ export interface EntityLoop {
    * Does the work of one tick of a platform cron and resolves when it is done, without a loop of
    * its own: the round `leyyo.entity.loops` of `scheduledRounds` calls it (`entityLoops.tick`). It
    * starts no work after `deadline` (when the platform ends the invocation; none when unknown). A
-   * loop that runs its own loop (started) does nothing here. Optional: a loop without it is left
-   * out of the ticks.
+   * loop that runs its own loop (started on Node.js) does nothing here; under
+   * `isolateBackgroundWorkHost` the tick is the only place its work runs. A loop with no work of
+   * its own between events (a listener of the hub) resolves at once.
    */
-  tick?(deadline: Date | undefined): Promise<unknown>;
+  tick(deadline: Date | undefined): Promise<unknown>;
 }
 
 /**
@@ -47,6 +54,12 @@ export interface EntityLoops {
   readonly loops: readonly EntityLoop[];
   /** Whether the loops were started and not stopped since. */
   readonly isStarted: boolean;
+  /**
+   * Whether the loops run only through `tick`: the host of `backgroundWork` is
+   * `isolateBackgroundWorkHost` (an edge or function host, where nothing may run between two
+   * calls). A loop asks it at `start` and then runs no round and plans no wait of its own.
+   */
+  readonly isTickOnly: boolean;
   /**
    * Adds a loop and returns it. Added after the start, it starts at once; a failure of that start
    * is logged. Adding the same loop twice adds it once.
@@ -65,7 +78,7 @@ export interface EntityLoops {
    */
   stopAll(timeoutMs?: number): Promise<void>;
   /**
-   * Runs `tick(deadline)` of every loop added that has one, in the order they were added, each
+   * Runs `tick(deadline)` of every loop added, in the order they were added, each
    * after the one before; a loop is not ticked once `deadline` passed. A failed tick is logged and
    * the others still run; it never rejects. The round `leyyo.entity.loops` of `scheduledRounds`
    * (added by `EntityLoopHost` at bootstrap) calls it at every tick of a platform cron.
@@ -89,6 +102,10 @@ class EntityLoopsImpl implements EntityLoops {
 
   get isStarted(): boolean {
     return this._isStarted;
+  }
+
+  get isTickOnly(): boolean {
+    return backgroundWork.host === isolateBackgroundWorkHost;
   }
 
   add<T extends EntityLoop>(loop: T): T {
@@ -140,9 +157,6 @@ class EntityLoopsImpl implements EntityLoops {
 
   async tick(deadline?: Date): Promise<void> {
     for (const loop of [...this._loops]) {
-      if (loop.tick === undefined) {
-        continue;
-      }
       if (deadline !== undefined && Date.now() >= deadline.getTime()) {
         return;
       }
@@ -168,8 +182,8 @@ export const entityLoops: EntityLoops = new EntityLoopsImpl();
  * Puts the loops of `entityLoops` into the lifecycle: started when the application is ready,
  * stopped when it drains; and into the "scheduled" entry point of `@leyyo/core`: the round
  * `leyyo.entity.loops` of `scheduledRounds`, added at bootstrap and removed at shutdown, ticks the
- * loops that do not run their own loop (`entityLoops.tick(deadline)`), so a platform cron (a
- * Workers `scheduled` handler, a CronJob) runs them. Joins the application when the package is
+ * loops (`entityLoops.tick(deadline)`), so a platform cron (a Workers `scheduled` handler, a
+ * CronJob) runs them; under `isolateBackgroundWorkHost` it is the only way they run. Joins the application when the package is
  * imported; with no loop added it does nothing. Never call it yourself.
  */
 @Injectable()

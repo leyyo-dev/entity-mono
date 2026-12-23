@@ -1,5 +1,6 @@
 import { backgroundWork, logger, settings } from '@leyyo/core';
 import {
+  entityLoops,
   repositories,
   TrashSettings,
   WorkerStoppedError,
@@ -65,12 +66,19 @@ export class EntityTrash implements EntityLoop {
     this._options = options;
   }
 
-  /** Starts the rounds; they run until `stop`. */
+  /**
+   * Starts the rounds; they run until `stop`. Under `isolateBackgroundWorkHost`
+   * (`entityLoops.isTickOnly`) it starts no loop: the rounds run only at `tick`.
+   */
   start(): void {
     if (this._isStarted) {
       return;
     }
     this._isStarted = true;
+    // On an edge or function host nothing runs between two calls: the rounds come at `tick`.
+    if (entityLoops.isTickOnly) {
+      return;
+    }
     // Observed at once: a loop that ends with an error never becomes an unhandled rejection.
     this._looping = this._loop().catch((e: unknown) => {
       log.error('the trash loop stopped with an error', e);
@@ -120,7 +128,8 @@ export class EntityTrash implements EntityLoop {
   /**
    * A round when `TrashSettings.intervalMs` passed since the last tick that ran one, without a
    * loop of its own; for a platform cron (`entityLoops.tick`). Does nothing while the loop runs
-   * (`start`) or once `deadline` passed.
+   * (`start` on Node.js; under `isolateBackgroundWorkHost` a started trash has none and works
+   * here) or once `deadline` passed.
    */
   async tick(deadline?: Date): Promise<EntityTrashRound> {
     const none = { records: 0, tombstones: 0 };

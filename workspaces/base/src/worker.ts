@@ -6,7 +6,7 @@ import type { EntityGraph } from './graph.ts';
 import { entityMeta } from './meta.ts';
 import { entityEventCheck } from './entity-event-check.ts';
 import { entityFiles } from './file-relations.ts';
-import type { EntityLoop } from './loop-host.ts';
+import { entityLoops, type EntityLoop } from './loop-host.ts';
 import {
   ENTITY_TOPICS,
   type EntityEventData,
@@ -116,6 +116,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
    * (`requestUpgrade`) or lack an exchange currency (`requestExchange`): after a deploy that raised
    * a schema or added a currency, one worker of the service brings them up to date. Then it removes
    * expired trash (`purgeTrash`) at intervals, in every pod; a second pod finds nothing to do.
+   * Under `isolateBackgroundWorkHost` (`entityLoops.isTickOnly`) it starts no purge loop: the
+   * purge runs only at `tick`.
    * With `encryptsStored` it protects the clear values of encrypted fields in the background
    * (`encryptStored`).
    */
@@ -149,7 +151,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
         log.error('protecting the clear values of encrypted fields stopped with an error', e);
       });
     }
-    if (this._options.purgesTrash ?? true) {
+    // On an edge or function host nothing runs between two calls: the purge comes at `tick`.
+    if ((this._options.purgesTrash ?? true) && !entityLoops.isTickOnly) {
       // Observed at once: a loop that ends with an error never becomes an unhandled rejection.
       this._purging = this._purgeLoop().catch((e: unknown) => {
         log.error('the trash purge loop stopped with an error', e);
@@ -166,7 +169,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
    * Removes expired trash (`purgeTrash`) when `TrashSettings.intervalMs` passed since the last
    * tick that did, without a loop of its own; for a platform cron (`entityLoops.tick`). No
    * repository is started after `deadline`. Returns how many trash records went; does nothing
-   * with `purgesTrash: false` or while the worker runs its own purge loop (`start`). The events
+   * with `purgesTrash: false` or while the worker runs its own purge loop (`start` on Node.js;
+   * under `isolateBackgroundWorkHost` a started worker has none and purges here). The events
    * still come from the hub (`start`) or the outbox relay.
    */
   async tick(deadline?: Date): Promise<number> {

@@ -1,6 +1,13 @@
-import { afterAll, afterEach, beforeEach, describe, test } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, settings, testResets } from '@leyyo/core';
+import {
+  backgroundWork,
+  Field,
+  isolateBackgroundWorkHost,
+  nodeBackgroundWorkHost,
+  settings,
+  testResets,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Entity,
@@ -151,5 +158,30 @@ describe('the loop', () => {
     testMatch.same(await trash.tick(), none);
     await trash.stop();
     assert.equal(keeper.calls.length, 3);
+  });
+
+  test('[entity-t1007] under the isolate host a started trash runs no round and plans no wait; its rounds come at the ticks of entityLoops', async () => {
+    settings.$testSet(TrashSettings, { intervalMs: 0 });
+    const keeper = keeperOf(1);
+    const waits = vi.spyOn(backgroundWork, 'retryLater');
+    backgroundWork.use(isolateBackgroundWorkHost);
+    try {
+      assert.equal(entityLoops.isTickOnly, true);
+      entityLoops.add(new EntityTrash({ tombstones: [keeper] }));
+      await entityLoops.startAll();
+      // Started, yet nothing runs: neither at once nor when the due work of the host runs.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await backgroundWork.runDue(new Date(Date.now() + 3_600_000));
+      assert.equal(keeper.calls.length, 0);
+      assert.equal(waits.mock.calls.length, 0);
+      await entityLoops.tick(new Date(Date.now() + 60_000));
+      await entityLoops.tick();
+      assert.equal(keeper.calls.length, 2);
+      await entityLoops.stopAll();
+    } finally {
+      backgroundWork.use(nodeBackgroundWorkHost);
+      waits.mockRestore();
+    }
+    assert.equal(entityLoops.isTickOnly, false);
   });
 });

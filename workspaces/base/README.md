@@ -152,21 +152,27 @@ stripeCustomerId!: string;
 - The waits of the loops (the worker's between two trash purges)
   run on `backgroundWork` of `@leyyo/core`: timers that never keep a Node.js process alive, and
   on an edge runtime waits that are due at the next call or tick (`backgroundWork.runDue`; entity-t751).
+- Under `isolateBackgroundWorkHost` of `@leyyo/core` (an edge or function host, where nothing may
+  run between two calls) a started loop runs only through `tick`: `entityLoops.isTickOnly` is
+  `true`, `worker.start()` still needs its topics and asks for the upgrades, but starts no purge
+  loop and plans no wait, and the purge comes at the ticks below (entity-t1006, entity-t1008). On
+  Node.js nothing changes.
 - Without a loop of its own, a platform cron runs the trash purge (and the relay through
   `outboxes.get('main').tick(deadline)` of `@leyyo/outbox`): `EntityLoopHost`
   adds the round `leyyo.entity.loops` to `scheduledRounds` of `@leyyo/core` at bootstrap (and
   removes it at shutdown), so every `scheduledRounds.run({ at, cron, deadline, waitUntil })` (a
   Workers `scheduled` handler, a Kubernetes CronJob) calls `entityLoops.tick(deadline)`. It runs
-  `tick(deadline)` of every loop added that has one, in the order added, each after the one
+  `tick(deadline)` of every loop added, in the order added, each after the one
   before; no loop is ticked once `deadline` passed, and a failed tick is logged
   (`an entity loop failed its tick`) while the others still run. A loop that runs its own loop
-  (started) does nothing at a tick, so one process never does the work twice:
+  (started on Node.js) does nothing at a tick, so one process never does the work twice:
   - `worker.tick(deadline)` purges expired trash (`purgeTrash`) when `TrashSettings.intervalMs`
     passed since the last tick that purged, starting no repository after the deadline; it does
     nothing with `purgesTrash: false`. The bulk jobs of the events still come from the hub
     (`worker.start()`) or from the relay, as its handler.
-  - `tick` is optional on `EntityLoop`: the feeder and the lookup listener have none and are left
-    out of the ticks.
+  - `tick` is required on `EntityLoop`, also on a loop of the application. The feeder, the lookup
+    listener and the text listener only take the events handed to them, so their `tick` resolves
+    at once.
   ```ts
   // a Cloudflare Workers entry point
   export default {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.40 (2026-12-23)
+
+entity: on an isolate host started loops run only through tick, which every EntityLoop now has (entity-648)
+
 ## 2.0.39 (2026-12-17)
 
 Merge-patch input of PATCH (entity-37)
