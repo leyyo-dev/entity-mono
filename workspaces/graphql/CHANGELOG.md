@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.46 (2026-12-24)
+
+test runs on real stores are recorded; one copy of graphql in the tests on DynamoDB (common-2070, site-33)
+
 ## 2.0.45 (2026-12-23)
 
 tests: the conflict retries really set in the concurrent-writer tests (core floor with the $testSet fix)

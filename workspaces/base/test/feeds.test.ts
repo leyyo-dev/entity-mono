@@ -24,7 +24,7 @@ import {
 } from '@leyyo/entity';
 import { recordStores, type StoreCollection } from '@leyyo/record';
 import { SearchMemory, searches } from '@leyyo/search';
-import { applySchema, openStores } from './stores.ts';
+import { applySchema, openStores, useStoreRun } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -139,6 +139,8 @@ async function stored(tenant: string, id: string, doc: EntityDocument): Promise<
     ...doc,
   });
 }
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(['countries', 'brands', 'products', 'items', 'outbox'], 'feeds');

@@ -37,7 +37,7 @@ import {
 import { recordStores } from '@leyyo/record';
 import { SearchMemory, searches, type SearchBase } from '@leyyo/search';
 import { SearchMeili } from '@leyyo/search-meili';
-import { openStores } from './stores.ts';
+import { openStores, useStoreRun } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -255,6 +255,8 @@ async function openEngine(engine: SearchBase): Promise<SearchBase> {
   await engine.connect();
   return engine;
 }
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(['brands', 'products', 'tags', 'outbox', 'members'], 'search');

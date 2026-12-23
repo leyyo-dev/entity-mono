@@ -55,7 +55,7 @@ import {
 } from '@leyyo/entity';
 import { RecordCollection, recordStores, StoreChangedError, StoreCollection } from '@leyyo/record';
 import type { Stored } from '@leyyo/entity-types';
-import { applySchema, openStores } from './stores.ts';
+import { applySchema, openStores, useStoreRun } from './stores.ts';
 
 @Entity('test.repo.Country', { mode: 'current' })
 class Country {
@@ -227,6 +227,8 @@ async function inTenant<R>(value: string | undefined, work: () => Promise<R>): P
     tenant = before;
   }
 }
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(

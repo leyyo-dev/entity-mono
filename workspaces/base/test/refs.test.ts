@@ -23,7 +23,7 @@ import {
   type EntityDocument,
 } from '@leyyo/entity';
 import { recordStores, type StoreCollection } from '@leyyo/record';
-import { openStores } from './stores.ts';
+import { openStores, useStoreRun } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -81,6 +81,8 @@ let closeStores: () => Promise<void>;
 async function settle(): Promise<void> {
   await drainOutbox(relay, () => broker.drain());
 }
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(['sales', 'baskets', 'basket_items', 'outbox'], 'refs');

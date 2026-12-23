@@ -29,7 +29,7 @@ import {
   type RecordHooks,
   type RecordWriteHookContext,
 } from '@leyyo/entity';
-import { applySchema, openStores } from './stores.ts';
+import { applySchema, openStores, useStoreRun } from './stores.ts';
 
 const FQN = defineNamespace('test.hooks');
 
@@ -169,6 +169,8 @@ let tickets: TicketRepo;
 
 const names = (): string[] => heard.map((h) => h.at);
 const find = (at: string): Heard | undefined => heard.find((h) => h.at === at);
+
+useStoreRun();
 
 beforeAll(async () => {
   // A reader of the lifecycle events, as an application attaches one: without it no write

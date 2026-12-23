@@ -16,7 +16,8 @@ import {
 import { recordStores } from '@leyyo/record';
 import { EntityResolver } from '@leyyo/entity-graphql';
 import { graphqlEngine, GraphqlResolver, type GraphqlRuntime } from '@leyyo/graphql';
-import { printSchema } from 'graphql';
+import { GraphQLNonNull, printSchema } from 'graphql';
+import { createRequire } from 'node:module';
 
 @Entity('test.graphql.Country', { mode: 'current' })
 class Country {
@@ -131,6 +132,13 @@ afterAll(() => {
   repositories.$testReset();
   entityContext.$testReset();
   config.$testReset();
+});
+
+describe('graphql', () => {
+  test('[entity-t1093] the tests load the copy of graphql that Node gives @leyyo/graphql, whatever server keys are set', () => {
+    const native = createRequire(import.meta.url)('graphql') as { GraphQLNonNull: unknown };
+    assert.equal(GraphQLNonNull, native.GraphQLNonNull);
+  });
 });
 
 describe('schema', () => {

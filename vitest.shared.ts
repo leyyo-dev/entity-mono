@@ -34,8 +34,6 @@ interface LeyyoTestFiles {
   readonly coverageExclude?: readonly string[];
   /** The configs it runs as projects, each with its own conditions (the root's workspaces). */
   readonly projects?: readonly string[];
-  /** Runs without the `module` condition (the AWS SDK of DynamoDB). */
-  readonly isWithoutModule?: boolean;
 }
 
 /**
@@ -44,15 +42,11 @@ interface LeyyoTestFiles {
  */
 export function defineLeyyoConfig(files: LeyyoTestFiles): ReturnType<typeof defineConfig> {
   return defineConfig(({ mode }): ViteUserConfig => {
-    // The AWS SDK points `module` at ESM files that import each other without extensions, which
-    // Node cannot load, so code that loads it runs without it: the DynamoDB workspace always, the
-    // repository tests on DynamoDB Local (DOCUMENT_DYNAMODB_ENDPOINT) in workspaces/base. graphql
-    // needs it (one realm); every workspace is a project of its own, so each has its own conditions.
-    const isWithoutModule =
-      files.isWithoutModule === true || process.env['DOCUMENT_DYNAMODB_ENDPOINT'] !== undefined;
-    const server = isWithoutModule
-      ? defaultServerConditions.filter((c) => c !== 'module')
-      : [...defaultServerConditions];
+    // The conditions Node itself has, so a test loads the file an application loads. `module` is a
+    // bundler's: the AWS SDK points it at ESM files that import each other without extensions,
+    // which Node cannot load. `module-sync` is Node's: without it Vite resolves `graphql` to its
+    // CommonJS file while Node gives @leyyo/graphql the ES module, two realms (entity-t1093).
+    const server = [...defaultServerConditions.filter((c) => c !== 'module'), 'module-sync'];
     const conditions = mode === 'dist' ? server : ['@leyyo/entity-mono', ...server];
     return {
       oxc: false,

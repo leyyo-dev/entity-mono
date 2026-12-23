@@ -11,10 +11,13 @@
  * database, a PostgreSQL schema, a MySQL database, a SQL Server schema, an Oracle schema, a Firestore
  * project, a DynamoDB table prefix, a Cosmos DB container, a SQLite database), removed when closed. The cache is Redis
  * when CACHE_REDIS_URL is set, with a key prefix of its own; otherwise it lives in memory. Only the
- * driver of the chosen store is loaded.
+ * driver of the chosen store is loaded. A test file that calls `openStores` calls `useStoreRun()`
+ * once, so a recording run says which server it ran against.
  */
 import { rm } from 'node:fs/promises';
 import { testTool } from '@leyyo/core/testing';
+import type { RealRunKind } from '@leyyo/test';
+import { vitestKit } from '@leyyo/test/vitest';
 import type { SqlServerOptions } from '@leyyo/sql';
 import { cache, type CacheBase } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -238,6 +241,10 @@ const openDynamo: StoreOpener = async (collections, run) => {
       endpoint: dynamo['endpoint'] ?? '',
       region: 'local',
       tablePrefix: `leyyo_test_${run}_`,
+      // A new index settles for this time and the allowance of a write (at least 100 ms) before it
+      // is filled, one index after the other: 65 s each by default, for the other processes that
+      // write the table. Only this process writes the tables of a run.
+      indexRefreshMs: 20,
     })
     .native({ credentials: { accessKeyId: 'local', secretAccessKey: 'local' } })
     .attach();
@@ -327,29 +334,92 @@ const openSqlite: StoreOpener = async (collections, run) => {
   return close;
 };
 
-// The store of the tests: the first whose variable is set.
+/** A store the tests can run on. */
+interface StoreChoice {
+  /** Whether its keys are set. */
+  readonly isSet: boolean;
+  readonly open: StoreOpener;
+  /** What `docs/real-runs.json` says the run was against. */
+  readonly target: string;
+  readonly kind: RealRunKind;
+}
+
+/** The stores that are real servers, in the order they are looked for. */
+const servers: readonly StoreChoice[] = [
+  {
+    isSet: couchbase['url'] !== undefined,
+    open: openCouchbase,
+    target: 'Couchbase Server 8.0.3 (couchbase/server:8.0.3)',
+    kind: 'container',
+  },
+  {
+    isSet: mongo['url'] !== undefined,
+    open: openMongo,
+    target: 'MongoDB 8 (mongo:8)',
+    kind: 'container',
+  },
+  {
+    isSet: testTool.envOf('SQL_POSTGRES')['host'] !== undefined,
+    open: openPostgres,
+    target: 'PostgreSQL 16 (postgres:16-alpine)',
+    kind: 'container',
+  },
+  {
+    isSet: testTool.envOf('SQL_MYSQL')['host'] !== undefined,
+    open: openMysql,
+    target: 'MySQL 8.4 (mysql:8.4)',
+    kind: 'container',
+  },
+  {
+    isSet: testTool.envOf('SQL_MSSQL')['host'] !== undefined,
+    open: openMssql,
+    target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
+    kind: 'container',
+  },
+  {
+    isSet: testTool.envOf('SQL_ORACLE')['host'] !== undefined,
+    open: openOracle,
+    target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
+    kind: 'container',
+  },
+  {
+    isSet: firestore['host'] !== undefined,
+    open: openFirestore,
+    target: 'Firestore emulator (gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators)',
+    kind: 'emulator',
+  },
+  {
+    isSet: dynamo['endpoint'] !== undefined,
+    open: openDynamo,
+    target: 'DynamoDB Local (amazon/dynamodb-local:latest)',
+    kind: 'emulator',
+  },
+  {
+    isSet: cosmos['endpoint'] !== undefined,
+    open: openCosmos,
+    target:
+      'Azure Cosmos DB emulator (mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview)',
+    kind: 'emulator',
+  },
+];
+
+/** The server of the tests: the first whose keys are set; none on SQLite and the memory store. */
+const chosen = servers.find((c) => c.isSet);
+
 const opener: StoreOpener =
-  couchbase['url'] !== undefined
-    ? openCouchbase
-    : mongo['url'] !== undefined
-      ? openMongo
-      : testTool.envOf('SQL_POSTGRES')['host'] !== undefined
-        ? openPostgres
-        : testTool.envOf('SQL_MYSQL')['host'] !== undefined
-          ? openMysql
-          : testTool.envOf('SQL_MSSQL')['host'] !== undefined
-            ? openMssql
-            : testTool.envOf('SQL_ORACLE')['host'] !== undefined
-              ? openOracle
-              : firestore['host'] !== undefined
-                ? openFirestore
-                : dynamo['endpoint'] !== undefined
-                  ? openDynamo
-                  : cosmos['endpoint'] !== undefined
-                    ? openCosmos
-                    : sqlite['file'] !== undefined
-                      ? openSqlite
-                      : openMemory;
+  chosen?.open ?? (sqlite['file'] === undefined ? openMemory : openSqlite);
+
+/**
+ * Records the tests of the calling file as a run against the server `openStores` opens
+ * (`vitestKit.useRealRun`, written only with `LEYYO_REAL_RUNS=1`). Called once at the top of every
+ * test file that opens a store with `openStores`. The memory store and SQLite, which lives in the
+ * test process, are no server: nothing is recorded.
+ */
+export function useStoreRun(): void {
+  if (chosen !== undefined) {
+    vitestKit.useRealRun({ package: '@leyyo/entity', target: chosen.target, kind: chosen.kind });
+  }
+}
 
 /**
  * Opens a cache connection: Redis when CACHE_REDIS_URL is set, with the prefix and the run (so a

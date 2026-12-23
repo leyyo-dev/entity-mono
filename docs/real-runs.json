@@ -15,6 +15,46 @@
       "date": "2026-12-23",
       "result": "pass",
       "tests": 35
+    },
+    {
+      "package": "@leyyo/entity",
+      "target": "PostgreSQL 16 (postgres:16-alpine)",
+      "kind": "container",
+      "date": "2026-12-24",
+      "result": "pass",
+      "tests": 237
+    },
+    {
+      "package": "@leyyo/entity",
+      "target": "MySQL 8.4 (mysql:8.4)",
+      "kind": "container",
+      "date": "2026-12-24",
+      "result": "pass",
+      "tests": 237
+    },
+    {
+      "package": "@leyyo/entity",
+      "target": "MongoDB 8 (mongo:8)",
+      "kind": "container",
+      "date": "2026-12-24",
+      "result": "pass",
+      "tests": 233
+    },
+    {
+      "package": "@leyyo/entity",
+      "target": "Firestore emulator (gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators)",
+      "kind": "emulator",
+      "date": "2026-12-24",
+      "result": "pass",
+      "tests": 233
+    },
+    {
+      "package": "@leyyo/entity",
+      "target": "DynamoDB Local (amazon/dynamodb-local:latest)",
+      "kind": "emulator",
+      "date": "2026-12-24",
+      "result": "pass",
+      "tests": 233
     }
   ]
 }

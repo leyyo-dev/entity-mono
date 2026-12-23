@@ -12,7 +12,7 @@ import {
   type Repo,
 } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
-import { applySchema, openStores } from './stores.ts';
+import { applySchema, openStores, useStoreRun } from './stores.ts';
 
 // The docks of a rental fleet: a job that goes over all of them must not pass one because another
 // dock left the set while it ran. Isolated, so the pages of a job go on after two keys (the
@@ -35,6 +35,8 @@ let docks: Repo;
 const ids = ['d1', 'd2', 'd3', 'd4', 'd5'];
 
 let closeStores: () => Promise<void>;
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(['docks', 'outbox'], 'paged');

@@ -23,7 +23,7 @@ import {
   type StoreTransaction,
 } from '@leyyo/record';
 import { SqlDeadlockError } from '@leyyo/sql';
-import { openStores } from './stores.ts';
+import { openStores, useStoreRun } from './stores.ts';
 
 // The seats of a concert hall, held and released by many box offices at once. A database may stop
 // one of two transactions that wait for each other (a deadlock, a serialization failure, an
@@ -193,6 +193,8 @@ async function rejectionOf(call: Promise<unknown>): Promise<unknown> {
     (e: unknown) => e,
   );
 }
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(['seats', 'seat_locks', 'tickets', 'outbox'], 'abort');

@@ -21,7 +21,7 @@ import {
   type RecordWriteHookContext,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
-import { openStores } from './stores.ts';
+import { openStores, useStoreRun } from './stores.ts';
 
 const FQN = defineNamespace('test.issues');
 
@@ -88,6 +88,8 @@ const itemsOf = (e: unknown): { path: unknown; name: string }[] => {
     .map((i) => ({ path: i.params['path'], name: i.name }))
     .sort((a, b) => String(a.path).localeCompare(String(b.path)));
 };
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(['baskets', 'outbox'], 'issues');

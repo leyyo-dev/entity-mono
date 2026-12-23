@@ -15,7 +15,7 @@ import {
 } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
 import { recordStores, type RecordStore, type StoreValue } from '@leyyo/record';
-import { applySchema, openStores } from './stores.ts';
+import { applySchema, openStores, useStoreRun } from './stores.ts';
 
 // The meters of a water utility, read by many field workers at once. Nothing reads their events
 // (no relation to them, no rollup, no search, no hook), so a write is its record alone: one
@@ -61,6 +61,8 @@ async function settle(calls: readonly Promise<unknown>[]): Promise<[number, unkn
   const errors = results.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
   return [results.length - errors.length, errors];
 }
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(['meters', 'valves', 'outbox'], 'plain');

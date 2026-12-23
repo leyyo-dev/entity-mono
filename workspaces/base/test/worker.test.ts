@@ -36,7 +36,7 @@ import {
   StoreCollection,
   type StoreTransaction,
 } from '@leyyo/record';
-import { applySchema, openStores } from './stores.ts';
+import { applySchema, openStores, useStoreRun } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -187,6 +187,8 @@ async function settle(broker: BrokerMemory): Promise<void> {
 let broker: BrokerMemory;
 let closeStores: () => Promise<void>;
 let worker: EntityWorker;
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(

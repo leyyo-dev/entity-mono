@@ -17,7 +17,7 @@ import {
   repositories,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
-import { applySchema, openStores } from './stores.ts';
+import { applySchema, openStores, useStoreRun } from './stores.ts';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
 
@@ -56,6 +56,8 @@ const upload = (name: string, text: string): Promise<FileLookup> =>
 
 /** The owner the hook knows a bike by. */
 const ownerOf = (id: string): { urn: string; id: string } => ({ urn: 'test.files.Bike:t1', id });
+
+useStoreRun();
 
 beforeAll(async () => {
   close = await openStores(['bikes', 'outbox'], 'files');

@@ -34,7 +34,7 @@ import {
   users,
 } from '@leyyo/entity';
 import { recordStores, StoreCollection } from '@leyyo/record';
-import { openCache, openStores } from './stores.ts';
+import { openCache, openStores, useStoreRun } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 
@@ -196,6 +196,8 @@ let acme: EntityDocument;
 let globex: EntityDocument;
 let red: EntityDocument;
 let blue: EntityDocument;
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(

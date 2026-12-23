@@ -1371,6 +1371,15 @@ Answered on 2026-11-08:
   the literal `EntityEvent` / `EntityEventItems`). `ENTITY_TOPICS` keeps only the shared
   `entity.record-written`, `entity.schema-outdated` and `entity.exchange-outdated`. A service
   hears only the entities it acts on, not every entity event of every service.
+- 2026-12-24, decided by proposal (2026-12-24): the tests resolve packages with Node's own
+  conditions on every store (no `module`, with `module-sync`). The key of DynamoDB used to switch
+  `module` off, and Vite then gave the tests the CommonJS file of `graphql` while Node gave
+  `@leyyo/graphql` the ES module (entity-t1093). Only the test runner was affected: under Node
+  `import` and `require` load the one ES module.
+- 2026-12-24, decided by proposal (2026-12-24): a run of the repository tests on a server is
+  recorded in `docs/real-runs.json` through `useStoreRun()` of `test/stores.ts`, as a run of
+  `@leyyo/entity` against the chosen store (entity-t1094). SQLite records nothing, as in
+  record-mono: it lives in the test process and is no server.
 - 2026-12-23 (`prd.11.5`, section 9), breaking: recovery and the trash list left. Removed:
   `repo.recover`, `repo.listTrash`, `repo.findTrashId`, `TrashedRecord`, `TrashDeniedError` and
   the permission `<entity FQN>:trash`, `RepoOptions.trashCollection` / `RepoStorage.trashCollection`

@@ -46,3 +46,17 @@ describe('the package', () => {
     }
   });
 });
+
+describe('the tests of the package', () => {
+  test('[entity-t1094] every test file that opens a store of the run records its run: openStores and useStoreRun go together', () => {
+    const folder = fileURLToPath(new URL('.', import.meta.url));
+    const files = fs
+      .readdirSync(folder)
+      .filter((f) => f.endsWith('.test.ts') && f !== 'package.test.ts')
+      .map((f) => ({ name: f, text: fs.readFileSync(path.join(folder, f), 'utf8') }));
+    const opening = files.filter((f) => f.text.includes('openStores(')).map((f) => f.name);
+    const recording = files.filter((f) => f.text.includes('useStoreRun()')).map((f) => f.name);
+    assert.ok(opening.length > 0);
+    assert.deepEqual(recording, opening);
+  });
+});

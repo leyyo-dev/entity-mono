@@ -1,7 +1,9 @@
 import { describe } from 'vitest';
 import { recordStores } from '@leyyo/record';
 import { entityRepoSuite } from '@leyyo/entity-testing';
-import { openStores } from './stores.ts';
+import { openStores, useStoreRun } from './stores.ts';
+
+useStoreRun();
 
 describe('repositories on the store of the run', () => {
   entityRepoSuite(async (name) => {

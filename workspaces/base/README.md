@@ -980,6 +980,12 @@ made); a repository whose store is still not attached at `verify` stops the star
 first use logs the developer warning `leyyo.entity.schema.late-source`, whose `fix` is
 `await entitySchema.apply({ stores: ['archive'], onlyNew: true })` after the attach (entity-t1087).
 
+- On DynamoDB every new index waits until the other processes that write the table know it
+  (`indexRefreshMs` of `@leyyo/document-dynamodb` and up to 5 s: 65 s each by default), one after
+  the other: four indexes took 260 s on empty tables, and about ten reach the 10 minutes the start
+  or the schema task gives the schema. An index that is ready costs two reads, so a run that stopped
+  goes on with the next one. On a developer machine, where one process writes the tables, set
+  `DOCUMENT_DYNAMODB_INDEX_REFRESH_MS=20`; with more writers every one of them needs the same value.
 - Every entity with a repository is planned, also when nothing has asked for its repository yet:
   `plan` first makes every `@Injectable` subclass of `Repo` the container has not made
   (`repositories.makeDeclared()`), so a lazy repository needs no `@Injectable({ eager: true })` to

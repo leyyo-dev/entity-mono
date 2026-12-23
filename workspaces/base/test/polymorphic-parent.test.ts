@@ -23,7 +23,7 @@ import {
   type Repo,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
-import { openStores } from './stores.ts';
+import { openStores, useStoreRun } from './stores.ts';
 import { drainOutbox, repoOf } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -95,6 +95,8 @@ async function settle(): Promise<void> {
 async function stored(id: string): Promise<EntityDocument | undefined> {
   return (await recordStores.get().collection('comments').get(`t1::${id}`))?.value;
 }
+
+useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.137 (2026-12-24)
+
+test runs on real stores are recorded; one copy of graphql in the tests on DynamoDB (common-2070, site-33)
+
 ## 2.0.136 (2026-12-24)
 
 an insert and each record of a bulk job are tried again after a store's abort; StoreAbortedError of @leyyo/record replaces the check by name (common-2070)

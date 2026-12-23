@@ -18,7 +18,7 @@ import {
   type RecordHookContext,
 } from '@leyyo/entity';
 import { recordStores, type RecordStore } from '@leyyo/record';
-import { openStores } from './stores.ts';
+import { openStores, useStoreRun } from './stores.ts';
 
 // The parcels of a courier. Nothing reads their events (no relation, no feed, no reader), so the
 // schema step plans no outbox for them; only a call brings an event: `events` of a write, or a
@@ -72,6 +72,11 @@ const isSqlRun =
   ['SQL_POSTGRES', 'SQL_MYSQL', 'SQL_MSSQL', 'SQL_ORACLE'].some(
     (prefix) => testTool.envOf(prefix)['host'] !== undefined,
   );
+
+// On its own SQLite the run is against no server.
+if (isSqlRun) {
+  useStoreRun();
+}
 
 let parcels: ParcelRepo;
 let store: RecordStore;
