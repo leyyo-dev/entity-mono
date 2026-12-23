@@ -75,6 +75,9 @@ currencies)`: the date parts (`sale_date_year`, `created_at_date_key`, ...) and 
   `start()`. The lifecycle events of a record (`{entity}.record-created`, `.record-updated`, ...)
   are the repository's own and still go out through the outbox; the mirror takes no copy from a
   `record-created` or `record-updated` it is handed (entity-t432).
+- `copyAll()` reads the source by keyset (after the isolation ids and the id of the last record
+  copied), never by offset: a record trashed or removed while it runs moves no other one out of
+  the copy (entity-t1031, on a fake table).
 - Its tests run the shared tests of `@leyyo/entity-testing` (without the transaction tests) and
   the mirror's tests when `COLUMNAR_CLICKHOUSE_URL` is set, with the other
   `COLUMNAR_CLICKHOUSE_*` keys of `@leyyo/columnar-clickhouse`'s config (`ly-clickhouse`).

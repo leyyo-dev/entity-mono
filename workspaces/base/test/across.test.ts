@@ -50,6 +50,13 @@ class RepairTicket {
   issue!: string;
 }
 
+// A dock keeps the id its branch gave it: the same id names a dock in every branch.
+@Entity('test.across.Dock', { isolation: ['branch'] })
+class Dock {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
 const branches = veloBranches.slice(0, 3).map((b) => b.id);
 const [istanbul = '', amsterdam = '', kobenhavn = ''] = branches;
 let branch = istanbul;
@@ -125,6 +132,33 @@ describe('reads across isolations', () => {
     await assert.rejects(across.get('missing'), (e: unknown) => {
       return e instanceof Error && e.name === 'RecordNotFoundError';
     });
+  });
+
+  test('[entity-t1029] page tokens across branches reach every record whose given id repeats in each branch', async () => {
+    const docks = repoOf(Dock, { collection: 'docks', ids: 'given' });
+    for (const at of branches) {
+      branch = at;
+      await docks.insert({ id: 'main-gate' });
+      await docks.insert({ id: 'north-gate' });
+    }
+    granted = ['test.across.Dock:across'];
+    const found: string[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const answer = await docks
+        .across()
+        .list({}, { limit: 1, ...(pageToken === undefined ? {} : { pageToken }) });
+      found.push(
+        ...answer.items.map((d) => `${(d['branch'] as { id: string }).id}:${String(d['id'])}`),
+      );
+      pageToken = answer.pagination.nextPageToken;
+      if (pageToken === undefined) {
+        break;
+      }
+    }
+    // Every branch has a dock of each id: a token of the id alone would pass the other branches.
+    assert.equal(found.length, 6);
+    assert.equal(new Set(found).size, 6);
   });
 
   test('[entity-t123] list pages through the branches of the view, with filters and sorts', async () => {

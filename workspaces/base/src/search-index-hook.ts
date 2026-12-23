@@ -391,7 +391,10 @@ export function searchIndexHook(
   /**
    * The ids of the records with a field of the texts by field that matches `query`, best first,
    * at most `limit` of them out of the first `WINDOW` documents; `total` is how many documents
-   * match and `read` how many of them were looked at.
+   * match and `read` how many of them were looked at. The pages are read by offset in the order
+   * of relevance, which has no keyset: a document indexed or deleted between two pages may move
+   * one past the offset, and that one search answers without it or with it twice (the ids are a
+   * set); bounded by `WINDOW`, nothing is written from it and the next search reads again.
    */
   const visibleIds = async (
     query: string,
@@ -545,6 +548,8 @@ export function searchIndexHook(
       const limit = Math.min(Math.max(1, request.limit), WINDOW);
       const ids: string[] = [];
       let total = 0;
+      // By offset in the order of relevance, which has no keyset: a document indexed or deleted
+      // between two pages may cost this one answer a match; nothing is written from it.
       while (ids.length < limit) {
         const page = await engine.search(index, {
           query: request.query,
@@ -565,6 +570,8 @@ export function searchIndexHook(
       await ensure();
       const where: SearchCondition[] = [{ name: 'at', op: 'lt', values: [before.getTime()] }];
       let count = 0;
+      // No offset: every round reads the first page again and deletes what it read, so nothing
+      // is passed.
       // As many pages as the first answer counts, so an engine that shows a delete late ends too.
       let pages: number | undefined;
       while (purge.signal?.aborted !== true && (pages === undefined || pages > 0)) {

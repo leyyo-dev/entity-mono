@@ -148,7 +148,9 @@ await recordAcls.of(tasks, 't1'); // the ACL, or undefined (open)
   larger subtree in the background, as deferred work of `backgroundWork` (`@leyyo/core`): an edge
   call hands it to its `waitUntil`, and the stop of the application waits for it (at most a hook's
   time; what is left is logged). `recordAcls.resume()` (the task `leyyo run
-security.record-acl-moves`) finishes moves a stopped process left. A move while the record or
+security.record-acl-moves`) finishes moves a stopped process left. Both read the records page
+  by page with the page token of the list, so a subtree of any size is rewritten whole, also
+  while records below are removed or moved meanwhile (entity-t1030). A move while the record or
   its new parent moves is `RecordAclMoveError` (409).
 - A record is named by `{entity FQN}:{id}` in a lineage, or as `recordRefs.use(...)` says; the
   parents a security provider gives (`allowParents`, `denyParents`) use the same names.

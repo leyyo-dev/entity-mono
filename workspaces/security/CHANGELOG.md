@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-23)
+
+loops over a set that changes page by keyset: reindex, updateMany, ACL moves, the mirror copy, the key list; page tokens are total across isolations (record-60)
+
 ## 2.0.34 (2026-12-17)
 
 Merge-patch input of PATCH (entity-37)

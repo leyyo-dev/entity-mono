@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.43 (2026-12-23)
+
+loops over a set that changes page by keyset: reindex, updateMany, ACL moves, the mirror copy, the key list; page tokens are total across isolations (record-60)
+
 ## 2.0.42 (2026-12-23)
 
 tests: config tests take only their own keys; the Exceptionless suite reads its key from the server; a stopped mirror still lets lifecycle events out (llm-363, error-68, entity-1021)

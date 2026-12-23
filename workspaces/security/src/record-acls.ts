@@ -1,5 +1,11 @@
 import { backgroundWork, config, DeveloperError, logger, tasks } from '@leyyo/core';
-import { queryFilters, repositories, RevisionConflictError, type Repo } from '@leyyo/entity';
+import {
+  queryFilters,
+  repositories,
+  RevisionConflictError,
+  type InternalCondition,
+  type Repo,
+} from '@leyyo/entity';
 import { RecordAclCycleError } from './errors/record-acl-cycle.error.ts';
 import { RecordAclMoveError } from './errors/record-acl-move.error.ts';
 import { RecordAclConfig } from './record-acl.config.ts';
@@ -189,16 +195,22 @@ class RecordAclsImpl implements RecordAcls {
       if (recordTree.descendantsOf(repo.cls).length === 0) {
         continue;
       }
-      const moving = await queryFilters.without('record ACL: unfinished moves', () =>
-        repo.listInternal([{ path: `${RECORD_ACL_FIELD}.isMoving`, op: 'eq', values: [true] }], {
-          limit: PAGE,
-          offset: 0,
-        }),
-      );
-      for (const record of moving.items) {
-        await this._finish(repo, String((record as { id: unknown }).id));
-        count++;
-      }
+      // Every unfinished move, page after page (`_page`), not the first page alone.
+      const where: InternalCondition[] = [
+        { path: `${RECORD_ACL_FIELD}.isMoving`, op: 'eq', values: [true] },
+      ];
+      let pageToken: string | undefined;
+      do {
+        const token = pageToken;
+        const moving = await queryFilters.without('record ACL: unfinished moves', () =>
+          this._page(repo, where, token),
+        );
+        for (const record of moving.items) {
+          await this._finish(repo, String(record['id']));
+          count++;
+        }
+        pageToken = moving.next;
+      } while (pageToken !== undefined);
     }
     return count;
   }
@@ -379,6 +391,33 @@ class RecordAclsImpl implements RecordAcls {
     }
   }
 
+  /**
+   * A page of the live records of a repository that match the conditions on its internal fields,
+   * in the order of the ids, and the token of the page after it (`next`; `undefined` at the end).
+   * The pages are read by keyset (the page token of the list), never by offset: while a move is
+   * finished other calls move, trash and remove records, and the pass itself takes records out of
+   * `isMoving`; with an offset each record that leaves the pages read pulls the later ones forward
+   * and one of them is passed, which would keep its old lineage, so the allows of its old parents.
+   * A page is as long as the list answers (its own most, below `PAGE`), so the token, not the
+   * length of a page, says whether more follow.
+   */
+  private async _page(
+    repo: Repo,
+    where: InternalCondition[],
+    pageToken: string | undefined,
+  ): Promise<{ items: Record<string, unknown>[]; next: string | undefined }> {
+    const page = await repo.listInternal(where, {
+      limit: PAGE,
+      isConsistent: true,
+      shouldCount: false,
+      ...(pageToken === undefined ? {} : { pageToken }),
+    });
+    return {
+      items: page.items,
+      next: page.pagination.more === true ? page.pagination.nextPageToken : undefined,
+    };
+  }
+
   /** The records below `record` in every class that may be below the repository's, at most `max`. */
   private async _below(repo: Repo, record: string, max: number): Promise<Below[]> {
     const out: Below[] = [];
@@ -387,12 +426,13 @@ class RecordAclsImpl implements RecordAcls {
       if (below === undefined) {
         continue;
       }
-      for (let offset = 0; out.length < max; offset += PAGE) {
-        const page = await below.listInternal(
-          [{ path: `${RECORD_ACL_FIELD}.lineage`, op: 'includes', values: [record] }],
-          { limit: PAGE, offset, isConsistent: true },
-        );
-        for (const item of page.items as Record<string, unknown>[]) {
+      const where: InternalCondition[] = [
+        { path: `${RECORD_ACL_FIELD}.lineage`, op: 'includes', values: [record] },
+      ];
+      let pageToken: string | undefined;
+      do {
+        const page = await this._page(below, where, pageToken);
+        for (const item of page.items) {
           const acl = item[RECORD_ACL_FIELD] as RecordAcl | undefined;
           const revision = item['_revision'];
           if (acl !== undefined) {
@@ -404,9 +444,10 @@ class RecordAclsImpl implements RecordAcls {
             });
           }
         }
-        if (page.items.length < PAGE) {
-          break;
-        }
+        pageToken = page.next;
+      } while (pageToken !== undefined && out.length < max);
+      if (out.length >= max) {
+        break;
       }
     }
     return out.slice(0, max);

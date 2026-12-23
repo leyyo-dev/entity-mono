@@ -862,6 +862,11 @@ filters and the search of the call and never pages by a field the caller may not
 **What it brings.**
 
 - Every page costs the same, however deep; no count on the way.
+- A loop over a list that changes passes nothing: a record that leaves the pages already read
+  moves no later one, as an offset would. The repository's own jobs page this way (`reindex`,
+  `encryptStored`, `updateMany`, the move of a record ACL, the copy into ClickHouse; entity-t1027,
+  entity-t1028, entity-t1030, entity-t1031), and across isolations the token names one record
+  also when ids repeat in each isolation (entity-t1029).
 - A record written between two pages does not shift the pages after it.
 - A client starts with a counted first page and goes on with tokens.
 - Mistakes are `InvalidPageTokenError` (400): a damaged token, another sort, other filters or

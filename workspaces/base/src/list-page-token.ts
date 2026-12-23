@@ -23,12 +23,39 @@ type SortFieldType = 'text' | 'number' | 'boolean' | 'array' | 'object' | undefi
 class ListPageToken {
   /**
    * The sort of a page: the asked sort with the id last, as the tie-breaker, unless the sort names
-   * it already; so a token always points to one place.
+   * it already; so a token always points to one place. `more` are further tie-breakers, added
+   * after it when the sort does not name them: the isolation ids of a list across isolations whose
+   * ids repeat in each isolation, where the id alone names no single record.
    */
-  orderOf(orderBy: readonly StoreOrder[]): StoreOrder[] {
-    return orderBy.some((o) => o.path === 'id')
-      ? [...orderBy]
-      : [...orderBy, { path: 'id', direction: 'asc' }];
+  orderOf(orderBy: readonly StoreOrder[], more: readonly string[] = []): StoreOrder[] {
+    const order = [...orderBy];
+    for (const path of ['id', ...more]) {
+      if (!order.some((o) => o.path === path)) {
+        order.push({ path, direction: 'asc' });
+      }
+    }
+    return order;
+  }
+
+  /**
+   * The condition of the records after `record` (a stored record) in the sort `order`, for a loop
+   * that reads every record by keyset: a record that leaves or joins the pages read so far moves
+   * no later record, so none is skipped or read twice. `order` must be total (end with the keys
+   * that name one record). `undefined` when a key of the record holds no text or finite number.
+   */
+  after(
+    order: readonly StoreOrder[],
+    record: Readonly<Record<string, unknown>>,
+  ): StoreWhere | undefined {
+    const pairs: [StoreOrder, StoreScalar][] = [];
+    for (const o of order) {
+      const value = this._valueAt(record, o.path);
+      if (!this._isKey(value)) {
+        return undefined;
+      }
+      pairs.push([o, value]);
+    }
+    return pairs.length === 0 ? undefined : this.where(pairs);
   }
 
   /**

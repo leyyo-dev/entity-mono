@@ -469,7 +469,9 @@ const count = await bikes.updateMany(
 
 - The filter needs a search text or a condition (`leyyo.entity.update-many.no-filter`), so no
   call changes every record by accident (entity-t1001).
-- The ids are read first (`batchSize` at a time, 500 by default), then written one by one: a
+- The ids are read first (`batchSize` at a time, 500 by default) by page token over the id, so a
+  record that leaves the filter while they are read moves no other one out of reach
+  (entity-t1028), then written one by one: a
   record that leaves the filter by its own change is written once, one gone or out of reach
   meanwhile is skipped. `pauseMs` and `signal` work as in the other bulk jobs (`BulkOptions`).
 - On its own it is not atomic: an error ends the job and what was written before stays. Inside
@@ -1026,7 +1028,11 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
   `pagination.nextPageToken`, counted or not (entity-t939); `repo.list(request, { pageToken })`
   reads the page after it by keyset over the sort, `WHERE (keys) > (the token's values)` in the
   direction of each key (`a > x OR (a = x AND b < y) OR ...` for a mixed sort). The last page has
-  no token. A page read by a token is never counted (`{ limit, offset: 0, more, nextPageToken? }`)
+  no token. The order always ends with the id, also without an `orderBy`; across isolations
+  (`across().list`) of an entity whose ids repeat in each isolation (`counter`, `given`) the
+  isolation ids follow it, so a token names one record (entity-t1029). The bulk jobs that go over
+  every record (`reindex`, `encryptStored`, `refreshRefs` of a list of ids) read their pages the
+  same way, never by offset (entity-t1027). A page read by a token is never counted (`{ limit, offset: 0, more, nextPageToken? }`)
   and runs on every store through the common conditions (`eq`, `gt`, `lt` and an `or` group),
   with no store left out (entity-t928, entity-t929).
   - The id is always the last key, the tie-breaker of equal values, so every list is sorted by it

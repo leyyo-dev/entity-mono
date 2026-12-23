@@ -206,6 +206,41 @@ describe('recordAcls', () => {
     });
   });
 
+  test('[entity-t1030] a move rewrites every record below past one page of the list, also when one of a page it read is removed meanwhile', async () => {
+    for (const id of ['pk1', 'pk2']) {
+      await projects.insert({ id, name: id });
+    }
+    const below = Array.from({ length: 130 }, (_, i) => `k${String(i + 1).padStart(3, '0')}`);
+    for (const id of below) {
+      await tasks.insert({ id, name: id });
+      await recordAcls.set(tasks, id, { parent: { repo: projects, id: 'pk1' } });
+    }
+    const listInternal = tasks.listInternal.bind(tasks);
+    let reads = 0;
+    tasks.listInternal = async (where, window) => {
+      const page = await listInternal(where, window);
+      if (++reads === 1) {
+        // Another call removes a task of the first page before the second one is read.
+        await tasks.remove('k001');
+      }
+      return page;
+    };
+    try {
+      await recordAcls.set(projects, 'pk1', { parent: { repo: projects, id: 'pk2' } });
+    } finally {
+      tasks.listInternal = listInternal;
+    }
+    const stale: string[] = [];
+    for (const id of below.slice(1)) {
+      const lineage = (await recordAcls.of(tasks, id))?.lineage ?? [];
+      if (lineage.join() !== 'do.pk2,do.pk1') {
+        stale.push(id);
+      }
+    }
+    // A task left with the old lineage would keep the allows of the old parents.
+    testMatch.same(stale, []);
+  });
+
   test('[entity-t651] a move past SECURITY_RECORD_ACL_MOVE_SYNC_MAX runs in the background as deferred work the stop waits for', async () => {
     config.$testReset();
     config.load({ sources: [testTool.source({ SECURITY_RECORD_ACL_MOVE_SYNC_MAX: '0' })] });

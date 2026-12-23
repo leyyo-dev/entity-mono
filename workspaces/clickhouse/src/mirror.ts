@@ -169,24 +169,63 @@ export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
         })),
         { path: 'id', direction: 'asc' },
       ];
-      for (let offset = 0; ; offset += size) {
+      // By keyset (after the isolation ids and the id of the last record copied), never by
+      // offset: a record trashed or removed while the copy runs would pull the later ones forward
+      // and an offset would pass one of them, which the replica then lacks until its next write.
+      let after: StoreWhere | undefined;
+      for (;;) {
         const records = await source.find({
-          where: LIVE,
+          where: after === undefined ? LIVE : [...LIVE, after],
           orderBy,
           limit: size,
-          offset,
           isConsistent: true,
         });
         for (const r of records) {
           await target.upsert(r.key, r.value);
           count++;
         }
-        if (records.length < size) {
+        const last = records.at(-1);
+        after = last === undefined ? undefined : this._after(orderBy, last.value);
+        if (records.length < size || after === undefined) {
           break;
         }
       }
     }
     return count;
+  }
+
+  /**
+   * The condition of the records after `value` in the ascending order `orderBy`: for the paths
+   * `a, id` and the values `x, z`, `a > x OR (a = x AND id > z)`; `undefined` when a path of the
+   * record holds no text or number, after which no page can be read.
+   */
+  private _after(
+    orderBy: readonly StoreOrder[],
+    value: Readonly<Record<string, unknown>>,
+  ): StoreWhere | undefined {
+    const keys: (string | number)[] = [];
+    for (const o of orderBy) {
+      let current: unknown = value;
+      for (const segment of o.path.split('.')) {
+        current =
+          typeof current === 'object' && current !== null
+            ? (current as Record<string, unknown>)[segment]
+            : undefined;
+      }
+      if (typeof current !== 'string' && typeof current !== 'number') {
+        return undefined;
+      }
+      keys.push(current);
+    }
+    const branches = orderBy.map((o, index): StoreWhere[] => [
+      ...orderBy
+        .slice(0, index)
+        .map((before, i): StoreWhere => ({ path: before.path, op: 'eq', values: [keys[i] ?? ''] })),
+      { path: o.path, op: 'gt', values: [keys[index] ?? ''] },
+    ]);
+    // An `or` takes two branches or more: a global entity pages after its id alone.
+    const [only] = branches;
+    return branches.length === 1 ? only?.[0] : { or: branches };
   }
 
   /**

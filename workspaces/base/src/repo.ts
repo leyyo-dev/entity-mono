@@ -1255,7 +1255,14 @@ export abstract class Repo<
     // A search ordered by relevance keeps its own order; every other list ends with the id, so
     // a page token always points to one place (`pag.7.2`).
     const isRelevance = query !== '' && iso !== undefined && sorted.length === 0;
-    const orderBy: StoreOrder[] = isRelevance ? sorted : listPageToken.orderOf(sorted);
+    // Across isolations an id that repeats in each of them (a counter, a given id) names no single
+    // record: the isolation ids break its ties, or a token would pass the records that share the
+    // id of its last one.
+    const ties =
+      iso === undefined && (this._options.ids ?? 'uuid') !== 'uuid'
+        ? this.definition.isolation.map((n) => `${n}.id`)
+        : [];
+    const orderBy: StoreOrder[] = isRelevance ? sorted : listPageToken.orderOf(sorted, ties);
     const shape = listPageToken.shapeOf(request);
     if (pageToken !== undefined) {
       const policy = this._fieldPolicy();
@@ -2592,19 +2599,25 @@ export abstract class Repo<
     }
     const size = Math.max(1, Math.trunc(options.batchSize ?? 500));
     const ids: (string | number)[] = [];
-    // The list may answer fewer records than asked for (its own most), so `more` ends the read.
-    for (let offset = 0; ;) {
+    // By keyset over the id (a page token), never by offset: a record another call removes or
+    // moves out of the filter while the ids are read pulls the later ones forward, and an offset
+    // would pass one of them, which then keeps its old values; an offset also ends at the list's
+    // highest one. The order of the filter does not matter here, so the id replaces it.
+    const byId: FilterRequest = { ...filter, orderBy: [{ name: 'id', direction: 'asc' }] };
+    let pageToken: string | undefined;
+    for (;;) {
       this._checkStop(options);
-      const page = await this.list(filter, {
+      const page = await this.list(byId, {
         limit: size,
-        offset,
         select: ['id'],
         isConsistent: true,
         shouldCount: false,
+        ...(pageToken === undefined ? {} : { pageToken }),
       });
       ids.push(...page.items.map((d) => (d as EntityDocument)['id'] as string | number));
-      offset += page.items.length;
-      if (page.items.length === 0 || page.pagination.more !== true) {
+      pageToken = page.pagination.nextPageToken;
+      // The list may answer fewer records than asked for (its own most), so `more` ends the read.
+      if (page.items.length === 0 || page.pagination.more !== true || pageToken === undefined) {
         break;
       }
     }
@@ -3654,6 +3667,8 @@ export abstract class Repo<
    * entity, else of `TrashSettings`), in every isolation, with their trash records; records
    * cascaded with them follow through `entity.record-removed`. A record recovered or trashed again
    * since stays. `EntityWorker` runs it at intervals. Returns how many trash records it purged.
+   * It has no offset: every round reads the oldest trash records again and removes what it read,
+   * so a trash record another pod purges meanwhile moves none out of reach.
    */
   async purgeTrash(before?: Date | string, options: BulkOptions = {}): Promise<number> {
     const def = this.definition;
@@ -5328,6 +5343,9 @@ export abstract class Repo<
    * Runs a batch job whose condition the job itself makes false: reads a batch, handles each
    * record, and repeats until nothing matches. Records handled as `skip` are left out of later
    * batches; a batch that only meets concurrent writes is read again, a few times at most.
+   * It has no offset: every batch is the first page of what still matches, so a record that
+   * leaves the condition meanwhile (handled here, or written by another pod) moves none out of
+   * reach.
    */
   private async _bulk(
     where: readonly StoreWhere[],
@@ -5370,7 +5388,17 @@ export abstract class Repo<
     }
   }
 
-  /** Runs a batch job by paging through every match in a fixed order; for conditions it can't close. */
+  /**
+   * Runs a batch job by paging through every match in a fixed order; for conditions it can't
+   * close. The pages are read by keyset (after the isolation ids and the id of the last record
+   * read), never by offset: a match that another pod or the job itself removes, trashes or moves
+   * out of the condition while the job runs would pull the later ones forward, and an offset would
+   * pass a page's worth of them unhandled (an owner left with an old ref, a value left unprotected,
+   * a record missing in the search index). A record that joins behind the place read is not
+   * handled by this run; its own write did the work.
+   * @throws {DeveloperError} `leyyo.entity.page.no-key` for a record without an isolation id or
+   * an id, after which no page can be read.
+   */
   private async _page(
     where: readonly StoreWhere[],
     options: BulkOptions,
@@ -5385,13 +5413,13 @@ export abstract class Repo<
       { path: 'id', direction: 'asc' },
     ];
     let count = 0;
-    for (let offset = 0; ; offset += size) {
+    let after: StoreWhere | undefined;
+    for (;;) {
       this._checkStop(options);
       const records = await this._collection().find({
-        where,
+        where: after === undefined ? where : [...where, after],
         orderBy,
         limit: size,
-        offset,
         isConsistent: true,
       });
       for (const r of records) {
@@ -5400,8 +5428,21 @@ export abstract class Repo<
           count++;
         }
       }
-      if (records.length < size) {
+      const last = records.at(-1);
+      if (last === undefined || records.length < size) {
         return count;
+      }
+      after = listPageToken.after(orderBy, last.value);
+      if (after === undefined) {
+        throw new DeveloperError(
+          'leyyo.entity.page.no-key',
+          `a stored record of ${this.definition.fqn} has no isolation id or id to page after`,
+          {
+            entity: this.definition.fqn,
+            hint: 'A bulk job reads its pages after the isolation ids and the id of the last record read; a record written past the repository lacks one of them.',
+            fix: 'Find the records of the collection without an id or an isolation id and repair or remove them, then run the job again.',
+          },
+        );
       }
       await this._pause(options);
     }

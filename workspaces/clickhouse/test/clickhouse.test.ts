@@ -44,6 +44,15 @@ const options = (): ColumnarClickhouseOptions => ({
   database: env['database'],
 });
 
+// The battery reading of a bike, for the copy without a server.
+@Entity('test.clickhouse.Reading')
+class Reading {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('number')
+  percent!: number;
+}
+
 const create: RecordStoreSuiteFactory = async (name) => {
   const prefix = name.replaceAll('_', '-');
   const database = ColumnarClickhouse.create(`${prefix}-db`).configure(options()).attach();
@@ -133,6 +142,37 @@ describe('setup without a server', () => {
     const mirror: EntityLoop = new ClickhouseEntityMirror({ store: 'analytics' });
     assert.equal(await mirror.tick(new Date(Date.now() + 60_000)), undefined);
     testMatch.same((mirror as ClickhouseEntityMirror).topics, []);
+  });
+
+  test('[entity-t1031] copyAll passes no record when one of a batch it read is removed meanwhile (a fake table)', async () => {
+    await MemoryRecordStore.create().attach().connect();
+    entityContext.use({ user: () => 'arjun-mehta' });
+    const readings = repoOf(Reading, { collection: 'readings', ids: 'given' });
+    const ids = ['r1', 'r2', 'r3', 'r4', 'r5'];
+    for (const id of ids) {
+      await readings.insert({ id, percent: 80 });
+    }
+    // No server: the store is never connected and its table only keeps the keys it was handed.
+    const copied: string[] = [];
+    const store = ClickhouseRecordStore.create('fake').attach();
+    const table = store.collection('readings');
+    table.upsert = async (key) => {
+      copied.push(key);
+      if (copied.length === 1) {
+        // Another pod removes a record of the first batch while the copy is on it.
+        await readings.remove('r1');
+      }
+    };
+    store.collection = () => table;
+    try {
+      const mirror = new ClickhouseEntityMirror({ store: 'fake', entities: [Reading] });
+      assert.equal(await mirror.copyAll(Reading, { batchSize: 2 }), 5);
+      // With an offset the second batch would start one record late and pass `r3`.
+      testMatch.same(copied, ids);
+    } finally {
+      repositories.$testReset();
+      entityContext.$testReset();
+    }
   });
 
   test('[entity-t425] a transaction is refused', async () => {
