@@ -176,6 +176,8 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
   let sales: Repo;
   let mirror: ClickhouseEntityMirror;
   let relay: Outbox;
+  /** The topics the relay handed over, in order. */
+  const topics: string[] = [];
 
   const rows = async (): Promise<Record<string, unknown>[]> =>
     (
@@ -202,7 +204,17 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
     sales = repoOf(Sale, { collection: table, ids: 'given' });
     mirror = new ClickhouseEntityMirror({ store: 'analytics' });
     relay = EntityOutbox.create('relay-1')
-      .configure({ handlers: [mirror] })
+      .configure({
+        handlers: [
+          mirror,
+          {
+            handle: (topic) => {
+              topics.push(topic);
+              return Promise.resolve();
+            },
+          },
+        ],
+      })
       .attach();
   }, 120_000);
 
@@ -275,15 +287,21 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
     );
   }, 60_000);
 
-  test('[entity-t432] copyAll copies the records written before; a stop stops the events', async () => {
+  test('[entity-t432] copyAll copies the records written before; a stop stops the feed, never the lifecycle events', async () => {
+    assert.ok(topics.includes('entity.record-written'));
     await mirror.stop();
     assert.equal(recordFeeds.isFollowed('test.clickhouse.Sale'), false);
+    topics.length = 0;
     await sales.insert({
       id: 's2',
       saleDate: '2026-11-07T10:00:00.000Z',
       total: { currency: { id: 'try' }, amount: 69 },
     });
-    assert.equal(await relay.runOnce(), 0);
+    await drainOutbox(relay);
+    // The write of a record nobody follows leaves no `entity.record-written`; its lifecycle event
+    // (and, for a given id, `lookup-changed` when the relation settings ask for it) still goes
+    // out, and the mirror takes no copy from it.
+    testMatch.same(topics, ['test.clickhouse.sale.record-created']);
     testMatch.same(
       (await rows()).map((r) => r['key']),
       ['t1::s1'],

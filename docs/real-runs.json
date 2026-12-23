@@ -13,7 +13,7 @@
       "target": "ClickHouse 25.8 (clickhouse/clickhouse-server:25.8)",
       "kind": "container",
       "date": "2026-12-23",
-      "result": "fail",
+      "result": "pass",
       "tests": 35
     }
   ]

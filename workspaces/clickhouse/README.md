@@ -70,6 +70,11 @@ currencies)`: the date parts (`sale_date_year`, `created_at_date_key`, ...) and 
   group runs in ClickHouse with the `JSON*` functions.
 - Without a broker the outbox relay hands the events to the mirror:
   `EntityOutbox.create().configure({ handlers: [mirror] }).attach()` of `@leyyo/entity/outbox`.
+- `stop()` ends the feed, not the entity's events: the entities are no longer followed, so a write
+  leaves no `entity.record-written` and the copy stays as it was until `copyAll()` or the next
+  `start()`. The lifecycle events of a record (`{entity}.record-created`, `.record-updated`, ...)
+  are the repository's own and still go out through the outbox; the mirror takes no copy from a
+  `record-created` or `record-updated` it is handed (entity-t432).
 - Its tests run the shared tests of `@leyyo/entity-testing` (without the transaction tests) and
   the mirror's tests when `COLUMNAR_CLICKHOUSE_URL` is set, with the other
   `COLUMNAR_CLICKHOUSE_*` keys of `@leyyo/columnar-clickhouse`'s config (`ly-clickhouse`).
