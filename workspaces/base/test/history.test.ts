@@ -185,7 +185,7 @@ describe('lifecycle events', () => {
     );
   });
 
-  test('[entity-t973] a protected history value has purposes of its own, a chain: neither the one text of before nor a record payload opens it', async () => {
+  test('[entity-t973] a protected history value has purposes of its own, a chain: neither one dotted purpose nor a record payload opens it', async () => {
     await clear();
     await newTicket();
     const [created] = await ticketEvents('record-created');
@@ -193,8 +193,7 @@ describe('lifecycle events', () => {
     assert.equal(opened('customerEmail', payload), customer?.email);
     const fqn = veloFqns.repairTicket;
     const strangers = [
-      // The one text of the history values until 2026-12-19, also the purpose of a record payload
-      // of an entity `history.<FQN>` before 2026-12-02 (entity-715).
+      // One purpose of the dotted text, not the chain of its parts.
       dataProtection.forPurpose(`entity.history.${fqn}.customerEmail`),
       // The chain of the record's own field.
       dataProtection

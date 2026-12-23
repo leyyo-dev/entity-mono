@@ -78,10 +78,9 @@ interface FieldProtectors {
  * with dots makes the purpose of another entity, field or kind of payload), one more per
  * isolation value (`tenant=t1`; a value too long for a purpose as `tenant#sha256=<digest>`) and
  * last the record id (`id=42`, `id#sha256=<digest>` when too long; protect-5, 2026-12-18), so a
- * payload cannot be moved between two records of the same tenant. Older payloads are still read:
- * the chain without the record id (2026-12-02 to 2026-12-18) and the one purpose
- * `entity.<FQN>.<field>` (before 2026-12-02); they get the full chain at the record's next write
- * or from `reseal` (`encryptStored`). A searchable field (`@Encrypted({ isSearchable: true })`,
+ * payload cannot be moved between two records of the same tenant. An older payload is still read:
+ * the chain without the record id (2026-12-02 to 2026-12-18); it gets the full chain at the
+ * record's next write or from `reseal` (`encryptStored`). A searchable field (`@Encrypted({ isSearchable: true })`,
  * protect-45) also keeps a blind index of its value in `_blind.<field>`, under the purposes
  * `entity`, `blind`, the FQN, the field and the isolation values, never the record id.
  * @internal
@@ -123,9 +122,7 @@ export interface EncryptedFields {
    * The value of an `@InHistory` field as a lifecycle event carries it: the JSON text of the value
    * protected with the nested purposes `entity`, `history`, the FQN and the field, and one more per
    * isolation value (`tenant=t1`; a value too long for a purpose as `tenant#sha256=<digest>`). The
-   * readers of the events build this chain; until 2026-12-19 it was the one text
-   * `entity.history.<FQN>.<field>`, which they still read for the values written before
-   * (entity-715).
+   * readers of the events build this chain.
    */
   protectHistory(
     def: EntityDefinition,
@@ -150,8 +147,7 @@ export interface EncryptedFields {
   /**
    * Brings a stored record to the protection a write gives, with the record's own isolation
    * values: protects the values that are not payloads yet (written before the field became
-   * `@Encrypted`), protects again the payloads of older purposes (without the record id, or the
-   * one-text purpose) and adds the blind index a searchable field lacks. A value of the form of a
+   * `@Encrypted`), protects again the payloads of the older purposes (without the record id) and adds the blind index a searchable field lacks. A value of the form of a
    * payload that opens with no purpose of the record stays as it is and is named in `unsure`.
    * `null` and missing values stay. Never hands out a clear value.
    */
@@ -305,7 +301,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
         if (!(e instanceof Error) || e.name !== PAYLOAD_INVALID) {
           throw e;
         }
-        // A payload written before the record id, or before the purposes became a chain.
+        // A payload written before the record id.
         for (const older of p.older()) {
           try {
             text = older.unprotect(payload);
@@ -475,7 +471,7 @@ class EncryptedFieldsImpl implements EncryptedFields {
       const unbound = this._isolated(this._base(def, name, 'record'), def, values);
       const protectors: FieldProtectors = {
         current: unbound.forPurpose(this._purposeOf('id', id)),
-        older: () => [unbound, this._isolated(this._base(def, name, 'legacy'), def, values)],
+        older: () => [unbound],
       };
       out[name] = convert(protectors, name)(doc[name]);
     }
@@ -587,14 +583,12 @@ class EncryptedFieldsImpl implements EncryptedFields {
   /**
    * The protector of a field: of its record (the chain `entity`, `record`, FQN, field; the
    * isolation values and the record id follow), of its blind index (`entity`, `blind`, FQN,
-   * field), of its history values (`entity`, `history`, FQN, field; the isolation values follow)
-   * or of a record payload written before 2026-12-02 (the one text `entity.<FQN>.<field>`, read
-   * only).
+   * field), of its history values (`entity`, `history`, FQN, field; the isolation values follow).
    */
   private _base(
     def: EntityDefinition,
     field: string,
-    kind: 'record' | 'blind' | 'history' | 'legacy',
+    kind: 'record' | 'blind' | 'history',
   ): Protector {
     const key = `${kind}:${def.fqn}.${field}`;
     let found = this._protectors.get(key);
@@ -615,10 +609,11 @@ class EncryptedFieldsImpl implements EncryptedFields {
           },
         );
       }
-      found =
-        kind === 'legacy'
-          ? protection.forPurpose(`entity.${def.fqn}.${field}`)
-          : protection.forPurpose('entity').forPurpose(kind).forPurpose(def.fqn).forPurpose(field);
+      found = protection
+        .forPurpose('entity')
+        .forPurpose(kind)
+        .forPurpose(def.fqn)
+        .forPurpose(field);
       this._protectors.set(key, found);
     }
     return found;

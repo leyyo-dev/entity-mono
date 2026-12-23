@@ -202,6 +202,7 @@ export { mergePatch, type MergePatch } from './merge-patch.ts';
 export { jsonPatch, type JsonPatch, type JsonPatchOperation } from './json-patch.ts';
 export { JsonPatchOpItems, type JsonPatchOp } from './json-patch-op.ts';
 export { repositories, type Repositories } from './repositories.ts';
+export type { EntityTransaction, EntityTransactionOptions } from './entity-transaction.ts';
 export { recordFeeds, type RecordFeeds } from './record-feeds.ts';
 export {
   entityCacheClearer,

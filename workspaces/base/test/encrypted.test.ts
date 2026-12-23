@@ -270,7 +270,7 @@ describe('encrypted fields', () => {
     assert.equal(settings.get(ProtectSettings).keyLifetimeMs, 90 * 24 * 60 * 60 * 1000);
   });
 
-  test('[entity-t725] the purposes of a record payload are a chain; a payload of the one-text purpose is still read and written anew', async () => {
+  test('[entity-t725] the purposes of a record payload are a chain; a payload of one dotted purpose is refused', async () => {
     const id = String((await customers.insert({ name: 'Deniz', iban: 'TR5' }))['id']);
     const chain = dataProtection
       .forPurpose('entity')
@@ -285,21 +285,10 @@ describe('encrypted fields', () => {
     const payload = String(raw(id)?.['iban']);
     assert.equal(chain.unprotect(payload), '"TR5"');
     assert.throws(() => legacy.unprotect(payload), ProtectedPayloadInvalidError);
-    // A record written before the chain: read as it is, sealed with the chain at its next write.
+    // A payload of the one dotted purpose is no payload of the record.
     const stored = raw(id);
     assert.ok(stored !== undefined);
     stored['iban'] = legacy.protect(JSON.stringify('TR-OLD'));
-    await customers.clearCache();
-    assert.equal((await customers.get(id))['iban'], 'TR-OLD');
-    await customers.update(id, { name: 'Deniz K' });
-    assert.equal(chain.unprotect(String(raw(id)?.['iban'])), '"TR-OLD"');
-    // The one-text purpose of another tenant or field is refused as before.
-    const again = raw(id);
-    assert.ok(again !== undefined);
-    again['iban'] = dataProtection
-      .forPurpose('entity.test.encrypted.Customer.iban')
-      .forPurpose('tenant=t2')
-      .protect('"TR-X"');
     await customers.clearCache();
     assert.ok(
       (await testTool.rejectionOf(customers.get(id))) instanceof ProtectedPayloadInvalidError,
@@ -494,11 +483,8 @@ describe('protecting stored clear values', () => {
   test('[entity-t911] a value of the form of a payload that opens with no purpose stays and is logged without its value', async () => {
     const foreign = unbound('iban', 't2').protect('"TR-FOREIGN"');
     const id = await clear('Fay', { iban: foreign, card: { country: 'TR', number: '5500' } });
-    const legacyId = await clear('Gul', {
-      iban: dataProtection
-        .forPurpose('entity.test.encrypted.Patient.iban')
-        .forPurpose('tenant=t1')
-        .protect('"TR-OLD"'),
+    const olderId = await clear('Gul', {
+      iban: unbound('iban', 't1').protect('"TR-OLD"'),
     });
     const lines = logger.$testCapture();
     assert.equal(await patients.encryptStored(), 2);
@@ -508,9 +494,9 @@ describe('protecting stored clear values', () => {
       JSON.stringify({ country: 'TR', number: '5500' }),
     );
     assert.equal(
-      chain('iban', 't1', legacyId).unprotect(String(stored(legacyId)['iban'])),
+      chain('iban', 't1', olderId).unprotect(String(stored(olderId)['iban'])),
       '"TR-OLD"',
-      'a payload of the one-text purpose is bound to its record',
+      'a payload without the record id is bound to its record',
     );
     const warned = lines.filter(
       (l) =>

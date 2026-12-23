@@ -6,6 +6,12 @@ import {
   type AnyClass,
   testResets,
 } from '@leyyo/core';
+import { RECORD_DEFAULT_NAME, recordStores } from '@leyyo/record';
+import {
+  entityTransactions,
+  type EntityTransaction,
+  type EntityTransactionOptions,
+} from './entity-transaction.ts';
 import type { Repo } from './repo.ts';
 
 /** The repository of each entity class; relations find their targets here. */
@@ -33,6 +39,37 @@ export interface Repositories {
    * instance already (made with `new`) and a call-scoped one are left as they are.
    */
   makeDeclared(): void;
+  /**
+   * Runs the work in one transaction of a record store (`options.store`, else `main`): the writes
+   * the repositories of that store make inside the work commit together or not at all, with their
+   * unique keys and their outbox events, so no lifecycle event, and no history entry made of it,
+   * leaves for a write that was rolled back; the cache work and the `after*` hooks of the writes
+   * run once the transaction committed. An error the work throws rolls everything back and comes
+   * out as it was thrown; so does the error of a write the store refused inside the transaction (a
+   * taken id or unique value, a record changed meanwhile), also when the work caught it, since
+   * such a write ends the transaction. A write refused before it wrote (a record not found, a
+   * value that is not valid) may be caught, and the work goes on. Returns what the work returns.
+   *
+   * Inside the work a repository of the store reads a record by its id through the transaction
+   * (`get`, `find`, `getMany`, the target of a relation), so a record written there is read as
+   * written; lists, reports, searches and reads by a unique value see only what is committed.
+   * The writes are awaited one after another. A write that met another write is not tried again.
+   * A call inside the work joins the running transaction (no savepoint).
+   *
+   * ```ts
+   * await repositories.transaction(async (tx) => {
+   *   const order = await tx.of(Order).insert({ customer: { id: 'c1' } });
+   *   await tx.of(OrderLine).insert({ order: { id: order.id }, sku: 'A-1' });
+   * });
+   * ```
+   * @throws {DeveloperError} `leyyo.entity.transaction.no-transactions` for a store without
+   * transactions; `leyyo.entity.transaction.other-store` for a write of a repository of another
+   * store inside the work; `leyyo.entity.transaction.ended` for a write that joins after the end.
+   */
+  transaction<R>(
+    work: (tx: EntityTransaction) => Promise<R>,
+    options?: EntityTransactionOptions,
+  ): Promise<R>;
   /** Only for tests: forgets every repository. */
   $testReset(): void;
 }
@@ -96,6 +133,15 @@ export class RepositoriesImpl implements Repositories {
       // The container makes it once and keeps it; its constructor registers it here.
       container.get(cls);
     }
+  }
+
+  transaction<R>(
+    work: (tx: EntityTransaction) => Promise<R>,
+    options: EntityTransactionOptions = {},
+  ): Promise<R> {
+    const store = recordStores.get(options.store ?? RECORD_DEFAULT_NAME);
+    const tx: EntityTransaction = { store: store.name, of: (cls) => this.of(cls) };
+    return entityTransactions.run(store, () => work(tx));
   }
 
   $testReset(): void {

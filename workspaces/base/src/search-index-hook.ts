@@ -1,4 +1,4 @@
-import { fieldGuard } from '@leyyo/core';
+import { fieldGuard, logger } from '@leyyo/core';
 import { createHash } from 'node:crypto';
 import type { SearchBase, SearchCondition, SearchDocument, SearchIndexSpec } from '@leyyo/search';
 import type {
@@ -59,6 +59,8 @@ export interface SearchIndexHook
   extends
     Required<Pick<EntityHook, 'documentUpserted' | 'documentDeleted' | 'searchIds'>>,
     SearchTombstones {}
+
+const log = logger.named('leyyo.entity.SearchIndexHook');
 
 /** A search engine answers at most this many documents per page, and this far into a result. */
 const PAGE = 250;
@@ -254,7 +256,9 @@ function isBuried(document: EntitySearchDocument, tombstone: SearchDocument | un
  * document of an older revision never replaces a newer one; every search is limited to the
  * caller's isolation, and the search of a caller who may not see every field (`hidden` of the
  * request) to the texts of the fields it sees (`{index}_fields`, written while a security
- * package is installed; `repo.reindex()` fills it for the records written before).
+ * package is installed; `repo.reindex()` fills it for the records written before). The first such
+ * search of an entity looks for records with texts but none by field (`parts: 0`) and logs one
+ * warning that names `repo.reindex()` when it finds one (entity-731).
  *
  * The writes of one record run one after another in the process, so two documents of a record in
  * flight never overtake each other. A record that left search leaves a tombstone with its revision
@@ -418,6 +422,47 @@ export function searchIndexHook(
     }
     return { ids: [...ids], read, total };
   };
+  // The entities whose records were looked at for missing texts by field, once per hook.
+  const checked = new Set<string>();
+  /**
+   * Warns once per entity when a search by visible fields meets records written without the
+   * texts by field (`parts: 0` though they have texts; written before a security package was
+   * installed): such a caller does not find them until `repo.reindex()` writes them again. Looks
+   * at the first page of such records only; a look that fails is tried by the next search.
+   */
+  const warnUnparted = async (entity: string): Promise<void> => {
+    if (checked.has(entity)) {
+      return;
+    }
+    checked.add(entity);
+    try {
+      const page = await engine.search(main, {
+        where: [
+          { name: 'entity', op: 'eq', values: [entity] },
+          { name: 'parts', op: 'eq', values: [0] },
+        ],
+        limit: PAGE,
+      });
+      const isUnparted = page.items.some((d) => {
+        const low = d['low'];
+        return Array.isArray(low) && low.length > 0;
+      });
+      if (isUnparted) {
+        log.warn(
+          'records of an entity have no texts by field; a caller with hidden fields does not find them',
+          {
+            entity,
+            index: main,
+            hint: 'The texts by field are written only while a security package is installed (field rules can hide a field); these records were indexed before.',
+            fix: 'Run repo.reindex() of the entity once, with the security package installed.',
+          },
+        );
+      }
+    } catch (e) {
+      checked.delete(entity);
+      log.debug('the look for records without texts by field failed', e, { entity, index: main });
+    }
+  };
   /**
    * The ids a caller who may not see every field finds: by the texts of the fields outside the
    * hidden paths. A document of the texts by field holds one field, so a text of one word is one
@@ -428,6 +473,7 @@ export function searchIndexHook(
    * nothing of a hidden field is found either way.
    */
   const searchVisible = async (request: EntityIdSearch): Promise<EntityIdSearchResult> => {
+    await warnUnparted(request.entity);
     const where = visibleWhere(request);
     const limit = Math.min(Math.max(1, request.limit), WINDOW);
     const words = [...new Set(request.query.trim().split(/\s+/))].slice(0, WORDS);

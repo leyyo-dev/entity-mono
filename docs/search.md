@@ -200,7 +200,11 @@ hook fails), next to today's fire-and-forget `emit`.
   rarest word's; a text of more than eight different words is searched by its first eight. An
   engine that limits a query to some fields would do it in one search; `@leyyo/search` has no
   such option on its eighteen engines, so it is done here. `repo.reindex()` writes the
-  fields of the records indexed before (entity-t723, entity-t724). The answerer says it narrowed
+  fields of the records indexed before (entity-t723, entity-t724). The texts by field stay
+  written only while a security package is installed (decided by the user, 2026-12-23,
+  entity-731); the first narrowed search of an entity looks in the main index for records of it
+  with texts and `parts: 0` (one page) and logs one warning with the entity, the index and
+  `repo.reindex()` as the fix, once per entity and hook (entity-t988). The answerer says it narrowed
   with `isNarrowed: true` (2026-12-18, entity-731); the repository refuses the ids of a search
   with hidden paths whose answer does not, since it cannot see what an answerer did with
   `hidden` (`FilterFieldError` of the `query`, developer warning

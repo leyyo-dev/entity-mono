@@ -1604,8 +1604,11 @@ a developer warning names the entity.
 
 - A search answerer that is not up to date fails closed, never shows a hidden value.
 - Works through a transport, since the promise travels in the answer.
+- Records indexed before the security package was installed have no texts by field, so such a
+  caller does not find them: the first such search of the entity logs one warning that names
+  `repo.reindex()`, once per entity (decided by the user, 2026-12-23).
 
-**entity-u969** entity-t968, entity-t723
+**entity-u969** entity-t968, entity-t723, entity-t988
 
 ## A search of several words by a caller with hidden fields (2026-12-19, todo entity-731)
 
@@ -1647,25 +1650,95 @@ one.
 
 **entity-u984** entity-t972
 
-## A history value cannot be read as a record value (2026-12-19, todo entity-715)
+## A history value cannot be read as a record value (2026-12-19)
 
-**Situation.** The email of a customer goes into the history protected. Its purpose was the one
-text `entity.history.<FQN>.email`, which the record payload of an entity named `history.<FQN>`
-also had before the purposes became a chain; someone who may write the store could move a payload
-from one to the other and have it opened there.
+**Situation.** The email of a customer goes into the history protected. Were its purpose one
+dotted text, `entity.history.<FQN>.email`, the record payload of an entity named `history.<FQN>`
+would share it; someone who may write the store could move a payload from one to the other and
+have it opened there.
 
 **What Leyyo offers.** A history value is protected with a chain of purposes of its own: `entity`,
 `history`, the FQN, the field, then the isolation values. `@leyyo/protect` keeps the parts of a
 chain apart, so no FQN with dots makes the purposes of another kind of payload. The history
-service of leyyo/history-mono opens the values of today with the chain and the values kept before
-with the old text.
+service of leyyo/history-mono opens the values with the same chain, and a record is read with its
+chain only: a payload of one dotted purpose opens nowhere.
 
 **What it brings.**
 
 - A value written today shares its purposes with no other kind of payload.
-- The history kept before stays readable.
+- One rule for every reader: the chain, nothing else (entity-t725).
 
-**entity-u985** entity-t973, history-t58
+**entity-u985** entity-t973, entity-t725, history-t59
+
+## Two writes that must happen together (2026-12-23, todo entity-778)
+
+**Situation.** Velo swaps the prices of two bikes: the first update goes through, the second
+names a bike that is not there. The first price stays changed, and the history keeps an entry of
+a swap that never happened as a whole.
+
+**In NestJS.** `dataSource.transaction(async (manager) => ...)` of TypeORM rolls both back; an
+audit package that writes on a connection of its own still keeps an entry of the first.
+
+**What Leyyo offers.** `repositories.transaction` over one record store: every write a repository
+of the store makes inside the work commits with the others or not at all, with its unique keys
+and its outbox events.
+
+```ts
+await repositories.transaction(async (tx) => {
+  const bikes = tx.of(Bike);
+  await bikes.update(first, { price: secondPrice });
+  await bikes.update(second, { price: firstPrice });
+});
+```
+
+**What it brings.**
+
+- After a failed second write the first does not stay, and neither does its lifecycle event, so
+  the history has no entry of it (entity-t990).
+- Events, `after*` hooks and the caches learn the writes only once they are committed
+  (entity-t989, entity-t991, entity-t999).
+- A record written in the work is read there as written: an order and its lines go in together
+  (entity-t992).
+- A write of another store, or a store without transactions, is a clear developer error, never
+  a transaction in name only (entity-t995, entity-t996).
+
+**Why it is shaped this way.** Every write was a store transaction already, with its events in
+the outbox of the same store; joining them into one needs no second mechanism and keeps "the
+event leaves only if the record stayed" for several records too. The stores have no two-phase
+commit, so one transaction is one store.
+
+**entity-u1004** entity-t989, entity-t990, entity-t991, entity-t992, entity-t993, entity-t994,
+entity-t995, entity-t996, entity-t997, entity-t998, entity-t999
+
+## A discount on every bike of a category (2026-12-23, todo entity-778)
+
+**Situation.** Velo gives ten percent on every city bike. The service lists the bikes and calls
+`update` in a loop it wrote itself: paging, the records that change while it runs, and stopping
+at shutdown are its own business.
+
+**In NestJS.** `repository.update({ category: 'city' }, { discount: 10 })` of TypeORM is one
+statement: fast, but no subscriber sees the rows, so no audit entry and no event per record.
+
+**What Leyyo offers.** `repo.updateMany(filter, patch)`: a bulk job that changes every record a
+list filter matches, each with a full `update` of its own.
+
+```ts
+const count = await bikes.updateMany(
+  { where: [{ name: 'category', op: 'eq', values: ['city'] }] },
+  { discount: 10 },
+);
+```
+
+**What it brings.**
+
+- One `record-updated` per record, so the history, the search and the caches follow every bike
+  (entity-t1000).
+- The rules of a write hold for each record: field rules, hooks, unique values.
+- A filter is required, so no call changes every record by accident (entity-t1001).
+- Inside `repositories.transaction` it is all or none; on its own what was written before an
+  error stays (entity-t1002, entity-t1003).
+
+**entity-u1005** entity-t1000, entity-t1001, entity-t1002, entity-t1003
 
 ## At parity with NestJS
 

@@ -980,10 +980,9 @@ const encryptedDef = fieldDef<EncryptedOptions | undefined>('Encrypted');
  * purposes `entity`, `record`, the entity FQN and the field, for an isolated entity one more per
  * isolation value (`tenant=t1`; a value too long for a purpose as its SHA-256, `tenant#sha256=...`)
  * and last the record id (`id=42`, or `id#sha256=...`), so a value copied to another field,
- * entity, tenant or record cannot be read; unprotected on every read. Older payloads are still
- * read and get the full chain at the record's next write or from `encryptStored`: one without
- * the record id (2026-12-02 to 2026-12-18) and one of the single purpose
- * `entity.<entity FQN>.<field>` (before 2026-12-02); until then such a payload can still be moved
+ * entity, tenant or record cannot be read; unprotected on every read. An older payload is still
+ * read and gets the full chain at the record's next write or from `encryptStored`: one without
+ * the record id (2026-12-02 to 2026-12-18); until then such a payload can still be moved
  * between records of the same tenant. With `isSearchable` it is found by equality through a blind
  * index (`EncryptedOptions`). A computed lookup key (`@Entity(fqn, { lookup })`)
  * reads the record without its `@Encrypted` and `@Secret` fields. Records in memory, views and hooks hold the clear value; the store and the cache hold

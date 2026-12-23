@@ -394,9 +394,7 @@ them; keeping the history is not this package's job.
   chain: `entity`, `history`, the entity's FQN, the field, then one per isolation value in the
   order of the event (`tenant=t1`; `tenant#sha256=<hex of the value>` when `tenant=<value>` passes
   256 characters): `dataProtection.forPurpose('entity').forPurpose('history').forPurpose(fqn)
-.forPurpose(field).forPurpose('tenant=t1')`. A value written before 2026-12-19 has the one text
-  `entity.history.<entity FQN>.<field>` in place of the first four; a reader that keeps old
-  events tries it for a payload the chain does not open (`ProtectedPayloadInvalidError`). Without data protection such an `@InHistory` field is the
+.forPurpose(field).forPurpose('tenant=t1')`. Without data protection such an `@InHistory` field is the
   developer error `leyyo.entity.history-without-protection` at the repository's first use.
 - One outbox row per record write, written by every path (`insert`, `update`, `replace`,
   `upsert`, `setInternal`, the bulk jobs, cascades, `trash`, `recover`, `remove`, `purgeTrash`).
@@ -404,6 +402,68 @@ them; keeping the history is not this package's job.
   listener and the ClickHouse mirror skip `record-created` and `record-updated`.
 - Handlers check the shape of an event's data first (`entityEventCheck`); data of another shape
   is logged and skipped.
+
+## Transactions and bulk updates
+
+Every write of a record is a transaction of its own (the record, its unique keys, its outbox
+events). `repositories.transaction` puts the writes of several records into one (entity-778):
+
+```ts
+await repositories.transaction(async (tx) => {
+  const order = await tx.of(Order).insert({ customer: { id: 'c1' } });
+  await tx.of(OrderLine).insert({ order: { id: order.id }, sku: 'A-1' });
+  await stock.update('A-1', { reserved: 1 });
+});
+```
+
+- It runs on one record store (`{ store: 'reports' }`, else `main`). Every write a repository of
+  that store makes inside the work joins it, through `tx.of(Entity)` or the repository itself;
+  the work's value is returned (entity-t989).
+- All or none: an error the work throws rolls back every write with its unique keys and its
+  outbox events, so no lifecycle event, and no history entry made of one, leaves for a write
+  that did not stay (entity-t990). Events leave only after the commit, as always: the relay reads
+  the outbox.
+- The `after*` hooks and the cache work of the writes run once the transaction committed, in the
+  order of the writes, and never after a rollback (entity-t991, entity-t999).
+- Inside the work a repository of the store reads a record by its id through the transaction
+  (`get`, `find`, `getMany`, the target of a relation), past the cache: a record written there is
+  read as written, so an order and its lines go in together (entity-t992). Lists, reports,
+  searches and reads by a unique value see only what is committed.
+- A write the store refused inside the transaction (a taken id or unique value, a record changed
+  meanwhile) ends it: it rolls back with that error, also when the work caught it; such a write
+  is not tried again there. A write refused before it wrote (`RecordNotFoundError`, a
+  `ValidationError`) may be caught, and the work goes on (entity-t993). A unique value the store
+  reports only at its commit is still the `UniqueConflictError` of its field (entity-t994).
+- A repository of another store cannot join: its write is the developer error
+  `leyyo.entity.transaction.other-store` and everything rolls back (entity-t995). A store whose
+  driver has no transactions is refused before the work runs
+  (`leyyo.entity.transaction.no-transactions`, entity-t996); a write that joins after the work
+  ended (not awaited there) with `leyyo.entity.transaction.ended` (entity-t997).
+- A `repositories.transaction` inside another one joins it; there are no savepoints
+  (entity-t998). Await the writes one after another. A store may run the work again after a
+  transient conflict, as it does for a single write, so the work does nothing outside the store
+  that cannot be done twice.
+
+`repo.updateMany(filter, patch, options?)` is a bulk job: it changes the fields of `patch` in
+every live record a list filter matches (checked as `list` checks it), each with a full `update`
+of its own, so each record gets its rules, hooks, a new revision and its own
+`{entity}.record-updated` (entity-t1000). It returns how many records were updated.
+
+```ts
+const count = await bikes.updateMany(
+  { where: [{ name: 'category', op: 'eq', values: ['city'] }] },
+  { discount: 10 },
+);
+```
+
+- The filter needs a search text or a condition (`leyyo.entity.update-many.no-filter`), so no
+  call changes every record by accident (entity-t1001).
+- The ids are read first (`batchSize` at a time, 500 by default), then written one by one: a
+  record that leaves the filter by its own change is written once, one gone or out of reach
+  meanwhile is skipped. `pauseMs` and `signal` work as in the other bulk jobs (`BulkOptions`).
+- On its own it is not atomic: an error ends the job and what was written before stays. Inside
+  `repositories.transaction` every update joins it, all or none, the events too (entity-t1002,
+  entity-t1003); keep such a set small, as the transaction stays open while it runs.
 
 ## Lifecycle hooks
 
@@ -582,11 +642,11 @@ leyyo/protect-mono): every write protects its value (any JSON) with the nested p
 entity, field or kind of payload), for an isolated entity one more per isolation value
 (`tenant=t1`; a value too long for a purpose goes in as its SHA-256, `tenant#sha256=<hex>`,
 entity-t726) and last the record id (`id=42`), so a payload moved to another record of the same
-tenant fails to read (entity-t955); every read unprotects it. Older payloads are still read and
-get the full chain at the record's next write or from `encryptStored`: one without the record id
-(written 2026-12-02 to 2026-12-18, entity-t956) and one of the single purpose
-`entity.<entity FQN>.<field>` (before 2026-12-02, entity-t725); until then such a payload can
-still be moved between records of the same tenant. A computed lookup key
+tenant fails to read (entity-t955); every read unprotects it. An older payload is still read and
+gets the full chain at the record's next write or from `encryptStored`: one without the record id
+(written 2026-12-02 to 2026-12-18, entity-t956); until then such a payload can still be moved
+between records of the same tenant. A payload of any other purpose, also the one dotted text
+`entity.<entity FQN>.<field>`, is refused (entity-t725). A computed lookup key
 (`@Entity(fqn, { lookup: { name: { from: ['first', 'last'], compute: (d) => ... } } })`) gets the record without its `@Encrypted` and
 `@Secret` fields, and in a search lookup without any private field, since lookups go into other
 records, caches and search documents in clear (entity-t727). The store and the cache hold only the payload; records in
@@ -985,7 +1045,9 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
   stand in different fields the caller sees, never in a hidden one (entity-t974; each word is
   searched on its own there, so each is taken as a prefix, and a text of more than eight
   different words by its first eight); a record indexed before the security package was installed is found
-  by such a caller after `repo.reindex()` (entity-t724). The answerer says that it kept the
+  by such a caller after `repo.reindex()` (entity-t724); the first such search of an entity that
+  meets records with texts but none by field logs one warning that names `repo.reindex()`, once
+  per entity (entity-t988). The answerer says that it kept the
   search outside the hidden paths (`isNarrowed: true` of `EntityIdSearchResult`, as
   `searchIndexHook` does); an answer of such a search that does not say so (a hook of the
   application or a server that ignores `hidden`) is refused with `FilterFieldError` of the `query`

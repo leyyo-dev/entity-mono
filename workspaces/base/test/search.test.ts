@@ -1,6 +1,17 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { asl, Field, fieldGuard, Fqn, hub, Pii, Secret, type DeveloperError } from '@leyyo/core';
+import {
+  asl,
+  Field,
+  fieldGuard,
+  Fqn,
+  getFqn,
+  hub,
+  logger,
+  Pii,
+  Secret,
+  type DeveloperError,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -796,6 +807,43 @@ describe('field rules of the caller', () => {
     testMatch.same(await search('cem'), [cem['id']]);
     testMatch.same(await search('silver'), []);
     await employees.remove(cem['id'] as string);
+    await drainOutbox(local);
+  });
+
+  test('[entity-t988] a narrowed search that meets records without texts by field warns once per entity, naming repo.reindex()', async () => {
+    const engine = await openEngine(SearchMemory.create().configure({}).attach());
+    entities.hook(searchIndexHook(engine, { index: 'entity_search_unparted' }));
+    const local = EntityOutbox.create('relay-unparted')
+      .configure({ handlers: [new EntitySearchFeeder()] })
+      .attach();
+    const employees = repositories.find(Employee) ?? repo(Employee, 'products');
+    fieldGuard.$testReset();
+    const nur = await employees.insert({ name: 'Nur', salaryBand: 'gold' });
+    await drainOutbox(local);
+    fieldGuard.use({
+      viewerOf: (cls) => (field) => !(cls === Employee && field === 'salaryBand'),
+      mayHide: () => true,
+    });
+    const lines = logger.$testCapture();
+    const search = (query: string): Promise<unknown[]> =>
+      asl.run('http', async () => (await employees.list({ query })).items.map((e) => e['id']));
+    const warned = (): typeof lines =>
+      lines.filter((l) => l.message.startsWith('records of an entity have no texts by field'));
+    // A search of a caller who sees every field warns nothing.
+    await employees.list({ query: 'nur' });
+    assert.equal(warned().length, 0);
+    testMatch.same(await search('nur'), []);
+    testMatch.same(await search('nur'), []);
+    assert.equal(warned().length, 1, 'once per entity, not per search');
+    testMatch.like(warned()[0]?.fields, {
+      entity: getFqn(Employee),
+      index: 'entity_search_unparted',
+    });
+    assert.ok(String(warned()[0]?.fields?.['fix']).includes('repo.reindex()'));
+    assert.equal(await employees.reindex(), 1);
+    await drainOutbox(local);
+    testMatch.same(await search('nur'), [nur['id']]);
+    await employees.remove(nur['id'] as string);
     await drainOutbox(local);
   });
 

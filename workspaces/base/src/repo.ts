@@ -155,6 +155,7 @@ import { EntityCacheSettings } from './entity-cache.settings.ts';
 import { recordFeeds } from './record-feeds.ts';
 import { markerFields } from './marker-fields.ts';
 import { repositories, type RepositoriesImpl } from './repositories.ts';
+import { entityTransactions, type EntityUnit } from './entity-transaction.ts';
 import { TrashSettings } from './trash.settings.ts';
 import { RevisionSettings } from './revision.settings.ts';
 import type { EntityViewSpec } from './entity-view.ts';
@@ -749,7 +750,7 @@ export abstract class Repo<
     this._checkId(id);
     const iso = this._iso();
     const filter = await this._filter('read');
-    const record = await this._collection().get(this._docKey(iso, String(id)));
+    const record = await this._recordAt(this._docKey(iso, String(id)));
     if (record === undefined || this._readable(filter, this._live(record.value)) === undefined) {
       throw new RecordNotFoundError({ entity: fqn, id });
     }
@@ -1987,13 +1988,28 @@ export abstract class Repo<
       }
       await alongside?.(tx);
     });
+    await this._committed(iso, id, () =>
+      this._retireInserted(iso, id, doc['_revision'] as number, uniques, isGivenId),
+    );
+    const afterCtx = this._afterContext(false);
+    await this._after('afterInsert', id, (h) => h.afterInsert?.(doc as T, afterCtx));
+    return this._stored(doc as T);
+  }
+
+  /** The cache work of an insert: the record's key takes its revision, "not found" entries go. */
+  private async _retireInserted(
+    iso: readonly string[],
+    id: string,
+    revision: number,
+    uniques: readonly UniqueEntry[],
+    isGivenId: boolean,
+  ): Promise<void> {
     this._forget(iso, id);
     const isLookupRetired =
       !isGivenId ||
       (await sharedLookupCache.retire(this.definition.fqn, entityNames.isolationKey(iso), id));
     // Retired, not deleted: a read that found nothing before the insert writes its "not found"
     // under revision 0, which the retired revision refuses (`cas.1.4`).
-    const revision = doc['_revision'] as number;
     const links = uniques.map((u) =>
       this._cacheKey(iso, `#${encodeURIComponent(u.field)}`, u.value),
     );
@@ -2011,9 +2027,6 @@ export abstract class Repo<
     } else if (!isLookupRetired) {
       this._lose({ iso, id, revision, links: [], isRecord: false, isLookup: true });
     }
-    const afterCtx = this._afterContext(false);
-    await this._after('afterInsert', id, (h) => h.afterInsert?.(doc as T, afterCtx));
-    return this._stored(doc as T);
   }
 
   /**
@@ -2045,7 +2058,7 @@ export abstract class Repo<
     }
     const retry = settings.get(RevisionSettings);
     return retryTool.run(() => this._updateOnce(id, changes, options), {
-      times: Math.max(0, Math.trunc(retry.conflictRetries)),
+      times: this._conflictRetries(retry.conflictRetries),
       delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
       maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
       jitter: 'full',
@@ -2095,7 +2108,7 @@ export abstract class Repo<
         });
       },
       {
-        times: Math.max(0, Math.trunc(retry.conflictRetries)),
+        times: this._conflictRetries(retry.conflictRetries),
         delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
         maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
         jitter: 'full',
@@ -2154,7 +2167,7 @@ export abstract class Repo<
     }
     const retry = settings.get(RevisionSettings);
     return retryTool.run(once, {
-      times: Math.max(0, Math.trunc(retry.conflictRetries)),
+      times: this._conflictRetries(retry.conflictRetries),
       delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
       maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
       jitter: 'full',
@@ -2230,7 +2243,7 @@ export abstract class Repo<
     }
     const retry = settings.get(RevisionSettings);
     return retryTool.run(once, {
-      times: Math.max(0, Math.trunc(retry.conflictRetries)),
+      times: this._conflictRetries(retry.conflictRetries),
       delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
       maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
       jitter: 'full',
@@ -2373,7 +2386,7 @@ export abstract class Repo<
   private async _current(id: string | number): Promise<EntityDocument> {
     this._checkId(id);
     const filter = await this._filter('write');
-    const record = await this._collection().get(this._docKey(this._iso(), String(id)));
+    const record = await this._recordAt(this._docKey(this._iso(), String(id)));
     if (record === undefined || record.value['_trashId'] !== undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
@@ -2413,7 +2426,7 @@ export abstract class Repo<
     const iso = this._iso();
     const key = this._docKey(iso, String(id));
     const filter = await this._filter('write');
-    const record = await this._collection().get(key);
+    const record = await this._recordAt(key);
     if (record === undefined || record.value['_trashId'] !== undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
@@ -2546,6 +2559,74 @@ export abstract class Repo<
   }
 
   /**
+   * A bulk job: changes the fields of `patch` in every live record that matches the filter, each
+   * record with a full `update` of its own (rules, hooks, unique keys, a new revision), so each
+   * leaves its own `{entity}.record-updated`. The filter is a list filter and is checked like one
+   * (`list`); it needs a search text or a condition, so no call changes every record by accident.
+   * The ids are read first, then written one by one: a record that leaves the filter by its own
+   * change is still written once, one that came to match meanwhile is not. A record gone or out of
+   * reach meanwhile is skipped; another error ends the job, and what was written before stays.
+   * Inside `repositories.transaction` every update joins it: all of them or none, the events too.
+   * Returns how many records were updated.
+   * @throws {DeveloperError} `leyyo.entity.update-many.no-filter` for a filter without a search
+   * text and conditions.
+   * @throws {InvalidFilterError}, {FilterFieldError} as `list`; the errors of `update`;
+   * {WorkerStoppedError} once `options.signal` is aborted.
+   */
+  async updateMany(
+    filter: FilterRequest,
+    patch: Partial<T>,
+    options: BulkOptions = {},
+  ): Promise<number> {
+    this._refuseImmutable('update');
+    if ((filter.query ?? '').trim() === '' && (filter.where ?? []).length === 0) {
+      throw new DeveloperError(
+        'leyyo.entity.update-many.no-filter',
+        `updateMany of ${this.definition.fqn} was called without a search text and conditions`,
+        {
+          entity: this.definition.fqn,
+          hint: 'updateMany changes every record its filter matches; an empty filter matches every record of the isolation.',
+          fix: "Give the conditions of the records to change: updateMany({ where: [{ name: 'status', op: 'eq', values: ['open'] }] }, patch); to change every record on purpose, a condition they all meet.",
+        },
+      );
+    }
+    const size = Math.max(1, Math.trunc(options.batchSize ?? 500));
+    const ids: (string | number)[] = [];
+    // The list may answer fewer records than asked for (its own most), so `more` ends the read.
+    for (let offset = 0; ;) {
+      this._checkStop(options);
+      const page = await this.list(filter, {
+        limit: size,
+        offset,
+        select: ['id'],
+        isConsistent: true,
+        shouldCount: false,
+      });
+      ids.push(...page.items.map((d) => (d as EntityDocument)['id'] as string | number));
+      offset += page.items.length;
+      if (page.items.length === 0 || page.pagination.more !== true) {
+        break;
+      }
+    }
+    let count = 0;
+    for (const [index, id] of ids.entries()) {
+      this._checkStop(options);
+      if (index > 0 && index % size === 0) {
+        await this._pause(options);
+      }
+      try {
+        await this.update(id, patch);
+        count++;
+      } catch (e) {
+        if (!(e instanceof RecordNotFoundError)) {
+          throw e;
+        }
+      }
+    }
+    return count;
+  }
+
+  /**
    * Writes a field of another package on a live record, one that starts with `_` and that callers
    * never set (the record ACL `_auth` of `@leyyo/security`, written only by the ACL service);
    * `undefined` removes it. The other fields, the dates and users of the change and the hooks stay
@@ -2581,7 +2662,7 @@ export abstract class Repo<
     const iso = this._iso();
     const key = this._docKey(iso, String(id));
     const filter = await this._filter('write');
-    const record = await this._collection().get(key);
+    const record = await this._recordAt(key);
     if (record === undefined || record.value['_trashId'] !== undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
@@ -2666,7 +2747,7 @@ export abstract class Repo<
         },
       );
     }
-    const record = await this._collection().get(this._docKey(this._iso(), String(id)));
+    const record = await this._recordAt(this._docKey(this._iso(), String(id)));
     if (record !== undefined) {
       return this.update(id, input, options);
     }
@@ -2749,7 +2830,7 @@ export abstract class Repo<
     }
     const retry = settings.get(RevisionSettings);
     return retryTool.run(guarded, {
-      times: Math.max(0, Math.trunc(retry.conflictRetries)),
+      times: this._conflictRetries(retry.conflictRetries),
       delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
       maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
       jitter: 'full',
@@ -2812,7 +2893,7 @@ export abstract class Repo<
       return undefined;
     }
     const filter = await this._filter('write');
-    const found = await this._collection().get(this._docKey(this._iso(), String(id)));
+    const found = await this._recordAt(this._docKey(this._iso(), String(id)));
     const trashId = found?.value['_trashId'];
     if (found === undefined || typeof trashId !== 'string') {
       return undefined;
@@ -2990,7 +3071,7 @@ export abstract class Repo<
     if (iso === undefined || !this._isId(id)) {
       return undefined;
     }
-    const record = await this._collection().get(this._docKey(iso, id));
+    const record = await this._recordAt(this._docKey(iso, id));
     const read = record?.value['_revision'];
     if (typeof read === 'number' && options.revision !== undefined && read < options.revision) {
       throw new RecordBehindError({
@@ -3018,7 +3099,7 @@ export abstract class Repo<
     if (iso === undefined || !this._isId(id)) {
       return undefined;
     }
-    const found = await this._collection().get(this._docKey(iso, id));
+    const found = await this._recordAt(this._docKey(iso, id));
     if (found === undefined) {
       return undefined;
     }
@@ -3299,7 +3380,7 @@ export abstract class Repo<
     for (const id of ids) {
       this._checkStop(options);
       for (let attempt = 0; ; attempt++) {
-        const r = await this._collection().get(this._docKey(iso, id));
+        const r = await this._recordAt(this._docKey(iso, id));
         if (r?.value['_revision'] === undefined) {
           break;
         }
@@ -3445,8 +3526,7 @@ export abstract class Repo<
    * field that is not a payload yet, in place, with the purposes a write uses (the field's chain,
    * the record's isolation values and its id), in every isolation, trashed records included; until
    * then such a record fails to read with `ProtectedPayloadInvalidError`. It also protects again a
-   * payload of older purposes (written before the record id was bound to it, protect-5, or before
-   * the chain), so it can no longer be moved to another record, and adds the blind index a
+   * payload of older purposes (written before the record id was bound to it, protect-5), so it can no longer be moved to another record, and adds the blind index a
    * searchable field lacks (protect-45). `null` and missing values stay, and so does a value of the
    * form of a payload that opens with no purpose of the record (it is logged by its field, never
    * its value), or whose key is revoked. Each record is replaced in a transaction of its own,
@@ -4597,6 +4677,21 @@ export abstract class Repo<
     id: string | number,
     call: (h: RecordHooks<T>) => void | Promise<void>,
   ): Promise<void> {
+    const unit = this._unit();
+    if (unit !== undefined) {
+      // Inside a transaction of the call the write is not committed yet: after its commit.
+      unit.afterCommit(() => this._afterNow(hook, id, call));
+      return;
+    }
+    await this._afterNow(hook, id, call);
+  }
+
+  /** Runs an `after*` hook of every source now; see `_after`. */
+  private async _afterNow(
+    hook: keyof RecordHooks<T>,
+    id: string | number,
+    call: (h: RecordHooks<T>) => void | Promise<void>,
+  ): Promise<void> {
     for (const h of this._hooks()) {
       try {
         await call(h);
@@ -5330,7 +5425,7 @@ export abstract class Repo<
         return step;
       }
       this._checkStop(options);
-      const read = await this._collection().get(record.key);
+      const read = await this._recordAt(record.key);
       if (read === undefined) {
         return 'skip';
       }
@@ -7121,6 +7216,11 @@ export abstract class Repo<
    * only when it commits, after `_claim` returned; that conflict is mapped to its field here.
    */
   private async _transaction(work: (tx: StoreTransaction) => Promise<void>): Promise<void> {
+    const running = entityTransactions.current();
+    if (running !== undefined) {
+      await this._joinedWrite(running, work);
+      return;
+    }
     let claims = new Map<string, string>();
     try {
       await this._store().transaction(async (tx) => {
@@ -7129,15 +7229,52 @@ export abstract class Repo<
         await work(tx);
       });
     } catch (e) {
-      const field =
-        e instanceof StoreExistsError
-          ? (this._indexField(e) ?? claims.get(String(e.params['key'])))
-          : undefined;
-      if (field !== undefined) {
-        this._conflict(e, field);
-      }
-      throw e;
+      throw this._claimConflict(e, claims) ?? e;
     }
+  }
+
+  /**
+   * Runs the work of a write in the transaction of the call (`repositories.transaction`), which
+   * commits or rolls back with the other writes of the call. A write that fails ends the
+   * transaction: it rolls back with that error, also when the caller's work catches it.
+   * @throws {DeveloperError} `leyyo.entity.transaction.other-store` for a repository of another
+   * store, `leyyo.entity.transaction.ended` for a write after the transaction's end.
+   */
+  private async _joinedWrite(
+    unit: EntityUnit,
+    work: (tx: StoreTransaction) => Promise<void>,
+  ): Promise<void> {
+    const store = this._store();
+    if (unit.store !== store) {
+      entityTransactions.refuseStore(unit, store, this.definition.fqn);
+    }
+    unit.assertOpen(this.definition.fqn);
+    let claims = this._claims.get(unit.tx);
+    if (claims === undefined) {
+      const own = new Map<string, string>();
+      claims = own;
+      this._claims.set(unit.tx, own);
+      // A store that buffers its writes reports a taken key when the transaction commits.
+      unit.onCommitError((e) => this._claimConflict(e, own));
+    }
+    try {
+      await work(unit.tx);
+    } catch (e) {
+      const error = this._claimConflict(e, claims) ?? e;
+      unit.fail(error);
+      throw error;
+    }
+  }
+
+  /** A taken key of a transaction as the conflict of the field that claimed it, else `undefined`. */
+  private _claimConflict(e: unknown, claims: ReadonlyMap<string, string>): unknown {
+    const field =
+      e instanceof StoreExistsError
+        ? (this._indexField(e) ?? claims.get(String(e.params['key'])))
+        : undefined;
+    return field === undefined
+      ? undefined
+      : new UniqueConflictError({ entity: this.definition.fqn, field });
   }
 
   /** Inserts a key that a field claims (the record's own key claims `id`) inside a transaction. */
@@ -7195,7 +7332,7 @@ export abstract class Repo<
     field: string,
     texts: readonly string[],
   ): Promise<string | undefined> {
-    const keyDoc = await this._collection().get(this._uniqueKey(field, iso, texts));
+    const keyDoc = await this._recordAt(this._uniqueKey(field, iso, texts));
     return keyDoc === undefined ? undefined : String(keyDoc.value['id']);
   }
 
@@ -7541,6 +7678,10 @@ export abstract class Repo<
     iso: readonly string[],
     ids: readonly string[],
   ): Promise<Map<string, EntityDocument | undefined>> {
+    const unit = this._unit();
+    if (unit !== undefined) {
+      return this._fetchIn(unit, iso, ids);
+    }
     const memo = this._memo();
     const out = new Map<string, EntityDocument | undefined>();
     const misses: string[] = [];
@@ -7566,6 +7707,57 @@ export abstract class Repo<
       }
     }
     return out;
+  }
+
+  /**
+   * Reads records of the isolation inside the transaction of the call (`repositories.transaction`):
+   * through the transaction, so a record it wrote is read as written; never the memo, the cache or
+   * the reads of the tick, which other calls share and which would keep a value that rolls back.
+   */
+  private async _fetchIn(
+    unit: EntityUnit,
+    iso: readonly string[],
+    ids: readonly string[],
+  ): Promise<Map<string, EntityDocument | undefined>> {
+    const col = this._collection();
+    const out = new Map<string, EntityDocument | undefined>();
+    for (const id of ids) {
+      if (out.has(id)) {
+        continue;
+      }
+      const record = this._isId(id) ? await unit.tx.get(col, this._docKey(iso, id)) : undefined;
+      out.set(
+        id,
+        record === undefined || record.value['_trashId'] !== undefined
+          ? undefined
+          : this._live(record.value),
+      );
+    }
+    return out;
+  }
+
+  /**
+   * The transaction of the call (`repositories.transaction`) when it runs on the store of this
+   * repository, else `undefined`: its reads by id and its writes go through it.
+   */
+  private _unit(): EntityUnit | undefined {
+    const unit = entityTransactions.current();
+    return unit?.store === this._store() ? unit : undefined;
+  }
+
+  /** A stored record by its key: through the transaction of the call when there is one. */
+  private async _recordAt(key: string): Promise<StoreRecord | undefined> {
+    const col = this._collection();
+    const unit = this._unit();
+    return unit === undefined ? col.get(key) : unit.tx.get(col, key);
+  }
+
+  /**
+   * How often a write that met another write is tried again: never inside a transaction of the
+   * call, whose first failed write rolls it back.
+   */
+  private _conflictRetries(configured: number): number {
+    return entityTransactions.current() === undefined ? Math.max(0, Math.trunc(configured)) : 0;
   }
 
   /**
@@ -7763,6 +7955,36 @@ export abstract class Repo<
    * the unavailable cache refused is kept and done again when the cache answers (`_lose`).
    */
   private async _invalidate(
+    iso: readonly string[],
+    id: string,
+    revision: number,
+    uniques: readonly UniqueEntry[],
+  ): Promise<void> {
+    await this._committed(iso, id, () => this._invalidateNow(iso, id, revision, uniques));
+  }
+
+  /**
+   * Runs the cache work of a write once the write is committed: at once, or, inside a transaction
+   * of the call (`repositories.transaction`), after its commit and never after a rollback; until
+   * then only the process forgets the record (`_forget`), so the caches never learn a revision
+   * that rolls back.
+   */
+  private async _committed(
+    iso: readonly string[],
+    id: string,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    const unit = this._unit();
+    if (unit === undefined) {
+      await work();
+      return;
+    }
+    this._forget(iso, id);
+    unit.afterCommit(work);
+  }
+
+  /** The cache work of `_invalidate`, now. */
+  private async _invalidateNow(
     iso: readonly string[],
     id: string,
     revision: number,
