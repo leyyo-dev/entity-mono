@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.131 (2026-12-23)
+
+docs: four lifecycle events; no recover hook in the write steps
+
 ## 2.0.130 (2026-12-23)
 
 recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)

@@ -35,7 +35,7 @@ export type LifecycleEvent = Exclude<EntityEvent, 'ref-changed'>;
  * none, computes nothing for one and opens no transaction for one.
  */
 export interface EntityLifecycleNeed {
-  /** The events the reader takes; all five when missing. */
+  /** The events the reader takes; all four when missing. */
   readonly events?: readonly LifecycleEvent[];
   /**
    * Whether the reader keeps a history: `record-created` and `record-updated` then carry the
