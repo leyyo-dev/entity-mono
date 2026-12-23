@@ -39,6 +39,7 @@ import { uuidTool } from '@leyyo/util-uuid';
 import { retryTool } from '@leyyo/util-retry';
 import {
   RECORD_DEFAULT_NAME,
+  StoreAbortedError,
   StoreChangedError,
   StoreExistsError,
   StoreMissingError,
@@ -123,7 +124,6 @@ import {
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
 import { entitySchema } from './entity-schema.ts';
-import { storeAborts } from './store-aborts.ts';
 import { entityNames } from './entity-names.ts';
 import { encryptedFields } from './encrypted-fields.ts';
 import type { EntityNotification, NotificationRecipient } from './entity-notification.ts';
@@ -461,6 +461,15 @@ interface PathHop {
 
 /** What a bulk job did with one record: changed it, left it for good, or met a concurrent write. */
 type BulkStep = 'done' | 'skip' | 'retry';
+
+/** What one try of `insert` wrote, for the work after its write. */
+interface InsertedRecord {
+  readonly iso: readonly string[];
+  readonly id: string;
+  readonly doc: EntityDocument;
+  readonly uniques: readonly UniqueEntry[];
+  readonly isGivenId: boolean;
+}
 
 /** A clear of the cache that failed while it was unavailable, kept to be done again. */
 interface LostClear {
@@ -1934,13 +1943,53 @@ export abstract class Repo<
    * field rules (`FieldAccessDeniedError` of `@leyyo/security`, 403) when the caller may not set a
    * field (`fieldGuard.authorizeWrite` of `@leyyo/core`); {RecordOutOfReachError} when the query
    * filter of the call (`write`) would not let the caller act on the record as it is stored.
+   *
+   * The store's own abort of the write (`StoreAbortedError`: a deadlock, a serialization failure,
+   * an aborted transaction) is tried again like `update`'s, a few times with a random wait
+   * (`RevisionSettings`): the abort kept nothing, neither the record nor its unique keys nor the
+   * events of its transaction, so the same insert runs again under the same id (made once, also a
+   * counter's number). `beforeInsert` and the work `alongside` run again on each try, as
+   * `beforeUpdate` does; `afterInsert` runs once, after the write that landed. Never inside
+   * `repositories.transaction`; after the last try the `StoreAbortedError` comes out.
    */
   async insert(input: Partial<T>, options: InsertOptions = {}): Promise<StoredRecord<E, T>> {
-    const def = this.definition;
     options.events?.forEach((e) => {
       entityNames.assertEventTopic(e.topic);
     });
     await this._needOutbox(options.events?.[0]?.topic);
+    const given = (input as EntityDocument)['id'];
+    // Made once: a try after an abort writes the same record, and a counter gives no second number.
+    let made: string | number | undefined;
+    const written = await this._retried(
+      typeof given === 'string' || typeof given === 'number' ? given : undefined,
+      true,
+      'an insert met an abort of the store; it is tried again',
+      () =>
+        this._insertOnce(input, options, async (iso) => {
+          made ??= await this._newId(iso, given);
+          return made;
+        }),
+    );
+    const { iso, id, doc } = written;
+    await this._committed(iso, id, () =>
+      this._retireInserted(iso, id, doc['_revision'] as number, written.uniques, written.isGivenId),
+    );
+    const afterCtx = this._afterContext(false);
+    await this._after('afterInsert', id, (h) => h.afterInsert?.(doc as T, afterCtx));
+    return this._stored(doc as T);
+  }
+
+  /**
+   * One try of `insert`, up to the write: the checks, `beforeInsert`, and the record with its
+   * unique keys and events in one insert or one transaction of the store. `newId` answers the id
+   * of the record, the same on every try.
+   */
+  private async _insertOnce(
+    input: Partial<T>,
+    options: InsertOptions,
+    newId: (iso: readonly string[]) => Promise<string | number>,
+  ): Promise<InsertedRecord> {
+    const def = this.definition;
     const iso = this._iso();
     const filter = await this._filter('write');
     const isGivenId = (this._options.ids ?? 'uuid') === 'given';
@@ -1948,7 +1997,7 @@ export abstract class Repo<
     const doc = this._clean(input, issues);
     // The field rules of the caller (`@CanSet` and the like), before anything is written.
     fieldGuard.authorizeWrite(this.cls, undefined, doc);
-    doc['id'] = await this._newId(iso, (input as EntityDocument)['id']);
+    doc['id'] = await newId(iso);
     this._own(doc);
     def.isolation.forEach((name, i) => (doc[name] = { id: iso[i] }));
     this._derive(doc, undefined, Object.keys(doc));
@@ -2014,12 +2063,7 @@ export abstract class Repo<
         await alongside?.(tx);
       });
     }
-    await this._committed(iso, id, () =>
-      this._retireInserted(iso, id, doc['_revision'] as number, uniques, isGivenId),
-    );
-    const afterCtx = this._afterContext(false);
-    await this._after('afterInsert', id, (h) => h.afterInsert?.(doc as T, afterCtx));
-    return this._stored(doc as T);
+    return { iso, id, doc, uniques, isGivenId };
   }
 
   /** The cache work of an insert: the record's key takes its revision, "not found" entries go. */
@@ -2073,7 +2117,7 @@ export abstract class Repo<
    * conflict is thrown only after the last try. With `options.revision` a conflict is
    * `RevisionConflictError` at once: the caller decides what to do with a record it did not see.
    * The store's own abort of the write (a deadlock, a serialization failure, an aborted
-   * transaction; `storeAborts`) is tried again the same way, with or without a revision, and
+   * transaction; `StoreAbortedError`) is tried again the same way, with or without a revision, and
    * comes out as the driver reported it after the last try.
    */
   async update(
@@ -2806,7 +2850,7 @@ export abstract class Repo<
    * transaction meanwhile (`StoreChangedError`, a write conflict of MongoDB) is
    * `RevisionConflictError`; without a revision the delete reads the record again and is tried
    * again, a few times with a random wait (`RevisionSettings`), as `update` is (entity-792). With
-   * a revision it fails at once. The store's own abort (`storeAborts`) is tried again with or
+   * a revision it fails at once. The store's own abort (`StoreAbortedError`) is tried again with or
    * without a revision.
    * @throws {RevisionConflictError} With a revision, or after the last try.
    */
@@ -3260,7 +3304,7 @@ export abstract class Repo<
         if (Object.keys(set).length === 0) {
           break;
         }
-        const step = await this._patchOwner(r, set, []);
+        const step = await this._handled(r, (record) => this._patchOwner(record, set, []));
         if (step === 'done') {
           count++;
         }
@@ -5088,7 +5132,7 @@ export abstract class Repo<
       let done = 0;
       for (const r of records) {
         this._checkStop(options);
-        const step = await handle(r);
+        const step = await this._handled(r, handle);
         if (step === 'done') {
           done++;
         } else if (step === 'skip') {
@@ -5191,7 +5235,7 @@ export abstract class Repo<
   ): Promise<BulkStep> {
     let record = r;
     for (let attempt = 0; attempt <= PAGE_RETRIES; attempt++) {
-      const step = await handle(record);
+      const step = await this._handled(record, handle);
       if (step !== 'retry') {
         return step;
       }
@@ -5204,6 +5248,25 @@ export abstract class Repo<
     }
     // Never the store key: it carries the isolation values.
     throw new BulkStalledError({ entity: this.definition.fqn });
+  }
+
+  /**
+   * Handles a record of a bulk job. A handling the store aborts (`StoreAbortedError`: a deadlock,
+   * a serialization failure, an aborted transaction; nothing of it was kept) runs again on the
+   * same record, a few times with a random wait (`RevisionSettings.conflictRetries`), as a write
+   * of a caller does. After the last try the abort ends the job: what it did stays done, and its
+   * place (`BulkOptions.progress`) stays before this record, so a later run handles it again.
+   */
+  private _handled(
+    r: StoreRecord,
+    handle: (r: StoreRecord) => Promise<BulkStep>,
+  ): Promise<BulkStep> {
+    return this._retried(
+      undefined,
+      true,
+      'a record of a bulk job met an abort of the store; it is handled again',
+      () => handle(r),
+    );
   }
 
   /**
@@ -7716,13 +7779,15 @@ export abstract class Repo<
    * Runs a write of one record with the tries of `RevisionSettings`, a random wait between them.
    * Two failures are tried again: another write that came between the read and the write
    * (`RevisionConflictError`), unless the caller named the revision it read (`isConditional`: the
-   * conflict is the answer then), and the store's own abort of the write (`storeAborts`: a
-   * deadlock, a serialization failure, an aborted transaction), also for a write with a revision,
-   * since the abort says nothing about the record. After the last try the error comes out as it
-   * is: a `RevisionConflictError`, or the abort as the driver reported it.
+   * conflict is the answer then), and the store's own abort of the write (`StoreAbortedError` of
+   * `@leyyo/record`: a deadlock, a serialization failure, an aborted transaction; nothing of the
+   * write was kept), also for a write with a revision, since the abort says nothing about the
+   * record. After the last try the error comes out as it is: a `RevisionConflictError`, or the
+   * `StoreAbortedError` with the driver's error as its cause. Never inside a transaction of the
+   * call (`_conflictRetries`): the caller owns it.
    */
   private _retried<R>(
-    id: string | number,
+    id: string | number | undefined,
     isConditional: boolean,
     message: string,
     once: () => Promise<R>,
@@ -7734,14 +7799,14 @@ export abstract class Repo<
       maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
       jitter: 'full',
       isRetryable: (e) =>
-        storeAborts.is(e) || (!isConditional && e instanceof RevisionConflictError),
+        e instanceof StoreAbortedError || (!isConditional && e instanceof RevisionConflictError),
       onRetry: ({ attempt, delayMs, error }) => {
         log.debug(message, {
           entity: this.definition.fqn,
           id,
           attempt,
           delayMs,
-          isAbort: storeAborts.is(error),
+          isAbort: error instanceof StoreAbortedError,
         });
       },
     });

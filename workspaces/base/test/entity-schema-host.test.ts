@@ -1,12 +1,20 @@
 import { afterEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, developerWarnings, Field, type DeveloperError, type HookCall } from '@leyyo/core';
+import {
+  config,
+  connections,
+  developerWarnings,
+  Field,
+  testResets,
+  type DeveloperError,
+  type HookCall,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import { Entity, entitySchema, EntitySchemaHost, repositories } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
-import { recordStores } from '@leyyo/record';
+import { recordStores, RecordStoreHost } from '@leyyo/record';
 import { SqliteRecordStore } from '@leyyo/record-sqlite';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 
@@ -20,6 +28,12 @@ class Room {
 
 @Entity('test.schemahost.Booking', { mode: 'current' })
 class Booking {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
+@Entity('test.schemahost.Invoice', { mode: 'current' })
+class Invoice {
   @Field('leyyo.core.PlainText')
   id!: string;
 }
@@ -42,6 +56,14 @@ async function openStore(name: string): Promise<SqlSqlite> {
   const database = SqlSqlite.create(`schema-host-${name}`).configure({ file: ':memory:' }).attach();
   await database.connect();
   await SqliteRecordStore.create(name).database(database).attach().connect();
+  return database;
+}
+
+/** Attaches a SQLite database in memory as a record store and opens neither the store. */
+async function attachStore(name: string): Promise<SqlSqlite> {
+  const database = SqlSqlite.create(`schema-late-${name}`).configure({ file: ':memory:' }).attach();
+  await database.connect();
+  SqliteRecordStore.create(name).database(database).attach();
   return database;
 }
 
@@ -142,6 +164,55 @@ describe('the schema at start', () => {
         await database.close();
       }
       recordStores.$testReset();
+    }
+  });
+
+  test('[entity-t1088] a record store nobody connects, attached after the record host opened the stores, is opened by the record host and gets its schema in the late pass; a pass that comes before the open ended waits for it', async () => {
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ DEPLOY_ENV: 'test', CONNECTIONS_START_TRIES: '1' }, 'env')],
+    });
+    const databases = [await attachStore('main')];
+    await CacheMemory.create('main').configure({ prefix: 'schema-host' }).attach().connect();
+    const records = new RecordStoreHost();
+    const host = new EntitySchemaHost();
+    try {
+      repoOf(Room, { collection: 'rooms', ids: 'given' });
+      const bookings = repoOf(Booking, { collection: 'bookings', store: 'archive', ids: 'given' });
+      const invoices = repoOf(Invoice, { collection: 'invoices', store: 'ledger', ids: 'given' });
+      // Bootstrap, in the order of the lifecycle: the stores open, then the schema is made.
+      await records.connect();
+      await host.apply();
+      assert.equal(await hasCollection('main', 'rooms'), true);
+      // A later hook only attaches the archive: the record host opens it, the pass at ready
+      // (after the record host's) makes its schema.
+      databases.push(await attachStore('archive'));
+      await records.connectLate(callOf('ready'));
+      assert.equal(recordStores.get('archive').isConnected, true);
+      await host.applyLate(callOf('ready'));
+      assert.equal(await hasCollection('archive', 'bookings'), true);
+      await bookings.insert({ id: 'b1' });
+      assert.equal((await bookings.get('b1'))['id'], 'b1');
+      // A ready hook attaches the ledger; the last pass runs before anyone waited for its open.
+      databases.push(await attachStore('ledger'));
+      await host.applyLate(callOf('verify'));
+      assert.equal(recordStores.get('ledger').isConnected, true);
+      assert.equal(await hasCollection('ledger', 'invoices'), true);
+      await records.connectLate(callOf('verify'));
+      await invoices.insert({ id: 'i1' });
+      assert.equal(entitySchema.isStarting, false);
+    } finally {
+      await records.close();
+      entitySchema.$testReset();
+      repositories.$testReset();
+      await cache.find('main')?.close();
+      cache.$testReset();
+      for (const database of databases) {
+        await database.close();
+      }
+      recordStores.$testReset();
+      connections.$testReset();
+      await testResets.$testRun();
     }
   });
 });

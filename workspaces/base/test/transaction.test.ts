@@ -87,15 +87,26 @@ let notes: Repo<Note>;
 let sequence = 0;
 const nextId = (prefix: string): string => `${prefix}-${String(++sequence)}`;
 
-/** The lifecycle events of the orders waiting in the outbox, as `<event>:<id>`, oldest first. */
+/**
+ * The lifecycle events of the orders waiting in the outbox, as `<event>:<id>`, oldest first. The
+ * events of one transaction may share their millisecond, and a store ends such a tie by the key
+ * of the event, which is random (record 0.1.19; a database never promised an order there): the
+ * events of a record follow their revision and their place in the write, as the relay sends them,
+ * and the records of one millisecond follow their ids, which the tests number.
+ */
 async function orderEvents(): Promise<string[]> {
-  const records = await recordStores
-    .get()
-    .collection('outbox')
-    .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
+  const records = await recordStores.get().collection('outbox').find({ isConsistent: true });
+  const idOf = (e: OutboxEvent): string => (e.data as EntityEventData).id;
   const events: EntityEvent[] = ['record-created', 'record-updated'];
   return records
     .map((r) => r.value as unknown as OutboxEvent)
+    .sort(
+      (x, y) =>
+        x.createdAt.localeCompare(y.createdAt) ||
+        idOf(x).localeCompare(idOf(y), 'en', { numeric: true }) ||
+        x.revision - y.revision ||
+        x.seq - y.seq,
+    )
     .flatMap((e) =>
       events
         .filter((name) => e.topic === entityNames.eventTopic(ORDER, name))

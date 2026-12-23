@@ -1047,13 +1047,11 @@ of a document store (Firestore `ABORTED`, a transaction conflict of DynamoDB or 
   tries are those of `RevisionSettings`; after the last one the driver's error comes out as it is,
   never dressed as a `RevisionConflictError` (the record did not change). Inside a transaction of
   the call nothing is tried again, as before (`_conflictRetries`).
-- The abort is told by the name of its class under `ConflictError` (`storeAborts`,
-  `store-aborts.ts`): `@leyyo/entity` depends on no database package, `@leyyo/sql` is no peer of
-  it, and the record layer has no error of its own for an abort. A `StoreAbortedError` of
-  `@leyyo/record`, mapped by its SQL and document bases, would replace the names: for
-  leyyo/record-mono.
-- Not tried again: `insert` (its id and its hooks are the caller's to repeat), the bulk jobs of the
-  worker (the broker or the relay delivers their event again) and `repositories.transaction`.
+- The abort was told by the name of its class under `ConflictError` (`storeAborts`,
+  `store-aborts.ts`) until 2026-12-24: `@leyyo/entity` depends on no database package, and the
+  record layer had no error of its own for an abort. Now it has one (11.7).
+- Not tried again then: `insert` and the bulk jobs of the worker (changed on 2026-12-24, 11.7);
+  `repositories.transaction` never is.
 - entity-t1082 to entity-t1084 on a store that throws the drivers' errors (the memory store and
   the store of the run): `update`, `change`, `merge`, `patch`, `trash` and `remove` land after two
   aborts, in and outside a transaction of the store, with and without a revision; bounded by
@@ -1062,6 +1060,53 @@ of a document store (Firestore `ABORTED`, a transaction conflict of DynamoDB or 
   its second only once both hold their first, so no wait of the test decides the order; the
   database stops one (PostgreSQL after its `deadlock_timeout`, 1 s; MySQL at once), which runs
   again and lands after the other. Before the fix the stopped one failed with `SqlDeadlockError`.
+
+### 11.7 `StoreAbortedError`, and the abort of an insert and of a bulk job (2026-12-24)
+
+common-2070; decided by proposal (2026-12-24), by the session that works the todo, not by the
+user yet.
+
+- **One class instead of two names.** `@leyyo/record` maps its drivers' aborts to
+  `StoreAbortedError` (409; `SqlRecordStore.mapError` for `SqlDeadlockError`, `DocumentErrors.map`
+  for `DocumentConflictError`; the driver's error is the cause). `@leyyo/entity` depends on
+  `@leyyo/record` (a peer), so the loop asks `instanceof StoreAbortedError`; `store-aborts.ts`
+  and the check by class name are gone, with no branch for an older record layer. An older
+  `@leyyo/record`, `@leyyo/record-sql` or `@leyyo/record-document` hands the driver's error on
+  unmapped, which is then not tried again: the floors of the three rise with this change. After
+  the last try the `StoreAbortedError` comes out, the driver's error in its causes.
+- **`insert` is tried again.** An abort kept nothing of the insert: not the record, not its key
+  documents of unique fields, not the events of its transaction. So the same insert runs again,
+  bounded by `RevisionSettings` like `update`.
+  - The id is made once, outside the tries (`_newId` behind a value kept by `insert`): a UUID
+    stays the same, and a counter gives one number, never one per try. A try the store stopped
+    while the counter itself was read made no id and asks again.
+  - Hooks as `update` has them: `_updateOnce` runs `beforeUpdate` on every try, so
+    `_insertOnce` runs `beforeInsert`, the observers' and the work `alongside` on every try, on a
+    record built again from the input. `afterInsert`, the cache work and the after-commit work
+    run once, after the write that landed, outside the tries: an abort raised by an after hook's
+    own write never inserts the record a second time.
+  - Never inside `repositories.transaction` (`_conflictRetries` is 0 there): the caller owns it.
+- **The bulk jobs are tried again per record.** A job writes each record in a write or a
+  transaction of its own, so "a batch" of a job is one record: `_handled` runs the handling of a
+  record again after an abort, with the same bound and waits, in `_bulk` (`purgeTrash`,
+  `cascadeOwners`, `markOwners`, `refreshRefs`, `upgradeStored`, `fillExchange`, `fillRollups`),
+  in `_page` (`encryptStored`, `reindex`) and in `refreshRollups`. After the last try the abort
+  ends the job: what it did stays done, and the place of a paged job (`BulkOptions.progress`) is
+  the record before the stopped one, since it moves only after a record was handled; the next
+  run starts at the stopped record. `updateMany` runs `update`, which has the loop already.
+- Tests: entity-t1089 (an insert stopped twice lands under one id: outside a transaction, in one
+  stopped before and after its work, a counter number made once, `beforeInsert` three times and
+  `afterInsert` once), entity-t1090 (the event of each stopped try is rolled back with it: one
+  event after the try that landed; bounded; a transaction of the call runs once), entity-t1091
+  (`purgeTrash`: stopped records handled again; stopped for good, the job ends with the abort and
+  the next run takes the rest), entity-t1092 (`encryptStored` with a progress), and entity-t1085
+  on real PostgreSQL and MySQL, now with two inserts in a real deadlock: each wrote its record
+  and its event before it asked for its second lock, the database rolled the stopped one back,
+  and one event per record is left.
+- Left: an abort is not provoked on SQL Server, Oracle, Couchbase, Cosmos DB, Firestore and
+  DynamoDB (their mapping is the shared one). MongoDB's server-side write conflict never comes
+  out (its driver runs the transaction again); should it, `@leyyo/document-mongodb` would have
+  to map it to `DocumentConflictError` first.
 
 ## 12. Record stores
 

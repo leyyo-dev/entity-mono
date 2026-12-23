@@ -26,6 +26,7 @@ import {
   FilterFieldError,
   Repo,
   repositories,
+  RevisionSettings,
   Unique,
   WorkerStoppedError,
   type BulkProgress,
@@ -33,7 +34,7 @@ import {
   type EntityEventData,
 } from '@leyyo/entity';
 import type { FilterRequest } from '@leyyo/entity-types';
-import { recordStores, StoreCollection } from '@leyyo/record';
+import { recordStores, StoreAbortedError, StoreCollection } from '@leyyo/record';
 import { repoOf } from '@leyyo/entity/testing';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
@@ -621,6 +622,55 @@ describe('protecting stored clear values', () => {
     assert.equal(stored(first)['iban'], 'TR-1');
     // Without a progress a run starts at the first record.
     assert.equal(await patients.encryptStored(), 1);
+  });
+
+  test('[entity-t1092] encryptStored handles a record the store aborted again; one it aborts every time ends the run with the abort and leaves the progress before it, so the next run starts there', async () => {
+    settings.$testSet(RevisionSettings, {
+      conflictRetries: 2,
+      retryDelayMs: 0,
+      maxRetryDelayMs: 0,
+    });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+      settings.$testReset();
+    });
+    const abort = (): StoreAbortedError =>
+      new StoreAbortedError({ connection: 'main', driver: 'memory', op: 'transaction' });
+    const ids = [
+      await clear('Ada', { iban: 'TR-1' }),
+      await clear('Bob', { iban: 'TR-2' }),
+      await clear('Cem', { iban: 'TR-3' }),
+    ].sort();
+    const [first, second] = ids;
+    assert.ok(first !== undefined && second !== undefined);
+    const inner = store.transaction.bind(store);
+    // The second record's transaction is stopped every time: the first try and two more.
+    let asked = 0;
+    vi.spyOn(store, 'transaction').mockImplementation((work) =>
+      ++asked >= 2 ? Promise.reject(abort()) : inner(work),
+    );
+    const progress: BulkProgress = { count: 0 };
+    const stopped = await testTool.rejectionOf(patients.encryptStored({ batchSize: 2, progress }));
+    assert.ok(stopped instanceof StoreAbortedError);
+    assert.equal(asked, 4);
+    assert.equal(progress.count, 1);
+    const place = JSON.stringify(progress.after);
+    assert.ok(place.includes(first) && !place.includes(second));
+    assert.equal(
+      ids.filter((id) => String(stored(id)['iban']).startsWith('TR-')).length,
+      2,
+      'one record protected, two left',
+    );
+    vi.restoreAllMocks();
+    // The next run starts at the stopped record; this time its transaction is stopped once only.
+    asked = 0;
+    vi.spyOn(store, 'transaction').mockImplementation((work) =>
+      ++asked === 1 ? Promise.reject(abort()) : inner(work),
+    );
+    assert.equal(await patients.encryptStored({ batchSize: 2, progress }), 2);
+    assert.equal(asked, 3);
+    assert.equal(progress.count, 3);
+    assert.equal(ids.filter((id) => String(stored(id)['iban']).startsWith('TR-')).length, 0);
   });
 
   test('[entity-t1070] a worker never started protects at its ticks (a platform cron); an entity done is not read again, and a started worker on Node.js leaves it to the job of its start', async () => {

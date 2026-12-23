@@ -7,14 +7,17 @@ import { DocumentConflictError } from '@leyyo/document';
 import {
   Entity,
   entityContext,
+  Repo,
   repositories,
   RevisionConflictError,
   RevisionSettings,
-  type Repo,
+  WorkerStoppedError,
+  type OutboxEvent,
 } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
 import {
   recordStores,
+  StoreAbortedError,
   StoreCollection,
   type RecordStore,
   type StoreTransaction,
@@ -26,7 +29,8 @@ import { openStores } from './stores.ts';
 // one of two transactions that wait for each other (a deadlock, a serialization failure, an
 // aborted transaction); the drivers report it as `SqlDeadlockError` (PostgreSQL 40001 and 40P01,
 // MySQL 1213, SQL Server 1205) or `DocumentConflictError` (Firestore ABORTED, a DynamoDB
-// transaction conflict). On the memory store, or on the server whose keys are set.
+// transaction conflict), and the record store hands it on as `StoreAbortedError` with the
+// driver's error as its cause. On the memory store, or on the server whose keys are set.
 @Entity('test.abort.Seat', { mode: 'current', softDelete: true })
 class Seat {
   @Field('leyyo.core.PlainText')
@@ -44,16 +48,56 @@ const isLocking =
   (testTool.envOf('SQL_POSTGRES')['host'] !== undefined ||
     testTool.envOf('SQL_MYSQL')['host'] !== undefined);
 
+// The tickets of the box office: numbered by a counter, checked and counted by hooks.
+@Entity('test.abort.Ticket', { mode: 'current', softDelete: true })
+class Ticket {
+  @Field('leyyo.core.Integer')
+  id!: number;
+  @Field('leyyo.core.PlainText')
+  seat!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  stamp?: string;
+}
+
+class TicketRepo extends Repo<Ticket> {
+  befores = 0;
+  afters = 0;
+
+  constructor() {
+    super(Ticket, { collection: 'tickets', ids: 'counter' });
+  }
+
+  protected override beforeInsert(record: Ticket): void {
+    this.befores++;
+    record.stamp = `printed-${String(this.befores)}`;
+  }
+
+  protected override afterInsert(): void {
+    this.afters++;
+  }
+}
+
 let seats: Repo;
+let tickets: TicketRepo;
 let store: RecordStore;
 let closeStores: () => Promise<void>;
 let sequence = 0;
 const nextId = (): string => `s-${String(++sequence)}`;
 
-/** The abort of a SQL database, as its driver reports it. */
-const deadlock = (): BaseError => new SqlDeadlockError({ database: 'main', op: 'transaction' });
-/** The abort of a document store, as its driver reports it. */
-const aborted = (): BaseError => new DocumentConflictError({ store: 'main', op: 'transaction' });
+/** The abort of a SQL database, as the record store hands its driver's error on. */
+const deadlock = (): BaseError =>
+  StoreAbortedError.from(new SqlDeadlockError({ connection: 'main', op: 'transaction' }), {
+    connection: 'main',
+    driver: 'postgres',
+    op: 'transaction',
+  });
+/** The abort of a document store, the same way. */
+const aborted = (): BaseError =>
+  StoreAbortedError.from(new DocumentConflictError({ connection: 'main', op: 'transaction' }), {
+    connection: 'main',
+    driver: 'firestore',
+    op: 'transaction',
+  });
 
 /**
  * Lets the next `aborts` transactions of the store end in the abort before their work runs, as a
@@ -94,6 +138,54 @@ function abortingReplaces(aborts: number, abort: () => BaseError): { readonly co
   return state;
 }
 
+/** The same for an insert outside a transaction: the next `aborts` inserts of a collection. */
+function abortingInserts(aborts: number, abort: () => BaseError): { readonly count: number } {
+  const state = { count: 0 };
+  let left = aborts;
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the collection as this, below
+  const inner = StoreCollection.prototype.insert;
+  vi.spyOn(StoreCollection.prototype, 'insert').mockImplementation(function (
+    this: StoreCollection,
+    ...args
+  ) {
+    state.count++;
+    if (left > 0) {
+      left--;
+      return Promise.reject(abort());
+    }
+    return inner.apply(this, args);
+  });
+  return state;
+}
+
+/**
+ * Lets the next `aborts` transactions of the store run their work and then end in the abort, as a
+ * database that stops a transaction at its last statement or its commit: all of it is rolled back.
+ */
+function abortingAfterWork(aborts: number, abort: () => BaseError): { readonly count: number } {
+  const inner = store.transaction.bind(store);
+  const state = { count: 0 };
+  let left = aborts;
+  vi.spyOn(store, 'transaction').mockImplementation((work) => {
+    state.count++;
+    if (left <= 0) {
+      return inner(work);
+    }
+    left--;
+    return inner(async (tx) => {
+      await work(tx);
+      throw abort();
+    });
+  });
+  return state;
+}
+
+/** The events waiting in the outbox for a topic. */
+async function waiting(topic: string): Promise<OutboxEvent[]> {
+  const records = await store.collection('outbox').find({ isConsistent: true });
+  return records.map((r) => r.value as unknown as OutboxEvent).filter((e) => e.topic === topic);
+}
+
 /** The rejection of a call. */
 async function rejectionOf(call: Promise<unknown>): Promise<unknown> {
   return call.then(
@@ -103,10 +195,11 @@ async function rejectionOf(call: Promise<unknown>): Promise<unknown> {
 }
 
 beforeAll(async () => {
-  closeStores = await openStores(['seats', 'seat_locks', 'outbox'], 'abort');
+  closeStores = await openStores(['seats', 'seat_locks', 'tickets', 'outbox'], 'abort');
   store = recordStores.get();
   entityContext.use({ client: () => 'box-office', user: () => 'amara-okafor' });
   seats = repoOf(Seat, { collection: 'seats', ids: 'given' });
+  tickets = new TicketRepo();
 }, 180_000);
 
 afterEach(() => {
@@ -185,7 +278,7 @@ describe("a store's own transaction abort in the conflict retry loop", () => {
     assert.equal(stale.count, 0);
   });
 
-  test("[entity-t1084] the tries are bounded by conflictRetries: after the last one the driver's error comes out as it is, and a transaction of the call is never tried again", async () => {
+  test("[entity-t1084] the tries are bounded by conflictRetries: after the last one the store's abort comes out with the driver's error as its cause, and a transaction of the call is never tried again", async () => {
     settings.$testSet(RevisionSettings, {
       conflictRetries: 3,
       retryDelayMs: 0,
@@ -196,9 +289,11 @@ describe("a store's own transaction abort in the conflict retry loop", () => {
     for (const abort of [deadlock, aborted]) {
       const tries = abortingReplaces(Number.POSITIVE_INFINITY, abort);
       const error = await rejectionOf(seats.update(id, { heldBy: 'never' }));
-      // The first try and three more; the error of the driver, not a revision conflict.
+      // The first try and three more; the abort of the store with the driver's error as its
+      // cause, not a revision conflict.
       assert.equal(tries.count, 4);
-      assert.ok(error instanceof abort().constructor);
+      assert.ok(error instanceof StoreAbortedError);
+      assert.equal(error.$causes[0]?.name, abort().$causes[0]?.name);
       assert.ok(!(error instanceof RevisionConflictError));
       vi.restoreAllMocks();
     }
@@ -222,10 +317,158 @@ describe("a store's own transaction abort in the conflict retry loop", () => {
         await seats.update(id, { heldBy: 'in-transaction' });
       }),
     );
-    assert.ok(error instanceof SqlDeadlockError);
+    assert.ok(error instanceof StoreAbortedError);
     assert.equal(asked, 1);
     assert.equal(writes, 1);
     assert.equal((await seats.get(id))['heldBy'], undefined);
+  });
+});
+
+describe("a store's abort of an insert and of a bulk job", () => {
+  test('[entity-t1089] an insert the store aborts is tried again under the same id: a given id, a counter number made once, beforeInsert on every try and afterInsert once', async () => {
+    settings.$testSet(RevisionSettings, {
+      conflictRetries: 4,
+      retryDelayMs: 0,
+      maxRetryDelayMs: 0,
+    });
+    // One insert, no transaction: the insert itself is stopped twice.
+    const id = nextId();
+    const plain = abortingInserts(2, deadlock);
+    const seat = await seats.insert({ id, row: 'F' });
+    assert.equal(plain.count, 3);
+    assert.equal(seat['id'], id);
+    assert.equal((await seats.get(id))._revision, 1);
+    vi.restoreAllMocks();
+    // In a transaction (work alongside), stopped before its work and after it.
+    const alongside = (): Promise<void> => Promise.resolve();
+    for (const stop of [abortingTransactions, abortingAfterWork]) {
+      const next = nextId();
+      const tries = stop(2, aborted);
+      await seats.insert({ id: next, row: 'F' }, { alongside });
+      assert.equal(tries.count, 3);
+      assert.equal((await seats.get(next))._revision, 1);
+      vi.restoreAllMocks();
+    }
+    // A counter id: three tries, one number; the hook before on each try, the one after once.
+    const before = await tickets.insert({ seat: 'F-1' });
+    tickets.befores = 0;
+    tickets.afters = 0;
+    const counted = abortingInserts(2, deadlock);
+    const ticket = await tickets.insert({ seat: 'F-2' });
+    // Each try inserts the record once (the counter's own document is no insert of the repo).
+    assert.equal(counted.count, 3);
+    assert.equal(ticket.id, before.id + 1);
+    assert.equal(tickets.befores, 3);
+    assert.equal(tickets.afters, 1);
+    assert.equal((await tickets.get(ticket.id)).stamp, 'printed-3');
+    vi.restoreAllMocks();
+    assert.equal((await tickets.insert({ seat: 'F-3' })).id, before.id + 2);
+  });
+
+  test('[entity-t1090] the events and the unique work of an aborted insert are rolled back with it: one record and one event after the try that landed; the tries are bounded and a transaction of the call is never tried again', async () => {
+    settings.$testSet(RevisionSettings, {
+      conflictRetries: 2,
+      retryDelayMs: 0,
+      maxRetryDelayMs: 0,
+    });
+    const topic = 'velo.hall.seat-added';
+    const id = nextId();
+    // Each aborted transaction wrote the record and its event before the store stopped it.
+    const tries = abortingAfterWork(2, deadlock);
+    await seats.insert({ id, row: 'G' }, { events: [{ topic, data: { id } }] });
+    assert.equal(tries.count, 3);
+    vi.restoreAllMocks();
+    const events = (await waiting(topic)).filter((e) => (e.data as { id?: string }).id === id);
+    assert.equal(events.length, 1);
+    assert.equal((await seats.get(id))._revision, 1);
+    // Bounded: the first try and two more, then the abort; no record and no event stay.
+    const lost = nextId();
+    const always = abortingAfterWork(Number.POSITIVE_INFINITY, deadlock);
+    const error = await rejectionOf(
+      seats.insert({ id: lost, row: 'G' }, { events: [{ topic, data: { id: lost } }] }),
+    );
+    assert.equal(always.count, 3);
+    assert.ok(error instanceof StoreAbortedError);
+    assert.ok(error.$causes[0] instanceof SqlDeadlockError);
+    vi.restoreAllMocks();
+    assert.equal(await seats.find(lost), undefined);
+    assert.equal(
+      (await waiting(topic)).filter((e) => (e.data as { id?: string }).id === lost).length,
+      0,
+    );
+    // Inside a transaction of the call the insert runs once: the caller owns the transaction.
+    const inner = store.transaction.bind(store);
+    let asked = 0;
+    let writes = 0;
+    vi.spyOn(store, 'transaction').mockImplementation(async (work) => {
+      asked++;
+      await inner(async (tx) => {
+        await work(tx);
+        throw deadlock();
+      });
+      return undefined;
+    });
+    const refused = await rejectionOf(
+      repositories.transaction(async () => {
+        writes++;
+        await seats.insert({ id: lost, row: 'G' });
+      }),
+    );
+    assert.ok(refused instanceof StoreAbortedError);
+    assert.equal(asked, 1);
+    assert.equal(writes, 1);
+    vi.restoreAllMocks();
+    assert.equal(await seats.find(lost), undefined);
+  });
+
+  test('[entity-t1091] a bulk job handles a record the store aborted again, bounded by conflictRetries; after the last try the job ends with the abort, what it did stays done and the stopped record is left for the next run', async () => {
+    settings.$testSet(RevisionSettings, {
+      conflictRetries: 2,
+      retryDelayMs: 0,
+      maxRetryDelayMs: 0,
+    });
+    const soon = new Date(Date.now() + 60_000);
+    const rowOf = (row: string): Promise<number> =>
+      store
+        .collection('seats')
+        .count([{ path: 'row', op: 'eq', values: [row] }], { isConsistent: true });
+    // What the tests before left in the trash.
+    await seats.purgeTrash(soon);
+    const kept: string[] = [];
+    for (const row of ['H', 'H', 'H', 'I', 'I', 'I']) {
+      const id = nextId();
+      await seats.insert({ id, row });
+      if (row === 'H') {
+        await seats.trash(id);
+      } else {
+        kept.push(id);
+      }
+    }
+    // The purge removes each record in a transaction of its own: two of them are stopped once.
+    const transient = abortingTransactions(2, deadlock);
+    assert.equal(await seats.purgeTrash(soon, { batchSize: 2 }), 3);
+    assert.equal(transient.count, 5);
+    vi.restoreAllMocks();
+    assert.equal(await rowOf('H'), 0);
+    // Stopped for good at its second record: the first one stays done, the job ends in the abort.
+    for (const id of kept) {
+      await seats.trash(id);
+    }
+    const inner = store.transaction.bind(store);
+    let asked = 0;
+    vi.spyOn(store, 'transaction').mockImplementation((work) =>
+      ++asked >= 2 ? Promise.reject(aborted()) : inner(work),
+    );
+    const stopped = await rejectionOf(seats.purgeTrash(soon, { batchSize: 1 }));
+    assert.ok(stopped instanceof StoreAbortedError);
+    assert.ok(!(stopped instanceof WorkerStoppedError));
+    // One purge landed; the second record was tried three times (the first try and two more).
+    assert.equal(asked, 4);
+    vi.restoreAllMocks();
+    assert.equal(await rowOf('I'), 2);
+    // The next run handles what was left.
+    assert.equal(await seats.purgeTrash(soon, { batchSize: 1 }), 2);
+    assert.equal(await rowOf('I'), 0);
   });
 });
 
@@ -233,23 +476,23 @@ describe("a store's own transaction abort in the conflict retry loop", () => {
 // (PostgreSQL 40P01 after its deadlock timeout, MySQL 1213 at once). No wait of the test decides
 // the order: each writer takes its second lock only once both hold their first.
 describe.skipIf(!isLocking)('a real deadlock', () => {
-  test('[entity-t1085] the writer the database stopped is tried again and lands after the other one', async () => {
-    const locks = store.collection('seat_locks');
-    await locks.insert('left', { id: 'left' });
-    await locks.insert('right', { id: 'right' });
-    const first = nextId();
-    const second = nextId();
-    await seats.insert({ id: first, row: 'E' });
-    await seats.insert({ id: second, row: 'E' });
+  /**
+   * The work alongside of two writers that cross: each locks its first record, waits until both
+   * hold theirs, then asks for the other's. `runs` counts how often the work ran.
+   */
+  function crossing(locks: StoreCollection): {
+    readonly runs: () => number;
+    readonly locking: (one: string, other: string) => (tx: StoreTransaction) => Promise<void>;
+  } {
     let arrived = 0;
     let runs = 0;
     let open: () => void = () => undefined;
     const both = new Promise<void>((resolve) => {
       open = resolve;
     });
-    const locking =
-      (one: string, other: string) =>
-      async (tx: StoreTransaction): Promise<void> => {
+    return {
+      runs: () => runs,
+      locking: (one, other) => async (tx) => {
         runs++;
         await tx.get(locks, one);
         if (++arrived >= 2) {
@@ -257,7 +500,18 @@ describe.skipIf(!isLocking)('a real deadlock', () => {
         }
         await both;
         await tx.get(locks, other);
-      };
+      },
+    };
+  }
+
+  test('[entity-t1085] the writer the database stopped is tried again and lands after the other one: two updates, then two inserts whose events are rolled back with the stopped one', async () => {
+    const locks = store.collection('seat_locks');
+    await locks.insert('left', { id: 'left' });
+    await locks.insert('right', { id: 'right' });
+    const first = nextId();
+    const second = nextId();
+    await seats.insert({ id: first, row: 'E' });
+    await seats.insert({ id: second, row: 'E' });
     const deadlocks: unknown[] = [];
     const inner = store.transaction.bind(store);
     vi.spyOn(store, 'transaction').mockImplementation((work) =>
@@ -266,17 +520,55 @@ describe.skipIf(!isLocking)('a real deadlock', () => {
         throw e;
       }),
     );
+    const updates = crossing(locks);
     const [a, b] = await Promise.all([
-      seats.update(first, { heldBy: 'left-first' }, { alongside: locking('left', 'right') }),
-      seats.update(second, { heldBy: 'right-first' }, { alongside: locking('right', 'left') }),
+      seats.update(
+        first,
+        { heldBy: 'left-first' },
+        { alongside: updates.locking('left', 'right') },
+      ),
+      seats.update(
+        second,
+        { heldBy: 'right-first' },
+        { alongside: updates.locking('right', 'left') },
+      ),
     ]);
     assert.equal(a['heldBy'], 'left-first');
     assert.equal(b['heldBy'], 'right-first');
     // One writer was stopped once, by the database's own deadlock error, and ran again.
     assert.equal(deadlocks.length, 1);
-    assert.ok(deadlocks[0] instanceof SqlDeadlockError);
-    assert.equal(runs, 3);
+    assert.ok(deadlocks[0] instanceof StoreAbortedError);
+    assert.ok(deadlocks[0].$causes[0] instanceof SqlDeadlockError);
+    assert.equal(updates.runs(), 3);
     assert.equal((await seats.get(first))._revision, 2);
     assert.equal((await seats.get(second))._revision, 2);
+    // Two inserts the same way: each wrote its record and its event before it asked for its
+    // second lock, so the stopped one had both written when the database rolled it back.
+    const topic = 'velo.hall.seat-added';
+    const third = nextId();
+    const fourth = nextId();
+    const inserts = crossing(locks);
+    const [c, d] = await Promise.all([
+      seats.insert(
+        { id: third, row: 'E' },
+        { events: [{ topic, data: { id: third } }], alongside: inserts.locking('left', 'right') },
+      ),
+      seats.insert(
+        { id: fourth, row: 'E' },
+        { events: [{ topic, data: { id: fourth } }], alongside: inserts.locking('right', 'left') },
+      ),
+    ]);
+    assert.equal(c['id'], third);
+    assert.equal(d['id'], fourth);
+    assert.equal(deadlocks.length, 2);
+    assert.ok(deadlocks[1] instanceof StoreAbortedError);
+    assert.ok(deadlocks[1].$causes[0] instanceof SqlDeadlockError);
+    assert.equal(inserts.runs(), 3);
+    assert.equal((await seats.get(third))._revision, 1);
+    assert.equal((await seats.get(fourth))._revision, 1);
+    // One event per seat: the event of the stopped try went with its transaction.
+    const added = (await waiting(topic)).map((e) => (e.data as { id?: string }).id);
+    assert.equal(added.filter((id) => id === third).length, 1);
+    assert.equal(added.filter((id) => id === fourth).length, 1);
   }, 60_000);
 });

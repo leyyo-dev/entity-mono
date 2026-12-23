@@ -25,7 +25,10 @@ nothing a CI runs needs it.
   `@leyyo/record` (leyyo/record-mono), a peer dependency: the store contract (`RecordStore`,
   `StoreCollection`, `recordStores`), the store lifecycle (`RecordStoreHost`) and one driver per
   database, `@leyyo/record-<database>`. The store layer and its drivers lived here until
-  2026-12-07 (`docs/stores.md` of leyyo/common-mono, section 3.4). `EntityRepoHost` checks the
+  2026-12-07 (`docs/stores.md` of leyyo/common-mono, section 3.4). The repositories tell a
+  store's own abort by `StoreAbortedError` of `@leyyo/record` (design 11.7, 2026-12-24): the
+  record layer that maps it (`@leyyo/record`, `@leyyo/record-sql`, `@leyyo/record-document`) is
+  the floor of the peer and of the drivers the tests run on. `EntityRepoHost` checks the
   repositories before `RecordStoreHost` opens the stores. The cache is `@leyyo/cache` of
   leyyo/cache-mono.
 - `@leyyo/entity-http` builds on `@leyyo/common-http` and `@leyyo/security` (from the registry;

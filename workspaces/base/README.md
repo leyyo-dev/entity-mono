@@ -289,16 +289,25 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   20 concurrent `PATCH`es without a revision all land, the last one winning (nvl-t716, nvl-t719;
   entity-t785). A conflict comes out only after the last try. A write with a revision is never
   tried again for a conflict: a stale one is 409 at once (entity-t786).
-  The store's own abort of a write is tried again the same way, with or without a revision: a
-  deadlock or a serialization failure of a SQL database (`SqlDeadlockError` of `@leyyo/sql`:
-  PostgreSQL 40001 and 40P01, MySQL 1213, SQL Server 1205, Oracle ORA-00060) and an aborted
-  transaction of a document store (`DocumentConflictError` of `@leyyo/document`: Firestore
-  `ABORTED`, a transaction conflict of DynamoDB or Cosmos DB). The database wrote nothing and says
+  The store's own abort of a write is tried again the same way, with or without a revision:
+  `StoreAbortedError` of `@leyyo/record`, a deadlock or a serialization failure of a SQL database
+  (PostgreSQL 40001 and 40P01, MySQL 1213 and 1205, SQL Server 1205 and 3960, Oracle ORA-00060
+  and ORA-08177) or an aborted transaction of a document store (Firestore `ABORTED`, a
+  transaction conflict of DynamoDB or Cosmos DB). The database kept nothing of the write and says
   nothing about the record, so `update`, `change`, `merge`, `patch`, `replace`, `trash` and
-  `remove` run again, up to `conflictRetries` more times; after the last try the driver's error
-  comes out as it is, a 409 (entity-t1082 to entity-t1084; two writers in a real deadlock on
-  PostgreSQL and MySQL both land, entity-t1085). An `insert` and a transaction of the call
-  (`repositories.transaction`) are not tried again: the caller decides.
+  `remove` run again, up to `conflictRetries` more times; after the last try the
+  `StoreAbortedError` comes out, a 409 with the driver's error as its cause (entity-t1082 to
+  entity-t1084; two writers in a real deadlock on PostgreSQL and MySQL both land, entity-t1085).
+  An `insert` is tried again too: under the same id (made once, a counter's number too), with
+  `beforeInsert` and the work `alongside` on every try, as `beforeUpdate` runs on every try of an
+  update, and `afterInsert` once; the record, its unique keys and the events of a stopped try
+  were rolled back together, so one record and one event stay (entity-t1089, entity-t1090). A
+  bulk job (`purgeTrash`, `encryptStored`, `reindex`, the cascade, the ref and rollup jobs of
+  `EntityWorker`) handles a stopped record again the same way; after the last try the job ends
+  with the abort, what it did stays done and a paged job's `progress` stays before the stopped
+  record (entity-t1091, entity-t1092). A transaction of the call (`repositories.transaction`) is
+  never tried again: the caller decides. It needs `@leyyo/record`, `@leyyo/record-sql` and
+  `@leyyo/record-document` of the versions that know `StoreAbortedError`.
   `trash` and `remove` without a revision are tried the same way when another write changed the
   record in the store's transaction (a write conflict of MongoDB, the store's CAS); with a
   revision such a conflict is `RevisionConflictError` at once (entity-t883).

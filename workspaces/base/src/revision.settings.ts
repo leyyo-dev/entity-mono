@@ -9,11 +9,12 @@ import { Field, Settings } from '@leyyo/core';
  * A write that names its revision is never tried again for a conflict: it fails at once with
  * `RevisionConflictError` (409).
  *
- * The same tries hold for the store's own abort of a write (a deadlock, a serialization failure,
- * an aborted transaction: `SqlDeadlockError` of `@leyyo/sql`, `DocumentConflictError` of
- * `@leyyo/document`), with or without a revision: the database wrote nothing and says nothing
- * about the record, so the same write is tried again; after the last try the driver's error
- * comes out as it is (409). Never inside a transaction of the call (`repositories.transaction`).
+ * The same tries hold for the store's own abort of a write (`StoreAbortedError` of
+ * `@leyyo/record`: a deadlock, a serialization failure, an aborted transaction), with or without
+ * a revision: the database kept nothing and says nothing about the record, so the same write is
+ * tried again, an `insert` and each record of a bulk job too; after the last try the
+ * `StoreAbortedError` comes out (409). Never inside a transaction of the call
+ * (`repositories.transaction`).
  */
 @Settings('leyyo.entity.RevisionSettings')
 export class RevisionSettings {

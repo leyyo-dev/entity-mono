@@ -72,12 +72,19 @@ let branch = istanbul?.id ?? 'velo-istanbul';
 let bikes: Repo;
 let tickets: Repo;
 
-/** The events waiting in the outbox, oldest first. */
+/** The events waiting in the outbox, oldest first, in the order of the relay. */
 async function waiting(): Promise<OutboxEvent[]> {
   const records = await recordStores
     .get()
     .collection('outbox')
-    .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
+    .find({
+      orderBy: [
+        { path: 'createdAt', direction: 'asc' },
+        { path: 'revision', direction: 'asc' },
+        { path: 'seq', direction: 'asc' },
+      ],
+      isConsistent: true,
+    });
   return records.map((r) => r.value as unknown as OutboxEvent);
 }
 

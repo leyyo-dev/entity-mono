@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.136 (2026-12-24)
+
+an insert and each record of a bulk job are tried again after a store's abort; StoreAbortedError of @leyyo/record replaces the check by name (common-2070)
+
 ## 2.0.135 (2026-12-23)
 
 a store's own abort is tried again by the conflict loop; a call event without its outbox collection is a clear developer error; the schema host makes a late pass (common-2070, record-39)
