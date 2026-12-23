@@ -1,0 +1,20 @@
+{
+  "runs": [
+    {
+      "package": "@leyyo/entity",
+      "target": "Meilisearch (getmeili/meilisearch:latest)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 1
+    },
+    {
+      "package": "@leyyo/entity-clickhouse",
+      "target": "ClickHouse 25.8 (clickhouse/clickhouse-server:25.8)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "fail",
+      "tests": 35
+    }
+  ]
+}
