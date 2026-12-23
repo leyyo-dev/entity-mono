@@ -7,6 +7,7 @@ import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import {
   Entity,
+  entities,
   entityContext,
   entityNames,
   entitySchema,
@@ -110,6 +111,9 @@ async function clearOutbox(): Promise<void> {
 }
 
 beforeAll(async () => {
+  // A reader of the lifecycle events, as an application attaches one: without it no write
+  // leaves one (prd.11).
+  entities.hook({ lifecycle: {} });
   await MemoryRecordStore.create().attach().connect();
   await MemoryRecordStore.create('other').attach().connect();
   await CacheMemory.create('main').configure({ prefix: 'tx' }).attach().connect();
@@ -127,6 +131,7 @@ beforeEach(async () => {
 });
 
 afterAll(() => {
+  entities.$testReset();
   recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();

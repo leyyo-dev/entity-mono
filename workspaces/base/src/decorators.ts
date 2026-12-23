@@ -591,7 +591,12 @@ export const Sortable = sortableDef.factory((): UniversalDecorator => {
     }
   };
 });
-/** Changes of the field are recorded in the history. */
+/**
+ * The values of the field go with the lifecycle events of its record (`record-created`,
+ * `record-updated`) to a reader that keeps a history (`entities.hook({ lifecycle: { hasValues:
+ * true } })`); a `@Pii` or `@Encrypted` one protected. Without such a reader it has no effect:
+ * nothing is copied, protected or written for it.
+ */
 export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
 /**
  * The field is sent by a list that names no fields (`fields` of the leyyo rule `pag.2.3`): the

@@ -151,6 +151,8 @@ export {
   EVENT_ID_HEADER,
   ENTITY_TOPICS,
   type EntityEventData,
+  type EntityLifecycleNeed,
+  type LifecycleEvent,
   type HistoryValue,
   type ExchangeEventData,
   type FileChange,

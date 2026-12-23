@@ -16,6 +16,7 @@ import { cache } from '@leyyo/cache';
 import { recordStores, type StoreCollection } from '@leyyo/record';
 import {
   Entity,
+  entities,
   entityContext,
   EntityObserver,
   Repo,
@@ -176,6 +177,9 @@ const names = (): string[] => heard.map((h) => h.at);
 const find = (at: string): Heard | undefined => heard.find((h) => h.at === at);
 
 beforeAll(async () => {
+  // A reader of the lifecycle events, as an application attaches one: without it no write
+  // leaves one (prd.11).
+  entities.hook({ lifecycle: {} });
   closeStores = await openStores(['tickets', 'trashes', 'outbox', 'hook_marks'], 'hooks');
   entityContext.use({ user: () => 'u1' });
   tickets = new TicketRepo();
@@ -191,6 +195,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  entities.$testReset();
   await closeStores();
   recordStores.$testReset();
   cache.$testReset();

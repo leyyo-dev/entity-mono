@@ -186,7 +186,7 @@ stripeCustomerId!: string;
   };
   ```
 - An event keeps the correlation id of the call that wrote it (`correlationId` of its outbox row);
-  the relay sends it in a context of that id, so the history and the other services see the
+  the relay sends it in a context of that id, so the readers of the event see the
   request that made the change, and with its own id as the `event-id` header (`EVENT_ID_HEADER`).
   A delete or ref event that misses a value of its entity's isolation is skipped with a
   warning: its jobs would reach the owners of every tenant.
@@ -213,11 +213,17 @@ stripeCustomerId!: string;
   the event (entity-t1015). A handler that keeps what it gets drops a second copy by it; one that
   needs no id declares `handle(topic, data)`, and a handler called another way (a hub
   subscription, by hand) gets no `meta`. A handler that is a class
-  of the container (it has `@Inject` fields, `HistoryKeeper` of a service) is taken from it in
+  of the container (it has `@Inject` fields, `ChangeKeeper` of a service) is taken from it in
   `main.ts` with `container.get(...)` of `@leyyo/core`, which builds it with its dependencies;
   `inject()` there throws `leyyo.core.di.no-context` (it works only in field initializers), and
   `registry.get(...)` gives the class's record, not an instance:
-  `EntityOutbox.create().configure({ handlers: [container.get(HistoryKeeper)] }).attach()`.
+  `EntityOutbox.create().configure({ handlers: [container.get(ChangeKeeper)] }).attach()`.
+  A handler of the application that reads lifecycle events says which, or none is written for it:
+  `entities.hook({ lifecycle: { events: ['record-updated'] } }, { models: [RepairTicket] })`
+  (see "Lifecycle events"). The relay itself declares no reader; it is the carrier.
+  `attach()` tells `entitySchema` that the outbox collection is read (`useOutbox`), so the schema
+  step makes it; an application without a relay and without a writer of events gets no outbox
+  collection.
   A message written through the outbox itself (`outboxes.get('main').in(tx)`, `tx` of the record store) goes into the same
   collection.
 - A caller adds events of its own to a write, in the same transaction, keyed by the record's URN
@@ -387,27 +393,57 @@ await comments.list({ where: [{ name: 'parent', op: 'eq', values: ['velo:shop:Or
 
 ## Lifecycle events
 
-Every write of every entity leaves an event in the outbox, in the transaction of the write, on a
-topic of its entity (`entityNames.eventTopic(fqn, event)`): `{entity}.record-created`,
+A write leaves an event in the outbox, in the transaction of the write, on a topic of its entity
+(`entityNames.eventTopic(fqn, event)`), only when something reads it: `{entity}.record-created`,
 `.record-updated`, `.record-trashed`, `.record-recovered` and `.record-removed`
-(`velo.workshop.repair-ticket.record-updated`). A history service (leyyo/history-mono) listens to
-them; keeping the history is not this package's job.
+(`velo.workshop.repair-ticket.record-updated`). Without a reader a write is its record alone: no
+outbox document, nothing compared or copied for one, no transaction opened for one, and no outbox
+collection in the schema (since 2026-12-23; until then every write of every entity left its
+event). Keeping a history is not this package's job: a history consumer the application attaches
+does.
+
+```ts
+// where the application is set up, once: what reads the lifecycle events
+entities.hook({ lifecycle: {} }); // every event of every entity
+entities.hook({ lifecycle: { events: ['record-removed'] } }, { models: [Order] });
+entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); // a history
+```
+
+- Who reads. leyyo's own readers are found by themselves, from what is declared and attached in
+  the process: a relation to the entity with `onDelete: 'mark'` or `'cascade'` (and a polymorphic
+  parent that may name it) and a feed (`@Search` fields with a hook that takes documents, the
+  ClickHouse mirror) turn on `record-trashed`, `record-recovered` and `record-removed`; a stored
+  rollup turns on all five events of the entity it counts. Every other reader is declared with
+  `entities.hook({ lifecycle })`: a consumer of the broker, a handler of the relay, a history
+  consumer, and a reader in another service (an owner that cascades there, a stored rollup there),
+  which the writing service cannot know. `events` names the events (all five when missing),
+  `{ models }` the entities (every entity when missing); needs add up. A transport attached to the
+  entity hooks and an attached `EntityOutbox` declare nothing. `repo.hasLifecycle(event)` says
+  whether an event is written now.
+- A reader attached while the application runs gets the events from then on. The writes made
+  before left none and get none afterwards: a history that starts late first sees an older
+  record as a `record-updated` at its current revision. On a store that makes no collection by
+  itself (the SQL stores) run the schema step again when the first reader appears.
 
 - The data (`EntityEventData`) names the record (`entity`, `id`, `revision`, `isolation`) and says
   when (`at`), who (`by`, `{ user, client, actor, kind, source }`) and whether the repository wrote it on its own
   (`isSystem`: the workers' jobs, cascades, schema upgrades, exchange fills, `encryptStored`,
   the trash purge).
 - `record-updated` names the stored fields that changed (`fields`; the dates, the users and the
-  revision of the write left out); `record-created` and `record-updated` carry the values of the
-  `@InHistory` fields (`values`: `{ status: { before: 'open', after: 'in-progress' } }`).
+  revision of the write left out). For a reader that keeps a history (`hasValues: true`)
+  `record-created` and `record-updated` carry the values of the `@InHistory` fields (`values`:
+  `{ status: { before: 'open', after: 'in-progress' } }`); without such a reader no value is
+  copied or protected and the events carry none.
 - The values of a `@Pii` (of `@leyyo/core`) or `@Encrypted` field go as payloads of
   `@leyyo/protect` (`isProtected: true`). A reader with the key ring builds the purposes as a
   chain: `entity`, `history`, the entity's FQN, the field, then one per isolation value in the
   order of the event (`tenant=t1`; `tenant#sha256=<hex of the value>` when `tenant=<value>` passes
   256 characters): `dataProtection.forPurpose('entity').forPurpose('history').forPurpose(fqn)
-.forPurpose(field).forPurpose('tenant=t1')`. Without data protection such an `@InHistory` field is the
-  developer error `leyyo.entity.history-without-protection` at the repository's first use.
-- One outbox row per record write, written by every path (`insert`, `update`, `replace`,
+.forPurpose(field).forPurpose('tenant=t1')`. With a reader that keeps a history and without data
+  protection such an `@InHistory` field is the developer error
+  `leyyo.entity.history-without-protection`: at the repository's first use, or at the first create
+  or update after a reader attached later. Without such a reader it is no error.
+- One outbox row per event something reads, written by every path (`insert`, `update`, `replace`,
   `upsert`, `setInternal`, the bulk jobs, cascades, `trash`, `recover`, `remove`, `purgeTrash`).
   Consumers subscribe to the topics they need: `EntityWorker`, `EntitySearchFeeder`, the lookup
   listener and the ClickHouse mirror skip `record-created` and `record-updated`.
@@ -416,8 +452,9 @@ them; keeping the history is not this package's job.
 
 ## Transactions and bulk updates
 
-Every write of a record is a transaction of its own (the record, its unique keys, its outbox
-events). `repositories.transaction` puts the writes of several records into one (entity-778):
+A write of a record with unique key documents or outbox events is a transaction of its own (the
+record, its unique keys, its events); a write that is its record alone is one insert, or one
+replace under the CAS it was read with. `repositories.transaction` puts the writes of several records into one (entity-778):
 
 ```ts
 await repositories.transaction(async (tx) => {
@@ -431,7 +468,7 @@ await repositories.transaction(async (tx) => {
   that store makes inside the work joins it, through `tx.of(Entity)` or the repository itself;
   the work's value is returned (entity-t989).
 - All or none: an error the work throws rolls back every write with its unique keys and its
-  outbox events, so no lifecycle event, and no history entry made of one, leaves for a write
+  outbox events, so no lifecycle event, and nothing a reader would keep of one, leaves for a write
   that did not stay (entity-t990). Events leave only after the commit, as always: the relay reads
   the outbox.
 - The `after*` hooks and the cache work of the writes run once the transaction committed, in the
@@ -548,8 +585,8 @@ record as stored (`_revision`, `_trashId`); `afterRemove` the record as it was. 
 threw) and never fails the write; the other hooks still run. `afterUpdate` is not called for an
 update that changed no stored value. An after hook runs in the process of the write and is lost
 with it: work that must not be lost (a mail, a call to another service, a notification) listens
-to the lifecycle events of the entity (`{entity}.record-created`, ...; see "Lifecycle events"),
-which the outbox delivers at least once, or writes its own record with `ctx.alongside` of a
+to the lifecycle events of the entity (`{entity}.record-created`, ...; it declares itself their
+reader, see "Lifecycle events"), which the outbox delivers at least once, or writes its own record with `ctx.alongside` of a
 `before*` hook; a notification goes through the outbox with `ctx.notify` (see "Notifications").
 
 ### Notifications
@@ -855,7 +892,8 @@ activeCount?: number;
 ```
 
 - An insert writes `0` for `count` and `null` otherwise; a write body never sets the field.
-- Every lifecycle event of the counted entity carries `rollupOwners`, the ids its `via` points
+- A stored rollup is a reader of every lifecycle event of the entity it counts, in the service of
+  the rollup. Every lifecycle event of the counted entity carries `rollupOwners`, the ids its `via` points
   to before and after the write. `EntityWorker` hears those topics and computes the rollups of
   those records again, the whole aggregate from the store (`repo.rollupIn`), and writes the ones
   that changed as a system write (`repo.refreshRollups`). A move writes both the old and the new
@@ -869,7 +907,10 @@ activeCount?: number;
   entity-t868): a rollup reads its values from the entity's source in `lookupSources`, its
   repository here, else its remote (`lookupSources.remote(Player, inject(PlayerRemote))`), whose
   service answers `POST .../rollups` of `@leyyo/entity-http` (services only, entity-t867). The
-  lifecycle events of every entity carry the ids of each `@Filterable` relation to one record,
+  counted service does not know the rollup, so its application declares the reader
+  (`entities.hook({ lifecycle: {} }, { models: [Player] })`), or its writes leave no event and the
+  stored value stays as it was. The
+  lifecycle events of an entity carry the ids of each `@Filterable` relation to one record,
   before and after the write (`rollupOwners`), so the owner's worker knows whom to count again
   without the counted service knowing its rollups. Across services the count is a system read:
   the counted service's rules per caller do not apply. A stored rollup without a source is warned
@@ -1098,8 +1139,7 @@ class Order { ... }
 - At start the service names its entities and its views to the hub in `entity.declared`:
   `{ entities: ['sales.Order', ...], views: { ... } }`, the FQNs of its repositories sorted (a lazy
   repository is made first) and the views of `@EntityView` as written (`views` left out when there
-  is none; entity-t972). A central application knows from it which entity lives in which service;
-  the list `history.entities` of leyyo/history-mono is made of it.
+  is none; entity-t972). A central application knows from it which entity lives in which service.
 - `entityViews.find(fqn, name)` gives the view in force, `entityViews.of(fqn)` every view of the
   entity, `repo.checkView(spec)` the problems of a view.
 

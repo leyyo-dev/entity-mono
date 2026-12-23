@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.44 (2026-12-23)
+
+lifecycle events only for a reader: no outbox row, diff, transaction or history values without one (prd.11)
+
 ## 2.0.43 (2026-12-23)
 
 loops over a set that changes page by keyset: reindex, updateMany, ACL moves, the mirror copy, the key list; page tokens are total across isolations (record-60)

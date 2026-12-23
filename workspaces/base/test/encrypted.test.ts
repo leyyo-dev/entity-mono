@@ -8,6 +8,7 @@ import { CacheMemory } from '@leyyo/cache/testing';
 import {
   Encrypted,
   Entity,
+  entities,
   entityContext,
   entityMeta,
   EntityRepoHost,
@@ -68,6 +69,9 @@ const raw = (id: string, owner = tenant): Record<string, unknown> | undefined =>
   )?.value;
 
 beforeAll(async () => {
+  // A reader of the lifecycle events, as an application attaches one: without it no write
+  // leaves one (prd.11).
+  entities.hook({ lifecycle: {} });
   config.load({
     sources: [testTool.source({ PROTECT_MASTER_KEYS: randomBytes(32).toString('base64') })],
   });
@@ -89,6 +93,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  entities.$testReset();
   await store.close();
   cache.$testReset();
   recordStores.$testReset();

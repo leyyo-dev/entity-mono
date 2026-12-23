@@ -119,7 +119,7 @@ const canChangeViews = (): boolean => settings.get(EntityViewSettings).canChange
 hub.area({
   name: 'entity',
   // What goes up: the entities of the service, so a central application knows which entity lives
-  // where (the list `history.entities` of leyyo/history-mono is made of them, entity-962), and the
+  // where (entity-962), and the
   // views of `@EntityView`, so a central product shows and overrides them (entity-765).
   declare: () => {
     // A lazy repository is made first, so its entity is in the list too.

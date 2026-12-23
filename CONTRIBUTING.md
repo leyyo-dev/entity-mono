@@ -103,7 +103,9 @@ standard TC39 decorators, `@leyyo/core` imported first.
 - The events of an entity go on topics of their entity too: `{entity}.ref-changed` and the
   lifecycle of every record, `{entity}.record-created`, `.record-updated`, `.record-trashed`,
   `.record-recovered`, `.record-removed` (`entityNames.eventTopic(fqn, event)`, the literal
-  `EntityEvent`; since 2026-11-18 every write leaves its lifecycle event, design 4.3.5);
+  `EntityEvent`; since 2026-12-23 a write leaves its lifecycle event only when something reads
+  it: a relation that marks or cascades, a feed, a stored rollup, or a declared reader,
+  `entities.hook({ lifecycle })`; design 4.3.5);
   `ENTITY_TOPICS` keeps only the shared `entity.record-written`, `entity.schema-outdated`,
   `entity.exchange-outdated`, `entity.rollup-outdated` and `entity.files-changed`. `EntityWorker`
   and `EntitySearchFeeder` take no broker: they need their topics from the hub

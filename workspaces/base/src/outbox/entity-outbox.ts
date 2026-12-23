@@ -1,8 +1,10 @@
 import { DeveloperError } from '@leyyo/core';
 import type { BrokerBase } from '@leyyo/broker';
+import { RECORD_DEFAULT_NAME } from '@leyyo/record';
 import { outboxes, outboxTargets, type Outbox, type OutboxAttachOptions } from '@leyyo/outbox';
 import type { OutboxHandler } from '../outbox.ts';
-import { EntityOutboxStore } from './entity-outbox-store.ts';
+import { entitySchema } from '../entity-schema.ts';
+import { EntityOutboxStore, ENTITY_OUTBOX_COLLECTION } from './entity-outbox-store.ts';
 import { EntityOutboxTarget } from './entity-outbox-target.ts';
 
 /** The name of the outbox of the repositories when `create` is given none. */
@@ -113,6 +115,8 @@ export class EntityOutbox {
       relay,
     );
     outboxTargets.define(target, new EntityOutboxTarget(broker, handlers));
+    // The relay reads the collection, so the schema step makes it (no outbox without a writer).
+    entitySchema.useOutbox(store ?? RECORD_DEFAULT_NAME, collection ?? ENTITY_OUTBOX_COLLECTION);
     return outbox;
   }
 }

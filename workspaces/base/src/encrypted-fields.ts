@@ -114,7 +114,8 @@ export interface EncryptedFields {
   /**
    * Data protection is set up for an entity whose lifecycle events carry protected values: an
    * `@InHistory` field that is `@Pii` or `@Encrypted` needs `@leyyo/protect` with a key store, as
-   * an `@Encrypted` field does, so its value never leaves the service in clear.
+   * an `@Encrypted` field does, so its value never leaves the service in clear. The repository
+   * asks only once a reader keeps a history; without one no value leaves the record.
    * @throws {DeveloperError} `leyyo.entity.history-without-protection`.
    */
   assertHistoryProtection(cls: AnyClass, def: EntityDefinition): void;

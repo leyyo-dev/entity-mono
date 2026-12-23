@@ -12,6 +12,7 @@ import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
+  entities,
   entityContext,
   repositories,
   type EntityEventData,
@@ -49,6 +50,9 @@ let broker: BrokerMemory;
 let suiteCollections = 0;
 
 beforeAll(async () => {
+  // A reader of the lifecycle events, as an application attaches one: without it no write
+  // leaves one (prd.11).
+  entities.hook({ lifecycle: {} });
   await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'entity-outbox' }).attach().connect();
   broker = BrokerMemory.create().configure({}).attach();
@@ -67,6 +71,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  entities.$testReset();
   recordStores.$testReset();
   cache.$testReset();
   brokers.$testReset();

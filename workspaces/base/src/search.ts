@@ -9,6 +9,7 @@ import {
   type HookTransport,
 } from '@leyyo/core';
 import { entityMeta } from './meta.ts';
+import type { EntityLifecycleNeed, LifecycleEvent } from './outbox.ts';
 import type { RelationKind } from '@leyyo/entity-types';
 import type { RelationRole } from '@leyyo/entity-types';
 
@@ -137,6 +138,15 @@ export interface EntityHook {
   documentDeleted?(key: EntityDocumentKey): Promise<void>;
   /** Answers a search of ids; exactly one attached hook may answer. */
   searchIds?(request: EntityIdSearch): Promise<EntityIdSearchResult>;
+  /**
+   * The lifecycle events of records the hook's side reads from the outbox (a consumer of the
+   * broker the relay publishes to, a handler of the relay): the repositories of the hook's
+   * entities write them from the attach on (`{ models }` narrows the entities; without it every
+   * entity). It is a declaration, not a callback: the events travel through the outbox relay, in
+   * the order of each record. Without a hook that has it (and without a need leyyo derives itself:
+   * a relation that marks or cascades, a stored rollup, a feed) no lifecycle event is written.
+   */
+  readonly lifecycle?: EntityLifecycleNeed;
 }
 
 /**
@@ -150,6 +160,22 @@ export interface EntityHooksLeyyo {
   hasDocuments(entity: string): boolean;
   /** Whether a hook of the entity answers searches of ids. */
   hasSearch(entity: string): boolean;
+  /**
+   * Whether something declared a need of the lifecycle event of the entity: a hook with
+   * `lifecycle` (a default, or one of the entity's own; a need adds up, so both count), or a
+   * package of leyyo (`needLifecycle`). A transport declares none.
+   */
+  hasLifecycle(entity: string, event: LifecycleEvent): boolean;
+  /** Whether a declared need of the entity keeps a history (`hasValues`). */
+  hasHistory(entity: string): boolean;
+  /**
+   * A package of leyyo reads lifecycle events of an entity (its FQN) from now on, until the
+   * returned function is called: the one way a package declares its need, as an application does
+   * with `entities.hook({ lifecycle })`.
+   */
+  needLifecycle(entity: string, need: EntityLifecycleNeed): () => void;
+  /** Whether a hook takes `announced`: the models are built only then. */
+  hasAnnounced(): boolean;
   /** Sends the models to every hook, best-effort. */
   announce(event: EntityAnnounced): void;
   /** Sends a search document to the hooks of its entity and waits; rejects when one fails. */
@@ -204,6 +230,24 @@ interface EntityHookEntry {
 const answers = (value: EntityHook | HookTransport): boolean =>
   isHookTransport(value) || typeof value.searchIds === 'function';
 
+/** Every lifecycle event, what a need without `events` asks for. */
+const LIFECYCLE: readonly LifecycleEvent[] = [
+  'record-created',
+  'record-updated',
+  'record-trashed',
+  'record-recovered',
+  'record-removed',
+];
+
+/** The needs of every entity are kept under this key. */
+const EVERY = '*';
+
+/** The declared needs of one entity (or of every entity), summed up. */
+interface LifecycleSum {
+  readonly events: ReadonlySet<LifecycleEvent>;
+  readonly hasValues: boolean;
+}
+
 /** Whether a hook takes documents: a transport, or a hook with `documentUpserted`. */
 const takesDocuments = (value: EntityHook | HookTransport): boolean =>
   isHookTransport(value) || typeof value.documentUpserted === 'function';
@@ -213,12 +257,25 @@ class EntityHooksImpl implements EntityHooks {
   private _defaultEntries: readonly EntityHookEntry[] = [];
   private readonly _own = new Map<string, HookSet<EntityHook>>();
   private readonly _ownEntries = new Map<string, readonly EntityHookEntry[]>();
+  /** The declared lifecycle needs by FQN (`EVERY` for every entity), and their sums. */
+  private readonly _needs = new Map<string, readonly EntityLifecycleNeed[]>();
+  private readonly _sums = new Map<string, LifecycleSum>();
   private readonly _view: EntityHooksLeyyo;
 
   constructor() {
     this._view = {
       hasDocuments: (entity) => this._targets(entity).some((e) => takesDocuments(e.value)),
       hasSearch: (entity) => this._targets(entity).some((e) => answers(e.value)),
+      hasLifecycle: (entity, event) =>
+        this._sums.get(EVERY)?.events.has(event) === true ||
+        this._sums.get(entity)?.events.has(event) === true,
+      hasHistory: (entity) =>
+        this._sums.get(EVERY)?.hasValues === true || this._sums.get(entity)?.hasValues === true,
+      needLifecycle: (entity, need) => this._need(entity, need),
+      hasAnnounced: () =>
+        [...this._defaultEntries, ...[...this._ownEntries.values()].flat()].some(
+          (e) => isHookTransport(e.value) || typeof e.value.announced === 'function',
+        ),
       announce: (event) => {
         this._defaults.$leyyo.emit('announced', () => event);
         for (const set of this._own.values()) {
@@ -244,6 +301,7 @@ class EntityHooksImpl implements EntityHooks {
       this._checkAnswer(value, this._defaultEntries);
       this._defaults.add(value, add);
       this._defaultEntries = [...this._defaultEntries, entry];
+      this._needOf(value, [EVERY]);
       return;
     }
     if (entry.isOverride) {
@@ -270,6 +328,7 @@ class EntityHooksImpl implements EntityHooks {
       set.add(value, add);
       this._ownEntries.set(fqn, [...(this._ownEntries.get(fqn) ?? []), entry]);
     }
+    this._needOf(value, fqns);
   }
 
   $testReset(): void {
@@ -277,6 +336,51 @@ class EntityHooksImpl implements EntityHooks {
     this._defaultEntries = [];
     this._own.clear();
     this._ownEntries.clear();
+    this._needs.clear();
+    this._sums.clear();
+  }
+
+  /** Declares the lifecycle need of an attached hook, if it has one; a transport has none. */
+  private _needOf(value: EntityHook | HookTransport, keys: readonly string[]): void {
+    if (isHookTransport(value) || value.lifecycle === undefined) {
+      return;
+    }
+    for (const key of keys) {
+      this._need(key, value.lifecycle);
+    }
+  }
+
+  /** Adds a need of an entity (or of every entity); returns what drops it. */
+  private _need(key: string, need: EntityLifecycleNeed): () => void {
+    this._needs.set(key, [...(this._needs.get(key) ?? []), need]);
+    this._sum(key);
+    let isDropped = false;
+    return () => {
+      if (isDropped) {
+        return;
+      }
+      isDropped = true;
+      const left = (this._needs.get(key) ?? []).filter((n) => n !== need);
+      if (left.length === 0) {
+        this._needs.delete(key);
+      } else {
+        this._needs.set(key, left);
+      }
+      this._sum(key);
+    };
+  }
+
+  /** Sums the needs of a key up again, so a write asks with two map reads. */
+  private _sum(key: string): void {
+    const needs = this._needs.get(key);
+    if (needs === undefined) {
+      this._sums.delete(key);
+      return;
+    }
+    this._sums.set(key, {
+      events: new Set(needs.flatMap((n) => n.events ?? LIFECYCLE)),
+      hasValues: needs.some((n) => n.hasValues === true),
+    });
   }
 
   /** Refuses a second hook that answers searches among the hooks it would join. */

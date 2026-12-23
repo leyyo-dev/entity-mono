@@ -24,6 +24,7 @@ import { outboxes, outboxTargets, type Outbox } from '@leyyo/outbox';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
+  entities,
   entityContext,
   ENTITY_TOPICS,
   entityNames,
@@ -133,6 +134,9 @@ async function clear(): Promise<void> {
 }
 
 beforeAll(async () => {
+  // A reader of the lifecycle events, as an application attaches one: without it no write
+  // leaves one (prd.11).
+  entities.hook({ lifecycle: {} });
   await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'outbox' }).attach().connect();
   broker = BrokerMemory.create().configure({}).attach();
@@ -145,6 +149,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  entities.$testReset();
   outboxes.$testReset();
   outboxTargets.$testReset();
   recordStores.$testReset();

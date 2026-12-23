@@ -115,6 +115,10 @@ beforeAll(async () => {
   await main.connect();
   await archive.connect();
   entityContext.use({ user: () => 'u1', isolation: { tenant: () => 't1' } });
+  // An application that sends events: a relay on the outbox of each store (EntityOutbox.attach()
+  // says so); without one, and without a writer of events, no outbox is planned (entity-t1042).
+  entitySchema.useOutbox('main', 'outbox');
+  entitySchema.useOutbox('archive', 'outbox');
   repo(Country, 'countries');
   brands = repo(Brand, 'brands');
   repo(Product, 'products');
@@ -133,6 +137,7 @@ afterAll(async () => {
   recordStores.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
+  entitySchema.$testReset();
 });
 
 describe('the plan', () => {

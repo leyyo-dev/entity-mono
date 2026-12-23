@@ -543,8 +543,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     data: EntityEventData,
     action: CascadeAction,
   ): Promise<void> {
-    // Every record writes its delete events now (the lifecycle); without an owner that acts on
-    // them there is nothing to read.
+    // A delete event may be written for another reader (a feed, a declared one); without an owner
+    // that acts on it there is nothing to read.
     const edges = this._graph()
       .edgesTo(source)
       .filter((e) => e.onDelete !== 'keep' && repositories.find(e.owner) !== undefined);

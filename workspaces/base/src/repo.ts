@@ -137,6 +137,7 @@ import {
   type FileChange,
   type FilesEventData,
   type HistoryValue,
+  type LifecycleEvent,
   type OutboxEvent,
   type RecordOutboxEvent,
 } from './outbox.ts';
@@ -493,6 +494,30 @@ type OutboxDraft = Omit<OutboxEvent, 'createdAt' | 'revision' | 'seq'>;
 /** Writes the events of one write of a record, in order (see `_emitter`). */
 type EventEmitter = (draft: OutboxDraft | undefined) => Promise<void>;
 
+/**
+ * The lifecycle events of an entity that leyyo itself reads in this process, by what is declared:
+ * the delete events (a relation to it marks or cascades, a polymorphic parent may name it), or
+ * every event (a stored rollup counts it).
+ */
+interface DerivedNeeds {
+  readonly hasDeletes: boolean;
+  readonly hasAll: boolean;
+}
+
+/** The lifecycle events of a deletion and of its undoing: what marks, cascades and feeds act on. */
+const DELETE_LIFECYCLE: readonly LifecycleEvent[] = [
+  'record-trashed',
+  'record-recovered',
+  'record-removed',
+];
+
+/** Every lifecycle event. */
+const LIFECYCLE_EVENTS: readonly LifecycleEvent[] = [
+  'record-created',
+  'record-updated',
+  ...DELETE_LIFECYCLE,
+];
+
 /** An exchange field as stored. */
 type StoredExchange = MoneyDimension & { readonly values: Record<string, number> };
 
@@ -648,6 +673,10 @@ export abstract class Repo<
   private readonly _picked = new WeakMap<object, readonly string[]>();
   /** The relations stored rollups may count by (`_rollupVias`). */
   private _rollupViaCache: readonly string[] | undefined;
+  /** The lifecycle events leyyo itself reads of this entity (`_derivedNeeds`), per `repositories.count`. */
+  private _derivedNeedCache: { readonly count: number; readonly needs: DerivedNeeds } | undefined;
+  /** Whether the protection of the history values was checked (`_assertHistory`). */
+  private _isHistoryChecked = false;
   /** The names of the entity's fields (`_fieldNames`). */
   private _fieldNameSet: ReadonlySet<string> | undefined;
   /**
@@ -1967,7 +1996,7 @@ export abstract class Repo<
     // Key documents only where the store has no unique indexes.
     const keyed = this._keyed(uniques);
     const col = this._collection();
-    // Every record leaves its lifecycle event, so every insert is a transaction.
+    // Only when something reads it (`hasLifecycle`).
     const created = this._lifecycle('record-created', iso, doc, { isSystem: false });
     const written = this._isFed()
       ? this._event(ENTITY_TOPICS.recordWritten, iso, doc, {})
@@ -1978,23 +2007,26 @@ export abstract class Repo<
       doc,
       entityFiles.changesOf(this.definition, undefined, doc),
     );
-    await this._transaction(async (tx) => {
-      await this._claim(tx, col, key, this._sealed(doc), 'id');
-      for (const u of keyed) {
-        await this._claim(tx, col, u.key, { id }, u.field);
-      }
-      const emit = this._emitter(tx, iso, doc['_revision'] as number);
-      await emit(created);
-      await emit(written);
-      await emit(files);
-      // A given id may be cached as "not found" (removed, or named before it was there): every
-      // pod and service forgets that (entity-26). A uuid or a counter id is never named before.
-      await emit(isGivenId ? this._lookupEvent(iso, doc) : undefined);
-      for (const e of own) {
-        await emit(e);
-      }
-      await alongside?.(tx);
-    });
+    // A given id may be cached as "not found" (removed, or named before it was there): every
+    // pod and service forgets that (entity-26). A uuid or a counter id is never named before.
+    const lookup = isGivenId ? this._lookupEvent(iso, doc) : undefined;
+    const drafts = [created, written, files, lookup, ...own];
+    if (keyed.length === 0 && alongside === undefined && this._isAlone(drafts)) {
+      // The record is the whole write: one insert, no transaction opened for it.
+      await col.insert(key, this._sealed(doc)).catch((e: unknown) => this._conflict(e, 'id'));
+    } else {
+      await this._transaction(async (tx) => {
+        await this._claim(tx, col, key, this._sealed(doc), 'id');
+        for (const u of keyed) {
+          await this._claim(tx, col, u.key, { id }, u.field);
+        }
+        const emit = this._emitter(tx, iso, doc['_revision'] as number);
+        for (const draft of drafts) {
+          await emit(draft);
+        }
+        await alongside?.(tx);
+      });
+    }
     await this._committed(iso, id, () =>
       this._retireInserted(iso, id, doc['_revision'] as number, uniques, isGivenId),
     );
@@ -2525,15 +2557,33 @@ export abstract class Repo<
       next,
       entityFiles.changesOf(this.definition, current, next),
     );
-    // Every record leaves its lifecycle event, so every update is a transaction.
+    // Only when something reads it (`hasLifecycle`).
     const updated = this._lifecycle('record-updated', iso, next, {
       before: current,
       isSystem: false,
     });
+    const drafts = [updated, event, written, lookupChanged, files, ...own];
+    const { cas } = record;
     // Another write that came between the read and the write (its revision, or the CAS of the
     // store) is a revision conflict, which an unconditional `update` tries again.
-    await this._changeGuarded(id, () =>
-      this._transaction(async (tx) => {
+    await this._changeGuarded(id, async () => {
+      if (
+        cas !== undefined &&
+        removed.length === 0 &&
+        added.length === 0 &&
+        alongside === undefined &&
+        this._isAlone(drafts)
+      ) {
+        // The record is the whole write: one replace under the CAS it was read with, no
+        // transaction opened for it. A record gone meanwhile is a write that came between.
+        await col.replace(key, this._sealed(next), { cas }).catch((e: unknown) => {
+          throw e instanceof StoreMissingError
+            ? new RevisionConflictError({ entity: this.definition.fqn, id })
+            : (this._claimConflict(e, new Map()) ?? e);
+        });
+        return;
+      }
+      await this._transaction(async (tx) => {
         const read = await tx.get(col, key);
         if (read === undefined || read.value['_revision'] !== current['_revision']) {
           throw new RevisionConflictError({
@@ -2548,17 +2598,12 @@ export abstract class Repo<
           await this._claim(tx, col, u.key, { id: String(id) }, u.field);
         }
         const emit = this._emitter(tx, iso, next['_revision'] as number);
-        await emit(updated);
-        await emit(event);
-        await emit(written);
-        await emit(lookupChanged);
-        await emit(files);
-        for (const e of own) {
-          await emit(e);
+        for (const draft of drafts) {
+          await emit(draft);
         }
         await alongside?.(tx);
-      }),
-    );
+      });
+    });
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
     const afterCtx = this._afterContext(false);
     await this._after('afterUpdate', id, (h) => h.afterUpdate?.(next as T, current as T, afterCtx));
@@ -2706,6 +2751,7 @@ export abstract class Repo<
       record.value['_revision'],
       this._sealed(next),
       [updated],
+      record.cas,
     );
     if (written === 'changed') {
       throw new RevisionConflictError({ entity: this.definition.fqn, id });
@@ -5146,7 +5192,10 @@ export abstract class Repo<
       before: this._opened(r.value),
       isSystem: true,
     });
-    if ((await this._replaceWithEvents(r.key, r.value['_revision'], next, [updated])) !== 'done') {
+    if (
+      (await this._replaceWithEvents(r.key, r.value['_revision'], next, [updated], r.cas)) !==
+      'done'
+    ) {
       return 'retry';
     }
     await this._invalidate(iso, scalar(r.value['id']), revision, []);
@@ -5511,7 +5560,13 @@ export abstract class Repo<
       before: this._opened(r.value),
       isSystem: true,
     });
-    const written = await this._replaceWithEvents(r.key, r.value['_revision'], next, [updated]);
+    const written = await this._replaceWithEvents(
+      r.key,
+      r.value['_revision'],
+      next,
+      [updated],
+      r.cas,
+    );
     if (written !== 'done') {
       return written === 'changed' ? 'retry' : 'skip';
     }
@@ -5524,18 +5579,36 @@ export abstract class Repo<
    * of its own, with `events` (its lifecycle event) and, when the record is live and its entity
    * fed (search, `recordFeeds`), `entity.record-written`, so the feeds follow the write: one event
    * per changed record. `changed` when the record's revision moved meanwhile, `missing` when it is
-   * gone.
+   * gone. A write without any event (nothing reads its lifecycle event, no feed) and outside a
+   * transaction of the call is one replace under `cas`, the CAS the record was read with, when
+   * the store gave one.
    */
   private async _replaceWithEvents(
     key: string,
     revision: unknown,
     next: EntityDocument,
     events: readonly (OutboxDraft | undefined)[],
+    cas?: string,
   ): Promise<FedWrite> {
     const col = this._collection();
     const iso = this._isoOf(next);
     const isFed = this._isFed();
     let result = 'done' as FedWrite;
+    if (cas !== undefined && !(isFed && next['_trashId'] === undefined) && this._isAlone(events)) {
+      // The record is the whole write: one replace under the CAS it was read with.
+      try {
+        await col.replace(key, next, { cas });
+      } catch (e) {
+        if (e instanceof StoreChangedError) {
+          return 'changed';
+        }
+        if (e instanceof StoreMissingError) {
+          return 'missing';
+        }
+        throw e;
+      }
+      return 'done';
+    }
     try {
       await this._transaction(async (tx) => {
         result = 'done';
@@ -5788,11 +5861,15 @@ export abstract class Repo<
    * `.record-recovered`, `.record-removed`): its identity and revision, when, who, whether the
    * system wrote it, and for a create or an update the `@InHistory` values (`_historyValues`); an
    * update also names the fields that changed from `before`. `doc` and `before` are the record as
-   * the code sees it (encrypted fields in clear). `undefined` for an entity a leyyo package ships
-   * (`leyyoOwned`): a broker refuses its `leyyo.` topics.
+   * the code sees it (encrypted fields in clear). `undefined` when nothing reads the event
+   * (`hasLifecycle`), and for an entity a leyyo package ships (`leyyoOwned`): a broker refuses
+   * its `leyyo.` topics. The values only when a reader keeps a history
+   * (`entities.hook({ lifecycle: { hasValues: true } })`).
+   * @throws {DeveloperError} `leyyo.entity.history-without-protection` when a reader keeps a
+   * history, an `@InHistory` field is `@Pii` or `@Encrypted` and data protection is not set up.
    */
   private _lifecycle(
-    event: Exclude<EntityEvent, 'ref-changed'>,
+    event: LifecycleEvent,
     iso: readonly string[],
     doc: EntityDocument,
     options: {
@@ -5801,7 +5878,8 @@ export abstract class Repo<
       readonly trashId?: string;
     },
   ): OutboxDraft | undefined {
-    if (this._options.leyyoOwned === true) {
+    // Without a reader nothing is written, compared, copied or protected (`hasLifecycle`).
+    if (!this.hasLifecycle(event)) {
       return undefined;
     }
     const { before, isSystem, trashId } = options;
@@ -5809,12 +5887,18 @@ export abstract class Repo<
       event === 'record-updated' && before !== undefined
         ? this._changedFields(before, doc)
         : undefined;
-    const values =
-      event === 'record-created'
+    // The values only for a reader that keeps a history.
+    const hasValues =
+      (event === 'record-created' || (event === 'record-updated' && before !== undefined)) &&
+      entities.$leyyo.hasHistory(this.definition.fqn);
+    if (hasValues) {
+      this._assertHistory();
+    }
+    const values = !hasValues
+      ? undefined
+      : event === 'record-created'
         ? this._historyValues(iso, undefined, doc, undefined)
-        : event === 'record-updated' && before !== undefined
-          ? this._historyValues(iso, before, doc, fields)
-          : undefined;
+        : this._historyValues(iso, before, doc, fields);
     const rollupOwners = this._rollupOwners(doc, before);
     return this._event(this._eventTopic(event), iso, doc, {
       ...(trashId === undefined ? {} : { trashId }),
@@ -5825,6 +5909,90 @@ export abstract class Repo<
       ...(values === undefined || Object.keys(values).length === 0 ? {} : { values }),
       ...(rollupOwners === undefined ? {} : { rollupOwners }),
     });
+  }
+
+  /**
+   * Whether a write of this repository leaves the lifecycle event: only when something reads it.
+   * leyyo's own readers are derived from what is declared and attached in the process: a relation
+   * to the entity that marks or cascades and a polymorphic parent that may name it (the delete
+   * events), a feed (`@Search` fields with a hook that takes documents, `recordFeeds`: the delete
+   * events), a stored rollup that counts it (every event). Any other reader declares its need:
+   * the application with `entities.hook({ lifecycle })`, a package of leyyo with
+   * `entities.$leyyo.needLifecycle`. Never for an entity a leyyo package ships (`leyyoOwned`).
+   * Asked at every write, so a need declared later counts from then on; the writes made before
+   * left no event, and nothing writes one for them afterwards.
+   */
+  hasLifecycle(event: LifecycleEvent): boolean {
+    if (this._options.leyyoOwned === true) {
+      return false;
+    }
+    const derived = this._derivedNeeds();
+    if (derived.hasAll) {
+      return true;
+    }
+    if (event !== 'record-created' && event !== 'record-updated') {
+      if (derived.hasDeletes || this._isFed()) {
+        return true;
+      }
+    }
+    return entities.$leyyo.hasLifecycle(this.definition.fqn, event);
+  }
+
+  /**
+   * Whether a write of this repository may leave an event in the outbox by what is declared and
+   * attached now: a lifecycle event something reads (`hasLifecycle`), `{entity}.ref-changed`
+   * (another entity follows its ref), `entity.record-written` (a feed), `{entity}.lookup-changed`
+   * (`RelationSettings.lookupEvents`), `entity.files-changed` (`@FileRelation`), or the request of
+   * a job (a schema version, an exchange amount, a stored rollup). `entitySchema` plans the outbox
+   * collection only for such a repository, or when an outbox relay is attached to it
+   * (`entitySchema.useOutbox`). The events only a call brings (`events` of a write, `ctx.notify`)
+   * are not known here: an application that sends them attaches the relay.
+   */
+  get hasEvents(): boolean {
+    const def = this.definition;
+    return (
+      LIFECYCLE_EVENTS.some((event) => this.hasLifecycle(event)) ||
+      (this._options.leyyoOwned !== true &&
+        (this._isSource() || settings.get(RelationSettings).lookupEvents)) ||
+      this._isFed() ||
+      def.schema !== undefined ||
+      [...def.fields.values()].some(
+        (f) => f.file !== undefined || f.exchange !== undefined || f.rollup?.when === 'always',
+      )
+    );
+  }
+
+  /** The lifecycle events leyyo itself reads of this entity, by the relations and the rollups declared. */
+  private _derivedNeeds(): DerivedNeeds {
+    const count = repositories.count;
+    if (this._derivedNeedCache?.count !== count) {
+      const fqn = this.definition.fqn;
+      const owners = repositories.list().flatMap((r) => [...r.definition.fields.values()]);
+      this._derivedNeedCache = {
+        count,
+        needs: {
+          // The owners are the repositories of this service, as for the worker that acts on them.
+          hasDeletes:
+            owners.some((f) => f.relation?.target === this.cls && f.relation.onDelete !== 'keep') ||
+            polymorphicParents.deleteSources().includes(fqn),
+          // Every write of a counted entity may change a stored rollup (entity-830).
+          hasAll: owners.some((f) => f.rollup?.when === 'always' && f.rollup.target === this.cls),
+        },
+      };
+    }
+    return this._derivedNeedCache.needs;
+  }
+
+  /**
+   * Data protection is set up for the protected `@InHistory` values, checked once a reader keeps a
+   * history (never before: without one no value leaves the record).
+   * @throws {DeveloperError} `leyyo.entity.history-without-protection`.
+   */
+  private _assertHistory(): void {
+    if (!this._isHistoryChecked) {
+      encryptedFields.assertHistoryProtection(this.cls, this.definition);
+      this._isHistoryChecked = true;
+    }
   }
 
   /**
@@ -5922,6 +6090,14 @@ export abstract class Repo<
       data: structuredClone(e.data),
       dataVersion: e.dataVersion ?? 1,
     }));
+  }
+
+  /**
+   * Whether a write is its record alone: it leaves no event and no transaction of the call
+   * (`repositories.transaction`) runs, so nothing has to commit together with the record.
+   */
+  private _isAlone(drafts: readonly (OutboxDraft | undefined)[]): boolean {
+    return drafts.every((d) => d === undefined) && entityTransactions.current() === undefined;
   }
 
   /**
@@ -6032,7 +6208,11 @@ export abstract class Repo<
     if (!this._isVerified) {
       entityMeta.verify([this.cls]);
       encryptedFields.assertProtection(this.definition);
-      encryptedFields.assertHistoryProtection(this.cls, this.definition);
+      // The history values only when a reader keeps a history (prd.11); one attached later is
+      // checked at its first event (`_lifecycle`).
+      if (this._options.leyyoOwned !== true && entities.$leyyo.hasHistory(this.definition.fqn)) {
+        this._assertHistory();
+      }
       entityFiles.assertHooks(this.definition);
       this._isVerified = true;
     }

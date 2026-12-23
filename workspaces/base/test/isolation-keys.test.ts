@@ -7,6 +7,7 @@ import { CacheMemory } from '@leyyo/cache/testing';
 import type { Repo } from '@leyyo/entity';
 import {
   Entity,
+  entities,
   entityContext,
   entityNames,
   IsolationMissingError,
@@ -63,6 +64,9 @@ const counters: string[] = [];
 const keysOf = (collection: string): string[] => [...store.docs(collection).keys()].sort();
 
 beforeAll(async () => {
+  // A reader of the lifecycle events, as an application attaches one: without it no write
+  // leaves one (prd.11).
+  entities.hook({ lifecycle: {} });
   // A store without unique indexes, so the unique keys are documents too.
   store = MemoryRecordStore.create().uniqueIndexes(false).isolationKeys(true).attach();
   await store.connect();
@@ -81,6 +85,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  entities.$testReset();
   await store.close();
   cache.$testReset();
   recordStores.$testReset();

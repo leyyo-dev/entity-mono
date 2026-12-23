@@ -6,6 +6,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import {
   Entity,
+  entities,
   entityContext,
   entityNames,
   EntityLookupListener,
@@ -123,6 +124,9 @@ function opened(field: string, payload: unknown, at = branch): unknown {
 }
 
 beforeAll(async () => {
+  // A reader of the lifecycle events, as an application attaches one: without it no write
+  // leaves one (prd.11).
+  entities.hook({ lifecycle: { hasValues: true } });
   config.load({
     sources: [testTool.source({ PROTECT_MASTER_KEYS: randomBytes(32).toString('base64') })],
   });
@@ -144,6 +148,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
+  entities.$testReset();
   recordStores.$testReset();
   cache.$testReset();
   repositories.$testReset();

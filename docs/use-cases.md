@@ -593,7 +593,8 @@ EntityOutbox.create().configure({ broker: 'main' }).attach(); // its relay runs 
   event (`meta.eventId`, the `event-id` header of the broker path), so a handler that keeps
   events drops a second copy by it and still tells a record created again under its id from the
   one before (2026-12-23, entity-1014, entity-t1015).
-- Every write leaves its lifecycle event (2026-11-18, below), so every write is a transaction.
+- A write leaves its lifecycle event only when something reads it (2026-12-23, below); a write
+  that leaves no event is no transaction.
 
 **entity-u58** entity-t209, entity-t211, entity-t213, entity-t217, entity-t223, entity-t1015
 
@@ -1108,28 +1109,38 @@ write. Cascades and the trash purge run the hooks with `ctx.isSystem`; the repos
 **entity-u72** entity-t899, entity-t900, entity-t901, entity-t902, entity-t903, entity-t904,
 entity-t905, entity-t906, entity-t907, entity-t908, entity-t909
 
-## Lifecycle events for a history service (2026-11-18)
+## Lifecycle events for a reader the application attaches (2026-11-18, changed 2026-12-23)
 
 **Situation.** Auditors ask who changed the status of a repair ticket, when, and from what; a
-history service of its own (leyyo/history-mono) is to keep it, and other services want to hear
-that a record was created or changed.
+history consumer the application attaches is to keep it, and other services want to hear that a
+record was created or changed. Most applications have no such reader, and must not pay for one:
+no extra document per write, no transaction, no compare, no collection.
 
 **In NestJS.** Community audit packages for TypeORM and Mongoose, or a subscriber written by hand,
 which writes its rows outside the transaction of the change or in the same database as the
 records.
 
-**What Leyyo offers.** Every write of every entity leaves a lifecycle event in the outbox, in the
-transaction of the write: `{entity}.record-created`, `.record-updated`, `.record-trashed`,
-`.record-recovered` and `.record-removed`. Each says which record and revision, when, who
+**What Leyyo offers.** A write leaves a lifecycle event in the outbox, in the transaction of the
+write, when something reads it: `{entity}.record-created`, `.record-updated`, `.record-trashed`,
+`.record-recovered` and `.record-removed`. leyyo's own readers are derived (a relation that marks
+or cascades, a feed, a stored rollup); any other is declared once, where the application is set
+up: `entities.hook({ lifecycle: { events, hasValues } }, { models })`. Without a reader a write is
+its record alone and the application has no outbox collection (the rule that a feature of an
+outside product is without effect until a hook is defined). Each event says which record and revision, when, who
 (`[client, user, actor]`) and whether the system wrote it (the workers' jobs, cascades, the trash
-purge). `record-updated` names the fields that changed; `record-created` and `record-updated`
-carry the values of the `@InHistory` fields, before and after. A `@Pii` or `@Encrypted` value
+purge). `record-updated` names the fields that changed; for a reader that keeps a history
+(`hasValues: true`) `record-created` and `record-updated` carry the values of the `@InHistory`
+fields, before and after; for any other reader no value is copied. A `@Pii` or `@Encrypted` value
 goes as a payload of `@leyyo/protect` (the purposes `entity`, `history`, the FQN, the field and the isolation values, a chain),
-so only a service with the key ring reads it; without data protection such a field is a developer
-error at the first use. Keeping the history is not the entity layer's job: a history service
-listens to the topics.
+so only a service with the key ring reads it; with a history reader attached and no data
+protection such a field is a developer error at the first use (without such a reader it is none).
+Keeping the history is not the entity layer's job: the reader does. A reader attached later gets
+the events from then on; the writes made before left none.
 
 ```ts
+// where the application is set up: the history consumer reads the tickets, with their values
+entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] });
+
 @Entity('velo.workshop.RepairTicket', { isolation: ['branch'] })
 class RepairTicket {
   @Field('leyyo.core.PlainText')
@@ -1150,10 +1161,15 @@ class RepairTicket {
 - No change without its event and no event without its change: one transaction.
 - Every write path, workers and cascades included, marked as system changes.
 - Personal values never leave the service in clear.
-- One outbox row per record write: the cost of a history; consumers subscribe to the topics they
-  need, so the ref workers, the search feeder and the ClickHouse mirror are not woken by them.
+- One outbox row per event something reads: the cost of a history is paid by the application
+  that keeps one, and only for the entities it names. On PostgreSQL a create without a reader is
+  1 statement instead of 4, an update 2 instead of 6 (measured 2026-12-23).
+- No reader, no trace: no outbox document, no transaction for it, no outbox collection.
 
-**entity-u73** entity-t170, entity-t171, entity-t172
+**entity-u73** entity-t170, entity-t171, entity-t172, entity-t1033, entity-t1034, entity-t1035,
+entity-t1036, entity-t1037, entity-t1038, entity-t1039, entity-t1040, entity-t1041, entity-t1042,
+entity-t1043, entity-t1044, entity-t1045, entity-t1046, entity-t1047, entity-t1048, entity-t1049,
+entity-t1050
 
 **entity-e531** entity-t173, entity-t174, entity-t175, entity-t177, entity-t178
 
@@ -1643,18 +1659,18 @@ finds Ela; "ela falcon", where `falcon` stands only in her hidden note, finds no
 
 ## The central application knows which entity lives where (2026-12-19, todo entity-962)
 
-**Situation.** A history service follows the entities a central application names. The central
-application had no list to name them from: a service declared its views, not its entities.
+**Situation.** A central application names the entities its consumers follow (a history
+consumer the application attaches, for one). It had no list to name them from: a service
+declared its views, not its entities.
 
 **What Leyyo offers.** At start every service sends `entity.declared` with `entities`, the FQNs of
-its repositories, next to its views. The central application makes the list `history.entities`
-of leyyo/history-mono of it, and tells `history.entity-appeared` when a service comes with a new
-one.
+its repositories, next to its views. The central application makes its list of followed
+entities of it, and tells its consumers when a service comes with a new one.
 
 **What it brings.**
 
-- A new entity is followed by the history without a deploy of the history service or a change of
-  `HISTORY_ENTITIES`.
+- A new entity is known to the central application without a deploy of its consumers or a change
+  of their settings.
 - One declaration for every central product that needs to know the entities of a service.
 
 **entity-u984** entity-t972
@@ -1668,8 +1684,8 @@ have it opened there.
 
 **What Leyyo offers.** A history value is protected with a chain of purposes of its own: `entity`,
 `history`, the FQN, the field, then the isolation values. `@leyyo/protect` keeps the parts of a
-chain apart, so no FQN with dots makes the purposes of another kind of payload. The history
-service of leyyo/history-mono opens the values with the same chain, and a record is read with its
+chain apart, so no FQN with dots makes the purposes of another kind of payload. A history
+consumer the application attaches opens the values with the same chain, and a record is read with its
 chain only: a payload of one dotted purpose opens nowhere.
 
 **What it brings.**
@@ -1677,7 +1693,7 @@ chain only: a payload of one dotted purpose opens nowhere.
 - A value written today shares its purposes with no other kind of payload.
 - One rule for every reader: the chain, nothing else (entity-t725).
 
-**entity-u985** entity-t973, entity-t725, history-t59
+**entity-u985** entity-t973, entity-t725
 
 ## Two writes that must happen together (2026-12-23, todo entity-778)
 
@@ -1702,8 +1718,8 @@ await repositories.transaction(async (tx) => {
 
 **What it brings.**
 
-- After a failed second write the first does not stay, and neither does its lifecycle event, so
-  the history has no entry of it (entity-t990).
+- After a failed second write the first does not stay, and neither does its lifecycle event (when
+  something reads it), so a history consumer has no entry of it (entity-t990).
 - Events, `after*` hooks and the caches learn the writes only once they are committed
   (entity-t989, entity-t991, entity-t999).
 - A record written in the work is read there as written: an order and its lines go in together

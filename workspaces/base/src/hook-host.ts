@@ -13,7 +13,8 @@ export class EntityHookHost {
   /** Sends `announced` when a hook is attached. */
   @OnReady()
   announce(): void {
-    if (repositories.list().length === 0) {
+    // Nothing is built for a hook nobody attached.
+    if (!entities.$leyyo.hasAnnounced() || repositories.list().length === 0) {
       return;
     }
     entities.$leyyo.announce({

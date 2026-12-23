@@ -68,8 +68,12 @@ export interface EntitySchemaOptions {
  *   per related id the workers look records up by (`brand.id`), and for an entity with a trash
  *   one on `_trashId` and one for its trash list (isolation, `updatedAt`, `id`, partial on the
  *   trashed records).
- * - The trash collection (`trashes`) of entities with a trash, by entity and time; the outbox
- *   collection (`outbox`) by time and by record key. Collections shared by several entities appear once.
+ * - The trash collection (`trashes`) of entities with a trash, by entity and time. Collections
+ *   shared by several entities appear once.
+ * - The outbox collection (`outbox`) by time and by record key, only where something writes events
+ *   by what is declared and attached when the plan is made: a repository whose writes may leave an
+ *   event (`repo.hasEvents`), or an outbox relay attached to the collection (`useOutbox`,
+ *   `EntityOutbox.attach()` calls it). An application without any of them gets no outbox.
  * - A list index (`isList`) per path of `useListPaths` in every record collection: the list fields
  *   other packages query with `intersects` or `includes` (the record ACL of `@leyyo/security`).
  * - An index per path of `useInternalPaths` in every record collection (isolation first), partial
@@ -132,8 +136,15 @@ export interface EntitySchema {
    */
   useInternalPaths(owner: string, paths: readonly (string | InternalPathIndex)[]): void;
   /**
-   * Forgets the paths of `useListPaths` and `useInternalPaths` and what `applyEarly` applied. Only
-   * for tests.
+   * An outbox relay sends the events of an outbox collection of a record store: `plan` gives the
+   * collection and its indexes also when no repository is known to write events (the events only a
+   * call brings: `events` of a write, `ctx.notify`). `EntityOutbox.attach()` of
+   * `@leyyo/entity/outbox` calls it; calling it again for the same collection changes nothing.
+   */
+  useOutbox(store: string, collection: string): void;
+  /**
+   * Forgets the paths of `useListPaths` and `useInternalPaths`, the outboxes of `useOutbox` and
+   * what `applyEarly` applied. Only for tests.
    */
   $testReset(): void;
 }
@@ -172,6 +183,8 @@ class EntitySchemaImpl implements EntitySchema {
   private readonly _lists = new Map<string, readonly string[]>();
   // The internal paths of `useInternalPaths`, by owner.
   private readonly _internals = new Map<string, readonly InternalPathIndex[]>();
+  // The outbox collections of `useOutbox`, as `[store, collection]` by `<store>\u0000<collection>`.
+  private readonly _outboxes = new Map<string, readonly [string, string]>();
   // What `applyEarly` applied, by the stores of the task, until the task takes it.
   private _early: { readonly key: string; readonly applied: EntitySchemaCollection[] } | undefined;
 
@@ -222,9 +235,14 @@ class EntitySchemaImpl implements EntitySchema {
     this._lists.set(owner, [...paths]);
   }
 
+  useOutbox(store: string, collection: string): void {
+    this._outboxes.set(`${store}\u0000${collection}`, [store, collection]);
+  }
+
   $testReset(): void {
     this._lists.clear();
     this._internals.clear();
+    this._outboxes.clear();
     this._early = undefined;
   }
 
@@ -271,15 +289,29 @@ class EntitySchemaImpl implements EntitySchema {
           this._index(storage.trashCollection, ['entity', 'createdAt']),
         );
       }
-      this._add(
-        at(storage.outboxCollection),
-        this._index(storage.outboxCollection, ['createdAt', 'revision', 'seq']),
-      );
-      // The relay reads the unsent events of the records it takes by key (`EntityOutboxStore` of `@leyyo/entity/outbox`).
-      this._add(
-        at(storage.outboxCollection),
-        this._index(storage.outboxCollection, ['key', 'revision', 'seq']),
-      );
+      // No outbox for a repository nothing is known to write events of (prd.11).
+      if (repo.hasEvents || this._outboxes.has(`${store.name}\u0000${storage.outboxCollection}`)) {
+        this._outbox(at(storage.outboxCollection));
+      }
+    }
+    // An outbox a relay sends from, also when no repository above shares it.
+    for (const [key, [name, collection]] of this._outboxes) {
+      if (planned.has(key) || (options.stores !== undefined && !options.stores.includes(name))) {
+        continue;
+      }
+      const store = recordStores.find(name);
+      if (store === undefined) {
+        continue;
+      }
+      const found: Planned = {
+        store: store.name,
+        tech: store.tech,
+        collection,
+        entities: [],
+        indexes: new Map(),
+      };
+      planned.set(key, found);
+      this._outbox(found);
     }
     // Grouped by store, in the order the stores first appear; collections keep their order.
     const stores = [...new Set([...planned.values()].map((p) => p.store))];
@@ -294,6 +326,13 @@ class EntitySchemaImpl implements EntitySchema {
           (a, b) => Number(b.unique === true) - Number(a.unique === true),
         ),
       }));
+  }
+
+  /** The indexes of an outbox collection: by time, and by record key for the relay. */
+  private _outbox(planned: Planned): void {
+    this._add(planned, this._index(planned.collection, ['createdAt', 'revision', 'seq']));
+    // The relay reads the unsent events of the records it takes by key (`EntityOutboxStore` of `@leyyo/entity/outbox`).
+    this._add(planned, this._index(planned.collection, ['key', 'revision', 'seq']));
   }
 
   async apply(options: EntitySchemaOptions = {}): Promise<EntitySchemaCollection[]> {

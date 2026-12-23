@@ -27,6 +27,8 @@ export interface Repositories {
   findByFqn(fqn: string): Repo | undefined;
   /** Every repository, in the order they were made. */
   list(): readonly Repo[];
+  /** How many repositories were made; what a repository derived from the others is read again when it moves. */
+  readonly count: number;
   /**
    * Calls back for every repository made from now on; returns what stops it. `lookupSources` uses
    * it, so the lookup listener hears a repository made after its start.
@@ -42,7 +44,7 @@ export interface Repositories {
   /**
    * Runs the work in one transaction of a record store (`options.store`, else `main`): the writes
    * the repositories of that store make inside the work commit together or not at all, with their
-   * unique keys and their outbox events, so no lifecycle event, and no history entry made of it,
+   * unique keys and their outbox events, so no lifecycle event, and nothing a reader would keep of it,
    * leaves for a write that was rolled back; the cache work and the `after*` hooks of the writes
    * run once the transaction committed. An error the work throws rolls everything back and comes
    * out as it was thrown; so does the error of a write the store refused inside the transaction (a
@@ -109,6 +111,10 @@ export class RepositoriesImpl implements Repositories {
 
   list(): readonly Repo[] {
     return [...this._repos.values()];
+  }
+
+  get count(): number {
+    return this._repos.size;
   }
 
   onAdded(callback: (repo: Repo) => void): () => void {

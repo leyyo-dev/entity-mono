@@ -1,4 +1,5 @@
 import type { SysUser } from '@leyyo/entity-types';
+import type { EntityEvent } from './entity-event.ts';
 
 /**
  * The shared topics of entity events, by what happened. The events of an entity have a topic per
@@ -25,6 +26,25 @@ export const ENTITY_TOPICS = Object.freeze({
    */
   filesChanged: 'entity.files-changed',
 });
+
+/** An event of the lifecycle of a record: every `EntityEvent` but `ref-changed`. */
+export type LifecycleEvent = Exclude<EntityEvent, 'ref-changed'>;
+
+/**
+ * What a reader of the lifecycle events of an entity needs (`entities.hook({ lifecycle })`). A
+ * repository writes a lifecycle event only when something needs it; with no need a write leaves
+ * none, computes nothing for one and opens no transaction for one.
+ */
+export interface EntityLifecycleNeed {
+  /** The events the reader takes; all five when missing. */
+  readonly events?: readonly LifecycleEvent[];
+  /**
+   * Whether the reader keeps a history: `record-created` and `record-updated` then carry the
+   * values of the `@InHistory` fields (`EntityEventData.values`). Without a reader that says so no
+   * value is copied or protected, and the events carry none.
+   */
+  readonly hasValues?: boolean;
+}
 
 /**
  * The value of an `@InHistory` field in a lifecycle event: what was written (`after`) and, in
@@ -75,7 +95,8 @@ export interface EntityEventData {
   readonly isSystem?: boolean;
   /**
    * The `@InHistory` fields, in `record-created` (their values) and `record-updated` (the changed
-   * ones, before and after).
+   * ones, before and after), when a reader keeps a history (`EntityLifecycleNeed.hasValues`);
+   * missing otherwise.
    */
   readonly values?: Readonly<Record<string, HistoryValue>>;
   /**

@@ -32,8 +32,8 @@
 Entities of the Leyyo platform for Node.js. One entity definition, with metadata per field,
 drives the shapes that leave a service (view, lookup, ref), reads without joins, cache-aside,
 isolation (crossed only through `repo.across()`, permission-checked and logged), soft delete,
-system fields, schema versions and the lifecycle events of every record in a transactional outbox
-(`{entity}.record-created`, `.record-updated`, ...; a history service listens). The repositories run on the record
+system fields, schema versions and, for a reader the application attaches, the lifecycle events of a record in a transactional outbox
+(`{entity}.record-created`, `.record-updated`, ...; without a reader a write leaves none). The repositories run on the record
 stores of leyyo/record-mono, the ClickHouse replica on leyyo/columnar-mono, the cache on leyyo/cache-mono. Each workspace versions on its own.
 
 The design is in [`docs/design.md`](docs/design.md), the later phases in

@@ -67,7 +67,7 @@ export interface RecordWriteHookContext extends RecordBeforeHookContext {
  * - An `after*` hook runs once the write is committed, so it never sees a write that rolled back.
  *   An error it throws is logged and never fails the write. Work that must not be lost (a mail, a
  *   call to another service) listens to the lifecycle events of the entity
- *   (`{entity}.record-created`, ...), which the outbox delivers at least once, or joins the write
+ *   (`{entity}.record-created`, ...; declared with `entities.hook({ lifecycle })`), which the outbox delivers at least once, or joins the write
  *   with `ctx.alongside` of a `before*` hook.
  */
 export interface RecordHooks<T extends object = EntityDocument> {
