@@ -16,6 +16,7 @@ import {
   repositories,
   type EntityEventData,
   type OutboxEvent,
+  type OutboxHandler,
 } from '@leyyo/entity';
 import { EntityOutbox, EntityOutboxStore } from '@leyyo/entity/outbox';
 import { drainOutbox, repoOf } from '@leyyo/entity/testing';
@@ -30,6 +31,14 @@ class Invoice {
 
 @Entity('test.entity-outbox.Receipt', { mode: 'current' })
 class Receipt {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  status!: string;
+}
+
+@Entity('test.entity-outbox.Voucher', { mode: 'current' })
+class Voucher {
   @Field('leyyo.core.PlainText')
   id!: string;
   @Field('leyyo.core.PlainText')
@@ -237,6 +246,63 @@ describe('targets', () => {
       data: { entity: 'test.entity-outbox.Receipt', id: 'b-1' },
       headers: { 'correlation-id': 'req-42', [OUTBOX_EVENT_ID_HEADER]: event.id },
     });
+  });
+
+  test('[entity-t1015] to handlers: each gets the id of the event, the one a broker gets as the header, and the same one when the event is tried again', async () => {
+    const vouchers = repoOf(Voucher, { collection: 'vouchers', ids: 'given' });
+    await vouchers.insert({ id: 'v-1', status: 'draft' });
+    const col = recordStores.get().collection('outbox');
+    const [stored] = await col.find({ isConsistent: true });
+    const event = stored?.value as unknown as OutboxEvent;
+    const got: (string | undefined)[] = [];
+    const first: OutboxHandler = {
+      handle: (_topic, _data, meta) => {
+        got.push(meta?.eventId);
+        // The first try fails: the event is delivered again, under the same id.
+        return got.length === 1 ? Promise.reject(new TypeError('once')) : Promise.resolve();
+      },
+    };
+    // A handler written before the id was handed over: two parameters are still a handler.
+    const seen: string[] = [];
+    const second: OutboxHandler = {
+      handle: (topic) => {
+        seen.push(topic);
+        return Promise.resolve();
+      },
+    };
+    const outbox = EntityOutbox.create()
+      .configure({ handlers: [first, second] })
+      .attach();
+    await drainOutbox(outbox);
+    testMatch.same(got, [event.id]);
+    // Its wait ended: the next round sends it again.
+    assert.ok(stored !== undefined);
+    await col.patch(stored.key, { unset: ['retryAt'] });
+    await drainOutbox(outbox);
+    testMatch.same(got, [event.id, event.id]);
+    testMatch.same(seen, ['test.entity-outbox.voucher.record-created']);
+    testMatch.same(await outbox.stats(), { backlog: 0, parked: 0 });
+
+    // The same outbox row again, to a broker this time: its header is the id the handler got.
+    outboxes.$testReset();
+    outboxTargets.$testReset();
+    await col.insert(stored.key, stored.value);
+    const received: BrokerMessage<EntityEventData>[] = [];
+    await broker.subscribe<EntityEventData>({
+      topics: ['test.entity-outbox.voucher.record-created'],
+      purpose: 'entity-outbox-event-id',
+      fromBeginning: true,
+      handler: (m) => {
+        received.push(m);
+        return Promise.resolve();
+      },
+    });
+    assert.equal(await EntityOutbox.create().configure({ broker: 'main' }).attach().runOnce(), 1);
+    await broker.drain();
+    testMatch.same(
+      received.map((m) => m.headers[OUTBOX_EVENT_ID_HEADER]),
+      [got[0]],
+    );
   });
 
   test('[entity-t863] an outbox names a broker or handlers, one of them, and is configured once before it attaches', () => {

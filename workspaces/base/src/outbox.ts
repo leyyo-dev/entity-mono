@@ -224,6 +224,20 @@ export interface OutboxEvent {
 }
 
 /**
+ * What the outbox relay says about the event it hands to a handler in the process
+ * (`OutboxHandler.handle`), beside its topic and its data: what a consumer of a broker reads from
+ * the headers of the message.
+ */
+export interface OutboxEventMeta {
+  /**
+   * The id of the event (`OutboxEvent.id`), the same one the relay sends to a broker as the
+   * `event-id` header (`EVENT_ID_HEADER`) for the same event: every delivery of one event carries
+   * it, and no other event does, so a handler drops a second copy by it.
+   */
+  readonly eventId: string;
+}
+
+/**
  * What takes the events of the outbox in the process, instead of a broker (`handlers` of
  * `EntityOutbox` of `@leyyo/entity/outbox`).
  */
@@ -231,6 +245,11 @@ export interface OutboxHandler {
   /**
    * Handles one event; a rejection keeps the event in the outbox, tried again later by the relay
    * of `@leyyo/outbox` (a `ServiceUnavailableError` uncounted, any other a failed try).
+   * @param topic The topic of the event.
+   * @param data What the event says.
+   * @param meta What the relay says about the event (its id); always given by the relay, missing
+   * when the handler is called another way (by a hub subscription, by hand), so a handler that
+   * reads it keeps a path without it. A handler that needs none declares two parameters.
    */
-  handle(topic: string, data: OutboxEvent['data']): Promise<void>;
+  handle(topic: string, data: OutboxEvent['data'], meta?: OutboxEventMeta): Promise<void>;
 }

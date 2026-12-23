@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.126 (2026-12-23)
+
+entity: the outbox relay hands an in-process handler the event id (entity-1014)
+
 ## 2.0.125 (2026-12-23)
 
 entity: on an isolate host started loops run only through tick, which every EntityLoop now has (entity-648)

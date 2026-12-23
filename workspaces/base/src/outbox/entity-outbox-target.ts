@@ -11,7 +11,8 @@ interface EntityPayload {
 
 /**
  * Sends the events of the repositories to a broker, or to handlers in the process when there is
- * no broker (`EntitySearchFeeder`, `EntityWorker`, one after the other in their order). To a
+ * no broker (`EntitySearchFeeder`, `EntityWorker`, one after the other in their order; each gets
+ * the id of the event as `meta.eventId`, the id a broker gets as the header). To a
  * broker an event goes keyed by its record's URN with its id as the `event-id` header, and the
  * topic is made before its first event, since events may go out before any consumer made it: the
  * shared topics (`ENTITY_TOPICS`) at once, a topic of an entity when its first event goes.
@@ -38,7 +39,7 @@ export class EntityOutboxTarget implements OutboxTarget {
     const { key, data, dataVersion } = message.payload as EntityPayload;
     if (this._handlers !== undefined) {
       for (const handler of this._handlers) {
-        await handler.handle(message.destination, data);
+        await handler.handle(message.destination, data, { eventId: message.id });
       }
       return;
     }

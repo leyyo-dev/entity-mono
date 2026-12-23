@@ -157,6 +157,7 @@ export {
   type FileOwnerRef,
   type FilesEventData,
   type OutboxEvent,
+  type OutboxEventMeta,
   type OutboxHandler,
   type RecordOutboxEvent,
   type SchemaEventData,

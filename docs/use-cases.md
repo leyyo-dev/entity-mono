@@ -589,10 +589,13 @@ EntityOutbox.create().configure({ broker: 'main' }).attach(); // its relay runs 
 - A failing event retries with backoff and is parked after `OutboxSettings.maxAttempts` (10),
   without blocking other records.
 - Without a broker the relay hands events to handlers in the process
-  (`EntityOutbox.create().configure({ handlers: [...] }).attach()`).
+  (`EntityOutbox.create().configure({ handlers: [...] }).attach()`), each with the id of the
+  event (`meta.eventId`, the `event-id` header of the broker path), so a handler that keeps
+  events drops a second copy by it and still tells a record created again under its id from the
+  one before (2026-12-23, entity-1014, entity-t1015).
 - Every write leaves its lifecycle event (2026-11-18, below), so every write is a transaction.
 
-**entity-u58** entity-t209, entity-t211, entity-t213, entity-t217, entity-t223
+**entity-u58** entity-t209, entity-t211, entity-t213, entity-t217, entity-t223, entity-t1015
 
 **entity-e520** entity-t210, entity-t212, entity-t218, entity-t220, entity-t221, entity-t224, entity-t225, entity-t182
 

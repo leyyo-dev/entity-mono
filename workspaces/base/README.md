@@ -207,7 +207,12 @@ stripeCustomerId!: string;
   (entity-t221). Every pod may run a relay: each claims an event under its CAS, by the record
   store's clock, before sending it (`leaseMs`, 60 s), so two relays never send one event at once
   (entity-t223, entity-t224). The broker is named (`broker: 'main'`, loaded with the first event)
-  or given; without one, `handlers` take the events in the process. A handler that is a class
+  or given; without one, `handlers` take the events in the process: the relay calls
+  `handle(topic, data, meta)` of each (`OutboxHandler`), where `meta.eventId` (`OutboxEventMeta`)
+  is the id of the event, the one a broker gets as the `event-id` header, the same at every try of
+  the event (entity-t1015). A handler that keeps what it gets drops a second copy by it; one that
+  needs no id declares `handle(topic, data)`, and a handler called another way (a hub
+  subscription, by hand) gets no `meta`. A handler that is a class
   of the container (it has `@Inject` fields, `HistoryKeeper` of a service) is taken from it in
   `main.ts` with `container.get(...)` of `@leyyo/core`, which builds it with its dependencies;
   `inject()` there throws `leyyo.core.di.no-context` (it works only in field initializers), and
