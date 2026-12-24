@@ -951,6 +951,8 @@ minutes of the hook. `apply` groups the plan by store; a store whose
 `capabilities.hasConcurrentIndexes` is `true` (`@leyyo/record`; only DynamoDB) gets its collections
 in turn and then the indexes of all of them at once, every other store stays one step after the
 other. A `@leyyo/record` without the capability means the latter, so no floor depends on it.
+The schema of an outbox (`EntityOutboxStore.applySchema`) does the same for its two indexes through
+`StoreCollection.ensureIndexes` of `@leyyo/record`.
 
 - Each index keeps its own tries (`_ensure`) and is remembered once it is made (`onlyNew`).
 - A failure does not stop the others: `apply` waits for all, then throws a `MultipleError`, also for

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.139 (2026-12-24)
+
+the two indexes of an entity outbox are made at once where the store takes that
+
 ## 2.0.138 (2026-12-24)
 
 the indexes of a store that allows it are made at once, 10 on DynamoDB in 69 s instead of 652; the warning of a late source is logged instead of failing the first write (common-2070)

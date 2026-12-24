@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { asl, DeveloperError, Field, testResets } from '@leyyo/core';
@@ -133,6 +133,36 @@ function collecting(): { got: string[]; handlers: [{ handle: EntityHandle }] } {
 type EntityHandle = (topic: string, data: OutboxEvent['data']) => Promise<void>;
 
 describe('order', () => {
+  test('[entity-t1097] the schema of an outbox asks for its indexes at once on a store that takes that, so they settle together', async () => {
+    const records = MemoryRecordStore.create('outbox-at-once').attach();
+    await records.connect();
+    const capabilities = { ...records.capabilities, hasConcurrentIndexes: true };
+    vi.spyOn(records, 'capabilities', 'get').mockReturnValue(capabilities);
+    const collection = records.collection('outbox_at_once');
+    vi.spyOn(records, 'collection').mockReturnValue(collection);
+    const asked: string[] = [];
+    let running = 0;
+    let most = 0;
+    vi.spyOn(collection, 'ensureIndex').mockImplementation(async (index) => {
+      asked.push(index.name);
+      running++;
+      most = Math.max(most, running);
+      await Promise.resolve();
+      running--;
+    });
+    await new EntityOutboxStore({
+      outbox: 'at-once',
+      store: 'outbox-at-once',
+      collection: 'outbox_at_once',
+      route: { target: 'fake', connection: 'main' },
+    }).applySchema();
+    assert.deepEqual(asked, [
+      'ix_outbox_at_once_created_at_revision_seq',
+      'ix_outbox_at_once_key_revision_seq',
+    ]);
+    assert.equal(most, 2);
+  });
+
   test('[entity-t859] the revisions of a record go out in order when the pod of the first had a clock ahead', async () => {
     const now = Date.now();
     // Revision 1 came from a pod 2 seconds ahead: its createdAt is after revision 2 and after an
