@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { transform } from 'esbuild';
-import { defaultServerConditions, type Plugin } from 'vite';
+import type { Plugin } from 'vite';
+import { vitestConditions } from '@leyyo/test/vitest';
 import { defineConfig, type ViteUserConfig } from 'vitest/config';
 
 // Vite 8's Oxc transformer only transforms legacy (experimentalDecorators) decorators; it leaves
@@ -42,12 +43,9 @@ interface LeyyoTestFiles {
  */
 export function defineLeyyoConfig(files: LeyyoTestFiles): ReturnType<typeof defineConfig> {
   return defineConfig(({ mode }): ViteUserConfig => {
-    // The conditions Node itself has, so a test loads the file an application loads. `module` is a
-    // bundler's: the AWS SDK points it at ESM files that import each other without extensions,
-    // which Node cannot load. `module-sync` is Node's: without it Vite resolves `graphql` to its
-    // CommonJS file while Node gives @leyyo/graphql the ES module, two realms (entity-t1093).
-    const server = [...defaultServerConditions.filter((c) => c !== 'module'), 'module-sync'];
-    const conditions = mode === 'dist' ? server : ['@leyyo/entity-mono', ...server];
+    // Node's own conditions (no `module`, plus `module-sync`), the repository's source first
+    // (@leyyo/test), so a test loads the file an application loads (entity-t1093).
+    const conditions = vitestConditions.of(mode, '@leyyo/entity-mono');
     return {
       oxc: false,
       plugins: [tc39Decorators],
