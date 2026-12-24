@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.147 (2026-12-24)
+
+@InEvent: the values of the marked fields go in every lifecycle event
+
 ## 2.0.144 (2026-12-24)
 
 docs: the known limits of common-2070 where the developer reads them

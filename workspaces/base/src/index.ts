@@ -14,6 +14,7 @@ export {
   Exchange,
   Filterable,
   I18n,
+  InEvent,
   InHistory,
   InList,
   InLookup,

@@ -1783,6 +1783,53 @@ const count = await bikes.updateMany(
 
 **entity-u1005** entity-t1000, entity-t1001, entity-t1002, entity-t1003
 
+## A subscriber that follows one location (2026-12-24)
+
+**Situation.** Every Velo branch runs a screen of the bikes that stand there. It subscribes to the
+bikes' events and wants only its own: those that arrive, change status, or leave.
+
+**In NestJS.** A TypeORM subscriber sees `databaseEntity` and `entity` inside the process; what goes
+to the broker is written by hand per event. Too little, and every consumer calls back for the
+record, which may have changed again; the whole record, and private fields leave with it.
+
+**What Leyyo offers.** `@InEvent()` on the few fields others decide by.
+
+```ts
+@Entity('velo.catalog.Bike', { mode: 'current' })
+class Bike {
+  @Field('leyyo.core.PlainText')
+  @InEvent()
+  status!: string;
+  @Field('object')
+  @Relation(() => Branch)
+  @InEvent()
+  location!: { id: string };
+  @Field('leyyo.core.PlainText | undefined')
+  note?: string;
+}
+// bikes.update(id, { location: { id: 'velo-izmir' } }) leaves on velo.catalog.bike.record-updated:
+// { ..., fields: ['location'],
+//   current: { status: 'free', location: { id: 'velo-izmir' } }, previous: { location: { id: 'velo-istanbul' } } }
+```
+
+**What it brings.**
+
+- The values come in every event, also unchanged, so a subscriber decides without a call back
+  (entity-t1112).
+- The old value comes too when it changed: the screen of Istanbul hears the bike leave
+  (entity-t1113).
+- No event for the mark alone: without a reader a write is its record (entity-t1114).
+- A `@Pii`, `@Secret` or `@Encrypted` field is refused, so no private value leaves by a mark
+  (entity-t1115).
+- The marked fields stand in the manifest and the announced model: a removed one is seen as the
+  breaking change it is (entity-t1116).
+
+**entity-u1117** entity-t1112, entity-t1113, entity-t1114, entity-t1116
+
+**entity-e1118** entity-t1115
+
+**entity-d1119** entity-t1112, entity-t1113
+
 ## At parity with NestJS
 
 - Named connections opened and closed by the lifecycle, with typed lazy injection: what

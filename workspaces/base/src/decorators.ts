@@ -527,6 +527,7 @@ export interface FilterableOptions {
 const filterableDef = fieldDef<FilterableOptions | undefined>('Filterable');
 const sortableDef = fieldDef<undefined>('Sortable');
 const inHistoryDef = fieldDef<undefined>('InHistory');
+const inEventDef = fieldDef<undefined>('InEvent');
 const inListDef = fieldDef<undefined>('InList');
 const plainIdDef = fieldDef<undefined>('PlainId');
 const clonableDef = fieldDef<undefined>('Clonable');
@@ -594,6 +595,16 @@ export const Sortable = sortableDef.factory((): UniversalDecorator<'field'> => {
  * nothing is copied, protected or written for it.
  */
 export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
+/**
+ * The value of the field goes in every lifecycle event of its record (`EntityEventData.current`),
+ * also when it did not change, so a subscriber filters and decides without reading the record
+ * back; a changed one goes with its old value too (`previous`). For the few plain fields others
+ * decide by (a status, a type, a location); every other field sends only its name when it changed.
+ * The mark alone writes no event: one is written when something reads it (`entities.hook({
+ * lifecycle })`). Refused on a `@Pii`, `@Secret` or `@Encrypted` field, since the value goes in
+ * clear, and on one that is not stored. Removing the mark breaks the subscribers that read it.
+ */
+export const InEvent = inEventDef.factory(() => inEventDef.decorate());
 /**
  * The field is sent by a list that names no fields (`fields` of the leyyo rule `pag.2.3`): the
  * columns of the entity's list, with `id`. An entity without any sends whole records. Its JSON
@@ -1191,6 +1202,7 @@ export const defs = {
   filterable: filterableDef,
   sortable: sortableDef,
   inHistory: inHistoryDef,
+  inEvent: inEventDef,
   inList: inListDef,
   clonable: clonableDef,
   immutable: immutableDef,

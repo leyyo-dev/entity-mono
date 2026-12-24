@@ -94,6 +94,8 @@ export interface EncryptedFields {
    * @throws {DeveloperError} `leyyo.entity.encrypted-without-protection`.
    */
   assertProtection(def: EntityDefinition): void;
+  /** The marks of `@leyyo/core` that keep a field's value from others: `@Pii`, `@Secret`. */
+  personalMarksOf(cls: AnyClass, field: string): readonly string[];
   /**
    * The `@InHistory` fields of an entity, whose values its lifecycle events carry, and those of
    * them that are `@Pii` (of `@leyyo/core`) or `@Encrypted`: their values are carried protected.
@@ -184,6 +186,16 @@ class EncryptedFieldsImpl implements EncryptedFields {
       this._names.set(def, names);
     }
     return names;
+  }
+
+  personalMarksOf(cls: AnyClass, field: string): readonly string[] {
+    const pipes = fieldsOf(cls)
+      .filter((f) => f.name === field)
+      .flatMap((f) => [...f.pipes.values()].flat().map((p) => p.spec.fqn));
+    return [
+      ...(pipes.includes(PII_FQN) ? ['@Pii'] : []),
+      ...(pipes.includes(SECRET_FQN) ? ['@Secret'] : []),
+    ];
   }
 
   assertProtection(def: EntityDefinition): void {

@@ -19,6 +19,7 @@ import {
   type EntityOptions,
 } from './decorators.ts';
 import { LookupKeyItems, type LookupKey } from '@leyyo/entity-types';
+import { encryptedFields } from './encrypted-fields.ts';
 import type { DerivedWhen } from './derived-when.ts';
 import type { FilterCondition, ReportFn } from '@leyyo/entity-types';
 import type { SearchLevel, UnitKind } from '@leyyo/entity-types';
@@ -40,6 +41,8 @@ export interface FieldFlags {
   readonly isFavoriteFilter: boolean;
   readonly isSortable: boolean;
   readonly isInHistory: boolean;
+  /** Its value goes in every lifecycle event (`@InEvent`). */
+  readonly isInEvent: boolean;
   /** Sent by a list that names no fields (`@InList`). */
   readonly isInList: boolean;
   readonly isClonable: boolean;
@@ -234,6 +237,7 @@ const FLAG_DEFS = {
   isFilterable: defs.filterable,
   isSortable: defs.sortable,
   isInHistory: defs.inHistory,
+  isInEvent: defs.inEvent,
   isInList: defs.inList,
   isClonable: defs.clonable,
   isI18n: defs.i18n,
@@ -296,7 +300,7 @@ export interface EntityMeta {
    * refs deeper than three levels. The repository calls it before the first use.
    * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
    * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`,
-   * `invalid-code`, `invalid-inverse`.
+   * `invalid-code`, `invalid-inverse`, `in-event-field`.
    */
   verify(classes?: readonly AnyClass[]): void;
 }
@@ -478,6 +482,39 @@ class EntityMetaImpl implements EntityMeta {
     }
   }
 
+  /**
+   * An `@InEvent` field goes to every subscriber in clear and is read from the stored record: never
+   * a personal, secret or encrypted one, nor one that is not stored.
+   * @throws {DeveloperError} `leyyo.entity.in-event-field`.
+   */
+  private _verifyInEvent(cls: AnyClass, def: EntityDefinition): void {
+    for (const field of def.fields.values()) {
+      if (!field.flags.isInEvent) {
+        continue;
+      }
+      const clashes = [
+        ...encryptedFields.personalMarksOf(cls, field.name),
+        ...(field.flags.isEncrypted ? ['@Encrypted'] : []),
+        ...(field.inverse === undefined ? [] : ['@Inverse']),
+        ...(field.derived?.when === 'read' ? ["@Derived({ when: 'read' })"] : []),
+        ...(field.rollup?.when === 'read' ? ["@Rollup({ when: 'read' })"] : []),
+      ];
+      if (clashes.length > 0) {
+        throw new DeveloperError(
+          'leyyo.entity.in-event-field',
+          `${def.fqn}.${field.name}: an @InEvent field cannot also be ${clashes.join(', ')}`,
+          {
+            entity: def.fqn,
+            field: field.name,
+            clashes,
+            hint: 'The value goes in clear to every subscriber of the lifecycle events, from the record as stored; a personal, secret or encrypted value must not, and a value computed on read is not there.',
+            fix: `Remove @InEvent from ${field.name}: its name still goes in fields when it changed, and a subscriber that may see the value reads the record.`,
+          },
+        );
+      }
+    }
+  }
+
   private _verify(cls: AnyClass): void {
     const def = this.of(cls);
     const declared = new Set([
@@ -502,6 +539,7 @@ class EntityMetaImpl implements EntityMeta {
       }
     }
     this._verifyEncrypted(def);
+    this._verifyInEvent(cls, def);
     for (const field of def.fields.values()) {
       const params = { entity: def.fqn, field: field.name };
       const isSystem = SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name);

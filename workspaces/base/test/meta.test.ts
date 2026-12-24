@@ -98,6 +98,7 @@ describe('definitions', () => {
       isFavoriteFilter: false,
       isSortable: true,
       isInHistory: true,
+      isInEvent: false,
       isInList: false,
       isClonable: false,
       isI18n: false,

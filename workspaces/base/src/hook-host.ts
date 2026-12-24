@@ -35,6 +35,7 @@ export class EntityHookHost {
     for (const key of Object.keys(def.lookup.computed)) {
       lookup[key] = null;
     }
+    const inEvent = fields.filter((f) => f.flags.isInEvent).map((f) => f.name);
     return {
       entity: def.fqn,
       isolation: def.isolation,
@@ -55,6 +56,7 @@ export class EntityHookHost {
       search: def.search,
       filterable: fields.filter((f) => f.flags.isFilterable).map((f) => f.name),
       sortable: fields.filter((f) => f.flags.isSortable).map((f) => f.name),
+      ...(inEvent.length === 0 ? {} : { inEvent }),
     };
   }
 }

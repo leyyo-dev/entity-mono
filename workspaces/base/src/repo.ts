@@ -669,6 +669,8 @@ export abstract class Repo<
   private readonly _picked = new WeakMap<object, readonly string[]>();
   /** The relations stored rollups may count by (`_rollupVias`). */
   private _rollupViaCache: readonly string[] | undefined;
+  /** The names of the `@InEvent` fields (`_inEventNames`). */
+  private _inEventCache: readonly string[] | undefined;
   /** The lifecycle events leyyo itself reads of this entity (`_derivedNeeds`), per `repositories.count`. */
   private _derivedNeedCache: { readonly count: number; readonly needs: DerivedNeeds } | undefined;
   /** Whether the protection of the history values was checked (`_assertHistory`). */
@@ -5580,7 +5582,15 @@ export abstract class Repo<
     extra: Partial<
       Pick<
         EntityEventData,
-        'trashId' | 'fields' | 'at' | 'by' | 'isSystem' | 'values' | 'rollupOwners'
+        | 'trashId'
+        | 'fields'
+        | 'at'
+        | 'by'
+        | 'isSystem'
+        | 'values'
+        | 'current'
+        | 'previous'
+        | 'rollupOwners'
       >
     >,
   ): OutboxDraft {
@@ -5607,7 +5617,8 @@ export abstract class Repo<
    * `.record-removed`): its identity and revision, when, who, whether the system wrote it, and the
    * `@InHistory` values (`_historyValues`): of a create those written, of an update those changed,
    * of a trash and a remove those the record held. An update also names the fields that changed
-   * from `before`. `doc` and `before` are the record as the code sees it (encrypted fields in
+   * from `before`. The values of the `@InEvent` fields go in every one (`current`), those changed
+   * also as they were (`previous`). `doc` and `before` are the record as the code sees it (encrypted fields in
    * clear); `isStored` for a `doc` as stored, which is opened only when its values go. `undefined` when nothing reads the event
    * (`hasLifecycle`), and for an entity a leyyo package ships (`leyyoOwned`): a broker refuses
    * its `leyyo.` topics. The values only when a reader keeps a history
@@ -5658,6 +5669,14 @@ export abstract class Repo<
               undefined,
             )
           : this._historyValues(iso, before, doc, fields);
+    const current = this._inEventValues(doc, this._inEventNames());
+    const previous =
+      before === undefined || fields === undefined
+        ? undefined
+        : this._inEventValues(
+            before,
+            this._inEventNames().filter((n) => fields.includes(n)),
+          );
     const rollupOwners = this._rollupOwners(doc, before);
     return this._event(this._eventTopic(event), iso, doc, {
       ...(trashId === undefined ? {} : { trashId }),
@@ -5666,8 +5685,29 @@ export abstract class Repo<
       by: this._user(),
       isSystem,
       ...(values === undefined || Object.keys(values).length === 0 ? {} : { values }),
+      ...(current === undefined ? {} : { current }),
+      ...(previous === undefined ? {} : { previous }),
       ...(rollupOwners === undefined ? {} : { rollupOwners }),
     });
+  }
+
+  /** The `@InEvent` fields of the entity. */
+  private _inEventNames(): readonly string[] {
+    this._inEventCache ??= [...this.definition.fields.values()]
+      .filter((f) => f.flags.isInEvent)
+      .map((f) => f.name);
+    return this._inEventCache;
+  }
+
+  /** Copies of the values `doc` has of `names`; `undefined` when it has none. */
+  private _inEventValues(
+    doc: EntityDocument,
+    names: readonly string[],
+  ): Record<string, unknown> | undefined {
+    const held = names.filter((n) => doc[n] !== undefined);
+    return held.length === 0
+      ? undefined
+      : Object.fromEntries(held.map((n) => [n, structuredClone(doc[n])]));
   }
 
   /**

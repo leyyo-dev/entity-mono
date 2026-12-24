@@ -487,6 +487,27 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
   protection such an `@InHistory` field is the developer error
   `leyyo.entity.history-without-protection`: at the repository's first use, or at the first create,
   update or delete after a reader attached later. Without such a reader it is no error.
+- **`@InEvent()`: a value subscribers decide by.** The value of a marked field goes in every
+  lifecycle event of its record (`current`), also when it did not change and also to a reader
+  without `hasValues`; a changed one goes as it was too (`previous`, in `record-updated`), so a
+  subscriber of one location hears that a bike left it. No reading back, no race with a later
+  write:
+
+  ```ts
+  @Field('leyyo.core.PlainText')
+  @InEvent()
+  status!: string;
+  // { ..., fields: ['status'], current: { status: 'taken', location: { id: 'b' } }, previous: { status: 'free' } }
+  ```
+
+  Mark the few fields others decide by; the rest send only their names (`fields`). The mark turns
+  no event on: without a reader nothing is written. A field without a value is left out. The value
+  goes in clear, so `@Pii`, `@Secret` and `@Encrypted` with it are the developer error
+  `leyyo.entity.in-event-field` at the repository's first use (and `leyyo/in-event-field` of
+  `@leyyo/cli-eslint` while writing), as is a field that is not stored (`@Inverse`, `when: 'read'`).
+  The mark is a contract: it stands in `leyyo.manifest.json` (`model.inEvent`), and removing it
+  breaks the subscribers that read the value.
+
 - One outbox row per event something reads, written by every path (`insert`, `update`, `replace`,
   `upsert`, `setInternal`, the bulk jobs, cascades, `trash`, `remove`, `purgeTrash`).
   Consumers subscribe to the topics they need: `EntityWorker`, `EntitySearchFeeder`, the lookup

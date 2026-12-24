@@ -109,6 +109,8 @@ export interface EntityModelInfo {
   readonly search: { readonly high: readonly string[]; readonly middle: readonly string[] };
   readonly filterable: readonly string[];
   readonly sortable: readonly string[];
+  /** The fields whose values go in the lifecycle events (`@InEvent`); missing without one. */
+  readonly inEvent?: readonly string[];
 }
 
 /** The models of a process, sent at start. */

@@ -100,6 +100,18 @@ export interface EntityEventData {
    */
   readonly values?: Readonly<Record<string, HistoryValue>>;
   /**
+   * The values of the `@InEvent` fields after the write, in every lifecycle event, changed or not;
+   * of a trashed or removed record those it held when it went. A field without a value is left
+   * out; missing when none has one.
+   */
+  readonly current?: Readonly<Record<string, unknown>>;
+  /**
+   * The old values of the `@InEvent` fields the write changed, in `record-updated`: a subscriber
+   * of one location hears that a record left it. A field that had no value is left out (`fields`
+   * still names it); missing when none is left.
+   */
+  readonly previous?: Readonly<Record<string, unknown>>;
+  /**
    * The ids a relation points to, before and after the write, for each `@Filterable` relation to
    * one record (a stored rollup's `via` is one), in the lifecycle events of the entity: the
    * records whose stored rollups (`@Rollup({ via, when: 'always' })` of another entity, in this
