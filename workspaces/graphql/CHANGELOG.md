@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.47 (2026-12-24)
+
+lookups are read by their keys, so a store whose queries are behind its writes never caches a new record as missing (entity-t1100); a schema task makes the schema of a store attached late (entity-t1102)
+
 ## 2.0.46 (2026-12-24)
 
 test runs on real stores are recorded; one copy of graphql in the tests on DynamoDB (common-2070, site-33)

@@ -9,6 +9,8 @@ import {
   Filterable,
   repositories,
   Search,
+  WorkerStoppedError,
+  type BulkProgress,
   type Repo,
 } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
@@ -106,5 +108,31 @@ describe('jobs that page through every record', () => {
     // With an offset the second page would start one dock late and `d3` would keep its 4 slots.
     const slots = await Promise.all(ids.slice(1).map(async (id) => (await docks.get(id))['slots']));
     testMatch.same(slots, [8, 8, 8, 8]);
+  });
+
+  test('[entity-t1101] a reindex with a progress goes on after the last record handled when its signal ended the run before', async () => {
+    const sent: string[] = [];
+    const stopper = new AbortController();
+    entities.hook({
+      documentUpserted: (document) => {
+        sent.push(document.id);
+        if (sent.length === 3) {
+          stopper.abort();
+        }
+        return Promise.resolve();
+      },
+    });
+    const progress: BulkProgress = { count: 0 };
+    await assert.rejects(
+      docks.reindex({ batchSize: 2, signal: stopper.signal, progress }),
+      WorkerStoppedError,
+    );
+    const first = sent.length;
+    assert.ok(first >= 3 && first < ids.length, `the run ended on the way, after ${String(first)}`);
+    assert.equal(progress.count, first);
+    assert.equal(await docks.reindex({ batchSize: 2, progress }), ids.length - first);
+    // Each record once over both runs, in the order of the keys.
+    testMatch.same(sent, ids);
+    assert.equal(progress.count, ids.length);
   });
 });

@@ -24,7 +24,7 @@ import {
 } from '@leyyo/entity';
 import { recordStores, type StoreCollection } from '@leyyo/record';
 import { SearchMemory, searches } from '@leyyo/search';
-import { applySchema, openStores, useStoreRun } from './stores.ts';
+import { applySchema, openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -182,7 +182,7 @@ beforeAll(async () => {
   }
   await products.insert({ id: 'p4', brand: { id: 'b2' } });
   await settle();
-}, 60_000);
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   await closeStores();

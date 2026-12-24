@@ -16,6 +16,8 @@
  */
 import { rm } from 'node:fs/promises';
 import { testTool } from '@leyyo/core/testing';
+import { DocumentTimeoutError } from '@leyyo/document';
+import type { DocumentCouchbase } from '@leyyo/document-couchbase';
 import type { RealRunKind } from '@leyyo/test';
 import { vitestKit } from '@leyyo/test/vitest';
 import type { SqlServerOptions } from '@leyyo/sql';
@@ -34,6 +36,12 @@ const cosmos = testTool.envOf('DOCUMENT_COSMOS');
 const sqlite = testTool.envOf('SQL_SQLITE');
 const redis = testTool.envOf('CACHE_REDIS');
 
+/**
+ * How long the setup of a file may take. Couchbase builds the indexes of every collection one after
+ * the other, those of the files that run beside it too.
+ */
+export const SETUP_TIMEOUT_MS = couchbase['url'] === undefined ? 60_000 : 300_000;
+
 /** The options of a SQL server, from the `{prefix}_*` keys of its driver's config. */
 const server = (prefix: string): SqlServerOptions => {
   const env = testTool.envOf(prefix);
@@ -48,6 +56,38 @@ const server = (prefix: string): SqlServerOptions => {
 
 /** Opens the store `main` with the collections of a run; returns what removes and closes it. */
 type StoreOpener = (collections: readonly string[], run: string) => Promise<() => Promise<void>>;
+
+/**
+ * The primary index of a collection, online when it returns. Test files that start together race:
+ * while one index builds, the index service answers another with a transient error and either
+ * finishes it in the background or never makes it, so an index that is there is waited for and a
+ * missing one is asked for again.
+ */
+async function indexCouchbase(
+  store: DocumentCouchbase,
+  name: string,
+  keyspace: string,
+  run: string,
+): Promise<void> {
+  const state = `SELECT RAW state FROM system:indexes WHERE scope_id = $1 AND keyspace_id = $2`;
+  let failure: unknown;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const { rows } = await store.native.query<string>(state, { parameters: [run, name] });
+    if (rows[0] === 'online') {
+      return;
+    }
+    if (rows[0] === undefined) {
+      failure = await store.native.query(`CREATE PRIMARY INDEX IF NOT EXISTS ON ${keyspace}`).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 250);
+    });
+  }
+  throw DocumentTimeoutError.from(failure, { connection: 'test', op: 'ensureIndex' });
+}
 
 const openCouchbase: StoreOpener = async (collections, run) => {
   const { DocumentCouchbase } = await import('@leyyo/document-couchbase');
@@ -73,7 +113,7 @@ const openCouchbase: StoreOpener = async (collections, run) => {
       const collection = store.collection(name);
       // Creates the collection and waits until it takes requests.
       await collection.ensureCollection();
-      await store.native.query(`CREATE PRIMARY INDEX ON ${collection.keyspace}`);
+      await indexCouchbase(store, name, collection.keyspace, run);
     }
     await CouchbaseRecordStore.create().store(store).attach().connect();
   } catch (e) {

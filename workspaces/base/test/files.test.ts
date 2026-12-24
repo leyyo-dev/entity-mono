@@ -17,7 +17,7 @@ import {
   repositories,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
-import { applySchema, openStores, useStoreRun } from './stores.ts';
+import { applySchema, openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
 
@@ -69,7 +69,7 @@ beforeAll(async () => {
   relay = EntityOutbox.create('relay-1')
     .configure({ handlers: [new EntityWorker({ purgesTrash: false })] })
     .attach();
-}, 120_000);
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   await close();

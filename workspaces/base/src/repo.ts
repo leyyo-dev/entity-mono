@@ -4193,9 +4193,11 @@ export abstract class Repo<
    * The lookups of the ids, in their order; missing ones are left out. Without the query filter: the
    * lookups that views and reports show of their relations (the local lookup source). A caller's ids
    * (`POST .../lookups`) are read with `getMany`, which has the filter.
-   * Only the fields of the lookup are read from the store (`lookupSelect`), in parts of
-   * `RelationSettings.partSize`, never the record cache: this is what the lookup caches ask for
-   * the ids they miss, and they keep the answer (entity-604).
+   * Read from the store by their keys, in parts of `RelationSettings.partSize`, never from the
+   * record cache: this is what the lookup caches ask for the ids they miss, and they keep the
+   * answer (entity-604). So never by a query either: an index that is behind (Couchbase, a
+   * secondary index of DynamoDB) answers a record written a moment ago as missing or with its old
+   * name, and the caches would hold that for minutes (entity-t1100).
    */
   async lookups(ids: readonly (string | number)[]): Promise<DisplayLookup[]> {
     const keys = ids.map(String);
@@ -4205,21 +4207,12 @@ export abstract class Repo<
     }
     const iso = this._iso();
     const select = this.lookupSelect();
-    const paths = [...new Set(['id', '_schema', ...select])];
     const col = this._collection();
     const parts = await Promise.all(
       partsOf(wanted).map(async (part) => {
-        // An id is stored as it was given, a number or a text; a ref names it as a text, so an
-        // integer is looked for in both forms.
-        const values = part.flatMap((id) =>
-          /^-?\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? [id, Number(id)] : [id],
-        );
-        const records = await col.find({
-          where: [...this._baseWhere(iso), { path: 'id', op: 'in', values }],
-          limit: values.length,
-          select: paths,
-        });
-        return this._readFound(records, select);
+        const records = await col.getMany(part.map((id) => this._docKey(iso, id)));
+        const live = records.filter((r) => r !== undefined && r.value['_trashId'] === undefined);
+        return this._readFound(live as StoreRecord[], select);
       }),
     );
     const found = new Map(parts.flat().map((d) => [String(d['id']), d]));

@@ -1003,8 +1003,8 @@ first use logs the developer warning `leyyo.entity.schema.late.source`, whose `f
   (entity-t865).
 - In a run of `leyyo run entity.schema` or `leyyo run core.schema` (with its step `entity`) that
   changes the schema, `EntitySchemaHost` applies the plan at bootstrap, right after the stores
-  opened (`entitySchema.applyEarly()`), and the task then prints what was ensured without making it
-  again (entity-t856, entity-t857). A package whose bootstrap hook reads its own collection
+  opened (`entitySchema.applyEarly()`), and the task then makes only what a later bootstrap hook
+  attached and prints what was ensured (entity-t856, entity-t857, entity-t1102). A package whose bootstrap hook reads its own collection
   orders that hook after the host (`@OnBootstrap({ after: [EntitySchemaHost] })`), so the deploy
   step finds the collection made on an empty schema: the key ring of `@leyyo/protect-entity` reads
   `protection_keys` this way. `--dry-run` makes nothing, so such a hook still finds an empty schema.

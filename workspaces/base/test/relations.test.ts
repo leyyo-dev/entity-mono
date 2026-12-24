@@ -5,7 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
 import { cache, type CacheBase } from '@leyyo/cache';
-import type { DisplayLookup } from '@leyyo/entity-types';
+import type { DisplayLookup, FilterRequest } from '@leyyo/entity-types';
 import {
   Entity,
   entityContext,
@@ -34,7 +34,7 @@ import {
   users,
 } from '@leyyo/entity';
 import { recordStores, StoreCollection } from '@leyyo/record';
-import { openCache, openStores, useStoreRun } from './stores.ts';
+import { openCache, openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 
@@ -223,7 +223,7 @@ beforeAll(async () => {
   globex = await brands.insert({ name: 'Globex', code: 'GLX' });
   red = await tags.insert({ name: 'Red', code: 'red' });
   blue = await tags.insert({ name: 'Blue', code: 'blue' });
-}, 60_000);
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   await closeStores();
@@ -607,12 +607,14 @@ describe('who wrote, in lists', () => {
       client = undefined;
       user = undefined;
     }
-    const found = await countries.list({
+    const written: FilterRequest = {
       where: [
         { name: 'createdBy.user', op: 'eq', values: ['filter-user'] },
         { name: 'updatedBy.client', op: 'in', values: ['web'] },
       ],
-    });
+    };
+    // A list on Couchbase does not see a write made just before unless it asks to.
+    const found = await countries.list(written, { isConsistent: true });
     testMatch.same(
       found.items.map((i) => i['id']),
       [id],

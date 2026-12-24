@@ -23,7 +23,7 @@ import {
   type Repo,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
-import { openStores, useStoreRun } from './stores.ts';
+import { openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 import { drainOutbox, repoOf } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -116,7 +116,7 @@ beforeAll(async () => {
   reviews = repo(Review, 'reviews');
   worker = new EntityWorker({ purgesTrash: false });
   await worker.start();
-}, 60_000);
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   await worker.stop();

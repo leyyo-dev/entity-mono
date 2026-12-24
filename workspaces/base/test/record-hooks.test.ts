@@ -29,7 +29,7 @@ import {
   type RecordHooks,
   type RecordWriteHookContext,
 } from '@leyyo/entity';
-import { applySchema, openStores, useStoreRun } from './stores.ts';
+import { applySchema, openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 
 const FQN = defineNamespace('test.hooks');
 
@@ -181,7 +181,7 @@ beforeAll(async () => {
   tickets = new TicketRepo();
   await applySchema();
   markCol = recordStores.get().collection('hook_marks');
-}, 60_000);
+}, SETUP_TIMEOUT_MS);
 
 afterEach(() => {
   heard.length = 0;

@@ -28,7 +28,7 @@ import { openStores, useStoreRun } from './stores.ts';
 // The seats of a concert hall, held and released by many box offices at once. A database may stop
 // one of two transactions that wait for each other (a deadlock, a serialization failure, an
 // aborted transaction); the drivers report it as `SqlDeadlockError` (PostgreSQL 40001 and 40P01,
-// MySQL 1213, SQL Server 1205) or `DocumentConflictError` (Firestore ABORTED, a DynamoDB
+// MySQL 1213, SQL Server 1205, Oracle ORA-00060) or `DocumentConflictError` (Firestore ABORTED, a DynamoDB
 // transaction conflict), and the record store hands it on as `StoreAbortedError` with the
 // driver's error as its cause. On the memory store, or on the server whose keys are set.
 @Entity('test.abort.Seat', { mode: 'current', softDelete: true })
@@ -41,12 +41,13 @@ class Seat {
   heldBy?: string;
 }
 
-// The store of the run as `stores.ts` picks it: PostgreSQL or MySQL, whose row locks deadlock.
+// The store of the run as `stores.ts` picks it: a SQL server, whose row locks deadlock.
 const isLocking =
   testTool.envOf('DOCUMENT_COUCHBASE')['url'] === undefined &&
   testTool.envOf('DOCUMENT_MONGODB')['url'] === undefined &&
-  (testTool.envOf('SQL_POSTGRES')['host'] !== undefined ||
-    testTool.envOf('SQL_MYSQL')['host'] !== undefined);
+  ['SQL_POSTGRES', 'SQL_MYSQL', 'SQL_MSSQL', 'SQL_ORACLE'].some(
+    (p) => testTool.envOf(p)['host'] !== undefined,
+  );
 
 // The tickets of the box office: numbered by a counter, checked and counted by hooks.
 @Entity('test.abort.Ticket', { mode: 'current', softDelete: true })
@@ -475,7 +476,8 @@ describe("a store's abort of an insert and of a bulk job", () => {
 });
 
 // Two writers that take two locks in the opposite order: the database stops one of them
-// (PostgreSQL 40P01 after its deadlock timeout, MySQL 1213 at once). No wait of the test decides
+// (PostgreSQL 40P01 after its deadlock timeout, MySQL 1213 at once, SQL Server 1205 and Oracle
+// ORA-00060 after a few seconds). No wait of the test decides
 // the order: each writer takes its second lock only once both hold their first.
 describe.skipIf(!isLocking)('a real deadlock', () => {
   /**

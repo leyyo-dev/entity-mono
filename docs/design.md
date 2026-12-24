@@ -497,9 +497,14 @@ class Status {
   (entity-t875); a field it reads and does not name is `undefined` in it.
 - So a lookup is read with only its fields: `lookupSelect()` gives `id`, the `@InLookup` fields
   and the `from` fields, used by `GET .../lookups` and by `repo.lookups(ids)`, the read behind
-  the lookup caches when they miss. That read goes to the store with `select` in parts, past the
-  record cache, which keeps whole records only (entity-t873). Before, `repo.lookups` read whole
+  the lookup caches when they miss. `repo.lookups` reads the records by their keys in parts, past
+  the record cache, and takes only those fields of them (entity-t873). Before, it read whole
   records through the record cache, and a computed key made every lookup list read whole records.
+- By key and never by a query (2026-12-24; from 2026-12-14 until then it was a query with
+  `select`): the caches keep the answer, and a query of Couchbase or of a DynamoDB index is behind
+  the writes, so a record named right after its insert was cached as "not found" for five minutes
+  and an old name for ten. A consistent query is no way out: on DynamoDB it scans the table. The
+  price is that the store sends whole records on a miss (entity-t1100).
 - A lookup never carries a URN (2026-11-01, confirmed 2026-11-08).
 - Going out never fails because of a relation (2026-11-08): a stored id whose source is missing or
   cannot be reached answers `{ id: '55', name: '?55' }`, the id with a `?` in front as its name, so a
@@ -982,9 +987,10 @@ repository first made then) gets no pass: its first use of the store logs the de
 not by `createAttachWatch`: the watch of the record stores is internal to `@leyyo/record` (its
 host opens the late stores with it; `recordStores` gives no way to observe it), and a watch of
 the stores would not see a repository made late on a store of the start. Nothing of this runs
-where the start makes no schema (`staging`, `production`, a task); in a run of
-`leyyo run entity.schema` a store a later hook attaches still stops `applyEarly`
-(`leyyo.record.store.not-found`): open. entity-t1087, on two SQLite databases in memory.
+where the start makes no schema (`staging`, `production`, a task). A run of `leyyo run entity.schema` or `core.schema` has no
+ready stage: `applyEarly` makes the schema of the stores attached by then and the task that of
+what a later bootstrap hook attached (`onlyNew`), strictly, so a store still missing fails the
+task there (built 2026-12-24, entity-t1102). entity-t1087, on two SQLite databases in memory.
 
 ### 11.4 Several records in one transaction (2026-12-23)
 

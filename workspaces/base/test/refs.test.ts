@@ -23,7 +23,7 @@ import {
   type EntityDocument,
 } from '@leyyo/entity';
 import { recordStores, type StoreCollection } from '@leyyo/record';
-import { openStores, useStoreRun } from './stores.ts';
+import { openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -113,7 +113,7 @@ beforeAll(async () => {
   sales = repo(Sale, 'sales');
   baskets = repo(Basket, 'baskets');
   basketItems = repo(BasketItem, 'basket_items');
-}, 60_000);
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   await hub.stop();

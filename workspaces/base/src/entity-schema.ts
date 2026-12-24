@@ -129,8 +129,9 @@ export interface EntitySchema {
    * (with its step `entity`) that changes the schema, with the stores of `--store`: before the
    * bootstrap hooks of other packages read their collections (the key ring of `@leyyo/protect`
    * reads `protection_keys` in `ProtectionHost.load`), so on an empty schema the deploy step makes
-   * what they need. The task then prints what was ensured without applying it again. Does nothing
-   * in any other process and with `--dry-run`. `EntitySchemaHost` calls it; never call it yourself.
+   * what they need. The task then makes only what a later bootstrap hook attached or made, and
+   * prints what both ensured; a store still not attached fails it there. Does nothing in any other
+   * process and with `--dry-run`. `EntitySchemaHost` calls it; never call it yourself.
    * @throws {DeveloperError} `leyyo.entity.schema.invalid-argument`, and the errors of `apply`.
    */
   applyEarly(): Promise<void>;
@@ -553,18 +554,23 @@ class EntitySchemaImpl implements EntitySchema {
     } else {
       return;
     }
-    const applied = await this.apply(options);
+    // A store a later bootstrap hook attaches is left to the task (`finish`).
+    const applied = await this.apply({ ...options, attachedOnly: true });
     this._early = { key: this._key(options), applied };
   }
 
-  /** What `applyEarly` applied for these options, once; `undefined` when it applied nothing. */
-  takeEarly(options: EntitySchemaOptions): EntitySchemaCollection[] | undefined {
+  /**
+   * Applies the plan in the task: all of it, or, after `applyEarly` for the same options, only
+   * what a later bootstrap hook attached or made (record-39). Returns what both ensured.
+   * @throws {DeveloperError} `leyyo.record.store.not-found` for a store still not attached.
+   */
+  async finish(options: EntitySchemaOptions): Promise<EntitySchemaCollection[]> {
     const early = this._early;
     if (early?.key !== this._key(options)) {
-      return undefined;
+      return this.apply(options);
     }
     this._early = undefined;
-    return early.applied;
+    return [...early.applied, ...(await this.apply({ ...options, onlyNew: true }))];
   }
 
   private _key(options: EntitySchemaOptions): string {
@@ -665,8 +671,7 @@ class EntitySchemaImpl implements EntitySchema {
       );
       return;
     }
-    // Applied at bootstrap already (`applyEarly`), before other packages read their collections.
-    const applied = this.takeEarly(options) ?? (await this.apply(options));
+    const applied = await this.finish(options);
     process.stdout.write(`entity.schema: ensured\n${this.format(applied)}`);
   }
 
@@ -853,10 +858,7 @@ schemaSteps.add({
       .split('\n')
       .filter((line) => line !== ''),
   apply: async () => {
-    // Applied at bootstrap already in a run of core.schema (`applyEarly`).
-    if (impl.takeEarly({}) === undefined) {
-      await impl.apply();
-    }
+    await impl.finish({});
   },
 });
 

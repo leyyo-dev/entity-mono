@@ -122,7 +122,9 @@ describe('the schema of a task at bootstrap', () => {
     const apply = vi.spyOn(entitySchema, 'apply');
     const out = await runTask('entity.schema', []);
     assert.deepEqual(found, [true]);
-    assert.equal(apply.mock.calls.length, 1);
+    // The pass at bootstrap and the task's own, which finds nothing new.
+    assert.equal(apply.mock.calls.length, 2);
+    assert.deepEqual(await apply.mock.results[1]?.value, []);
     assert.ok(out.includes('entity.schema: ensured\n'));
     assert.ok(out.includes('collection keys'));
   });
@@ -131,12 +133,13 @@ describe('the schema of a task at bootstrap', () => {
     const apply = vi.spyOn(entitySchema, 'apply');
     const out = await runTask('core.schema', ['--step', 'entity']);
     assert.deepEqual(found, [true]);
-    assert.equal(apply.mock.calls.length, 1);
+    assert.equal(apply.mock.calls.length, 2);
+    assert.deepEqual(await apply.mock.results[1]?.value, []);
     assert.ok(out.includes('entity: ensured\n'));
     main.native.clear();
     await runTask('entity.schema', ['--dry-run']);
     await runTask('core.schema', ['--dry-run']);
     assert.deepEqual(found, [true, false, false]);
-    assert.equal(apply.mock.calls.length, 1);
+    assert.equal(apply.mock.calls.length, 2);
   });
 });

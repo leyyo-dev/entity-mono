@@ -265,7 +265,7 @@ describe('lookups', () => {
     testMatch.same(statuses.lookup(passive), { id: 'off', name: 'Kapalı', color: '#c62828' });
   });
 
-  test('[entity-t873] lookups read only the lookup fields from the store, never whole records, in the order of the ids', async () => {
+  test('[entity-t873] lookups take only the lookup fields of the stored records, past the record cache, in the order of the ids', async () => {
     await people.insert({ id: 'p7', first: 'Grace', last: 'Hopper' });
     await people.insert({ id: 'p8', first: 'Alan', last: 'Turing' });
     const found = vi.spyOn(

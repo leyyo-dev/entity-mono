@@ -55,7 +55,7 @@ import {
 } from '@leyyo/entity';
 import { RecordCollection, recordStores, StoreChangedError, StoreCollection } from '@leyyo/record';
 import type { Stored } from '@leyyo/entity-types';
-import { applySchema, openStores, useStoreRun } from './stores.ts';
+import { applySchema, openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 
 @Entity('test.repo.Country', { mode: 'current' })
 class Country {
@@ -269,7 +269,7 @@ beforeAll(async () => {
     brand: { id: acme['id'] },
     status: { id: 'active' },
   });
-}, 60_000);
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   await closeStores();
@@ -1112,6 +1112,21 @@ describe('projected reads', () => {
       { isConsistent: true, select: ['label'] },
     );
     testMatch.same(page.items, [{ id: 'old2', label: 'From v1 too' }]);
+  });
+
+  test('[entity-t1100] a lookup is read by its key, so a store whose queries are behind its writes answers a new record and a new name', async () => {
+    // Couchbase and the indexes of DynamoDB: a query a moment after a write does not see it.
+    const behind = vi.spyOn(StoreCollection.prototype, 'find').mockResolvedValue([]);
+    try {
+      const id = String((await brands.insert({ name: 'Kestrel' }))['id']);
+      testMatch.same(await brands.lookups([id]), [{ id, name: 'Kestrel' }]);
+      await brands.update(id, { name: 'Kestrel Cycles' });
+      testMatch.same(await brands.lookups([id]), [{ id, name: 'Kestrel Cycles' }]);
+      await brands.remove(id);
+      testMatch.same(await brands.lookups([id]), []);
+    } finally {
+      behind.mockRestore();
+    }
   });
 
   test('[entity-t333] lookupSelect names the fields of a lookup and the from fields of a computed key', () => {

@@ -17,7 +17,7 @@ import {
   entitySchema,
 } from '@leyyo/entity';
 import { recordStores, type StoreCollection } from '@leyyo/record';
-import { openStores, useStoreRun } from './stores.ts';
+import { openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 import { repoOf, drainOutbox } from '@leyyo/entity/testing';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -119,7 +119,7 @@ beforeAll(async () => {
   // Upgraded, `d` would take the code `D1` of `e`.
   await stored('t1', 'd', { title: 'D', code: 'd1', _revision: 1 });
   await stored('t1', 'e', { label: 'E', code: 'D1', _schema: 3, _revision: 1 });
-}, 60_000);
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   await hub.stop();

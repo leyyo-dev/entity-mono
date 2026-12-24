@@ -21,7 +21,7 @@ import {
   type RecordWriteHookContext,
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
-import { openStores, useStoreRun } from './stores.ts';
+import { openStores, useStoreRun, SETUP_TIMEOUT_MS } from './stores.ts';
 
 const FQN = defineNamespace('test.issues');
 
@@ -95,7 +95,7 @@ beforeAll(async () => {
   closeStores = await openStores(['baskets', 'outbox'], 'issues');
   entityContext.use({ user: () => 'u1' });
   baskets = new BasketRepo();
-}, 60_000);
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   await closeStores();

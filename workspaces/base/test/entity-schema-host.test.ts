@@ -6,7 +6,10 @@ import {
   developerWarnings,
   type DeveloperWarning,
   Field,
+  Injectable,
   Logger,
+  OnBootstrap,
+  tasks,
   testResets,
   type DeveloperError,
   type HookCall,
@@ -249,6 +252,62 @@ describe('the schema at start', () => {
       repositories.$testReset();
       await cache.find('main')?.close();
       cache.$testReset();
+      for (const database of databases) {
+        await database.close();
+      }
+      recordStores.$testReset();
+      connections.$testReset();
+      await testResets.$testRun();
+    }
+  });
+
+  test('[entity-t1102] in a run of entity.schema a record store a later bootstrap hook attaches gets its schema from the task, which prints both; a store nobody attaches fails the task', async () => {
+    config.$testReset();
+    config.load({
+      sources: [testTool.source({ DEPLOY_ENV: 'production', CONNECTIONS_START_TRIES: '1' }, 'env')],
+    });
+    const databases = [await attachStore('main')];
+    const names = ['archive'];
+    @Injectable()
+    class LateHost {
+      @OnBootstrap({ after: [EntitySchemaHost] })
+      async attach(): Promise<void> {
+        for (const name of names) {
+          databases.push(await attachStore(name));
+        }
+      }
+    }
+    const run = async (): Promise<string> => {
+      const written = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      tasks.$testRequest('entity.schema', []);
+      try {
+        await testTool.lifecycle([RecordStoreHost, EntitySchemaHost, LateHost]).start();
+        return written.mock.calls.map((c) => String(c[0])).join('');
+      } finally {
+        written.mockRestore();
+      }
+    };
+    try {
+      repoOf(Room, { collection: 'rooms', ids: 'given' });
+      repoOf(Booking, { collection: 'bookings', store: 'archive', ids: 'given' });
+      const out = await run();
+      assert.ok(out.includes('collection rooms'), out);
+      assert.ok(out.includes('collection bookings'), out);
+      // The task closed the stores as it ended.
+      await Promise.all(recordStores.list().map((r) => r.connect()));
+      assert.equal(await hasCollection('main', 'rooms'), true);
+      assert.equal(await hasCollection('archive', 'bookings'), true);
+
+      // The ledger is attached by nobody.
+      names.length = 0;
+      repoOf(Invoice, { collection: 'invoices', store: 'ledger', ids: 'given' });
+      await assert.rejects(run(), (e) =>
+        JSON.stringify(e).includes('leyyo.record.store.not-found'),
+      );
+    } finally {
+      tasks.$testReset();
+      entitySchema.$testReset();
+      repositories.$testReset();
       for (const database of databases) {
         await database.close();
       }
