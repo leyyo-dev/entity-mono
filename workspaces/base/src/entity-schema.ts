@@ -457,7 +457,8 @@ class EntitySchemaImpl implements EntitySchema {
         }
         const collection = store.collection(item.collection);
         if (options.onlyNew !== true || isNew) {
-          await this._ensure(item, 'collection', () => collection.ensureCollection());
+          // With the indexes that follow: DynamoDB makes them with the table, not in turn after it.
+          await this._ensure(item, 'collection', () => collection.ensureCollection(item.indexes));
           this._made.add(key);
         }
         const applying: Applying = { item, key, collection };

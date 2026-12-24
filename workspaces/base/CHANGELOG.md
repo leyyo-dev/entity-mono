@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.141 (2026-12-24)
+
+outbox and entity schemas: a new table is made with its indexes (common-2070)
+
 ## 2.0.140 (2026-12-24)
 
 lookups are read by their keys, so a store whose queries are behind its writes never caches a new record as missing (entity-t1100); a schema task makes the schema of a store attached late (entity-t1102)

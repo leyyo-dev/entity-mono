@@ -139,14 +139,15 @@ export class EntityOutboxStore implements OutboxStore {
   async applySchema(): Promise<void> {
     const collection = this._collection();
     const c = this._collectionName;
-    await collection.ensureCollection();
-    await collection.ensureIndexes([
+    const indexes = [
       {
         name: `ix_${c}_created_at_revision_seq`,
         fields: ['createdAt', 'revision', 'seq'],
       },
       { name: `ix_${c}_key_revision_seq`, fields: ['key', 'revision', 'seq'] },
-    ]);
+    ];
+    await collection.ensureCollection(indexes);
+    await collection.ensureIndexes(indexes);
   }
 
   /**

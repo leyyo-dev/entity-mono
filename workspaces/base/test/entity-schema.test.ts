@@ -437,6 +437,25 @@ describe('apply', () => {
     );
   });
 
+  test('[entity-t1106] a collection is made with the indexes that follow it, for a store that makes them with the collection', async () => {
+    const proto = Object.getPrototypeOf(main.collection('probe')) as {
+      ensureCollection(this: { name: string }, indexes?: readonly unknown[]): Promise<void>;
+    };
+    const given = new Map<string, readonly unknown[]>();
+    vi.spyOn(proto, 'ensureCollection').mockImplementation(function (
+      this: { name: string },
+      indexes = [],
+    ) {
+      given.set(this.name, indexes);
+      return Promise.resolve();
+    });
+    const plan = await entitySchema.apply({ stores: ['main'] });
+    assert.ok(plan.some((p) => p.indexes.length > 0));
+    for (const { collection, indexes } of plan) {
+      testMatch.same(given.get(collection), indexes);
+    }
+  });
+
   test('[entity-t150] records that already break a unique index stop the run; the index is not made', async () => {
     @Entity('test.schema.Code', { mode: 'current' })
     class Code {
