@@ -392,7 +392,7 @@ function checkEntity(options: EntityOptions): void {
 }
 
 const entityDef = builtin('leyyo.entity.Entity', () =>
-  registry.define<EntityOptions>({
+  registry.define<EntityOptions, 'class'>({
     fqn: 'leyyo.entity.Entity',
     targets: ['class'],
     category: 'entity',
@@ -409,7 +409,7 @@ const entityDef = builtin('leyyo.entity.Entity', () =>
  * `invalid-schema`, `invalid-upgrades`, `invalid-date-parts`, `invalid-trash-retention`.
  */
 export const Entity = entityDef.factory(
-  (fqn: string | Namespace, options: EntityOptions = {}): UniversalDecorator =>
+  (fqn: string | Namespace, options: EntityOptions = {}): UniversalDecorator<'class'> =>
     (value, context) => {
       entityDef.decorate(options)(value, context);
       const name = classFqnOf(fqn, context.name, '@Entity');
@@ -1135,7 +1135,7 @@ export interface EntityObserverOptions {
 }
 
 const observerDef = builtin('leyyo.entity.EntityObserver', () =>
-  registry.define<EntityObserverOptions>({
+  registry.define<EntityObserverOptions, 'class'>({
     fqn: 'leyyo.entity.EntityObserver',
     targets: ['class'],
     // A host class: the container makes it (one instance), like a `@Subscriber`; no `@Injectable`.

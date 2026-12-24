@@ -36,7 +36,7 @@ const SYSTEM_FIELDS = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy',
 const log = logger.named('leyyo.entity.EntityViews');
 
 const viewDef = builtin('leyyo.entity.EntityView', () =>
-  registry.define<EntityViewEntry>({
+  registry.define<EntityViewEntry, 'class'>({
     fqn: 'leyyo.entity.EntityView',
     targets: ['class'],
     category: 'entity',
@@ -85,7 +85,7 @@ const viewDef = builtin('leyyo.entity.EntityView', () =>
  * `unknown-field`.
  */
 export const EntityView = viewDef.factory(
-  (name: string, spec: EntityViewSpec): UniversalDecorator =>
+  (name: string, spec: EntityViewSpec): UniversalDecorator<'class'> =>
     (value, context) => {
       viewDef.decorate({ name, spec })(value, context);
       context.addInitializer(function (this: unknown) {
