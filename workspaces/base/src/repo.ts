@@ -2427,11 +2427,20 @@ export abstract class Repo<
     try {
       await write();
     } catch (e) {
-      if (e instanceof StoreChangedError) {
+      if (e instanceof StoreChangedError && this._isOwnChange(e)) {
         throw RevisionConflictError.from(e, { entity: this.definition.fqn, id });
       }
       throw e;
     }
+  }
+
+  /**
+   * Whether the record that changed meanwhile is of this repository, not of another collection that
+   * the work alongside wrote: a revision the caller named says nothing about that one.
+   */
+  private _isOwnChange(e: StoreChangedError): boolean {
+    const collection = e.params['collection'];
+    return collection === undefined || collection === this._collection().name;
   }
 
   /** One try of `update`; see there. */
@@ -2864,7 +2873,7 @@ export abstract class Repo<
       try {
         return await once();
       } catch (e) {
-        if (e instanceof StoreChangedError) {
+        if (e instanceof StoreChangedError && this._isOwnChange(e)) {
           throw RevisionConflictError.from(e, { entity: this.definition.fqn, id });
         }
         throw e;
@@ -7775,7 +7784,9 @@ export abstract class Repo<
    * conflict is the answer then), and the store's own abort of the write (`StoreAbortedError` of
    * `@leyyo/record`: a deadlock, a serialization failure, an aborted transaction; nothing of the
    * write was kept), also for a write with a revision, since the abort says nothing about the
-   * record. After the last try the error comes out as it is: a `RevisionConflictError`, or the
+   * record. The same for another record the work alongside read and wrote in the transaction, which
+   * another write changed in between (`StoreChangedError`; Firestore and MongoDB abort there). After
+   * the last try the error comes out as it is: a `RevisionConflictError`, or the
    * `StoreAbortedError` with the driver's error as its cause. Never inside a transaction of the
    * call (`_conflictRetries`): the caller owns it.
    */
@@ -7792,7 +7803,10 @@ export abstract class Repo<
       maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
       jitter: 'full',
       isRetryable: (e) =>
-        e instanceof StoreAbortedError || (!isConditional && e instanceof RevisionConflictError),
+        e instanceof StoreAbortedError ||
+        // A record of the work alongside; one of this repository came out as a revision conflict.
+        e instanceof StoreChangedError ||
+        (!isConditional && e instanceof RevisionConflictError),
       onRetry: ({ attempt, delayMs, error }) => {
         log.debug(message, {
           entity: this.definition.fqn,

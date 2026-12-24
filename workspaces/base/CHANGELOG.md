@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.142 (2026-12-24)
+
+Try a write again when only a record of the work alongside changed meanwhile
+
 ## 2.0.141 (2026-12-24)
 
 outbox and entity schemas: a new table is made with its indexes (common-2070)

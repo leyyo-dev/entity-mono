@@ -13,7 +13,8 @@ import { Field, Settings } from '@leyyo/core';
  * `@leyyo/record`: a deadlock, a serialization failure, an aborted transaction), with or without
  * a revision: the database kept nothing and says nothing about the record, so the same write is
  * tried again, an `insert` and each record of a bulk job too; after the last try the
- * `StoreAbortedError` comes out (409). Never inside a transaction of the call
+ * `StoreAbortedError` comes out (409). So is a write whose work alongside met a changed record of
+ * another collection (`StoreChangedError`). Never inside a transaction of the call
  * (`repositories.transaction`).
  */
 @Settings('leyyo.entity.RevisionSettings')

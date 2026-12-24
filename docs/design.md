@@ -1099,6 +1099,13 @@ user yet.
   `@leyyo/record`, `@leyyo/record-sql` or `@leyyo/record-document` hands the driver's error on
   unmapped, which is then not tried again: the floors of the three rise with this change. After
   the last try the `StoreAbortedError` comes out, the driver's error in its causes.
+- **A record of the work alongside that changed is tried again too (2026-12-24).** Two real writers
+  that read one record alongside and both wrote it both landed on MongoDB and Firestore, whose
+  library aborts and runs the work again; on DynamoDB, Couchbase, Cosmos DB and the memory store
+  the second one failed with `StoreChangedError`, or on Couchbase with a bare
+  `DocumentStoreError` (500), since the SDK names the CAS only in the text of a cause. The driver
+  maps it now, `_retried` tries it again, and `_isOwnChange` keeps a change of another collection
+  apart from a conflict of the record itself, which a write with a revision answers at once.
 - **`insert` is tried again.** An abort kept nothing of the insert: not the record, not its key
   documents of unique fields, not the events of its transaction. So the same insert runs again,
   bounded by `RevisionSettings` like `update`.

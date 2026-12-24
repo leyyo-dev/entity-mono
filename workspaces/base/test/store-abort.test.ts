@@ -18,6 +18,7 @@ import { repoOf } from '@leyyo/entity/testing';
 import {
   recordStores,
   StoreAbortedError,
+  StoreChangedError,
   StoreCollection,
   type RecordStore,
   type StoreTransaction,
@@ -48,6 +49,21 @@ const isLocking =
   ['SQL_POSTGRES', 'SQL_MYSQL', 'SQL_MSSQL', 'SQL_ORACLE'].some(
     (p) => testTool.envOf(p)['host'] !== undefined,
   );
+
+// A store that finds a conflict when a transaction writes or commits, the memory store too. On SQL
+// the read itself takes the lock, so two readers never cross; CouchDB has no transactions.
+const isCrossingRead = !(
+  [
+    ['SQL_POSTGRES', 'host'],
+    ['SQL_MYSQL', 'host'],
+    ['SQL_MSSQL', 'host'],
+    ['SQL_ORACLE', 'host'],
+    ['SQL_SQLITE', 'file'],
+  ] as const
+).some(([prefix, key]) => testTool.envOf(prefix)[key] !== undefined);
+
+// Firestore's emulator holds a write back until the transaction that read the record ends.
+const isReadLocking = testTool.envOf('FIRESTORE_EMULATOR')['host'] !== undefined;
 
 // The tickets of the box office: numbered by a counter, checked and counted by hooks.
 @Entity('test.abort.Ticket', { mode: 'current', softDelete: true })
@@ -574,5 +590,86 @@ describe.skipIf(!isLocking)('a real deadlock', () => {
     const added = (await waiting(topic)).map((e) => (e.data as { id?: string }).id);
     assert.equal(added.filter((id) => id === third).length, 1);
     assert.equal(added.filter((id) => id === fourth).length, 1);
+  }, 60_000);
+});
+
+// These stores take no lock on a read (Firestore's emulator does): two writers that read the same
+// record and both write it are told apart at the write or the commit, and one is stopped.
+describe.skipIf(!isCrossingRead)('a real conflict of two transactions', () => {
+  test('[entity-t1107] two writes that read one record alongside and both change it: one is stopped by the store and runs again, so no change is lost and each event is there once', async () => {
+    const locks = store.collection('seat_locks');
+    await locks.insert('gate', { id: 'gate', passed: 0 });
+    const topic = 'velo.hall.gate-passed';
+    const ids = [nextId(), nextId()] as const;
+    const aborts: unknown[] = [];
+    const inner = store.transaction.bind(store);
+    vi.spyOn(store, 'transaction').mockImplementation((work) =>
+      inner(work).catch((e: unknown) => {
+        aborts.push(e);
+        throw e;
+      }),
+    );
+    let runs = 0;
+    let open: () => void = () => undefined;
+    const both = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const pass = async (tx: StoreTransaction): Promise<void> => {
+      const gate = await tx.get(locks, 'gate');
+      assert.ok(gate !== undefined);
+      // Both read the same count before either writes it.
+      if (++runs >= 2) {
+        open();
+      }
+      await both;
+      const passed = Number(gate.value['passed']) + 1;
+      await tx.replace(locks, gate, { id: 'gate', passed });
+    };
+    await Promise.all(
+      ids.map((id) =>
+        seats.insert({ id, row: 'K' }, { events: [{ topic, data: { id } }], alongside: pass }),
+      ),
+    );
+    assert.equal((await locks.get('gate'))?.value['passed'], 2);
+    // The work of the stopped one ran again, by the driver's own retry or by the repository's.
+    assert.ok(runs >= 3, `the work ran ${String(runs)} times`);
+    assert.ok(
+      aborts.every((e) => e instanceof StoreAbortedError || e instanceof StoreChangedError),
+    );
+    const added = (await waiting(topic)).map((e) => (e.data as { id?: string }).id).sort();
+    assert.deepEqual(added, [...ids].sort());
+    for (const id of ids) {
+      assert.equal((await seats.get(id))._revision, 1);
+    }
+  }, 60_000);
+
+  test('[entity-t1108] an update that names its revision is tried again too when only the record of the work alongside changed: the revision the caller read still stands', async () => {
+    const locks = store.collection('seat_locks');
+    await locks.insert('door', { id: 'door', passed: 0 });
+    const id = nextId();
+    await seats.insert({ id, row: 'L' });
+    let runs = 0;
+    const updated = await seats.update(
+      id,
+      { heldBy: 'li-wei' },
+      {
+        revision: 1,
+        alongside: async (tx) => {
+          const door = await tx.get(locks, 'door');
+          assert.ok(door !== undefined);
+          if (++runs === 1 && !isReadLocking) {
+            // Another box office writes the record between the read and the write.
+            await locks.replace('door', { id: 'door', passed: 10 });
+          }
+          await tx.replace(locks, door, {
+            id: 'door',
+            passed: Number(door.value['passed']) + 1,
+          });
+        },
+      },
+    );
+    assert.equal(updated._revision, 2);
+    assert.equal(runs, isReadLocking ? 1 : 2);
+    assert.equal((await locks.get('door'))?.value['passed'], isReadLocking ? 1 : 11);
   }, 60_000);
 });
