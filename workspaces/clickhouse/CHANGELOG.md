@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.46 (2026-12-24)
+
+entity-clickhouse: pages by after, the key ends every order, group keys end the order of groups; encryptStored resumes on every store (entity-t1103)
+
 ## 2.0.45 (2026-12-23)
 
 recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)

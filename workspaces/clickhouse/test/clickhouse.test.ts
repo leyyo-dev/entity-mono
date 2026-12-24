@@ -8,6 +8,7 @@ import type { MoneyDimension } from '@leyyo/entity-types';
 import type { EntityLoop, Repo } from '@leyyo/entity';
 import {
   DateParts,
+  entities,
   Entity,
   entityContext,
   entityMeta,
@@ -229,6 +230,8 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
     ).rows;
 
   beforeAll(async () => {
+    // A reader of the lifecycle events: without one no write leaves them (prd.11).
+    entities.hook({ lifecycle: {} });
     await MemoryRecordStore.create().attach().connect();
     database = ColumnarClickhouse.create('mirror-db').configure(options()).attach();
     await database.connect();
@@ -262,6 +265,7 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
     await mirror.stop();
     await database.execute(`DROP TABLE IF EXISTS ${table}`).catch(() => undefined);
     await database.close();
+    entities.$testReset();
     recordStores.$testReset();
     columnars.$testReset();
     repositories.$testReset();

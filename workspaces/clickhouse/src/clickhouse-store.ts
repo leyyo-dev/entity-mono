@@ -10,6 +10,7 @@ import {
   StoreMissingError,
   StoreUnavailableError,
   storeCheck,
+  storeMatcher,
   type PooledConnectionRef,
   type StoreCapabilities,
   type StoreRecordCapabilities,
@@ -279,8 +280,15 @@ export class ClickhouseStoreCollection extends StoreCollection<string> {
 
   protected async readQuery(query: StoreQuery): Promise<StoreRecord[]> {
     const sql = new ClickhouseBuilder();
-    const where = sql.where(query.where ?? []);
-    const order = (query.orderBy ?? []).flatMap((o) => sql.orderKeys(o.path, o.direction));
+    const orderBy = query.orderBy ?? [];
+    const matched = sql.where(query.where ?? []);
+    const where =
+      query.after === undefined ? matched : `${matched} AND (${sql.after(orderBy, query.after)})`;
+    const order = orderBy.flatMap((o) => sql.orderKeys(o.path, o.direction));
+    if (order.length > 0) {
+      // The key ends every order, so equal order values never change places between two pages.
+      order.push(`key ${storeMatcher.keyDirection(orderBy) === 'asc' ? 'ASC' : 'DESC'}`);
+    }
     const statement = [
       `SELECT key, value, cas FROM ${this._live()} WHERE ${where}`,
       order.length > 0 ? `ORDER BY ${order.join(', ')}` : '',
@@ -330,6 +338,14 @@ export class ClickhouseStoreCollection extends StoreCollection<string> {
       const alias = `a${String(query.values.findIndex((v) => v.as === o.by))}`;
       return [o.direction === 'asc' ? `${alias} ASC NULLS FIRST` : `${alias} DESC NULLS LAST`];
     });
+    if (storeMatcher.hasGroupOrder(query)) {
+      // The group keys the order does not name end it, so pages of groups hold every group once.
+      query.groupBy.forEach((path, i) => {
+        if (query.orderBy?.some((o) => o.by === path) !== true) {
+          order.push(...sql.orderKeysOfJson(`g${String(i)}`, 'asc'));
+        }
+      });
+    }
     const page = [
       `SELECT * FROM (${grouped}) t`,
       order.length > 0 ? `ORDER BY ${order.join(', ')}` : '',

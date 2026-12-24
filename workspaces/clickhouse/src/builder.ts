@@ -1,9 +1,12 @@
 import {
   storeCheck,
+  storeMatcher,
+  type StoreAfter,
   type StoreAny,
   type StoreCondition,
   type StoreGroupValue,
   type StoreHaving,
+  type StoreOrder,
   type StoreScalar,
   type StoreWhere,
 } from '@leyyo/record';
@@ -89,31 +92,93 @@ export class ClickhouseBuilder {
   }
 
   /**
-   * The sort keys of a path in the collation of the base (missing, null, false, true, numbers,
-   * strings, arrays, objects): the rank, then the number, then the string.
+   * The order terms of a path in the collation of the base (missing, null, false, true, numbers,
+   * strings, arrays, objects).
    */
   orderKeys(path: string, direction: 'asc' | 'desc'): string[] {
-    return this._orderKeys(this._args(path), direction);
+    return this._directed(this._sortKeys(this._args(path)), direction);
   }
 
-  /** The sort keys of a group key (`groupKey`'s JSON text), in the same collation. */
+  /** The order terms of a group key (`groupKey`'s JSON text), in the same collation. */
   orderKeysOfJson(json: string, direction: 'asc' | 'desc'): string[] {
     const args = this._argsAt(`concat('{"v":', ${json}, '}')`, ['v']);
-    return this._orderKeys(args, direction);
+    return this._directed(this._sortKeys(args), direction);
   }
 
-  private _orderKeys(args: string, direction: 'asc' | 'desc'): string[] {
-    const dir = direction === 'asc' ? 'ASC' : 'DESC';
+  /**
+   * The rows strictly after a place in the order of the query (`StoreQuery.after`): the sort keys
+   * of the paths in their directions, then the `key` column in the direction of the last path
+   * (`storeMatcher.keyDirection`). A row comparison written out, one branch per key: the keys
+   * before it equal, its own on the far side. The sort keys are never NULL, so nothing else is
+   * needed for a missing value.
+   */
+  after(orderBy: readonly StoreOrder[], after: StoreAfter): string {
+    const terms = orderBy.flatMap((o, i) => {
+      const values = this._placeKeys(after.values[i]);
+      return this._sortKeys(this._args(o.path)).map((key, j) => ({
+        key,
+        value: values[j] ?? '0',
+        op: o.direction === 'asc' ? '>' : '<',
+      }));
+    });
+    terms.push({
+      key: 'key',
+      value: this._param(after.key, 'String'),
+      op: storeMatcher.keyDirection(orderBy) === 'asc' ? '>' : '<',
+    });
+    const branches = terms.map((term, i) =>
+      [
+        ...terms.slice(0, i).map((t) => `${t.key} = ${t.value}`),
+        `${term.key} ${term.op} ${term.value}`,
+      ].join(' AND '),
+    );
+    return branches.map((b) => `(${b})`).join(' OR ');
+  }
+
+  private _directed(keys: readonly string[], direction: 'asc' | 'desc'): string[] {
+    return keys.map((k) => `${k} ${direction === 'asc' ? 'ASC' : 'DESC'}`);
+  }
+
+  /** What a value sorts by: its rank among the types, then the number, then the string. */
+  private _sortKeys(args: string): [rank: string, number: string, text: string] {
     const type = `JSONType(${args})`;
     const rank =
       `multiIf(NOT JSONHas(${args}), 0, ${type} = 'Null', 1, ` +
       `${type} = 'Bool', 2 + JSONExtractBool(${args}), ${type} IN ${NUMBER_TYPES}, 4, ` +
       `${type} = 'String', 5, ${type} = 'Array', 6, 7)`;
     return [
-      `${rank} ${dir}`,
-      `if(${type} IN ${NUMBER_TYPES}, JSONExtractFloat(${args}), 0) ${dir}`,
-      `if(${type} = 'String', JSONExtractString(${args}), '') ${dir}`,
+      rank,
+      `if(${type} IN ${NUMBER_TYPES}, JSONExtractFloat(${args}), 0)`,
+      `if(${type} = 'String', JSONExtractString(${args}), '')`,
     ];
+  }
+
+  /** The sort keys of a value of a place, as `_sortKeys` computes them of a record. */
+  private _placeKeys(value: unknown): [rank: string, number: string, text: string] {
+    return [
+      String(this._rankOf(value)),
+      typeof value === 'number' ? this._param(value, 'Float64') : '0',
+      typeof value === 'string' ? this._param(value, 'String') : "''",
+    ];
+  }
+
+  private _rankOf(value: unknown): number {
+    if (value === undefined) {
+      return 0;
+    }
+    if (value === null) {
+      return 1;
+    }
+    if (typeof value === 'boolean') {
+      return value ? 3 : 2;
+    }
+    if (typeof value === 'number') {
+      return 4;
+    }
+    if (typeof value === 'string') {
+      return 5;
+    }
+    return Array.isArray(value) ? 6 : 7;
   }
 
   /** A part of the conditions: a condition, an `any`, or an `or` of AND lists. */
