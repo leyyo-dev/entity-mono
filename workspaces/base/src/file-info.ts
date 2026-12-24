@@ -19,10 +19,7 @@ interface FileInfoOptions {
  */
 export interface FileInfo {
   /** Puts the rule on a file relation field. */
-  decorate(
-    context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext,
-    options: FileInfoOptions,
-  ): void;
+  decorate(context: ClassFieldDecoratorContext, options: FileInfoOptions): void;
 }
 
 class FileInfoImpl implements FileInfo {
@@ -47,10 +44,7 @@ class FileInfoImpl implements FileInfo {
     },
   });
 
-  decorate(
-    context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext,
-    options: FileInfoOptions,
-  ): void {
+  decorate(context: ClassFieldDecoratorContext, options: FileInfoOptions): void {
     this._rule(options)(undefined, context);
   }
 }

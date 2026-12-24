@@ -38,7 +38,7 @@ type ListReader = (
  */
 export interface ListInfo {
   /** Puts the rule on a field of `@Filterable`, `@Sortable` or `@InList` (once per field). */
-  decorate(context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext): void;
+  decorate(context: ClassFieldDecoratorContext): void;
   /** Sets the reader of the definitions (`filter-check.ts` sets it when it loads). */
   use(reader: ListReader): void;
 }
@@ -62,7 +62,7 @@ class ListInfoImpl implements ListInfo {
     },
   });
 
-  decorate(context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext): void {
+  decorate(context: ClassFieldDecoratorContext): void {
     const field = String(context.name);
     let fields = this._decorated.get(context.metadata);
     if (fields === undefined) {

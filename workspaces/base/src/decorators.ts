@@ -485,10 +485,10 @@ export function systemFieldsOf(cls: AnyClass): readonly string[] {
   return [...(addedSystemFields.get(cls) ?? [])];
 }
 
-function fieldDef<O>(name: string, validate?: (options: O) => void): DecoratorDef<O> {
+function fieldDef<O>(name: string, validate?: (options: O) => void): DecoratorDef<O, 'field'> {
   const fqn = `leyyo.entity.${name}`;
   return builtin(fqn, () =>
-    registry.define<O>({
+    registry.define<O, 'field'>({
       fqn,
       targets: ['field'],
       category: 'entity',
@@ -571,24 +571,20 @@ const inLookupDef = fieldDef<{ readonly key: LookupKey }>('InLookup', (o) => {
  * type (left out when its type does not say them).
  */
 export const Filterable = filterableDef.factory(
-  (options?: FilterableOptions): UniversalDecorator => {
+  (options?: FilterableOptions): UniversalDecorator<'field'> => {
     const decorate = filterableDef.decorate(options);
     return (value, context) => {
       decorate(value, context);
-      if (context.kind === 'field' || context.kind === 'accessor') {
-        listInfo.decorate(context);
-      }
+      listInfo.decorate(context);
     };
   },
 );
 /** The field may be used to sort a list; its JSON Schema says so (`x-leyyo.list.isSortable`). */
-export const Sortable = sortableDef.factory((): UniversalDecorator => {
+export const Sortable = sortableDef.factory((): UniversalDecorator<'field'> => {
   const decorate = sortableDef.decorate();
   return (value, context) => {
     decorate(value, context);
-    if (context.kind === 'field' || context.kind === 'accessor') {
-      listInfo.decorate(context);
-    }
+    listInfo.decorate(context);
   };
 });
 /**
@@ -603,13 +599,11 @@ export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
  * columns of the entity's list, with `id`. An entity without any sends whole records. Its JSON
  * Schema says so (`x-leyyo.list.isDefault`).
  */
-export const InList = inListDef.factory((): UniversalDecorator => {
+export const InList = inListDef.factory((): UniversalDecorator<'field'> => {
   const decorate = inListDef.decorate();
   return (value, context) => {
     decorate(value, context);
-    if (context.kind === 'field' || context.kind === 'accessor') {
-      listInfo.decorate(context);
-    }
+    listInfo.decorate(context);
   };
 });
 /**
@@ -701,14 +695,12 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
  * `invalid-role`.
  */
 export const Relation = relationDef.factory(
-  (target: () => AnyClass, options: RelationOptions = {}): UniversalDecorator => {
+  (target: () => AnyClass, options: RelationOptions = {}): UniversalDecorator<'field'> => {
     // Made at once, so wrong options fail when the factory is called.
     const decorate = relationDef.decorate({ ...options, target });
     return (value, context) => {
       decorate(value, context);
-      if (context.kind === 'field' || context.kind === 'accessor') {
-        relationInfo.decorate(context);
-      }
+      relationInfo.decorate(context);
     };
   },
 );
@@ -846,13 +838,13 @@ const polymorphicDef = fieldDef<PolymorphicOptions>('Polymorphic', (o) => {
  * @throws {DeveloperError} `leyyo.entity.invalid-polymorphic`, `invalid-on-delete`.
  */
 export const Polymorphic = polymorphicDef.factory(
-  (options: PolymorphicOptions = {}): UniversalDecorator => {
+  (options: PolymorphicOptions = {}): UniversalDecorator<'field'> => {
     // Made at once, so wrong options fail when the factory is called.
     const decorate = polymorphicDef.decorate(options);
     return (value, context) => {
       decorate(value, context);
       const isShown = options.role === 'parent' || options.targets !== undefined;
-      if (isShown && (context.kind === 'field' || context.kind === 'accessor')) {
+      if (isShown) {
         polymorphicInfo.decorate(context, {
           role: options.role ?? 'peer',
           ...(options.targets === undefined ? {} : { targets: options.targets }),
@@ -896,18 +888,16 @@ const fileRelationDef = fieldDef<FileRelationOptions>('FileRelation', (o) => {
  * @throws {DeveloperError} `leyyo.entity.invalid-file-relation`.
  */
 export const FileRelation = fileRelationDef.factory(
-  (options: FileRelationOptions = {}): UniversalDecorator => {
+  (options: FileRelationOptions = {}): UniversalDecorator<'field'> => {
     // Made at once, so wrong options fail when the factory is called.
     const decorate = fileRelationDef.decorate(options);
     return (value, context) => {
       decorate(value, context);
-      if (context.kind === 'field' || context.kind === 'accessor') {
-        fileInfo.decorate(context, {
-          isMany: options.isMany === true,
-          isWrapped: options.isWrapped === true,
-          ...(options.custom === undefined ? {} : { custom: options.custom }),
-        });
-      }
+      fileInfo.decorate(context, {
+        isMany: options.isMany === true,
+        isWrapped: options.isWrapped === true,
+        ...(options.custom === undefined ? {} : { custom: options.custom }),
+      });
     };
   },
 );
@@ -947,7 +937,10 @@ const derivedDef = fieldDef<DerivedDefinition>('Derived', (o) => {
  * @throws {DeveloperError} `leyyo.entity.invalid-derived`.
  */
 export const Derived = derivedDef.factory(
-  (compute: (doc: EntityDocument) => unknown, options: DerivedOptions): UniversalDecorator => {
+  (
+    compute: (doc: EntityDocument) => unknown,
+    options: DerivedOptions,
+  ): UniversalDecorator<'field'> => {
     // Checked when called, before it is applied.
     const decorate = derivedDef.decorate({ ...options, compute });
     return (value, context) => {
@@ -1123,7 +1116,7 @@ const rollupDef = fieldDef<RollupDefinition>('Rollup', (o) => {
  * @throws {DeveloperError} `leyyo.entity.invalid-rollup`.
  */
 export const Rollup = rollupDef.factory(
-  (target: () => AnyClass, options: RollupOptions): UniversalDecorator => {
+  (target: () => AnyClass, options: RollupOptions): UniversalDecorator<'field'> => {
     // Checked when called, before it is applied.
     const decorate = rollupDef.decorate({ ...options, target });
     return (value, context) => {

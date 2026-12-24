@@ -20,10 +20,7 @@ interface PolymorphicInfoOptions {
  */
 export interface PolymorphicInfo {
   /** Puts the rule on a polymorphic field. */
-  decorate(
-    context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext,
-    options: PolymorphicInfoOptions,
-  ): void;
+  decorate(context: ClassFieldDecoratorContext, options: PolymorphicInfoOptions): void;
 }
 
 class PolymorphicInfoImpl implements PolymorphicInfo {
@@ -49,10 +46,7 @@ class PolymorphicInfoImpl implements PolymorphicInfo {
     },
   });
 
-  decorate(
-    context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext,
-    options: PolymorphicInfoOptions,
-  ): void {
+  decorate(context: ClassFieldDecoratorContext, options: PolymorphicInfoOptions): void {
     this._rule(options)(undefined, context);
   }
 }

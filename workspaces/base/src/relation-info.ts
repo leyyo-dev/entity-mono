@@ -34,7 +34,7 @@ type RelationReader = (
  */
 export interface RelationInfo {
   /** Puts the rule on a relation field. */
-  decorate(context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext): void;
+  decorate(context: ClassFieldDecoratorContext): void;
   /**
    * Sets the reader of the definitions; `meta.ts` sets it when it loads (it imports the
    * decorators, so they cannot import it).
@@ -57,7 +57,7 @@ class RelationInfoImpl implements RelationInfo {
     },
   });
 
-  decorate(context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext): void {
+  decorate(context: ClassFieldDecoratorContext): void {
     this._rule({ metadata: context.metadata, field: String(context.name) })(undefined, context);
   }
 
