@@ -994,7 +994,8 @@ first use logs the developer warning `leyyo.entity.schema.late.source`, whose `f
   makes its collections in turn and then asks for all their indexes at once, and the waits overlap:
   68 s for four indexes and 69 s for ten on empty tables of DynamoDB Local (261 s and 652 s
   one by one). DynamoDB itself still builds the indexes of one table in turn, which may take
-  minutes each; the 10 minutes the start or the schema task gives the schema hold that. When some
+  minutes each (not measured on AWS), so many new indexes on one table may outlast the 10 minutes the
+  start or the schema task gives the schema; the next run goes on with what is missing. When some
   fail, the others are made first and a `MultipleError` names the failed ones (`failed`:
   `brands.ix_brands_country_id`); an index that is ready costs two reads, so the next run makes
   only what is missing (entity-t1095). Every other store gets one index after the other. On a developer machine, where one process writes the tables, set

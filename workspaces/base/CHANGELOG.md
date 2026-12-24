@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.144 (2026-12-24)
+
+docs: the known limits of common-2070 where the developer reads them
+
 ## 2.0.143 (2026-12-24)
 
 entity: warn when an event a call brings has no relay on a store that cannot tell its collections (common-2070)
