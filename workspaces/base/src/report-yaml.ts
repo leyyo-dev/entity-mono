@@ -50,7 +50,8 @@ export interface ReportYaml {
 }
 
 const KEYS = ['from', 'select', 'groupBy', 'where', 'having', 'orderBy', 'limit', 'offset'];
-const VALUE = /^([a-z]+)\(\s*([^()]*?)\s*\)$/;
+// No `\s*` next to `[^()]*`: both take spaces, and a long run of them would take cubic time.
+const VALUE = /^([a-z]+)\(([^()]*)\)$/;
 // Operators that take no values.
 const NO_VALUES = new Set([
   'null',
@@ -131,7 +132,7 @@ class ReportYamlImpl implements ReportYaml {
     if (match === null || fn === undefined || !(ReportFnItems as readonly string[]).includes(fn)) {
       return this._fail(`${as} is not a value such as sum(field) or count()`);
     }
-    const name = match[2] ?? '';
+    const name = (match[2] ?? '').trim();
     return { as, fn: fn as ReportFn, ...(name === '' ? {} : { name }) };
   }
 

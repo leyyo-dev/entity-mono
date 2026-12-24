@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { JsonPatchMalformedError } from './errors/json-patch-malformed.error.ts';
 import { JsonPatchTargetMissingError } from './errors/json-patch-target-missing.error.ts';
 import { JsonPatchTestFailedError } from './errors/json-patch-test-failed.error.ts';
+import { JsonPatchTooLargeError } from './errors/json-patch-too-large.error.ts';
 import { JsonPatchOpItems, type JsonPatchOp } from './json-patch-op.ts';
 
 /**
@@ -45,7 +46,8 @@ export interface JsonPatch {
    * changed, and when one operation fails none is applied.
    * @throws {JsonPatchTargetMissingError} For a location that does not exist (422);
    * {JsonPatchTestFailedError} for a `test` that finds another value (409);
-   * {JsonPatchMalformedError} for a value at the root that is no object when `target` is one.
+   * {JsonPatchMalformedError} for a value at the root that is no object when `target` is one;
+   * {JsonPatchTooLargeError} when its `copy` operations together copy more than 1 MiB (413).
    */
   apply(target: unknown, operations: readonly JsonPatchOperation[]): unknown;
 }
@@ -58,6 +60,11 @@ const INDEX = /^(?:0|[1-9][0-9]*)$/;
 const WITH_VALUE: ReadonlySet<string> = new Set(['add', 'replace', 'test']);
 /** The operations that need a `from`. */
 const WITH_FROM: ReadonlySet<string> = new Set(['move', 'copy']);
+
+/** The most the `copy` operations of one patch copy together, in bytes as `_sizeOf` counts them. */
+const COPY_LIMIT_BYTES = 1024 * 1024;
+/** What a value costs besides its text: a number, a flag, an object, a list. */
+const VALUE_BYTES = 8;
 
 /** A container and the key of a location in it. */
 interface Slot {
@@ -83,10 +90,46 @@ class JsonPatchImpl implements JsonPatch {
 
   apply(target: unknown, operations: readonly JsonPatchOperation[]): unknown {
     let doc = structuredClone(target);
+    let copyLeft = COPY_LIMIT_BYTES;
     operations.forEach((operation, index) => {
+      if (operation.op === 'copy') {
+        // Counted before it is copied: `copy` of the document into itself doubles it each time.
+        copyLeft -= this._sizeOf(this._value(doc, operation.from ?? '', index), copyLeft);
+        if (copyLeft < 0) {
+          throw new JsonPatchTooLargeError({ index, maxBytes: COPY_LIMIT_BYTES });
+        }
+      }
       doc = this._one(doc, operation, index);
     });
     return doc;
+  }
+
+  /**
+   * About how many bytes a value takes: its texts and names, and `VALUE_BYTES` for each value.
+   * Stops counting once it is past `limit`, so a large value costs no full walk.
+   */
+  private _sizeOf(value: unknown, limit: number): number {
+    let size = 0;
+    const open: unknown[] = [value];
+    while (open.length > 0 && size <= limit) {
+      const item = open.pop();
+      size += VALUE_BYTES;
+      if (typeof item === 'string') {
+        size += item.length;
+      } else if (ArrayBuffer.isView(item)) {
+        size += item.byteLength;
+      } else if (Array.isArray(item)) {
+        for (const child of item as unknown[]) {
+          open.push(child);
+        }
+      } else if (typeof item === 'object' && item !== null) {
+        for (const [name, child] of Object.entries(item)) {
+          size += name.length;
+          open.push(child);
+        }
+      }
+    }
+    return size;
   }
 
   /** One checked operation of the document. */

@@ -45,6 +45,7 @@
   "leyyo.entity.JsonPatchOp#test": "2.0.0",
   "leyyo.entity.JsonPatchTargetMissingError": "2.0.0",
   "leyyo.entity.JsonPatchTestFailedError": "2.0.0",
+  "leyyo.entity.JsonPatchTooLargeError": "2.0.0",
   "leyyo.entity.LookupKey": "2.0.0",
   "leyyo.entity.OnDelete": "2.0.0",
   "leyyo.entity.OnDelete#cascade": "2.0.0",

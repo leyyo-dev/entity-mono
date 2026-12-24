@@ -262,6 +262,19 @@ offset: 10
     );
     assert.equal(problem('top: 1'), 'unknown key top');
   });
+
+  test('[entity-t1120] a value reads the spaces around its field, and a long run of them takes no time', () => {
+    const { request } = reportYaml.parse(
+      'select: [{ total: "sum(  product.price  )" }, { n: "count( )" }]',
+    );
+    assert.deepEqual(request.values, [
+      { as: 'total', fn: 'sum', name: 'product.price' },
+      { as: 'n', fn: 'count' },
+    ]);
+    const startedAt = performance.now();
+    assert.throws(() => reportYaml.parse(`select: [{ total: "sum(${' '.repeat(50_000)}x(" }]`));
+    assert.ok(performance.now() - startedAt < 1_000);
+  });
 });
 
 describe('columns', () => {

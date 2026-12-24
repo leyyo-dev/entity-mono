@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.75 (2026-12-24)
+
+entity: a JSON patch whose copies grow too large is refused, and a report value reads long spaces in no time (entity-t1110, entity-t1111, entity-t1120)
+
 ## 2.0.74 (2026-12-23)
 
 tests: the conflict retries really set in the concurrent-writer tests (core floor with the $testSet fix)

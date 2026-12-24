@@ -11,6 +11,7 @@ import {
   JsonPatchMalformedError,
   JsonPatchTargetMissingError,
   JsonPatchTestFailedError,
+  JsonPatchTooLargeError,
   Repo,
   repositories,
   RevisionConflictError,
@@ -340,5 +341,46 @@ describe('Repo.patch', () => {
     assert.equal('extra' in kept, false);
     assert.equal(kept['other'], 'y');
     assert.equal(kept['more'], 1);
+  });
+});
+
+describe('the size of a JSON Patch', () => {
+  test('[entity-t1110] copies that double the document are refused before they fill the memory', async () => {
+    const doubling = Array.from({ length: 60 }, (_, index) => ({
+      op: 'copy',
+      from: '',
+      path: `/k${String(index)}`,
+    }));
+    const target = { name: 'Kona' };
+    const error = testTool.errorOf(() => jsonPatch.apply(target, jsonPatch.parse(doubling)));
+    assert.ok(error instanceof JsonPatchTooLargeError);
+    assert.equal(error.params['$status'], 413);
+    assert.equal(error.params['maxBytes'], 1024 * 1024);
+    testMatch.same(target, { name: 'Kona' });
+    const bikes = await setUp();
+    await assert.rejects(
+      bikes.patch(
+        'k1',
+        doubling.map((o) => ({ ...o, path: `/spec${o.path}` })),
+      ),
+      JsonPatchTooLargeError,
+    );
+  });
+
+  test('[entity-t1111] a copy within the limit is taken, and only copies are counted', () => {
+    const text = 'x'.repeat(600_000);
+    const once = [{ op: 'copy', from: '/a', path: '/b' }];
+    testMatch.same(jsonPatch.apply({ a: text }, jsonPatch.parse(once)), { a: text, b: text });
+    const twice = [...once, { op: 'copy', from: '/a', path: '/c' }];
+    assert.throws(
+      () => jsonPatch.apply({ a: text }, jsonPatch.parse(twice)),
+      (e: unknown) => e instanceof JsonPatchTooLargeError && e.params['index'] === 1,
+    );
+    const moved = [
+      { op: 'move', from: '/a', path: '/b' },
+      { op: 'move', from: '/b', path: '/c' },
+      { op: 'add', path: '/d', value: text },
+    ];
+    testMatch.same(jsonPatch.apply({ a: text }, jsonPatch.parse(moved)), { c: text, d: text });
   });
 });

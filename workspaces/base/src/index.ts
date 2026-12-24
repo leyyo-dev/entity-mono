@@ -119,6 +119,7 @@ export { ReservedIdError } from './errors/reserved-id.error.ts';
 export { JsonPatchMalformedError } from './errors/json-patch-malformed.error.ts';
 export { JsonPatchTargetMissingError } from './errors/json-patch-target-missing.error.ts';
 export { JsonPatchTestFailedError } from './errors/json-patch-test-failed.error.ts';
+export { JsonPatchTooLargeError } from './errors/json-patch-too-large.error.ts';
 export { EntityGraph, type GraphEdge, type GraphPath } from './graph.ts';
 export {
   type EntityMeta,
