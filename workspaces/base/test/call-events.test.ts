@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, test } from 'vitest';
+import { afterAll, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { DeveloperError, Field } from '@leyyo/core';
+import { DeveloperError, developerWarnings, Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -197,5 +197,35 @@ describe('an event only a call brings, on a store without an outbox collection',
     testMatch.same(await waiting(), [NOTIFICATION_TOPIC, topic].sort());
     await parcels.remove('p4');
     assert.equal((await waiting()).length, 3);
+  });
+
+  test('[entity-t1109] a store that cannot tell its collections takes the event and warns once that no relay of the process sends it; a relay told to the schema silences it', async () => {
+    const collectionOf = store.collection.bind(store);
+    const collections = vi.spyOn(store, 'collection').mockImplementation((name) => {
+      const collection = collectionOf(name);
+      vi.spyOn(collection, 'inspect').mockResolvedValue(undefined);
+      return collection;
+    });
+    const warn = vi.spyOn(developerWarnings, 'warn');
+    const relays = vi.spyOn(entitySchema, 'hasOutbox');
+    const codes = (): unknown[] =>
+      warn.mock.calls.map((c) => c[0]).filter((c) => c === 'leyyo.entity.outbox.unrelayed');
+    try {
+      const events = [{ topic: 'velo.courier.parcel-moved', data: {} }];
+      relays.mockReturnValue(false);
+      repositories.$testReset();
+      const silent = new ParcelRepo();
+      await silent.insert({ id: 'p5', place: 'depot' }, { events });
+      await silent.update('p5', { place: 'van' }, { events });
+      assert.equal(codes().length, 1);
+      relays.mockReturnValue(true);
+      repositories.$testReset();
+      await new ParcelRepo().update('p5', { place: 'hub' }, { events });
+      assert.equal(codes().length, 1);
+    } finally {
+      relays.mockRestore();
+      warn.mockRestore();
+      collections.mockRestore();
+    }
   });
 });

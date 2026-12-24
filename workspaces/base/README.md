@@ -243,7 +243,10 @@ stripeCustomerId!: string;
   a call that brings one without that collection is refused before it writes, with the developer
   error `leyyo.entity.outbox.no-collection`: it names the event, the store and whether a relay is
   attached, and its `fix` says what to attach and to run the schema step (entity-t1080,
-  entity-t1081, entity-t1086). A table is never made by a write.
+  entity-t1081, entity-t1086). A table is never made by a write. A store that makes a collection
+  on first use cannot tell, so there the event is written and `leyyo.entity.outbox.unrelayed` warns
+  when no relay of the process sends it; a relay in another process is told with
+  `entitySchema.useOutbox(store, collection)` (entity-t1109).
 - An area writes its own records with the record, all or none, through `alongside`: work of
   the caller run in the write's transaction, after the record and its events. It joins with a
   `RecordCollection` of the same record store: `orders.insert(order, { alongside: (tx) =>

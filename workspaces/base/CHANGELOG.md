@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.143 (2026-12-24)
+
+entity: warn when an event a call brings has no relay on a store that cannot tell its collections (common-2070)
+
 ## 2.0.142 (2026-12-24)
 
 Try a write again when only a record of the work alongside changed meanwhile

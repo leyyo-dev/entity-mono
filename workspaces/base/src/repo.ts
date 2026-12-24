@@ -5901,7 +5901,8 @@ export abstract class Repo<
    * its outbox collection exists: the schema step makes it only for a writer of events it knows of
    * or for an attached relay (`hasEvents`, `entitySchema.useOutbox`), and a write never makes a
    * table. Asked from the store's catalog (`StoreCollection.inspect`) until it is found once per
-   * store; a store that makes a collection on first use, or cannot tell, passes.
+   * store; a store that cannot tell (it makes a collection on first use) passes, with a warning when
+   * no relay of this process sends from it.
    * @param topic The topic of the first event of the call; nothing is checked without one.
    * @throws {DeveloperError} `leyyo.entity.outbox.no-collection`.
    */
@@ -5915,11 +5916,14 @@ export abstract class Repo<
     }
     const collection = this._options.outboxCollection ?? 'outbox';
     const state = await store.collection(collection).inspect();
+    const hasRelay = entitySchema.hasOutbox(store.name, collection);
     if (state === undefined || state.hasCollection) {
       this._outboxStore = store;
+      if (state === undefined && !hasRelay) {
+        this._warnNoRelay(topic, store, collection);
+      }
       return;
     }
-    const hasRelay = entitySchema.hasOutbox(store.name, collection);
     const step =
       'leyyo run entity.schema (in development and test the start makes the schema: start again)';
     throw new DeveloperError(
@@ -5936,6 +5940,27 @@ export abstract class Repo<
         fix: hasRelay
           ? `The relay is attached, the collection is not made yet. Run the schema step: ${step}.`
           : `Attach the relay where the application starts (src/main.ts), then run the schema step: ${step}.\nEntityOutbox.create().configure({ broker: 'main' }).attach()\nWithout a broker, to handlers of the process: EntityOutbox.create().configure({ handlers: [...] }).attach()`,
+      },
+    );
+  }
+
+  /**
+   * Warns that an event a call brought goes to an outbox no relay of this process sends from, on a
+   * store that cannot tell whether the collection was planned. No refusal: another process may
+   * hold the relay.
+   */
+  private _warnNoRelay(topic: string, store: RecordStore, collection: string): void {
+    developerWarnings.warn(
+      'leyyo.entity.outbox.unrelayed',
+      `The event ${topic} of ${this.definition.fqn} is written to ${collection} of the record store ${store.name} (${store.tech}), and no outbox relay of this process sends from it`,
+      {
+        entity: this.definition.fqn,
+        topic,
+        store: store.name,
+        driver: store.tech,
+        collection,
+        hint: 'An event a call brings (events of a write, ctx.notify of a hook) waits in the outbox collection until a relay sends it. This store makes the collection on first use, so without a relay the events pile up unseen.',
+        fix: `Attach the relay where the application starts (src/main.ts): EntityOutbox.create().configure({ broker: 'main' }).attach()\nWhen another process holds the relay, say so here: entitySchema.useOutbox('${store.name}', '${collection}')`,
       },
     );
   }
