@@ -945,6 +945,23 @@ still settling a scope made a moment before answers wrongly for a while (Couchba
 `bucket_not_found`, impala, 2026-11-26). A developer error and a definite answer of the store (a
 unique index broken by existing records) end the run at once.
 
+**Indexes made at once** (common-2070, decided by proposal (2026-12-24)). On DynamoDB every new
+index settles 65 s before it is filled, so one after the other about ten of them reached the 10
+minutes of the hook. `apply` groups the plan by store; a store whose
+`capabilities.hasConcurrentIndexes` is `true` (`@leyyo/record`; only DynamoDB) gets its collections
+in turn and then the indexes of all of them at once, every other store stays one step after the
+other. A `@leyyo/record` without the capability means the latter, so no floor depends on it.
+
+- Each index keeps its own tries (`_ensure`) and is remembered once it is made (`onlyNew`).
+- A failure does not stop the others: `apply` waits for all, then throws a `MultipleError`, also for
+  a single one, whose message and `failed` name `<collection>.<index>`; its items are the stores'
+  errors, which do not always say the index. The stores that follow in the plan are not reached, as
+  before.
+- Measured with the default settings on empty tables of DynamoDB Local (2026-12-24), before and
+  after: 4 indexes on one table 261 s and 68 s, 10 on two tables 652 s and 69 s.
+- Left: DynamoDB builds the indexes of one table one at a time and may need minutes for each, also on
+  an empty one; many new indexes on one table may still outlast the hook, and the next run goes on.
+
 **What is attached after the bootstrap hook** (record-39, built 2026-12-23; decided by proposal
 (2026-12-23)). Before, the host had one pass: a repository whose record store a later hook
 attached stopped the start at bootstrap (`leyyo.record.store.not-found`), and a store or a
@@ -958,7 +975,7 @@ is the last and strict: a repository whose store is still not attached stops the
 late pass was possible here, unlike the migrate hosts with one pass, because `apply` is idempotent
 and has no order between stores. What comes while the application runs (a store attached then, a
 repository first made then) gets no pass: its first use of the store logs the developer warning
-`leyyo.entity.schema.late-source`, as the migrate hosts do, whose `fix` is the call that makes it
+`leyyo.entity.schema.late.source`, as the migrate hosts do, whose `fix` is the call that makes it
 (`entitySchema.apply({ stores, onlyNew: true })`). It is found at the repository's first use and
 not by `createAttachWatch`: the watch of the record stores is internal to `@leyyo/record` (its
 host opens the late stores with it; `recordStores` gives no way to observe it), and a watch of

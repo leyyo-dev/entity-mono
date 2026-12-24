@@ -1,11 +1,18 @@
 import { createHash } from 'node:crypto';
-import { DeveloperError, developerWarnings, logger, schemaSteps, tasks } from '@leyyo/core';
+import {
+  DeveloperError,
+  developerWarnings,
+  logger,
+  MultipleError,
+  schemaSteps,
+  tasks,
+} from '@leyyo/core';
 import { retryTool } from '@leyyo/util-retry';
 import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
 import { polymorphicParents } from './polymorphic-parents.ts';
 import { repositories } from './repositories.ts';
-import type { StoreIndex } from '@leyyo/record';
+import type { StoreCapabilities, StoreCollection, StoreIndex } from '@leyyo/record';
 import { StoreChangedError } from '@leyyo/record';
 import { StoreExistsError } from '@leyyo/record';
 import { StoreMissingError } from '@leyyo/record';
@@ -103,8 +110,13 @@ export interface EntitySchema {
   plan(options?: EntitySchemaOptions): EntitySchemaCollection[];
   /**
    * Creates every collection of the plan and its indexes, unless they exist; returns what it
-   * ensured. The stores are open (the bootstrap stage ran).
+   * ensured. The stores are open (the bootstrap stage ran). One step after the other, except on a
+   * store that takes concurrent `ensureIndex` calls (`capabilities.hasConcurrentIndexes`,
+   * DynamoDB): it gets its collections one by one and then all their indexes at once.
    * @throws {StoreExistsError} When the records break a unique index; the index is not made.
+   * @throws {MultipleError} When indexes made at once fail, also a single one: the others are
+   * finished first, `failed` of its params names the failed ones (`<collection>.<index>`) and its
+   * items are their errors. Running it again makes what is missing.
    */
   apply(options?: EntitySchemaOptions): Promise<EntitySchemaCollection[]>;
   /**
@@ -170,7 +182,7 @@ export interface EntitySchema {
    * Warns, once the start that made the schema ended, of a repository whose record collection no
    * `apply` of this process ensured: its record store was attached, or the repository made, while
    * the application runs, so the start made nothing for it (the developer warning
-   * `leyyo.entity.schema.late-source`). Nothing in a process whose start makes no schema
+   * `leyyo.entity.schema.late.source`). Nothing in a process whose start makes no schema
    * (`staging`, `production`, a task). The repository calls it at its first use of a store.
    */
   warnLate(repo: Repo): void;
@@ -200,6 +212,19 @@ const SCHEMA_RETRIES = 5;
  * would give again (a unique index broken by existing records, a changed or missing record).
  */
 const ANSWERS = [DeveloperError, StoreExistsError, StoreChangedError, StoreMissingError] as const;
+
+/**
+ * What `apply` asks a store: with a `@leyyo/record` that does not know the capability yet, no store
+ * has it.
+ */
+type IndexCapabilities = StoreCapabilities & { readonly hasConcurrentIndexes?: boolean };
+
+/** A collection `apply` works on, with the indexes it makes there. */
+interface Applying {
+  readonly item: EntitySchemaCollection;
+  readonly key: string;
+  readonly collection: StoreCollection;
+}
 
 /** A collection being planned. */
 interface Planned {
@@ -301,7 +326,7 @@ class EntitySchemaImpl implements EntitySchema {
     }
     const tech = recordStores.find(name)?.tech ?? 'unknown';
     developerWarnings.warn(
-      'leyyo.entity.schema.late-source',
+      'leyyo.entity.schema.late.source',
       `The collection ${collection} of ${repo.definition.fqn} on the record store ${name} (${tech}) was not made at the start: the store was attached, or the repository made, after it`,
       {
         entity: repo.definition.fqn,
@@ -411,36 +436,96 @@ class EntitySchemaImpl implements EntitySchema {
 
   async apply(options: EntitySchemaOptions = {}): Promise<EntitySchemaCollection[]> {
     const applied: EntitySchemaCollection[] = [];
-    for (const planned of this.plan(options)) {
-      const key = `${planned.store}\u0000${planned.collection}`;
-      const isNew = !this._made.has(key);
-      const item: EntitySchemaCollection =
-        options.onlyNew === true
-          ? {
-              ...planned,
-              indexes: planned.indexes.filter((i) => !this._made.has(`${key}\u0000${i.name}`)),
-            }
-          : planned;
-      if (options.onlyNew === true && !isNew && item.indexes.length === 0) {
-        continue;
+    // The plan is grouped by store already; the stores keep its order.
+    for (const [name, items] of Map.groupBy(this.plan(options), (p) => p.store)) {
+      const store = recordStores.get(name);
+      const capabilities: IndexCapabilities = store.capabilities;
+      const waiting: Applying[] = [];
+      for (const planned of items) {
+        const key = `${planned.store}\u0000${planned.collection}`;
+        const isNew = !this._made.has(key);
+        const item: EntitySchemaCollection =
+          options.onlyNew === true
+            ? {
+                ...planned,
+                indexes: planned.indexes.filter((i) => !this._made.has(`${key}\u0000${i.name}`)),
+              }
+            : planned;
+        if (options.onlyNew === true && !isNew && item.indexes.length === 0) {
+          continue;
+        }
+        const collection = store.collection(item.collection);
+        if (options.onlyNew !== true || isNew) {
+          await this._ensure(item, 'collection', () => collection.ensureCollection());
+          this._made.add(key);
+        }
+        const applying: Applying = { item, key, collection };
+        if (capabilities.hasConcurrentIndexes === true) {
+          waiting.push(applying);
+        } else {
+          for (const index of item.indexes) {
+            await this._ensureIndex(applying, index);
+          }
+          this._logEnsured(item);
+        }
+        applied.push(item);
       }
-      const collection = recordStores.get(item.store).collection(item.collection);
-      if (options.onlyNew !== true || isNew) {
-        await this._ensure(item, 'collection', () => collection.ensureCollection());
-        this._made.add(key);
-      }
-      for (const index of item.indexes) {
-        await this._ensure(item, index.name, () => collection.ensureIndex(index));
-        this._made.add(`${key}\u0000${index.name}`);
-      }
-      log.info('collection ensured', {
-        store: item.store,
-        collection: item.collection,
-        indexes: item.indexes.map((i) => i.name),
-      });
-      applied.push(item);
+      await this._ensureTogether(name, waiting);
     }
     return applied;
+  }
+
+  /**
+   * Makes the indexes of a store's collections all at once; one that fails does not stop the others.
+   * @throws {MultipleError} Of the failed ones, after every other is made.
+   */
+  private async _ensureTogether(store: string, list: readonly Applying[]): Promise<void> {
+    const failed: string[] = [];
+    const errors: unknown[] = [];
+    await Promise.all(
+      list.map(async (applying) => {
+        const { indexes, collection } = applying.item;
+        const results = await Promise.allSettled(
+          indexes.map((index) => this._ensureIndex(applying, index)),
+        );
+        results.forEach((result, at) => {
+          if (result.status === 'rejected') {
+            failed.push(`${collection}.${indexes[at]?.name ?? ''}`);
+            errors.push(result.reason);
+          }
+        });
+        if (results.every((r) => r.status === 'fulfilled')) {
+          this._logEnsured(applying.item);
+        }
+      }),
+    );
+    if (errors.length > 0) {
+      throw MultipleError.of(
+        errors,
+        `Indexes of the record store ${store} could not be made: ${failed.join(', ')}`,
+        {
+          store,
+          failed,
+          hint: 'The other indexes of the store are made; an index that is ready is left alone by the next run, and one that was created but not finished goes on.',
+          fix: 'Solve the errors of the items, then make the schema again (leyyo run entity.schema, or the next start where it makes the schema).',
+        },
+      );
+    }
+  }
+
+  /** One index of a collection, remembered once it is made. */
+  private async _ensureIndex(applying: Applying, index: StoreIndex): Promise<void> {
+    const { item, key, collection } = applying;
+    await this._ensure(item, index.name, () => collection.ensureIndex(index));
+    this._made.add(`${key}\u0000${index.name}`);
+  }
+
+  private _logEnsured(item: EntitySchemaCollection): void {
+    log.info('collection ensured', {
+      store: item.store,
+      collection: item.collection,
+      indexes: item.indexes.map((i) => i.name),
+    });
   }
 
   async applyEarly(): Promise<void> {

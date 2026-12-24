@@ -45,7 +45,7 @@ export class EntitySchemaConfig {
  * pass only for what no pass before it ensured (record-39). A repository whose store is still not
  * attached at `verify` stops the start (`leyyo.record.store.not-found`). What comes while the
  * application runs gets no schema and a developer warning at its first use
- * (`leyyo.entity.schema.late-source`). Joins the application when the package is imported; never
+ * (`leyyo.entity.schema.late.source`). Joins the application when the package is imported; never
  * call it yourself.
  */
 @Injectable()

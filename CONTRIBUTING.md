@@ -156,7 +156,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   condition; Node cannot load the files the AWS SDK points it at) and with `module-sync` (else the
   tests and `@leyyo/graphql` load two copies of `graphql`, entity-t1093).
 - On DynamoDB Local the tests set `indexRefreshMs: 20`: by default a new index waits 65 s before it
-  is filled, one after the other, and `upgrade.test.ts` makes four.
+  is filled, and `upgrade.test.ts` makes four.
 - The record stores run their own shared tests in leyyo/record-mono. The repository tests of
   `workspaces/base` (with `entityRepoSuite` of `@leyyo/entity-testing` in `test/repo-suite.test.ts`)
   run on the memory store, or on the first server whose keys are set (see

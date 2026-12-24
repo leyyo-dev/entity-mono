@@ -242,7 +242,7 @@ const openDynamo: StoreOpener = async (collections, run) => {
       region: 'local',
       tablePrefix: `leyyo_test_${run}_`,
       // A new index settles for this time and the allowance of a write (at least 100 ms) before it
-      // is filled, one index after the other: 65 s each by default, for the other processes that
+      // is filled: 65 s by default, for the other processes that
       // write the table. Only this process writes the tables of a run.
       indexRefreshMs: 20,
     })

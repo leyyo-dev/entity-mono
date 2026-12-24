@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.138 (2026-12-24)
+
+the indexes of a store that allows it are made at once, 10 on DynamoDB in 69 s instead of 652; the warning of a late source is logged instead of failing the first write (common-2070)
+
 ## 2.0.137 (2026-12-24)
 
 test runs on real stores are recorded; one copy of graphql in the tests on DynamoDB (common-2070, site-33)

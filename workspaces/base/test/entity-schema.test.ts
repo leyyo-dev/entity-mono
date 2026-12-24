@@ -1,10 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   DeveloperError,
   Field,
   Injectable,
   type Lifecycle,
+  MultipleError,
   OnReady,
   schemaSteps,
   tasks,
@@ -359,6 +361,80 @@ describe('apply', () => {
     await notes.insert({ title: 'n1' });
     await assert.rejects(notes.insert({ title: 'n1' }), UniqueConflictError);
     assert.ok([...archive.docs('notes').keys()].includes('unique::title::n1'));
+  });
+
+  test('[entity-t1095] a store that takes concurrent ensureIndex calls gets the indexes of all its collections at once, any other one after the other; one that fails does not stop the others, the error names it, and the next run makes only what is missing', async () => {
+    const col = main.collection('probe');
+    const proto = Object.getPrototypeOf(col) as {
+      ensureIndex(this: { name: string }, index: { name: string }): Promise<void>;
+      ensureCollection(this: { name: string }): Promise<void>;
+    };
+    const events: string[] = [];
+    let under = 0;
+    let most = 0;
+    let isBroken = false;
+    const refused = 'ix_brands_country_id';
+    vi.spyOn(proto, 'ensureCollection').mockImplementation(function (this: { name: string }) {
+      events.push(this.name);
+      return Promise.resolve();
+    });
+    vi.spyOn(proto, 'ensureIndex').mockImplementation(async function (
+      this: { name: string },
+      index,
+    ) {
+      events.push(`${this.name}.${index.name}`);
+      most = Math.max(most, ++under);
+      await sleep(5);
+      under--;
+      if (isBroken && index.name === refused) {
+        throw new DeveloperError('test.schema.refused', 'The store refuses this index');
+      }
+    });
+    const main1 = { stores: ['main'] };
+    const plan = entitySchema.plan(main1);
+    const names = plan.flatMap((p) => p.indexes.map((i) => `${p.collection}.${i.name}`));
+    // Without the capability (also a store of a `@leyyo/record` that does not know it): in turn.
+    testMatch.same(await entitySchema.apply(main1), plan);
+    assert.equal(most, 1);
+    assert.deepEqual(
+      events,
+      plan.flatMap((p) => [p.collection, ...p.indexes.map((i) => `${p.collection}.${i.name}`)]),
+    );
+    // With it: the collections in turn, then every index of the store at once.
+    const has = main.capabilities;
+    const capabilities = { ...has, hasConcurrentIndexes: true };
+    vi.spyOn(main, 'capabilities', 'get').mockReturnValue(capabilities);
+    events.length = 0;
+    testMatch.same(await entitySchema.apply(main1), plan);
+    assert.equal(most, names.length);
+    assert.deepEqual(events, [...plan.map((p) => p.collection), ...names]);
+    // One fails: the others are made, and the error says which one is not.
+    entitySchema.$testReset();
+    entitySchema.useOutbox('main', 'outbox');
+    entitySchema.useOutbox('archive', 'outbox');
+    isBroken = true;
+    events.length = 0;
+    const error = await testTool.rejectionOf(entitySchema.apply(main1));
+    assert.ok(error instanceof MultipleError);
+    assert.deepEqual(error.params['failed'], [`brands.${refused}`]);
+    assert.match(
+      error.message,
+      /record store main could not be made: brands\.ix_brands_country_id$/,
+    );
+    assert.deepEqual(
+      error.items.map((i) => (i as DeveloperError).code),
+      ['test.schema.refused'],
+    );
+    assert.equal(events.length, plan.length + names.length);
+    // The late pass of a start, or another run: only what no run made.
+    isBroken = false;
+    events.length = 0;
+    const applied = await entitySchema.apply({ ...main1, onlyNew: true });
+    assert.deepEqual(events, [`brands.${refused}`]);
+    assert.deepEqual(
+      applied.map((a) => [a.collection, a.indexes.map((i) => i.name)]),
+      [['brands', [refused]]],
+    );
   });
 
   test('[entity-t150] records that already break a unique index stop the run; the index is not made', async () => {

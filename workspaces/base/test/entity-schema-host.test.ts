@@ -4,7 +4,9 @@ import {
   config,
   connections,
   developerWarnings,
+  type DeveloperWarning,
   Field,
+  Logger,
   testResets,
   type DeveloperError,
   type HookCall,
@@ -15,6 +17,7 @@ import { CacheMemory } from '@leyyo/cache/testing';
 import { Entity, entitySchema, EntitySchemaHost, repositories } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
 import { recordStores, RecordStoreHost } from '@leyyo/record';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { SqliteRecordStore } from '@leyyo/record-sqlite';
 import { SqlSqlite } from '@leyyo/sql-sqlite';
 
@@ -145,7 +148,7 @@ describe('the schema at start', () => {
       assert.equal(await visits.find('v1').catch(() => undefined), undefined);
       await visits.find('v2').catch(() => undefined);
       const keys = warn.mock.calls.map((c) => c[0]);
-      assert.deepEqual(keys, ['leyyo.entity.schema.late-source']);
+      assert.deepEqual(keys, ['leyyo.entity.schema.late.source']);
       testMatch.like(warn.mock.calls[0]?.[2], {
         entity: 'test.schemahost.Visit',
         store: 'main',
@@ -164,6 +167,45 @@ describe('the schema at start', () => {
         await database.close();
       }
       recordStores.$testReset();
+    }
+  });
+
+  test('[entity-t1096] the warning about a repository made while the application runs is logged with its key, and the call that met it goes on', async () => {
+    config.$testReset();
+    config.load({ sources: [testTool.source({ DEPLOY_ENV: 'test' }, 'env')] });
+    const store = MemoryRecordStore.create('main').attach();
+    await CacheMemory.create('main').configure({ prefix: 'schema-late' }).attach().connect();
+    developerWarnings.$testReset();
+    const lines = vi.fn();
+    vi.spyOn(Logger.prototype as unknown as Record<'warn', unknown>, 'warn', 'get').mockReturnValue(
+      lines,
+    );
+    const host = new EntitySchemaHost();
+    try {
+      repoOf(Room, { collection: 'rooms', ids: 'given' });
+      await host.apply();
+      await host.applyLate(callOf('ready'));
+      await host.applyLate(callOf('verify'));
+      const visits = repoOf(Visit, { collection: 'visits', ids: 'given' });
+      await visits.insert({ id: 'v1' });
+      assert.equal((await visits.find('v1'))?.['id'], 'v1');
+      const logged = lines.mock.calls
+        .filter(([message]) => message === 'developer warning')
+        .map(([, warning]) => warning as DeveloperWarning);
+      assert.deepEqual(
+        logged.map((w) => w.key),
+        ['leyyo.entity.schema.late.source'],
+      );
+      assert.equal(logged[0]?.params['collection'], 'visits');
+    } finally {
+      entitySchema.$testReset();
+      repositories.$testReset();
+      developerWarnings.$testReset();
+      await cache.find('main')?.close();
+      cache.$testReset();
+      await store.close();
+      recordStores.$testReset();
+      vi.restoreAllMocks();
     }
   });
 
