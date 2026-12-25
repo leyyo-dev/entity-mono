@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.77 (2026-12-25)
+
+the reason of the value form of literals (lit.2.3)
+
 ## 2.0.76 (2026-12-25)
 
 entity: inherited access, outbox events and bulk reads hold on failures; uncertain notifications are parked

@@ -1,3 +1,4 @@
+// leyyo-define:value-form -- the names of the methods of `EntityApiShape`
 // leyyo-define:literal
 const ITEMS = [
   'lookups',

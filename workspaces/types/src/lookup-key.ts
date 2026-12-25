@@ -1,3 +1,4 @@
+// leyyo-define:value-form -- the names of the properties of `DisplayLookup`
 // leyyo-define:literal
 const ITEMS = ['name', 'icon', 'color', 'bgColor', 'url'] as const;
 /**

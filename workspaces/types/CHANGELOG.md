@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.34 (2026-12-25)
+
+the reason of the value form of literals (lit.2.3)
+
 ## 2.0.33 (2026-12-23)
 
 recovery and the trash list leave the entity layer; soft-deleted records are purged after 5 minutes (prd.11.5)
