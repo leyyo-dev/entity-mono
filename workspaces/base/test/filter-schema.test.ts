@@ -2,7 +2,7 @@ import { beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field, fieldsOf, PartialType, type AnyClass } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
-import { Entity, Filterable, InList, InvalidFilterError, Sortable } from '@leyyo/entity';
+import { Entity, Filterable, I18n, InList, InvalidFilterError, Sortable } from '@leyyo/entity';
 import type { filterCheck as FilterCheckOfSource, FilterFieldPolicy } from '../src/filter-check.ts';
 
 // `filter-check.ts` is internal: its tests run on the sources only. Under `dist` a static import
@@ -72,7 +72,20 @@ const schemaOf = (cls: AnyClass, field: string): Record<string, unknown> => {
 const filterOf = (cls: AnyClass, field: string): unknown =>
   (schemaOf(cls, field)['x-leyyo'] as { filter?: unknown } | undefined)?.filter;
 
+@Entity('test.filters.Titled', { mode: 'current' })
+class Titled {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('unknown')
+  @I18n()
+  title!: unknown;
+}
+
 describe('filter schema', () => {
+  test('[entity-t1171] an @I18n field names its widget in x-leyyo.widgets', () => {
+    testMatch.same(schemaOf(Titled, 'title')['x-leyyo'], { widgets: ['i18n'] });
+  });
+
   test('[entity-t810] a @Filterable field gives the operators of its type in x-leyyo.filter, others none', () => {
     testMatch.same(filterOf(Product, 'name'), {
       ops: [

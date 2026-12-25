@@ -29,6 +29,7 @@ import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
 import { listInfo } from './list-info.ts';
 import { fileInfo } from './file-info.ts';
+import { i18nInfo } from './i18n-info.ts';
 import { relationInfo } from './relation-info.ts';
 import { polymorphicInfo } from './polymorphic-info.ts';
 import { RelationRoleItems, type RelationRole } from '@leyyo/entity-types';
@@ -640,7 +641,13 @@ export const Immutable = immutableDef.factory(() => immutableDef.decorate());
  */
 export const Search = searchDef.factory((level: SearchLevel) => searchDef.decorate({ level }));
 /** The value is an I18n map, flattened to the caller's language in views and lookups. */
-export const I18n = i18nDef.factory(() => i18nDef.decorate());
+export const I18n = i18nDef.factory((): UniversalDecorator<'field'> => {
+  const decorate = i18nDef.decorate();
+  return (value, context) => {
+    decorate(value, context);
+    i18nInfo.decorate(context);
+  };
+});
 /**
  * The field fills a key of the entity's lookup (`{ id, name }`, with `icon`, `color`, `bgColor` and
  * `url` a `DisplayLookup`): a text, or an I18n text for `name`. Without a name the lookup takes the

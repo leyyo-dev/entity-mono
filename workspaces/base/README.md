@@ -1136,13 +1136,19 @@ leyyo run entity.schema --store main  # only that record store (repeatable)
 - The record collection of each repository: a unique index per `@Unique` field where the store
   enforces them (`capabilities.hasUniqueIndexes`): the isolation, the field and its `with`
   fields, partial on "not trashed" (`_trashId` missing); an index per filterable or sortable field,
-  isolation first (not for lists and `@I18n` fields), and per nested ref whose every hop is
+  isolation first (not for lists, objects (`object`, a map, a DTO; entity-t1170) and `@I18n` fields), and per nested ref whose every hop is
   `@Filterable` (`brand.country.id` when `Product.brand` and `Brand.country` both are, the
   country in the brand's ref; entity-t884); one per related id the workers look owners
   up by (`brand.id`); and for an entity with soft delete one for the purge (`purgeTrash`:
   `updatedAt`, `id`, across isolations, partial on the records marked deleted).
 - The outbox (`outbox`) by time; a collection shared by several entities appears once. There is
   no collection of trash records (until 2026-12-23 `trashes`, which may be dropped).
+- An ordinary index holds the whole value, and databases limit it (about 2.7 KB in a B-tree of
+  PostgreSQL): a longer value of a filterable or sortable field refuses the write. Bound such a text
+  (`@MaxLength`), and don't list a field of type `unknown` that may hold a large object: its type says
+  nothing, so it gets an index. Filters and sorts on a field inside an object (`ext.code`) work
+  without an index, by a scan. Versions before 2.0.152 made an index of the whole object; `apply`
+  drops nothing, so drop it by hand (`ix_<collection>_<isolation>_<field>`).
 - Names are `ix_<collection>_<fields>` and `ux_<collection>_<fields>` in snake_case
   (`ux_products_tenant_id_code`); a name over 63 characters is cut and ends with a hash of the
   whole, so it never changes (entity-t143). An existing index is left as it is.

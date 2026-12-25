@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.152 (2026-12-25)
+
+entity: an object, a map or a list field gets no index of its whole value; @I18n names its widget (entity-t1170, entity-t1171)
+
 ## 2.0.151 (2026-12-25)
 
 entity: @InHistory protects @Secret values and DTOs with a private field inside; @InEvent refuses such DTOs (entity-t1169)

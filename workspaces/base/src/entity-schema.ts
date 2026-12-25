@@ -8,6 +8,7 @@ import {
   tasks,
 } from '@leyyo/core';
 import { retryTool } from '@leyyo/util-retry';
+import { filterCheck } from './filter-check.ts';
 import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import type { Repo } from './repo.ts';
 import { polymorphicParents } from './polymorphic-parents.ts';
@@ -721,8 +722,7 @@ class EntitySchemaImpl implements EntitySchema {
     for (const field of def.fields.values()) {
       const path = this._path(field);
       const isListed = field.flags.isFilterable || field.flags.isSortable;
-      // A list or a text per language has no single value to index.
-      if (!isListed || this._isMany(field) || field.flags.isI18n || iso.includes(path)) {
+      if (!isListed || !this._hasSingleValue(def, field) || iso.includes(path)) {
         continue;
       }
       out.push(this._index(collection, [...iso, path]));
@@ -786,6 +786,27 @@ class EntitySchemaImpl implements EntitySchema {
       field.enum !== undefined ||
       (field.polymorphic !== undefined && field.polymorphic.role !== 'parent');
     return isRef && !this._isMany(field) ? `${field.name}.id` : field.name;
+  }
+
+  /**
+   * Whether a field has one value to index: not a list, a text per language or an object. An
+   * ordinary index holds the whole value, which databases limit (about 2.7 KB in a B-tree of
+   * PostgreSQL), so a larger object would refuse the write (entity-t1170); the filters and sorts of
+   * its fields (`ext.code`) never read it.
+   */
+  private _hasSingleValue(def: EntityDefinition, field: EntityField): boolean {
+    if (this._isMany(field) || field.flags.isI18n) {
+      return false;
+    }
+    if (
+      field.relation !== undefined ||
+      field.enum !== undefined ||
+      field.polymorphic !== undefined
+    ) {
+      return true;
+    }
+    const type = filterCheck.typeOf(def.cls, field.name);
+    return type !== 'object' && type !== 'array';
   }
 
   private _isMany(field: EntityField): boolean {

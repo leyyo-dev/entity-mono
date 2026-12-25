@@ -3,7 +3,9 @@ import { strict as assert } from 'node:assert';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   DeveloperError,
+  Dto,
   Field,
+  Fqn,
   Injectable,
   type Lifecycle,
   MultipleError,
@@ -89,6 +91,38 @@ class Note {
   @Field('leyyo.core.PlainText')
   @Unique()
   title!: string;
+}
+
+@Fqn('test.schema.DynamicPart')
+@Dto()
+class DynamicPart {
+  @Field('leyyo.core.PlainText')
+  code!: string;
+}
+
+@Entity('test.schema.Dynamic', { isolation: ['tenant'], mode: 'current', softDelete: false })
+class Dynamic {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  code!: string;
+  @Field('object')
+  @Filterable()
+  @Sortable()
+  ext!: Record<string, unknown>;
+  @Field('object | null')
+  @Filterable()
+  note!: Record<string, unknown> | null;
+  @Field('test.schema.DynamicPart')
+  @Filterable()
+  part!: DynamicPart;
+  @Field('leyyo.core.PlainText[]')
+  @Filterable()
+  tags!: string[];
+  @Field('unknown')
+  @Filterable()
+  anyValue!: unknown;
 }
 
 const repo = (cls: abstract new () => unknown, collection: string, store?: string): Repo =>
@@ -202,6 +236,12 @@ describe('the plan', () => {
     testMatch.same(planned(plan, 'main', 'countries')?.indexes, [
       { name: 'ix_countries_name', fields: ['name'] },
     ]);
+  });
+
+  test('[entity-t1170] an object, a DTO, a map or a list gets no index of its whole value; its neighbours do', () => {
+    repo(Dynamic, 'dynamics', 'main');
+    const names = planned(entitySchema.plan(), 'main', 'dynamics')?.indexes.map((i) => i.name);
+    testMatch.same(names, ['ix_dynamics_tenant_id_code', 'ix_dynamics_tenant_id_any_value']);
   });
 
   test('[entity-t142] a store without unique indexes gets none; the repository keeps key documents', () => {
