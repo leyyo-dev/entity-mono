@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field, Pii, Secret, type AnyClass, type DeveloperError } from '@leyyo/core';
+import { Field, Fqn, Pii, Secret, type AnyClass, type DeveloperError } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import {
   Derived,
@@ -201,6 +201,19 @@ describe('@InEvent', () => {
     refused(Personal, '@Pii');
     refused(Hidden, '@Secret');
     refused(Sealed, '@Encrypted');
+    @Fqn('test.carried.Contact')
+    class Contact {
+      @Field('leyyo.core.PlainText')
+      @Pii()
+      phone!: string;
+    }
+    @Entity('test.carried.Nested', { mode: 'current' })
+    class Nested {
+      @Field('List<test.carried.Contact>')
+      @InEvent()
+      contacts!: Contact[];
+    }
+    refused(Nested, '@Pii');
     refused(Computed, "@Derived({ when: 'read' })");
   });
 

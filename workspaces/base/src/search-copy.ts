@@ -7,8 +7,11 @@ import {
   type TypeNode,
 } from '@leyyo/core';
 
-/** The FQNs of the pipes of `@Pii` and `@Secret` of `@leyyo/core`. */
-const PRIVATE_PIPES: ReadonlySet<string> = new Set(['leyyo.core.Pii', 'leyyo.core.Secret']);
+/** The FQNs of the pipes of `@Pii` and `@Secret` of `@leyyo/core`, and the decorator of each. */
+const PRIVATE_PIPES: ReadonlyMap<string, string> = new Map([
+  ['leyyo.core.Pii', '@Pii'],
+  ['leyyo.core.Secret', '@Secret'],
+]);
 /** Collection types whose first type argument is the type of an item. */
 const LISTS: ReadonlySet<string> = new Set(['Array', 'List', 'Set', 'ReadonlyArray']);
 /** Collection types whose second type argument is the type of a value. */
@@ -28,6 +31,11 @@ export interface SearchCopy {
   ofNode(value: unknown, node: TypeNode): unknown;
   /** The copy of an object of the class `cls`; the object itself when `cls` is no DTO. */
   ofClass(value: unknown, cls: AnyClass): unknown;
+  /**
+   * The marks (`@Pii`, `@Secret`) of a field: its own and those of the fields of every DTO inside
+   * it, at any depth. The value of a field without marks holds nothing private.
+   */
+  marksOf(field: FieldSpec): readonly string[];
 }
 
 class SearchCopyImpl implements SearchCopy {
@@ -41,6 +49,46 @@ class SearchCopyImpl implements SearchCopy {
 
   ofClass(value: unknown, cls: AnyClass): unknown {
     return isDto(cls) ? this._object(value, fieldsOf(cls), new Set()) : value;
+  }
+
+  marksOf(field: FieldSpec): readonly string[] {
+    const marks = new Set<string>();
+    this._collect(field, marks, new Set());
+    return [...marks];
+  }
+
+  /** Adds the marks of `field` and of the types in it; `seen` ends a type that holds itself. */
+  private _collect(field: FieldSpec, marks: Set<string>, seen: Set<string>): void {
+    for (const pipe of [...field.pipes.values()].flat()) {
+      const mark = PRIVATE_PIPES.get(pipe.spec.fqn);
+      if (mark !== undefined) {
+        marks.add(mark);
+      }
+    }
+    this._collectNode(field.node, marks, seen);
+  }
+
+  private _collectNode(node: TypeNode, marks: Set<string>, seen: Set<string>): void {
+    if (node.kind === 'literal') {
+      return;
+    }
+    if (node.kind === 'array') {
+      this._collectNode(node.item, marks, seen);
+      return;
+    }
+    const items = node.kind === 'ref' ? node.args : node.items;
+    for (const item of items) {
+      this._collectNode(item, marks, seen);
+    }
+    if (node.kind === 'ref') {
+      const key = JSON.stringify(node);
+      if (!seen.has(key)) {
+        seen.add(key);
+        for (const field of fieldsOfNode(node) ?? []) {
+          this._collect(field, marks, seen);
+        }
+      }
+    }
   }
 
   private _copy(value: unknown, node: TypeNode, seen: Set<object>): unknown {

@@ -5874,7 +5874,7 @@ export abstract class Repo<
    * its `leyyo.` topics. The values only when a reader keeps a history
    * (`entities.hook({ lifecycle: { hasValues: true } })`).
    * @throws {DeveloperError} `leyyo.entity.history-without-protection` when a reader keeps a
-   * history, an `@InHistory` field is `@Pii` or `@Encrypted` and data protection is not set up.
+   * history, an `@InHistory` field is `@Pii`, `@Secret` or `@Encrypted` and data protection is not set up.
    */
   private _lifecycle(
     event: LifecycleEvent,
@@ -6092,8 +6092,8 @@ export abstract class Repo<
   /**
    * The values of the `@InHistory` fields a lifecycle event carries: of a create those written
    * (`after`), of an update those among `changed`, before and after, of a trash and a remove
-   * (no `after`) those the record held (`before`). A `@Pii` or `@Encrypted` field's values go
-   * as payloads of `@leyyo/protect` (`encryptedFields.protectHistory`).
+   * (no `after`) those the record held (`before`). The values of a `@Pii`, `@Secret` or
+   * `@Encrypted` field, or of one whose DTO has such a field, go as payloads of `@leyyo/protect` (`encryptedFields.protectHistory`).
    */
   private _historyValues(
     iso: readonly string[],

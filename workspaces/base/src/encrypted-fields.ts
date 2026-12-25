@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import type { DataProtection, Protector } from '@leyyo/protect';
 import type { EntityDocument } from './decorators.ts';
 import type { EntityDefinition } from './meta.ts';
+import { searchCopy } from './search-copy.ts';
 
 /**
  * The key under which `@leyyo/protect` keeps its `dataProtection` on `globalThis`
@@ -67,7 +68,7 @@ interface Resealed {
 /** The `@InHistory` fields of an entity, and those whose values are carried protected. */
 interface HistoryFields {
   readonly names: readonly string[];
-  /** The `@Pii` and `@Encrypted` ones among them. */
+  /** The `@Encrypted` ones among them, and those with a `@Pii` or `@Secret` value in them. */
   readonly protectedNames: ReadonlySet<string>;
 }
 /** The protectors of one encrypted field of one record. */
@@ -101,11 +102,15 @@ export interface EncryptedFields {
    * @throws {DeveloperError} `leyyo.entity.encrypted-without-protection`.
    */
   assertProtection(def: EntityDefinition): void;
-  /** The marks of `@leyyo/core` that keep a field's value from others: `@Pii`, `@Secret`. */
+  /**
+   * The marks of `@leyyo/core` that keep a field's value from others: `@Pii`, `@Secret`, on the
+   * field or on a field of a DTO inside it, at any depth.
+   */
   personalMarksOf(cls: AnyClass, field: string): readonly string[];
   /**
    * The `@InHistory` fields of an entity, whose values its lifecycle events carry, and those of
-   * them that are `@Pii` (of `@leyyo/core`) or `@Encrypted`: their values are carried protected.
+   * them whose values are carried protected: the `@Encrypted` ones and those that are, or hold a
+   * DTO with a field that is, `@Pii` or `@Secret` (of `@leyyo/core`).
    */
   historyOf(cls: AnyClass, def: EntityDefinition): HistoryFields;
   /**
@@ -122,7 +127,7 @@ export interface EncryptedFields {
   sealedOf(cls: AnyClass, def: EntityDefinition): ReadonlySet<string>;
   /**
    * Data protection is set up for an entity whose lifecycle events carry protected values: an
-   * `@InHistory` field that is `@Pii` or `@Encrypted` needs `@leyyo/protect` with a key store, as
+   * `@InHistory` field that is or holds a `@Pii`, `@Secret` or `@Encrypted` value needs `@leyyo/protect` with a key store, as
    * an `@Encrypted` field does, so its value never leaves the service in clear. The repository
    * asks only once a reader keeps a history; without one no value leaves the record.
    * @throws {DeveloperError} `leyyo.entity.history-without-protection`.
@@ -212,13 +217,9 @@ class EncryptedFieldsImpl implements EncryptedFields {
   }
 
   personalMarksOf(cls: AnyClass, field: string): readonly string[] {
-    const pipes = fieldsOf(cls)
+    return fieldsOf(cls)
       .filter((f) => f.name === field)
-      .flatMap((f) => [...f.pipes.values()].flat().map((p) => p.spec.fqn));
-    return [
-      ...(pipes.includes(PII_FQN) ? ['@Pii'] : []),
-      ...(pipes.includes(SECRET_FQN) ? ['@Secret'] : []),
-    ];
+      .flatMap((f) => searchCopy.marksOf(f));
   }
 
   assertProtection(def: EntityDefinition): void {
@@ -277,9 +278,12 @@ class EncryptedFieldsImpl implements EncryptedFields {
     let found = this._history.get(def);
     if (found === undefined) {
       const names = [...def.fields.values()].filter((f) => f.flags.isInHistory).map((f) => f.name);
-      const pii = this._piiOf(cls);
       const protectedNames = new Set(
-        names.filter((n) => pii.has(n) || def.fields.get(n)?.flags.isEncrypted === true),
+        names.filter(
+          (n) =>
+            def.fields.get(n)?.flags.isEncrypted === true ||
+            this.personalMarksOf(cls, n).length > 0,
+        ),
       );
       found = { names, protectedNames };
       this._history.set(def, found);
@@ -292,11 +296,11 @@ class EncryptedFieldsImpl implements EncryptedFields {
     if (names.length > 0 && this._protection()?.isConfigured !== true) {
       throw new DeveloperError(
         'leyyo.entity.history-without-protection',
-        `${def.fqn} has @InHistory fields with personal or encrypted values (${names.join(', ')}) but data protection is not set up`,
+        `${def.fqn} has @InHistory fields with personal, secret or encrypted values (${names.join(', ')}) but data protection is not set up`,
         {
           entity: def.fqn,
           fields: names,
-          hint: 'The lifecycle events carry the values of @InHistory fields; a @Pii or @Encrypted value goes out only as a payload of @leyyo/protect.',
+          hint: 'The lifecycle events carry the values of @InHistory fields; a @Pii, @Secret or @Encrypted value, also inside a DTO, goes out only as a payload of @leyyo/protect.',
           fix: "Install @leyyo/protect, import it and set its key store where the stores are set up: ProtectEntity.create().configure({ store: 'main' }).attach() of @leyyo/protect-entity (dataProtection.attachMemory() in a test), with PROTECT_MASTER_KEYS in the environment; or drop @InHistory from these fields.",
         },
       );

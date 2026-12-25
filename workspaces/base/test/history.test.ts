@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { randomBytes } from 'node:crypto';
-import { config, Field, logger, Pii, type DeveloperError } from '@leyyo/core';
+import { config, Field, Fqn, logger, Pii, Secret, type DeveloperError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import {
@@ -66,11 +66,40 @@ class Callback {
   phone?: string;
 }
 
+@Fqn('test.history.Contact')
+class Contact {
+  @Field('leyyo.core.PlainText')
+  label!: string;
+  @Field('leyyo.core.PlainText')
+  @Pii()
+  phone!: string;
+  @Field('test.history.Contact | undefined')
+  backup?: Contact;
+}
+
+// Private values that are not a @Pii field of the record itself (entity-t1169).
+@Entity('test.history.Locker', { isolation: ['branch'], mode: 'current' })
+class Locker {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @InHistory()
+  status!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @InHistory()
+  doorCode!: string;
+  @Field('List<test.history.Contact>')
+  @InHistory()
+  contacts!: Contact[];
+}
+
 const [istanbul, amsterdam] = veloBranches;
 const customer = veloPeople.find((p) => !p.isStaff);
 let branch = istanbul?.id ?? 'velo-istanbul';
 let bikes: Repo;
 let tickets: Repo;
+let lockers: Repo;
 
 /** The events waiting in the outbox, oldest first, in the order of the relay. */
 async function waiting(): Promise<OutboxEvent[]> {
@@ -119,11 +148,16 @@ async function newTicket(): Promise<Record<string, unknown>> {
 }
 
 /** The clear value of a protected history value of the ticket's field in a branch. */
-function opened(field: string, payload: unknown, at = branch): unknown {
+function opened(
+  field: string,
+  payload: unknown,
+  at = branch,
+  fqn: string = veloFqns.repairTicket,
+): unknown {
   const protector = dataProtection
     .forPurpose('entity')
     .forPurpose('history')
-    .forPurpose(veloFqns.repairTicket)
+    .forPurpose(fqn)
     .forPurpose(field)
     .forPurpose(`branch=${at}`);
   return JSON.parse(protector.unprotect(String(payload))) as unknown;
@@ -146,6 +180,7 @@ beforeAll(async () => {
   });
   bikes = repoOf(Bike, { collection: 'bikes', ids: 'given' });
   tickets = repoOf(RepairTicket, { collection: 'repair_tickets', ids: 'given' });
+  lockers = repoOf(Locker, { collection: 'lockers', ids: 'given' });
   repoOf(Callback, { collection: 'callbacks' });
 });
 
@@ -356,6 +391,30 @@ describe('lifecycle events', () => {
 });
 
 describe('protection', () => {
+  test('[entity-t1169] a @Secret value and a DTO with a private field inside go protected, never in clear', async () => {
+    await clear();
+    const contacts = [
+      { label: 'home', phone: '+1 555 0142', backup: { label: 'work', phone: '+1 555 0199' } },
+    ];
+    await lockers.insert({ id: 'l1', status: 'free', doorCode: 'dc-4471', contacts });
+    await lockers.update('l1', { status: 'taken', doorCode: 'dc-9902' });
+    const events = (await waiting()).filter((e) => e.topic.startsWith('test.history.locker.'));
+    assert.equal(events.length, 2);
+    const written = JSON.stringify(events);
+    for (const value of ['dc-4471', 'dc-9902', '+1 555 0142', '+1 555 0199']) {
+      assert.equal(written.includes(value), false, value);
+    }
+    const [created, updated] = events.map((e) => (e.data as EntityEventData).values);
+    testMatch.same(created?.['status'], { after: 'free' });
+    testMatch.like(created, { doorCode: { isProtected: true }, contacts: { isProtected: true } });
+    const open = (field: string, payload: unknown): unknown =>
+      opened(field, payload, branch, 'test.history.Locker');
+    testMatch.like(open('contacts', created?.['contacts']?.after), contacts);
+    assert.equal(open('doorCode', updated?.['doorCode']?.before), 'dc-4471');
+    assert.equal(open('doorCode', updated?.['doorCode']?.after), 'dc-9902');
+    await clear();
+  });
+
   test('[entity-t176] an @InHistory @Pii field without data protection is a developer error at the first use', async () => {
     dataProtection.$testReset();
     try {

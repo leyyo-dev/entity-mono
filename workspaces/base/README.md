@@ -505,8 +505,9 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
   (`{ status: { before: 'open' } }`; entity-t1052), so a product that keeps deleted records has
   what was deleted: the `@InHistory` fields and no other. Without such a reader no value is
   copied or protected and the events carry none (entity-t1056).
-- The values of a `@Pii` (of `@leyyo/core`) or `@Encrypted` field go as payloads of
-  `@leyyo/protect` (`isProtected: true`). A reader with the key ring builds the purposes as a
+- The values of a `@Pii`, `@Secret` (both of `@leyyo/core`) or `@Encrypted` field go as payloads
+  of `@leyyo/protect` (`isProtected: true`), and so does the whole value of a field whose DTO has a
+  `@Pii` or `@Secret` field at any depth (entity-t1169). A reader with the key ring builds the purposes as a
   chain: `entity`, `history`, the entity's FQN, the field, then one per isolation value in the
   order of the event (`tenant=t1`; `tenant#sha256=<hex of the value>` when `tenant=<value>` passes
   256 characters): `dataProtection.forPurpose('entity').forPurpose('history').forPurpose(fqn)
@@ -529,7 +530,7 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
 
   Mark the few fields others decide by; the rest send only their names (`fields`). The mark turns
   no event on: without a reader nothing is written. A field without a value is left out. The value
-  goes in clear, so `@Pii`, `@Secret` and `@Encrypted` with it are the developer error
+  goes in clear, so `@Pii`, `@Secret` (also on a field of its DTO) and `@Encrypted` with it are the developer error
   `leyyo.entity.in-event-field` at the repository's first use (and `leyyo/in-event-field` of
   `@leyyo/cli-eslint` while writing), as is a field that is not stored (`@Inverse`, `when: 'read'`).
   The mark is a contract: it stands in `leyyo.manifest.json` (`model.inEvent`), and removing it

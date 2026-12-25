@@ -486,7 +486,7 @@ class EntityMetaImpl implements EntityMeta {
 
   /**
    * An `@InEvent` field goes to every subscriber in clear and is read from the stored record: never
-   * a personal, secret or encrypted one, nor one that is not stored.
+   * a personal, secret or encrypted one, at any depth of its DTO, nor one that is not stored.
    * @throws {DeveloperError} `leyyo.entity.in-event-field`.
    */
   private _verifyInEvent(cls: AnyClass, def: EntityDefinition): void {

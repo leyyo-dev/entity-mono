@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.151 (2026-12-25)
+
+entity: @InHistory protects @Secret values and DTOs with a private field inside; @InEvent refuses such DTOs (entity-t1169)
+
 ## 2.0.150 (2026-12-25)
 
 entity: the tests of an internal module run on the sources only
