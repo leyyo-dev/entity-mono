@@ -60,6 +60,8 @@ export function defineLeyyoConfig(files: LeyyoTestFiles): ReturnType<typeof defi
         setupFiles: [fileURLToPath(new URL('vitest.setup.ts', import.meta.url))],
         reporters: ['tree'],
         environment: 'node',
+        // Tests of internal modules (`../src/...`) are skipped under `--mode dist`.
+        env: { LEYYO_TEST_MODE: mode === 'dist' ? 'dist' : 'source' },
         globals: false,
         restoreMocks: true,
         coverage: {

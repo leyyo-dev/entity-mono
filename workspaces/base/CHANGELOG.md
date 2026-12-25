@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.150 (2026-12-25)
+
+entity: the tests of an internal module run on the sources only
+
 ## 2.0.149 (2026-12-25)
 
 entity: inherited access, outbox events and bulk reads hold on failures; uncertain notifications are parked

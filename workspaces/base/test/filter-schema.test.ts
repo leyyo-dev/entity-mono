@@ -1,9 +1,20 @@
-import { describe, test } from 'vitest';
+import { beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field, fieldsOf, PartialType, type AnyClass } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
 import { Entity, Filterable, InList, InvalidFilterError, Sortable } from '@leyyo/entity';
-import { filterCheck, type FilterFieldPolicy } from '../src/filter-check.ts';
+import type { filterCheck as FilterCheckOfSource, FilterFieldPolicy } from '../src/filter-check.ts';
+
+// `filter-check.ts` is internal: its tests run on the sources only. Under `dist` a static import
+// would load a second copy of the package beside the built one.
+const IS_DIST = process.env['LEYYO_TEST_MODE'] === 'dist';
+let filterCheck: typeof FilterCheckOfSource;
+
+beforeAll(async () => {
+  if (!IS_DIST) {
+    ({ filterCheck } = await import('../src/filter-check.ts'));
+  }
+});
 
 @Entity('test.filters.Product', { mode: 'current' })
 class Product {
@@ -113,7 +124,7 @@ describe('filter schema', () => {
   });
 });
 
-describe('the cost of a filter of a caller', () => {
+describe.skipIf(IS_DIST)('the cost of a filter of a caller', () => {
   const fields: FilterFieldPolicy = { isRegex: () => false, typeOf: () => undefined };
 
   test('[entity-t1128] a group longer than the limit is refused before its conditions are looked at', () => {
