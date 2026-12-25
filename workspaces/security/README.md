@@ -150,7 +150,11 @@ await recordAcls.of(tasks, 't1'); // the ACL, or undefined (open)
   time; what is left is logged). `recordAcls.resume()` (the task `leyyo run
 security.record-acl-moves`) finishes moves a stopped process left. Both read the records page
   by page with the page token of the list, so a subtree of any size is rewritten whole, also
-  while records below are removed or moved meanwhile (entity-t1030). A move while the record or
+  while records below are removed or moved meanwhile (entity-t1030).
+  **Behaviour change (2026-12-25):** a record that cannot be read (a payload that does not open, an
+  `upgrades` function that throws) keeps no other from its new lineage: the move writes every
+  record it can, stays `isMoving` and throws; `resume()` finishes every other move, then throws
+  the error of the one it could not, or a `MultipleError` for several (entity-t1153). A move while the record or
   its new parent moves is `RecordAclMoveError` (409).
 - A record is named by `{entity FQN}:{id}` in a lineage, or as `recordRefs.use(...)` says; the
   parents a security provider gives (`allowParents`, `denyParents`) use the same names.

@@ -1,8 +1,10 @@
-import { Injectable, OnBootstrap } from '@leyyo/core';
+import { Injectable, logger, OnBootstrap } from '@leyyo/core';
 import { RecordStoreHost } from '@leyyo/record';
 import { entityFiles } from './file-relations.ts';
 import { encryptedFields } from './encrypted-fields.ts';
 import { repositories } from './repositories.ts';
+
+const log = logger.named('leyyo.entity.EntityRepoHost');
 
 /**
  * Checks the repositories at bootstrap, before the record stores open (`RecordStoreHost` of
@@ -21,6 +23,14 @@ export class EntityRepoHost {
   check(): void {
     for (const repo of repositories.list()) {
       encryptedFields.assertProtection(repo.definition);
+      const fields = encryptedFields.clearAcceptedOf(repo.definition);
+      if (fields.length > 0) {
+        log.warn('encrypted fields accept clear values (acceptsClear)', {
+          entity: repo.definition.fqn,
+          fields,
+          fix: 'Remove acceptsClear from @Encrypted once encryptStored() went through every record.',
+        });
+      }
       entityFiles.assertHooks(repo.definition);
     }
   }

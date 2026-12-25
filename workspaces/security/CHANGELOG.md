@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-25)
+
+entity: inherited access, outbox events and bulk reads hold on failures; uncertain notifications are parked
+
 ## 2.0.37 (2026-12-23)
 
 the stored-encryption job runs at ticks on an edge host and resumes by keyset; the ACL broadcast of forget is deferred work (entity-648)

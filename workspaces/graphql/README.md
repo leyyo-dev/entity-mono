@@ -127,7 +127,10 @@ export class BikeResolver extends EntityResolver(Bike) {}
 - `lookupTypes.of(Brand)` gives the DTO class of `BrandLookup`, for own fields.
 - A relation `brand` also gets `brandRecord`, the view of the brand, loaded with one `getMany`
   for every bike of the operation; a relation of many gives a list. It needs a local
-  repository of the target.
+  repository of the target. It gives the whole view of the brand to whoever may call this
+  resolver, under the caller's query filter but not under the guards and permissions of the
+  brand's own resolver. `EntityResolver(Bike, { records: false })` leaves these fields out,
+  `{ records: ['brand'] }` gives the named ones only (entity-t1142).
 - Refs never reach GraphQL; only the lookups the views fill them with (entity-t444, entity-t448).
 - A security decorator on the class (`@Authenticate()` on `BikeResolver`) covers the resolver's
   own queries and mutations and the record fields (`brandRecord`), which read the related records

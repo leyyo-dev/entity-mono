@@ -107,16 +107,25 @@ export class EntitySearchFeeder implements OutboxHandler, EntityLoop {
     await this._record(topic, event, data);
   }
 
-  /** Needs the topics of every searched entity not needed yet. */
-  private _follow(): void {
-    const topics = [
+  /** Whether it acts on a topic: `entity.record-written` and the deletes of the searched entities. */
+  handles(topic: string): boolean {
+    return this._followed().includes(topic);
+  }
+
+  /** The topics of every searched entity. */
+  private _followed(): readonly string[] {
+    return [
       ENTITY_TOPICS.recordWritten,
       ...repositories
         .list()
         .filter((r) => this._isSearched(r))
         .flatMap((r) => EVENTS.map((event) => entityNames.eventTopic(r.definition.fqn, event))),
     ];
-    for (const topic of topics) {
+  }
+
+  /** Needs the topics of every searched entity not needed yet. */
+  private _follow(): void {
+    for (const topic of this._followed()) {
       if (!this._needs.has(topic)) {
         this._needs.set(
           topic,

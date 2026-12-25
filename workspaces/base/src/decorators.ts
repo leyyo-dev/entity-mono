@@ -979,6 +979,15 @@ export interface EncryptedOptions {
    * option get their index from `encryptStored`.
    */
   readonly isSearchable?: boolean;
+  /**
+   * Reads a stored value that is not encrypted as it is, instead of refusing it: only for the time
+   * between the deploy that makes a field with stored values `@Encrypted` and the end of
+   * `encryptStored`. Until it is removed, whoever can write to the store can plant a value of the
+   * field unauthenticated, so the application warns at every start and with the count of the clear
+   * values it reads (at most once a minute per field). A payload that does not open is refused all
+   * the same, every write encrypts, and a record with a clear value is not cached. Off by default.
+   */
+  readonly acceptsClear?: boolean;
 }
 
 const encryptedDef = fieldDef<EncryptedOptions | undefined>('Encrypted');

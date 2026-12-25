@@ -67,6 +67,8 @@ const SCHEMA_TYPES: Readonly<Record<string, FilterFieldType>> = {
   array: 'array',
   object: 'object',
 };
+/** The most paths whose type is kept per class. */
+const TYPES_MAX = 1000;
 /** The names a nullable field adds to its type (`string | null`, `object[] | undefined`). */
 const EMPTY_NAMES: readonly string[] = ['null', 'undefined'];
 
@@ -78,7 +80,7 @@ const EMPTY_NAMES: readonly string[] = ['null', 'undefined'];
  */
 class FilterCheck {
   /** The types `typeOf` found, per class and path. */
-  private readonly _types = new WeakMap<AnyClass, Map<string, FilterFieldType | undefined>>();
+  private readonly _types = new WeakMap<AnyClass, Map<string, FilterFieldType>>();
 
   /**
    * Checks a `FilterRequest`.
@@ -113,6 +115,8 @@ class FilterCheck {
     fields: FilterFieldPolicy,
   ): asserts list is FilterWhere[] | undefined {
     const fail: (problem: string) => never = this._fail(entity);
+    const tooMany = (): never =>
+      fail(`where has at most ${String(FILTER_LIMITS.conditions)} conditions`);
     let count = 0;
     for (const item of this._list(entity, list, 'where', FILTER_LIMITS.conditions)) {
       if (this._isRecord(item) && 'or' in item) {
@@ -121,19 +125,23 @@ class FilterCheck {
         if (keys.length !== 1 || !Array.isArray(group) || group.length < 2) {
           fail('a group is { or: [...] } with two conditions at least');
         }
+        // Counted before any is looked at: a group is as long as its caller likes.
+        count += group.length;
+        if (count > FILTER_LIMITS.conditions) {
+          tooMany();
+        }
         for (const condition of group) {
           if (this._isRecord(condition) && 'or' in condition) {
             fail('a group holds conditions, never another group');
           }
           this.condition(entity, condition, fields);
         }
-        count += group.length;
       } else {
-        this.condition(entity, item, fields);
         count += 1;
-      }
-      if (count > FILTER_LIMITS.conditions) {
-        fail(`where has at most ${String(FILTER_LIMITS.conditions)} conditions`);
+        if (count > FILTER_LIMITS.conditions) {
+          tooMany();
+        }
+        this.condition(entity, item, fields);
       }
     }
   }
@@ -247,10 +255,17 @@ class FilterCheck {
       known = new Map();
       this._types.set(cls, known);
     }
-    if (!known.has(name)) {
-      known.set(name, this._typeOf(cls, name));
+    const kept = known.get(name);
+    if (kept !== undefined) {
+      return kept;
     }
-    return known.get(name);
+    // The name comes from a caller: only one that names a declared field is kept, and at most
+    // `TYPES_MAX` of them (a class that refers to itself has paths without an end).
+    const type = this._typeOf(cls, name);
+    if (type !== undefined && known.size < TYPES_MAX) {
+      known.set(name, type);
+    }
+    return type;
   }
 
   /**

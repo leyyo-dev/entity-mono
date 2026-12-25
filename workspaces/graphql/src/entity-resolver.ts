@@ -104,6 +104,13 @@ export interface EntityResolverOptions {
   readonly name?: string;
   /** `products` by default: the name with an English plural ending. */
   readonly plural?: string;
+  /**
+   * The relations that get a record field (`brandRecord`, the whole view of the brand): every one
+   * by default, `false` for none, or the names of the relation fields (`['brand']`). A record
+   * field reads the target with the caller's query filter, but not with the guards and permissions
+   * of the target's own resolver or controller: leave out the relations whose target has some.
+   */
+  readonly records?: boolean | readonly string[];
 }
 
 /**
@@ -634,8 +641,15 @@ export function EntityResolver(
     }
   }
 
+  const { records = true } = options;
+  const hasRecord = (name: string): boolean =>
+    typeof records === 'boolean' ? records : records.includes(name);
   return [...entityMeta.of(entity).fields.values()].reduce<EntityResolverClass>(
-    (base, field) => withEnumLookup(withLookup(withRelation(base, field), field), field),
+    (base, field) =>
+      withEnumLookup(
+        withLookup(hasRecord(field.name) ? withRelation(base, field) : base, field),
+        field,
+      ),
     Resolver,
   );
 }

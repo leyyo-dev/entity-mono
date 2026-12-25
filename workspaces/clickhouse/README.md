@@ -79,6 +79,15 @@ currencies)`: the date parts (`sale_date_year`, `created_at_date_key`, ...) and 
 - `copyAll()` reads the source by keyset (after the isolation ids and the id of the last record
   copied), never by offset: a record trashed or removed while it runs moves no other one out of
   the copy (entity-t1031, on a fake table).
+- Every row carries the time its record was read, by the clock of the source store, and the latest
+  one counts: a copy that comes late never hides a newer one, and a removed record stays removed
+  also while `copyAll()` runs (entity-t1143, entity-t1146).
+- The table has no isolation and no rules of the entity: whoever reads it reads every tenant. So the
+  `@Encrypted` and `@Secret` fields, the `@Pii` fields that are no `@Search` fields and the ACL of
+  the records (`_auth`) are not copied. `includePrivate` names the ones to copy anyway:
+  `new ClickhouseEntityMirror({ store: 'analytics', includePrivate: ['velo.shop.Sale.email'] })`
+  (entity-t1145). **Behaviour change (2026-12-25):** they were copied before; the rows written then
+  keep them until `copyAll()` ran again and ClickHouse merged the table (`OPTIMIZE TABLE ... FINAL`).
 - Its tests run the shared tests of `@leyyo/entity-testing` (without the transaction tests) and
   the mirror's tests when `COLUMNAR_CLICKHOUSE_URL` is set, with the other
   `COLUMNAR_CLICKHOUSE_*` keys of `@leyyo/columnar-clickhouse`'s config (`ly-clickhouse`).

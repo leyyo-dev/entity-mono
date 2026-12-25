@@ -103,9 +103,19 @@ export class EntityLookupListener implements OutboxHandler, EntityLoop {
     lookupCache.clear(entity, iso, id);
   }
 
+  /** Whether it acts on a topic: the lookup topics of the lookup sources. */
+  handles(topic: string): boolean {
+    return this._followed().has(topic);
+  }
+
+  /** The topic of every lookup source. */
+  private _followed(): ReadonlySet<string> {
+    return new Set(lookupSources.entities().map((e) => entityNames.lookupTopic(e)));
+  }
+
   /** Needs the topic of every lookup source not needed yet. */
   private _follow(): void {
-    for (const topic of new Set(lookupSources.entities().map((e) => entityNames.lookupTopic(e)))) {
+    for (const topic of this._followed()) {
       if (!this._needs.has(topic)) {
         this._needs.set(
           topic,

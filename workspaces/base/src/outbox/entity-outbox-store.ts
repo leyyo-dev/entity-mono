@@ -5,10 +5,14 @@ import {
   recordStores,
   StoreChangedError,
   StoreMissingError,
+  storeMatcher,
+  type StoreAfter,
   type StoreCollection,
+  type StoreOrder,
   type StoreRecord,
   type StoreTransaction,
   type StoreValue,
+  type StoreWhere,
 } from '@leyyo/record';
 import type {
   OutboxDraft,
@@ -29,6 +33,8 @@ export const ENTITY_OUTBOX_COLLECTION = 'outbox';
 const PAGE_FACTOR = 4;
 const MIN_PAGE = 50;
 const MAX_PAGE = 1000;
+/** The most records (their keys) a page of due events leaves out; DynamoDB takes 100 in an `in`. */
+const MAX_PASSED = 100;
 
 const log = logger.named('leyyo.entity.EntityOutboxStore');
 
@@ -49,6 +55,15 @@ export interface EntityOutboxRoute {
   readonly target: string;
   /** The connection of the target: the broker's name, `main` without one. */
   readonly connection: string;
+}
+
+/**
+ * Which parked events `unpark` makes due again: the `OutboxUnparkFilter` of `@leyyo/outbox`,
+ * written out so the package also compiles against a version of it without one.
+ */
+interface UnparkFilter {
+  readonly ids?: readonly string[];
+  readonly target?: string;
 }
 
 /** Where the store keeps its events. */
@@ -84,7 +99,7 @@ export interface EntityOutboxStoreOptions {
  * transaction where the store gives no CAS, so of two relays one gets an event. Leases and retry
  * times are counted by the record store's clock (`RecordStore.now()`). The events keep the fields
  * of the repositories' relay before (`attempts`, `retryAt`, `parkedAt`, `failure`), so an operator
- * sends a parked event again by removing its `parkedAt`.
+ * sends a parked event again with `Outbox.unpark` (`unpark`), or by removing its `parkedAt`.
  */
 export class EntityOutboxStore implements OutboxStore {
   private readonly _storeName: string;
@@ -194,44 +209,48 @@ export class EntityOutboxStore implements OutboxStore {
   }
 
   /**
-   *
+   * `closed` names the routes of targets that are down: their events are left out by the query,
+   * so a long backlog of one never hides the others, and hold the later ones of their record. An
+   * event of a repository has the route of this outbox.
    */
-  async claim(owner: string, limit: number, leaseMs: number): Promise<readonly OutboxRow[]> {
+  async claim(
+    owner: string,
+    limit: number,
+    leaseMs: number,
+    closed: readonly EntityOutboxRoute[] = [],
+  ): Promise<readonly OutboxRow[]> {
     const collection = this._collection();
     const wanted = Math.max(1, Math.floor(limit));
     const nowMs = await collection.store.now();
     const now = new Date(nowMs).toISOString();
     const until = new Date(nowMs + Math.max(1, Math.floor(leaseMs))).toISOString();
-    const due = await collection.find({
-      where: [
-        { path: 'parkedAt', op: 'undefined' },
-        {
-          or: [
-            [{ path: 'retryAt', op: 'undefined' }],
-            [{ path: 'retryAt', op: 'lte', values: [now] }],
-          ],
-        },
-        {
-          or: [
-            [{ path: 'claimedUntil', op: 'undefined' }],
-            [{ path: 'claimedUntil', op: 'lte', values: [now] }],
-          ],
-        },
-      ],
-      orderBy: [
-        { path: 'createdAt', direction: 'asc' },
-        { path: 'revision', direction: 'asc' },
-        { path: 'seq', direction: 'asc' },
-      ],
-      limit: Math.min(MAX_PAGE, Math.max(MIN_PAGE, wanted * PAGE_FACTOR)),
-      isConsistent: true,
-    });
+    const where: StoreWhere[] = [
+      { path: 'parkedAt', op: 'undefined' },
+      {
+        or: [
+          [{ path: 'retryAt', op: 'undefined' }],
+          [{ path: 'retryAt', op: 'lte', values: [now] }],
+        ],
+      },
+      {
+        or: [
+          [{ path: 'claimedUntil', op: 'undefined' }],
+          [{ path: 'claimedUntil', op: 'lte', values: [now] }],
+        ],
+      },
+      ...closed.map((route) => this._notTo(route)),
+    ];
+    const orderBy: StoreOrder[] = [
+      { path: 'createdAt', direction: 'asc' },
+      { path: 'revision', direction: 'asc' },
+      { path: 'seq', direction: 'asc' },
+    ];
     // A due event picks its record (its key); the record sends its first unsent event, by
     // revision, wherever the clock of its pod put that one. A key is decided once per claim.
     const decided = new Set<string>();
     const claimed: OutboxRow[] = [];
     try {
-      for (const candidate of due) {
+      for await (const candidate of this._due(collection, where, orderBy, wanted, decided)) {
         if (claimed.length >= wanted) {
           break;
         }
@@ -249,10 +268,11 @@ export class EntityOutboxStore implements OutboxStore {
         }
         decided.add(key);
         // The unsent events of the record in order, taken while each is due and claimed: a
-        // waiting, claimed or parked one holds the later ones of its key (outbox-89).
+        // waiting, claimed or parked one, or one of a closed target, holds the later ones of its
+        // key (outbox-89).
         for (const record of await this._unsentOf(collection, key, wanted - claimed.length)) {
           const event = record.value as unknown as StoredEvent;
-          if (!this._isDue(event, now)) {
+          if (!this._isDue(event, now) || this._isClosed(event, closed)) {
             break;
           }
           const row = await this._take(collection, record, owner, now, until);
@@ -268,6 +288,51 @@ export class EntityOutboxStore implements OutboxStore {
       throw e;
     }
     return claimed;
+  }
+
+  /**
+   * The due events, page after page: the events behind a parked or waiting one of their record are
+   * due too, and a page full of them hid every other record. The later pages leave out the records
+   * `decided` so far, so a long tail of one record is passed at once.
+   * @yields {StoreRecord} the due events, oldest first.
+   */
+  private async *_due(
+    collection: StoreCollection,
+    where: readonly StoreWhere[],
+    orderBy: readonly StoreOrder[],
+    wanted: number,
+    decided: ReadonlySet<string>,
+  ): AsyncIterable<StoreRecord> {
+    let limit = Math.min(MAX_PAGE, Math.max(MIN_PAGE, wanted * PAGE_FACTOR));
+    let after: StoreAfter | undefined;
+    for (;;) {
+      const passed = [...decided].slice(-MAX_PASSED);
+      const page = await collection.find({
+        where:
+          passed.length === 0
+            ? where
+            : [
+                ...where,
+                {
+                  or: [
+                    [{ path: 'key', op: 'undefined' }],
+                    [{ path: 'key', op: 'not-in', values: passed }],
+                  ],
+                },
+              ],
+        orderBy,
+        limit,
+        isConsistent: true,
+        ...(after === undefined ? {} : { after }),
+      });
+      yield* page;
+      const last = page.at(-1);
+      if (last === undefined || page.length < limit) {
+        return;
+      }
+      after = storeMatcher.position(last, orderBy);
+      limit = MAX_PAGE;
+    }
   }
 
   /**
@@ -324,6 +389,49 @@ export class EntityOutboxStore implements OutboxStore {
   }
 
   /**
+   * Makes parked events due again, with no failure counted, and answers how many. An event of a
+   * repository has the target of this outbox.
+   */
+  async unpark(filter: UnparkFilter): Promise<number> {
+    const ids = filter.ids === undefined ? undefined : new Set(filter.ids);
+    if (ids?.size === 0) {
+      return 0;
+    }
+    const collection = this._collection();
+    const orderBy: StoreOrder[] = [
+      { path: 'createdAt', direction: 'asc' },
+      { path: 'revision', direction: 'asc' },
+      { path: 'seq', direction: 'asc' },
+    ];
+    let count = 0;
+    let after: StoreAfter | undefined;
+    for (;;) {
+      const page = await collection.find({
+        where: [{ path: 'parkedAt', op: 'not-undefined' }],
+        orderBy,
+        limit: MAX_PAGE,
+        isConsistent: true,
+        ...(after === undefined ? {} : { after }),
+      });
+      for (const record of page) {
+        const event = record.value as unknown as StoredEvent;
+        if (
+          (ids === undefined || ids.has(event.id)) &&
+          (filter.target === undefined || filter.target === this._rowOf(event).target) &&
+          (await this._unparkOne(collection, record))
+        ) {
+          count++;
+        }
+      }
+      const last = page.at(-1);
+      if (last === undefined || page.length < MAX_PAGE) {
+        return count;
+      }
+      after = storeMatcher.position(last, orderBy);
+    }
+  }
+
+  /**
    *
    */
   async stats(): Promise<OutboxStats> {
@@ -335,6 +443,31 @@ export class EntityOutboxStore implements OutboxStore {
       isConsistent: true,
     });
     return { backlog, parked };
+  }
+
+  /** Makes one parked event due; `false` when another operator did, or removed it, meanwhile. */
+  private async _unparkOne(collection: StoreCollection, record: StoreRecord): Promise<boolean> {
+    const unset = ['parkedAt', 'attempts', 'failure', 'retryAt', 'claimedBy', 'claimedUntil'];
+    if (record.cas === undefined) {
+      return collection.store.transaction(async (tx) => {
+        const current = await tx.get(collection, record.key);
+        if (current?.value['parkedAt'] === undefined) {
+          return false;
+        }
+        const kept = Object.entries(current.value).filter(([field]) => !unset.includes(field));
+        await tx.replace(collection, current, Object.fromEntries(kept));
+        return true;
+      });
+    }
+    try {
+      await collection.patch(record.key, { unset }, { cas: record.cas });
+      return true;
+    } catch (e) {
+      if (e instanceof StoreChangedError || e instanceof StoreMissingError) {
+        return false;
+      }
+      throw e;
+    }
   }
 
   /** The first `limit` unsent events of a key: by revision, then seq, then `createdAt`. */
@@ -406,6 +539,39 @@ export class EntityOutboxStore implements OutboxStore {
   }
 
   /**
+   * The condition of the events that do not go to a route. An event of a repository names no
+   * target: it goes to the route of this outbox.
+   */
+  private _notTo({ target, connection }: EntityOutboxRoute): StoreWhere {
+    const { route } = this._options;
+    const isOwn = target === route.target && connection === route.connection;
+    const named: StoreWhere[] = isOwn ? [{ path: 'target', op: 'not-undefined' }] : [];
+    return {
+      or: [
+        ...(isOwn ? [] : [[{ path: 'target', op: 'undefined' as const }]]),
+        [...named, { path: 'target', op: 'not-eq', values: [target] }],
+        [...named, { path: 'connection', op: 'not-eq', values: [connection] }],
+      ],
+    };
+  }
+
+  private _isClosed(event: StoredEvent, closed: readonly EntityOutboxRoute[]): boolean {
+    const { target, connection } = this._routeOf(event);
+    return closed.some((c) => c.target === target && c.connection === connection);
+  }
+
+  /** Where an event goes: a message of the outbox as written, else the route of this outbox. */
+  private _routeOf(event: StoredEvent): EntityOutboxRoute {
+    const { route } = this._options;
+    return typeof event.payload === 'string'
+      ? {
+          target: event.target ?? route.target,
+          connection: event.connection ?? route.connection,
+        }
+      : route;
+  }
+
+  /**
    * The row the relay sends: a message of the outbox as written, an event of a repository to the
    * route of this outbox (`{ key, data, dataVersion }`, published on its topic).
    */
@@ -413,10 +579,7 @@ export class EntityOutboxStore implements OutboxStore {
     const isOwn = typeof event.payload === 'string';
     return {
       id: event.id,
-      target: isOwn ? (event.target ?? this._options.route.target) : this._options.route.target,
-      connection: isOwn
-        ? (event.connection ?? this._options.route.connection)
-        : this._options.route.connection,
+      ...this._routeOf(event),
       destination: event.topic,
       payload: isOwn
         ? event.payload

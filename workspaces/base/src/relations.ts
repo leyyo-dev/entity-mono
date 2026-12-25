@@ -58,6 +58,8 @@ export interface LookupSource {
    * its FQN only, whose lookups are then never kept in the local lookup cache.
    */
   readonly isolation: readonly string[] | undefined;
+  /** Whether its lookups depend on the caller (`RemoteOptions.isCallerBound`). */
+  readonly isCallerBound?: boolean;
   /** The lookups of the live records of the ids, in their order; missing ones are left out. */
   lookupsOf(ids: readonly string[]): Promise<DisplayLookup[]>;
   /** The refs of the live records of the ids, in their order; missing ones are left out. */
@@ -101,6 +103,18 @@ export interface RemoteLookupSource {
   rollupsOf?(input: RollupRequest): Promise<{ readonly items: readonly RollupValue[] }>;
 }
 
+/** How the relations read a remote (`lookupSources.remote`). */
+export interface RemoteOptions {
+  /**
+   * The remote forwards the caller and its service answers `lookupsOf` by the caller (a query
+   * filter, `@Owner`). In a caller's call its lookups are then asked for each time and never
+   * cached, a record it does not answer is hidden, and a write may only name one it answers.
+   * Without it (default) the lookups are cached for every caller of the isolation, so the entity
+   * must be one whose names every caller may see.
+   */
+  readonly isCallerBound?: boolean;
+}
+
 /** The lookup sources of the entities, by FQN. */
 export interface LookupSources {
   /**
@@ -109,7 +123,7 @@ export interface LookupSources {
    * The address comes from the `@Remote`'s config.
    * @throws {DeveloperError} `leyyo.entity.duplicate-lookup-source`, `leyyo.entity.invalid-topic-fqn`.
    */
-  remote(entity: AnyClass | string, remote: RemoteLookupSource): void;
+  remote(entity: AnyClass | string, remote: RemoteLookupSource, options?: RemoteOptions): void;
   /** The source of the entity: its local repository, else its remote; `undefined` when none. */
   find(entity: string): LookupSource | undefined;
   /**
@@ -150,6 +164,7 @@ class RemoteSource implements LookupSource {
     readonly isolation: readonly string[] | undefined,
     readonly code: string | undefined,
     private readonly _remote: RemoteLookupSource,
+    readonly isCallerBound: boolean,
   ) {
     const byCode = _remote.refsByCode?.bind(_remote);
     if (byCode !== undefined) {
@@ -186,7 +201,7 @@ class LookupSourcesImpl implements LookupSources {
   private readonly _remotes = new Map<string, LookupSource>();
   private readonly _callbacks = new Set<(entity: string) => void>();
 
-  remote(entity: AnyClass | string, remote: RemoteLookupSource): void {
+  remote(entity: AnyClass | string, remote: RemoteLookupSource, options: RemoteOptions = {}): void {
     const fqn = typeof entity === 'string' ? entity : (getFqn(entity) ?? entity.name);
     entityNames.assertTopics(fqn);
     if (this._remotes.has(fqn)) {
@@ -202,7 +217,10 @@ class LookupSourcesImpl implements LookupSources {
     }
     const def =
       typeof entity !== 'string' && entityMeta.isEntity(entity) ? entityMeta.of(entity) : undefined;
-    this._remotes.set(fqn, new RemoteSource(fqn, def?.isolation, def?.code, remote));
+    this._remotes.set(
+      fqn,
+      new RemoteSource(fqn, def?.isolation, def?.code, remote, options.isCallerBound === true),
+    );
     for (const callback of this._callbacks) {
       callback(fqn);
     }
@@ -290,6 +308,8 @@ class LookupCache {
   // record has one entry under `MISSING_LANGUAGE` and no lookup.
   private readonly _entries = new Map<string, Map<string, LookupEntry>>();
   private _size = 0;
+  /** How many clears of a record run now, by key. */
+  private readonly _clearing = new Map<string, number>();
 
   /** The cached lookup, or `undefined`. */
   get(entity: string, iso: string, id: string, language: string): DisplayLookup | undefined {
@@ -339,7 +359,7 @@ class LookupCache {
     ttlMs: number,
   ): void {
     const { lookupCacheTtlMs, lookupCacheMax } = settings.get(RelationSettings);
-    if (ttlMs <= 0 || lookupCacheTtlMs <= 0 || lookupCacheMax <= 0) {
+    if (this._clearing.has(key) || ttlMs <= 0 || lookupCacheTtlMs <= 0 || lookupCacheMax <= 0) {
       return;
     }
     const known = this._entries.get(key);
@@ -366,6 +386,30 @@ class LookupCache {
     }
   }
 
+  /**
+   * Forgets a record whose write committed, and keeps nothing of it until the clear of the shared
+   * lookup cache has ended: what that one holds may be the lookup from before the write.
+   * @returns what ends it.
+   */
+  beginClear(entity: string, iso: string, id: string): () => void {
+    const key = this._key(entity, iso, id);
+    this.clear(entity, iso, id);
+    this._clearing.set(key, (this._clearing.get(key) ?? 0) + 1);
+    return () => {
+      const left = (this._clearing.get(key) ?? 1) - 1;
+      if (left > 0) {
+        this._clearing.set(key, left);
+      } else {
+        this._clearing.delete(key);
+      }
+    };
+  }
+
+  /** Whether a clear of the record runs (`beginClear`): its source is read, neither lookup cache. */
+  isClearing(entity: string, iso: string, id: string): boolean {
+    return this._clearing.has(this._key(entity, iso, id));
+  }
+
   /** Forgets a record in every language. */
   clear(entity: string, iso: string, id: string): void {
     const key = this._key(entity, iso, id);
@@ -387,6 +431,7 @@ class LookupCache {
   /** Forgets everything. */
   reset(): void {
     this._entries.clear();
+    this._clearing.clear();
     this._size = 0;
   }
 

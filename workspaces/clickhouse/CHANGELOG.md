@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.47 (2026-12-25)
+
+entity: inherited access, outbox events and bulk reads hold on failures; uncertain notifications are parked
+
 ## 2.0.46 (2026-12-24)
 
 entity-clickhouse: pages by after, the key ends every order, group keys end the order of groups; encryptStored resumes on every store (entity-t1103)

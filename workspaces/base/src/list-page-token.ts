@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { StoreOrder, StoreScalar, StoreWhere } from '@leyyo/record';
+import type { StoreAfter, StoreOrder, StoreScalar, StoreWhere } from '@leyyo/record';
 import type { FilterRequest } from '@leyyo/entity-types';
 import { InvalidPageTokenError } from './errors/invalid-page-token.error.ts';
+
+/** How a token writes a sort key the record does not have. */
+const MISSING: readonly never[] = [];
 
 /** The longest page token taken, in characters. */
 const MAX_LENGTH = 4096;
@@ -13,10 +16,11 @@ type SortFieldType = 'text' | 'number' | 'boolean' | 'array' | 'object' | undefi
  * The page token of a list (`ListWindow.pageToken`, `pagination.nextPageToken`; Google AIP-158, the
  * leyyo rule `pag.7`): base64url of `{ o, f, k }` JSON, `o` the sort it was made for (`name`,
  * `-price`, `id`: a `-` for a descending key; the id is always the last key), `f` the shape of the
- * filters and the search it was made for (`shapeOf`) and `k` the stored values of the sort keys in
- * the last record of its page. The next page is read by keyset after those values. Opaque to
+ * filters and the search it was made for (`shapeOf`), `k` the stored values of the sort keys in
+ * the last record of its page (`[]` for a missing one, which has another place than `null`) and `r`
+ * its key. The next page is read by keyset after that place (`StoreQuery.after`). Opaque to
  * callers. Not signed: it holds only values of fields the caller may sort by, which it may see
- * (`FilterFieldError` refuses the others), so a token written by hand finds nothing paging would
+ * (`FilterFieldError` refuses the others), and the id and the isolation of that record, so a token written by hand finds nothing paging would
  * not; it is checked against the sort, the filters and the search of the call instead.
  * @see Google AIP-158
  */
@@ -55,7 +59,7 @@ class ListPageToken {
       }
       pairs.push([o, value]);
     }
-    return pairs.length === 0 ? undefined : this.where(pairs);
+    return pairs.length === 0 ? undefined : this._where(pairs);
   }
 
   /**
@@ -74,29 +78,33 @@ class ListPageToken {
 
   /**
    * The token after `record` (a stored record) in the sort `order`, for the filters and the search
-   * of `shape`; `undefined` when a key of it holds no text or finite number (`null`, missing, a
-   * boolean, an object): no store says where such a value stands, so no token can follow it.
+   * of `shape`; `undefined` when a sort key of it holds a list or an object.
    */
   encode(
     order: readonly StoreOrder[],
     shape: string,
-    record: Readonly<Record<string, unknown>>,
+    record: { readonly key: string; readonly value: Readonly<Record<string, unknown>> },
   ): string | undefined {
-    const keys: StoreScalar[] = [];
+    const keys: unknown[] = [];
     for (const o of order) {
-      const value = this._valueAt(record, o.path);
-      if (!this._isKey(value)) {
+      const value = this._valueAt(record.value, o.path);
+      if (
+        value !== undefined &&
+        value !== null &&
+        typeof value !== 'boolean' &&
+        !this._isKey(value)
+      ) {
         return undefined;
       }
-      keys.push(value);
+      keys.push(value ?? (value === undefined ? MISSING : null));
     }
-    const json = JSON.stringify({ o: this._spec(order), f: shape, k: keys });
+    const json = JSON.stringify({ o: this._spec(order), f: shape, k: keys, r: record.key });
     return Buffer.from(json, 'utf8').toString('base64url');
   }
 
   /**
-   * The keys of a token given for the sort `order` and the filters and search of `shape`, each with
-   * its value, checked against the type of its field (`typeOf`).
+   * The place of a token given for the sort `order` and the filters and search of `shape`, its
+   * values checked against the types of their fields (`typeOf`).
    * @throws {InvalidPageTokenError} For a text that is not a page token, or one of another sort or
    * of other filters or another search.
    */
@@ -106,7 +114,7 @@ class ListPageToken {
     order: readonly StoreOrder[],
     shape: string,
     typeOf: (path: string) => SortFieldType,
-  ): [StoreOrder, StoreScalar][] {
+  ): StoreAfter {
     const fail = (problem: string): never => {
       throw new InvalidPageTokenError({ entity, problem });
     };
@@ -125,11 +133,13 @@ class ListPageToken {
       parsed === null ||
       !Array.isArray((parsed as { o?: unknown }).o) ||
       typeof (parsed as { f?: unknown }).f !== 'string' ||
-      !Array.isArray((parsed as { k?: unknown }).k)
+      !Array.isArray((parsed as { k?: unknown }).k) ||
+      typeof (parsed as { r?: unknown }).r !== 'string' ||
+      (parsed as { r: string }).r === ''
     ) {
       return fail(notOne);
     }
-    const { o, f, k } = parsed as { o: unknown[]; f: string; k: unknown[] };
+    const { o, f, k, r } = parsed as { o: unknown[]; f: string; k: unknown[]; r: string };
     const spec = this._spec(order);
     if (o.length !== spec.length || o.some((s, i) => s !== spec[i])) {
       return fail('it was made for another sort');
@@ -140,25 +150,33 @@ class ListPageToken {
     if (k.length !== order.length) {
       return fail(notOne);
     }
-    return order.map((by, i): [StoreOrder, StoreScalar] => {
+    const values = order.map((by, i): unknown => {
       const value = k[i];
+      if (value === null) {
+        return null;
+      }
+      if (Array.isArray(value)) {
+        return value.length === 0 ? undefined : fail(notOne);
+      }
       const type = typeOf(by.path);
       if (
-        !this._isKey(value) ||
+        (!this._isKey(value) && typeof value !== 'boolean') ||
         (type === 'text' && typeof value !== 'string') ||
-        (type === 'number' && typeof value !== 'number')
+        (type === 'number' && typeof value !== 'number') ||
+        (type === 'boolean' && typeof value !== 'boolean')
       ) {
         return fail(notOne);
       }
-      return [by, value];
+      return value;
     });
+    return { values, key: r };
   }
 
   /**
-   * The condition of the records after the token's: for the keys `a asc, b desc, id asc` and the
+   * The condition of the records after a place: for the keys `a asc, b desc, id asc` and the
    * values `x, y, z`, `a > x OR (a = x AND b < y) OR (a = x AND b = y AND id > z)`.
    */
-  where(pairs: readonly (readonly [StoreOrder, StoreScalar])[]): StoreWhere {
+  private _where(pairs: readonly (readonly [StoreOrder, StoreScalar])[]): StoreWhere {
     const branches = pairs.map(([by, key], index): StoreWhere[] => [
       ...pairs
         .slice(0, index)

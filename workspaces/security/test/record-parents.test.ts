@@ -209,6 +209,18 @@ describe('recordTree and recordParents', () => {
     }
   });
 
+  test('[entity-t1141] denying parents past one page of a list are all read', async () => {
+    const many = Array.from({ length: 130 }, (_, i) => `z${String(i).padStart(3, '0')}`);
+    for (const id of many) {
+      await folders.insert({ id });
+      await recordAcls.set(folders, id, { denyTokens: ['ro.editor~us.many'] });
+    }
+    recordParents.forget();
+    const found = await recordParents.of({ key: 'many', cls: Doc, tokens: ['ro.editor~us.many'] });
+    assert.ok(found !== 'none');
+    testMatch.same([...found.denyParents].sort(), many.map((id) => `do.${id}`).sort());
+  });
+
   test('[entity-t579] a caller without tokens reads no parent', async () => {
     testMatch.same(await recordParents.of({ key: 'k', cls: Doc, tokens: [] }), {
       allowParents: [],

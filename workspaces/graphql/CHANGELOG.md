@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.48 (2026-12-25)
+
+entity: inherited access, outbox events and bulk reads hold on failures; uncertain notifications are parked
+
 ## 2.0.47 (2026-12-24)
 
 lookups are read by their keys, so a store whose queries are behind its writes never caches a new record as missing (entity-t1100); a schema task makes the schema of a store attached late (entity-t1102)

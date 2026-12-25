@@ -16,6 +16,7 @@ import {
   type SchemaEventData,
   type FilesEventData,
 } from './outbox.ts';
+import { BulkUnreadableError } from './errors/bulk-unreadable.error.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 import type { BulkOptions, BulkProgress, Repo } from './repo.ts';
 import { polymorphicParents } from './polymorphic-parents.ts';
@@ -284,6 +285,11 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     await this._record(topic, event, data);
   }
 
+  /** Whether it acts on a topic: the shared ones and those its graph needs. */
+  handles(topic: string): boolean {
+    return this._followed().has(topic);
+  }
+
   /** Upgrades the stored records of the entity, when this service has its repository. */
   private async _upgrade(data: SchemaEventData): Promise<void> {
     const repo = repositories.list().find((r) => r.definition.fqn === data.entity);
@@ -440,10 +446,10 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
   }
 
   /**
-   * Needs every topic of the graph not needed yet: the shared topics, the ref topic of every
-   * source of a `current` path, the delete topics of every source whose deletes owners act on.
+   * Every topic of the graph: the shared topics, the ref topic of every source of a `current` path,
+   * the delete topics of every source whose deletes owners act on.
    */
-  private _follow(): void {
+  private _followed(): ReadonlySet<string> {
     const graph = this._graph();
     const topics: string[] = Object.values(ENTITY_TOPICS);
     for (const source of graph.nodes) {
@@ -468,7 +474,12 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
         ),
       );
     }
-    for (const topic of topics) {
+    return new Set(topics);
+  }
+
+  /** Needs every topic of the graph not needed yet. */
+  private _follow(): void {
+    for (const topic of this._followed()) {
       if (!this._needs.has(topic)) {
         this._needs.set(
           topic,
@@ -492,16 +503,27 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       this._rollupOwners()
         .flatMap((o) => o.targets)
         .find((c) => entityMeta.of(c).fqn === data.entity);
+    const jobs: (() => Promise<void>)[] = [];
     if (event === 'record-trashed' || event === 'record-removed') {
-      await this._parentDeleted(source, data, DELETE_ACTIONS[event]);
+      jobs.push(() => this._parentDeleted(source, data, DELETE_ACTIONS[event]));
     }
     if (source === undefined) {
       log.debug('event of an unknown entity', { entity: data.entity, topic });
-      return;
+    } else {
+      if (event !== 'ref-changed') {
+        jobs.push(() => this._rollups(source, event, data));
+      }
+      jobs.push(() => this._sourceChanged(source, event, data));
     }
-    if (event !== 'ref-changed') {
-      await this._rollups(source, event, data);
-    }
+    await this._each(jobs, (job) => job());
+  }
+
+  /** What an event asks of the entities that point to its source. */
+  private async _sourceChanged(
+    source: AnyClass,
+    event: EntityEvent,
+    data: EntityEventData,
+  ): Promise<void> {
     switch (event) {
       case 'ref-changed':
         await this._propagate(source, data);
@@ -515,6 +537,29 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       case 'record-created':
       case 'record-updated':
         return;
+    }
+  }
+
+  /**
+   * Runs the jobs of one event one after another. One that left out records nobody can read keeps
+   * no other from its work, else those would wait for good behind it; its error fails the event at
+   * the end. Any other error ends them at once.
+   * @throws {BulkUnreadableError} The first one of the jobs.
+   */
+  private async _each<T>(items: Iterable<T>, run: (item: T) => Promise<void>): Promise<void> {
+    let left: BulkUnreadableError | undefined;
+    for (const item of items) {
+      try {
+        await run(item);
+      } catch (e) {
+        if (!(e instanceof BulkUnreadableError)) {
+          throw e;
+        }
+        left ??= e;
+      }
+    }
+    if (left !== undefined) {
+      throw left;
     }
   }
 
@@ -534,22 +579,22 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       // Deleted meanwhile; its delete event does what is left.
       return;
     }
-    for (const path of this._graph().currentPathsTo(source)) {
+    const refs = this._graph()
+      .currentPathsTo(source)
+      .flatMap((path) => (data.fields ?? []).map((field) => ({ path, field })));
+    await this._each(refs, async ({ path, field }) => {
       const owner = repositories.find(path.owner);
-      for (const field of data.fields ?? []) {
-        const count =
-          (await owner?.refreshRefs(path, field, current, isolation, this._bulk())) ?? 0;
-        if (count > 0) {
-          log.info('refs refreshed', {
-            entity: data.entity,
-            id: data.id,
-            path: path.path,
-            field,
-            count,
-          });
-        }
+      const count = (await owner?.refreshRefs(path, field, current, isolation, this._bulk())) ?? 0;
+      if (count > 0) {
+        log.info('refs refreshed', {
+          entity: data.entity,
+          id: data.id,
+          path: path.path,
+          field,
+          count,
+        });
       }
-    }
+    });
   }
 
   /**
@@ -583,7 +628,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     if (this._isIsolationMissing(source, data, 'rollup')) {
       return;
     }
-    for (const { repo } of owners) {
+    await this._each(owners, async ({ repo }) => {
       const ids = new Set<string>();
       for (const field of repo.definition.fields.values()) {
         const rollup = field.rollup;
@@ -611,7 +656,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
           count,
         });
       }
-    }
+    });
   }
 
   private async _deleted(
@@ -638,10 +683,10 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       });
       return;
     }
-    for (const edge of edges) {
+    await this._each(edges, async (edge) => {
       const owner = repositories.find(edge.owner);
       if (owner === undefined) {
-        continue;
+        return;
       }
       let count = 0;
       if (edge.onDelete === 'cascade') {
@@ -673,7 +718,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
           count,
         });
       }
-    }
+    });
   }
 
   /**
@@ -702,7 +747,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       return;
     }
     const urn = polymorphicParents.urnOf(data.entity, data.id);
-    for (const { owner, field } of owners) {
+    await this._each(owners, async ({ owner, field }) => {
       const repo = repositories.list().find((r) => r.definition.fqn === owner);
       const count =
         (await repo?.cascadeOwners(
@@ -723,7 +768,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
           count,
         });
       }
-    }
+    });
   }
 
   /**

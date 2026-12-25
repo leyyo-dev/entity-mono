@@ -101,10 +101,13 @@ import { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
 import { StateTransitionDeniedError } from './errors/state-transition-denied.error.ts';
 import { RecordActionDeniedError } from './errors/record-action-denied.error.ts';
 import { RawDeniedError } from './errors/raw-denied.error.ts';
+import { RollupIsolationDeniedError } from './errors/rollup-isolation-denied.error.ts';
+import { RollupIsolationMissingError } from './errors/rollup-isolation-missing.error.ts';
 import { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 import { ReportSyntaxError } from './errors/report-syntax.error.ts';
 import { RevisionConflictError } from './errors/revision-conflict.error.ts';
 import { BulkStalledError } from './errors/bulk-stalled.error.ts';
+import { BulkUnreadableError } from './errors/bulk-unreadable.error.ts';
 import { RecordBehindError } from './errors/record-behind.error.ts';
 import { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 import { UniqueConflictError } from './errors/unique-conflict.error.ts';
@@ -210,6 +213,19 @@ export interface BulkProgress {
   /** How many records the runs with this progress changed so far. */
   count: number;
 }
+
+/** How a page of `listInternal` is cut, and what it does with a record that cannot be read. */
+export interface InternalListWindow extends ListWindow {
+  /**
+   * Called with the error of each record that cannot be read; the page then comes without it. For
+   * a job that goes on with the others and fails at its end; never for a question whose answer
+   * would grant more without the record. Left out, such a record fails the page.
+   */
+  readonly onUnreadable?: (error: unknown) => void;
+}
+
+/** Whether a list leaves out the records that cannot be read; a function is told of each error. */
+type Lenience = boolean | ((error: unknown) => void);
 
 /** Where a repository keeps its records. */
 export interface RepoOptions {
@@ -440,7 +456,7 @@ interface RelatedItem {
 /** The reads of one tick for one isolation, read together. */
 interface ReadBatch {
   readonly ids: Set<string>;
-  readonly result: Promise<ReadonlyMap<string, EntityDocument | undefined>>;
+  readonly result: Promise<ReadonlyMap<string, ReadRecord>>;
 }
 
 /** A column of a report: a field read from the records of a grouped relation. */
@@ -605,6 +621,17 @@ const log = logger.named('leyyo.entity.Repo');
 const UNSOURCED_ROLLUPS = new Set<string>();
 const registry = repositories as RepositoriesImpl;
 
+/** The errors of a stored record that cannot be opened or upgraded, told from those of the store. */
+const UNREADABLE = new WeakSet<object>();
+
+/** A record of a joined read that failed alone: the callers that asked for it get its error. */
+class FailedRecord {
+  constructor(readonly error: unknown) {}
+}
+
+/** What a read gives for an id: its record, `undefined` for none, or its own failure. */
+type ReadRecord = EntityDocument | FailedRecord | undefined;
+
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -664,7 +691,7 @@ export abstract class Repo<
   private readonly _options: RepoOptions;
   /** The entity's `@Field`s, each optional: what `_typed` checks a write against; made once. */
   private _inputDto: DtoClass | undefined;
-  private readonly _flights = new Map<string, Promise<T | undefined>>();
+  private readonly _flights = new Map<string, Promise<ReadRecord>>();
   /** The records `pick` cut, with their `select`: they answer only the computed fields asked for. */
   private readonly _picked = new WeakMap<object, readonly string[]>();
   /** The relations stored rollups may count by (`_rollupVias`). */
@@ -682,6 +709,8 @@ export abstract class Repo<
    * again once the cache answers (`_replay`).
    */
   private readonly _lost = new Map<string, LostClear>();
+  /** How many clears of committed writes run or wait now, by the key of the record. */
+  private readonly _clearing = new Map<string, number>();
   /** How many lost clears were dropped past `EntityCacheSettings.lostMax` since the last replay. */
   private _lostDropped = 0;
   private _replayedAt = 0;
@@ -736,6 +765,14 @@ export abstract class Repo<
   /** The definition of the entity. */
   get definition(): EntityDefinition {
     return entityMeta.of(this.cls);
+  }
+
+  /**
+   * The fields whose values never go to a copy outside the record (a search document, a mirror):
+   * the `@Encrypted` and `@Secret` ones, and the `@Pii` ones that are no `@Search` fields.
+   */
+  get privateFields(): ReadonlySet<string> {
+    return encryptedFields.privateOf(this.cls, this.definition);
   }
 
   /** Where the records and events are kept; `entitySchema` plans from it. */
@@ -797,21 +834,30 @@ export abstract class Repo<
   /**
    * The live records of the ids, in their order; `undefined` for each missing one. One read of the
    * cache and one of the store (in parts of `RelationSettings.partSize`) for every id that the
-   * call's memo does not hold; reads of the same tick are joined.
+   * call's memo does not hold; reads of the same tick are joined. A record that cannot be read (an
+   * `@Encrypted` field that does not open, an upgrade that throws) is `undefined` too, and logged
+   * with its id; `get` throws its error.
    */
   async getMany(ids: readonly (string | number)[]): Promise<(StoredRecord<E, T> | undefined)[]> {
     const filter = await this._filter('read');
-    return (await this._getMany(ids)).map((d) => this._stored(this._readable(filter, d)));
+    const found = await this._getMany(ids, true);
+    return found.map((d) => this._stored(this._readable(filter, d)));
   }
 
   /**
    * `getMany` without the query filter, for what other records show of their targets: relations of
-   * writes, lookups and refs. Never for what a caller asks by id (`getMany` is).
+   * writes, lookups and refs. Never for what a caller asks by id (`getMany` is). With
+   * `isLenient` a record that cannot be read is left out and logged, else its error is thrown.
    */
-  private async _getMany(ids: readonly (string | number)[]): Promise<(T | undefined)[]> {
+  private async _getMany(
+    ids: readonly (string | number)[],
+    isLenient = false,
+  ): Promise<(T | undefined)[]> {
     const iso = this._iso();
     const keys = ids.map(String);
-    const found = await this._fetch(iso, keys);
+    const broken = isLenient ? new Map<string, unknown>() : undefined;
+    const found = await this._fetch(iso, keys, broken);
+    this._logUnreadable(broken);
     return keys.map((id) => found.get(id) as T | undefined);
   }
 
@@ -892,12 +938,16 @@ export abstract class Repo<
       scalar(doc[field]) === text && spec.with.every((n, at) => scalar(doc[n]) === withTexts[at]);
     // The link holds the full key of the record: one command reads both on Redis, and drops a
     // link whose record is gone. A link has no entry of "not found": a record added a moment ago,
-    // on another pod too, is found at once.
-    const linked = await this._cacheFollow(link);
+    // on another pod too, is found at once. Inside a transaction no cache is read or filled: it
+    // holds the record from before the writes made there, and what is read there may roll back.
+    const isOpen = this._unit() !== undefined || entityTransactions.isJoined(this._store());
+    const linked = isOpen ? undefined : await this._cacheFollow(link);
     if (linked !== undefined && linked !== NEGATIVE) {
       // A record that cannot be read leaves the link stale too: it is read from the store again.
       const cached = this._parseCached(link, linked);
-      if (cached !== undefined && isMatch(cached)) {
+      const isStale =
+        cached !== undefined && this._isLost(this._cacheKey(iso, '@', String(cached['id'])));
+      if (cached !== undefined && !isStale && isMatch(cached)) {
         this._memo()?.set(this._memoKey(iso, String(cached['id'])), cached);
         return structuredClone(cached) as T;
       }
@@ -910,7 +960,9 @@ export abstract class Repo<
     if (doc === undefined || !isMatch(doc)) {
       return undefined;
     }
-    await this._cacheLink(iso, String(doc['id']), [link]);
+    if (!isOpen) {
+      await this._cacheLink(iso, String(doc['id']), [link]);
+    }
     return doc;
   }
 
@@ -938,14 +990,20 @@ export abstract class Repo<
     request: FilterRequest = {},
     window: ListWindow = {},
   ): Promise<ListResponse<StoredRecord<E, T>>> {
+    return (await this._listOwn(request, window, true)) as unknown as ListResponse<
+      StoredRecord<E, T>
+    >;
+  }
+
+  /** `list`, which leaves out the records that cannot be read only with `isLenient`. */
+  private async _listOwn(
+    request: FilterRequest,
+    window: ListWindow,
+    isLenient: boolean,
+  ): Promise<ListResponse<T>> {
     filterCheck.request(this.definition.fqn, request, this._fieldPolicy());
     const iso = this._iso();
-    return (await this._list(
-      this._baseWhere(iso),
-      request,
-      window,
-      iso,
-    )) as unknown as ListResponse<StoredRecord<E, T>>;
+    return this._list(this._baseWhere(iso), request, window, iso, isLenient);
   }
 
   /**
@@ -955,14 +1013,16 @@ export abstract class Repo<
    * `_` path). A record ACL finds the records under a parent with it
    * (`_auth.lineage includes [parent]`) and rewrites a subtree when a record moves (entity-80).
    * The isolation of the call and its query filter (`list`) apply as in `list`; `select` and the
-   * paging of `window` too.
+   * paging of `window` too. A record that cannot be read fails the page, unlike in `list`: a
+   * missing one may be the folder that denies the caller. `window.onUnreadable` takes its error
+   * instead.
    * @throws {DeveloperError} `leyyo.entity.invalid-internal-filter` for a path that is not inside
    * an internal field of another package, or another operator than `eq`, `in`, `includes`,
    * `intersects`, `not-intersects`, `empty-array`, `null` or `undefined`.
    */
   async listInternal(
     where: readonly InternalCondition[],
-    window: ListWindow = {},
+    window: InternalListWindow = {},
   ): Promise<ListResponse<StoredRecord<E, T>>> {
     const def = this.definition;
     const conditions: StoreWhere[] = where.map((c) => {
@@ -992,6 +1052,7 @@ export abstract class Repo<
       {},
       window,
       iso,
+      window.onUnreadable ?? false,
     )) as unknown as ListResponse<StoredRecord<E, T>>;
   }
 
@@ -1227,19 +1288,21 @@ export abstract class Repo<
       const { limit, offset } = this._window(window);
       return { items: [], pagination: { limit, offset, total: 0 } };
     }
-    return this._list([...this._liveWhere(), ...scope], request, window, undefined);
+    return this._list([...this._liveWhere(), ...scope], request, window, undefined, true);
   }
 
   /**
    * A page of the records under `base` (the isolation, or the scope of a view, and "not
    * trashed"); see `list`. `iso` is the caller's isolation, which a search text needs; `undefined`
-   * across isolations, where the isolation fields are read with `select` too.
+   * across isolations, where the isolation fields are read with `select` too. `isLenient` as in
+   * `_readFound`.
    */
   private async _list(
     base: StoreWhere[],
     request: FilterRequest,
     window: ListWindow,
     iso: readonly string[] | undefined,
+    isLenient: Lenience,
   ): Promise<ListResponse<T>> {
     const where: StoreWhere[] = base;
     const query = (request.query ?? '').trim();
@@ -1290,13 +1353,16 @@ export abstract class Repo<
         : [];
     const orderBy: StoreOrder[] = isRelevance ? sorted : listPageToken.orderOf(sorted, ties);
     const shape = listPageToken.shapeOf(request);
-    if (pageToken !== undefined) {
-      const policy = this._fieldPolicy();
-      const keys = listPageToken.decode(fqn, pageToken, orderBy, shape, (path) =>
-        policy.typeOf(path),
-      );
-      where.push(listPageToken.where(keys));
-    }
+    const policy = this._fieldPolicy();
+    /** Where the page starts: after the place of the token, else at the offset. */
+    const start =
+      pageToken === undefined
+        ? { offset }
+        : {
+            after: listPageToken.decode(fqn, pageToken, orderBy, shape, (path) =>
+              policy.typeOf(path),
+            ),
+          };
     /** The paging of an empty answer. */
     const none = isCounted ? { limit, offset, total: 0 } : { limit, offset, more: false };
     const isConsistent = window.isConsistent === true;
@@ -1344,27 +1410,26 @@ export abstract class Repo<
         });
         // No page token: the order of relevance is no keyset; the search pages by offset.
         return {
-          items: await this._readFound(ordered.slice(offset, offset + limit), readPaths),
+          items: await this._readFound(ordered.slice(offset, offset + limit), readPaths, isLenient),
           pagination: isCounted
             ? { limit, offset, total: ordered.length }
             : { limit, offset, more: offset + limit < ordered.length },
         };
       }
     }
-    // No token after a record without a value in a sort key: `more` alone says more follow.
+    // No token after a record with a list or an object in a sort key: `more` alone says more follow.
     const tokenAfter = (last: StoreRecord | undefined): { nextPageToken?: string } => {
-      const token =
-        last === undefined ? undefined : listPageToken.encode(orderBy, shape, last.value);
+      const token = last === undefined ? undefined : listPageToken.encode(orderBy, shape, last);
       return token === undefined ? {} : { nextPageToken: token };
     };
     if (!isCounted) {
       // One record past the page tells whether more follow; it is not read or answered.
       const found = await this._regexLimited(() =>
-        col.find({ where, orderBy, limit: limit + 1, offset, isConsistent, ...select }),
+        col.find({ where, orderBy, limit: limit + 1, ...start, isConsistent, ...select }),
       );
       const more = found.length > limit;
       return {
-        items: await this._readFound(found.slice(0, limit), readPaths),
+        items: await this._readFound(found.slice(0, limit), readPaths, isLenient),
         pagination: { limit, offset, more, ...(more ? tokenAfter(found[limit - 1]) : {}) },
       };
     }
@@ -1377,7 +1442,7 @@ export abstract class Repo<
     // A counted list gives the token of its next page too, so a client may go on with tokens.
     const more = offset + records.length < total && records.length > 0;
     return {
-      items: await this._readFound(records, readPaths),
+      items: await this._readFound(records, readPaths, isLenient),
       pagination: { limit, offset, total, ...(more ? tokenAfter(records.at(-1)) : {}) },
     };
   }
@@ -1720,28 +1785,98 @@ export abstract class Repo<
 
   /**
    * The records a query found, as the entity's documents: upgraded; with `select`, cut to its
-   * paths and `id`, an older record read whole first so its upgrade sees every field.
+   * paths and `id`, an older record read whole first so its upgrade sees every field. An encrypted
+   * field that can't be opened is left out of its record and logged, so one bad record does not
+   * fail the page; a read of the record itself still throws. A record whose upgrade throws is left
+   * out and logged only with `isLenient`, for what is shown to a caller; a read that decides or
+   * writes something throws, since a missing record may grant what it denies.
    */
   private async _readFound(
     records: readonly StoreRecord[],
     select: readonly string[] | undefined,
+    isLenient: Lenience,
   ): Promise<T[]> {
     if (select === undefined) {
-      return records.map((r) => this._live(r.value));
+      return this._openedAll((open) =>
+        this._upgradedAll(records, isLenient, (r) => this._upgrade(open(r.value))),
+      );
     }
     const paths = [...new Set(['id', ...select])];
     const { schema } = this.definition;
     const col = this._collection();
-    return Promise.all(
-      records.map(async (r) => {
-        const version = (r.value['_schema'] as number | undefined) ?? 1;
-        if (schema === undefined || version === schema) {
-          return storeMatcher.project(this._opened(r.value), paths) as T;
-        }
-        const whole = await col.get(r.key);
-        return storeMatcher.project(this._live(whole?.value ?? r.value), paths) as T;
+    const isOlder = (r: StoreRecord): boolean =>
+      schema !== undefined && ((r.value['_schema'] as number | undefined) ?? 1) !== schema;
+    const whole = await Promise.all(
+      records.map(async (r) => (isOlder(r) ? ((await col.get(r.key)) ?? r) : r)),
+    );
+    return this._openedAll((open) =>
+      this._upgradedAll(records, isLenient, (r, at) => {
+        const doc = open((whole[at] ?? r).value);
+        return storeMatcher.project(isOlder(r) ? this._upgrade(doc) : doc, paths) as T;
       }),
     );
+  }
+
+  /**
+   * The records of a list, each through `upgrade`; with `isLenient` one whose upgrade throws is
+   * left out and logged with its id, so it never fails the page.
+   */
+  private _upgradedAll(
+    records: readonly StoreRecord[],
+    isLenient: Lenience,
+    upgrade: (r: StoreRecord, at: number) => T,
+  ): T[] {
+    const broken = new Map<string, unknown>();
+    const out = records.flatMap((r, at) => {
+      try {
+        return [upgrade(r, at)];
+      } catch (e) {
+        if (isLenient === false || !this._isUnreadable(e)) {
+          throw e;
+        }
+        if (isLenient !== true) {
+          isLenient(e);
+        }
+        broken.set(scalar(r.value['id']), e);
+        return [];
+      }
+    });
+    this._logUnreadable(broken);
+    return out;
+  }
+
+  /**
+   * Opens the records of one page with `open`, which leaves out the encrypted fields that can't be
+   * opened, and logs those once for the page: never the value, nor the store key.
+   */
+  private _openedAll<R>(read: (open: (doc: EntityDocument) => EntityDocument) => R): R {
+    if (!this._isEncrypted()) {
+      return read((doc) => doc);
+    }
+    const ids = new Set<string>();
+    const fields = new Set<string>();
+    let error: Error | undefined;
+    const out = read((doc) =>
+      encryptedFields.open(
+        this.definition,
+        doc,
+        () => this._iso(),
+        (field, e) => {
+          ids.add(scalar(doc['id']));
+          fields.add(field);
+          error ??= e;
+        },
+      ),
+    );
+    if (ids.size > 0) {
+      log.error('encrypted fields cannot be read; they are left out', {
+        entity: this.definition.fqn,
+        ids: [...ids],
+        fields: [...fields],
+        error,
+      });
+    }
+    return out;
   }
 
   /**
@@ -2646,13 +2781,15 @@ export abstract class Repo<
     let pageToken: string | undefined;
     for (;;) {
       this._checkStop(options);
-      const page = await this.list(byId, {
+      const window: ListWindow = {
         limit: size,
         select: ['id'],
         isConsistent: true,
         shouldCount: false,
         ...(pageToken === undefined ? {} : { pageToken }),
-      });
+      };
+      // A record that cannot be read ends the job before its first write, never passed in silence.
+      const page = await this._listOwn(byId, window, false);
       ids.push(...page.items.map((d) => (d as EntityDocument)['id'] as string | number));
       pageToken = page.pagination.nextPageToken;
       // The list may answer fewer records than asked for (its own most), so `more` ends the read.
@@ -3003,7 +3140,7 @@ export abstract class Repo<
     }
     const [doc, write] = this._fromStore(iso, id, record);
     await write;
-    return this._stored(doc);
+    return this._stored(this._readOf(id, doc, undefined) as T | undefined);
   }
 
   /**
@@ -3065,34 +3202,43 @@ export abstract class Repo<
       });
     const value = ref[field];
     if (value === undefined) {
-      return this._bulk(
-        where((at) => [{ path: at(field), op: 'not-undefined' }]),
-        options,
-        write,
+      return this._ofEvent((unreadable) =>
+        this._bulk(
+          where((at) => [{ path: at(field), op: 'not-undefined' }]),
+          options,
+          write,
+          unreadable,
+        ),
       );
     }
     if (isObject(value) && (typeof value['id'] === 'string' || typeof value['id'] === 'number')) {
       // Each pass ends when its condition matches nothing: an owner it wrote never matches again.
       const id = value['id'];
-      return (
-        (await this._bulk(
-          where((at) => [{ path: at(`${field}.id`), op: 'not-eq', values: [id] }]),
-          options,
-          write,
-        )) +
-        (await this._bulk(
-          where((at) => [{ path: at(`${field}.id`), op: 'undefined' }]),
-          options,
-          write,
-        ))
+      return this._ofEvent(
+        async (unreadable) =>
+          (await this._bulk(
+            where((at) => [{ path: at(`${field}.id`), op: 'not-eq', values: [id] }]),
+            options,
+            write,
+            unreadable,
+          )) +
+          (await this._bulk(
+            where((at) => [{ path: at(`${field}.id`), op: 'undefined' }]),
+            options,
+            write,
+            unreadable,
+          )),
       );
     }
     // A list of ids has no condition that a written owner makes false: page through all owners;
     // an owner whose refs are already equal is left as it is.
-    return this._page(
-      where(() => []),
-      options,
-      write,
+    return this._ofEvent((unreadable) =>
+      this._page(
+        where(() => []),
+        options,
+        write,
+        unreadable,
+      ),
     );
   }
 
@@ -3155,10 +3301,25 @@ export abstract class Repo<
    * without the filters of a call, like `rollupIn`. The request comes from another service, so it
    * is checked like a report: `via` is a relation of one record, and `via`, `name` and `where`
    * name fields a report may use.
+   * `request.isolation` names every isolation of this entity: a missing or misspelled one would
+   * count every tenant. When the call itself carries a value of it (a machine token of one
+   * tenant), the request asks for that one.
    * @throws {ReportSyntaxError}, {InvalidFilterError}, {FilterFieldError} for a request a report
-   * refuses.
+   * refuses; {RollupIsolationMissingError}, {RollupIsolationDeniedError}.
    */
   async rollupsFor(request: RollupRequest): Promise<Map<string, unknown>> {
+    for (const isolation of this.definition.isolation) {
+      const asked = Object.hasOwn(request.isolation, isolation)
+        ? request.isolation[isolation]
+        : undefined;
+      if (asked === undefined || !this._isIsolationValue(asked)) {
+        throw new RollupIsolationMissingError({ entity: this.definition.fqn, isolation });
+      }
+      const own = entityContext.isolation(isolation);
+      if (own !== undefined && own !== '' && own !== asked) {
+        throw new RollupIsolationDeniedError({ entity: this.definition.fqn, isolation });
+      }
+    }
     const via = this.definition.fields.get(request.via);
     if (via?.relation === undefined || via.relation.isMany) {
       throw new ReportSyntaxError({
@@ -3296,35 +3457,41 @@ export abstract class Repo<
       return 0;
     }
     const iso = this.definition.isolation.map((n) => isolation[n] ?? '');
-    let count = 0;
-    for (const id of ids) {
-      this._checkStop(options);
-      for (let attempt = 0; ; attempt++) {
-        const r = await this._recordAt(this._docKey(iso, id));
-        if (r?.value['_revision'] === undefined) {
-          break;
-        }
-        const set: Record<string, unknown> = {};
-        for (const field of fields.filter((f) => computed.has(f.name))) {
-          const value =
-            computed.get(field.name)?.get(id) ?? (field.rollup?.fn === 'count' ? 0 : null);
-          if (!isDeepStrictEqual(r.value[field.name], value)) {
-            set[field.name] = value;
+    return this._ofEvent(async (unreadable) => {
+      let count = 0;
+      for (const id of ids) {
+        this._checkStop(options);
+        for (let attempt = 0; ; attempt++) {
+          const r = await this._recordAt(this._docKey(iso, id));
+          if (r?.value['_revision'] === undefined) {
+            break;
+          }
+          const set: Record<string, unknown> = {};
+          for (const field of fields.filter((f) => computed.has(f.name))) {
+            const value =
+              computed.get(field.name)?.get(id) ?? (field.rollup?.fn === 'count' ? 0 : null);
+            if (!isDeepStrictEqual(r.value[field.name], value)) {
+              set[field.name] = value;
+            }
+          }
+          if (Object.keys(set).length === 0) {
+            break;
+          }
+          const step = await this._handled(
+            r,
+            (record) => this._patchOwner(record, set, []),
+            unreadable,
+          );
+          if (step === 'done') {
+            count++;
+          }
+          if (step !== 'retry' || attempt >= PAGE_RETRIES) {
+            break;
           }
         }
-        if (Object.keys(set).length === 0) {
-          break;
-        }
-        const step = await this._handled(r, (record) => this._patchOwner(record, set, []));
-        if (step === 'done') {
-          count++;
-        }
-        if (step !== 'retry' || attempt >= PAGE_RETRIES) {
-          break;
-        }
       }
-    }
-    return count;
+      return count;
+    });
   }
 
   /**
@@ -3448,8 +3615,9 @@ export abstract class Repo<
    * then such a record fails to read with `ProtectedPayloadInvalidError`. It also protects again a
    * payload of older purposes (written before the record id was bound to it, protect-5), so it can no longer be moved to another record, and adds the blind index a
    * searchable field lacks (protect-45). `null` and missing values stay, and so does a value of the
-   * form of a payload that opens with no purpose of the record (it is logged by its field, never
-   * its value), or whose key is revoked. Each record is replaced in a transaction of its own,
+   * form of a payload that opens with no purpose of the record, or whose key is gone (logged by its
+   * field, never its value); the other fields of that record and the records after it are
+   * protected all the same. Each record is replaced in a transaction of its own,
    * under its CAS, with `_revision` raised, the cache cleared and a `record-updated` event
    * (`isSystem: true`, no changed fields); `updatedAt` stays and no hook runs. It reads every
    * record with a value in such a field, since no store condition tells a payload from a clear
@@ -3620,16 +3788,19 @@ export abstract class Repo<
     options: BulkOptions = {},
   ): Promise<number> {
     const hops = [{ field, isMany: this.definition.fields.get(field)?.relation?.isMany === true }];
-    return this._bulk(
-      [
-        ...this._isoConditions(isolation),
-        ...this._nest(hops, (at) => [
-          { path: at('id'), op: 'eq', values: [sourceId] },
-          { path: at('_trashId'), op: 'undefined' },
-        ]),
-      ],
-      options,
-      (r) => this._rewrite(r, hops, sourceId, (current) => ({ ...current, _trashId: trashId })),
+    return this._ofEvent((unreadable) =>
+      this._bulk(
+        [
+          ...this._isoConditions(isolation),
+          ...this._nest(hops, (at) => [
+            { path: at('id'), op: 'eq', values: [sourceId] },
+            { path: at('_trashId'), op: 'undefined' },
+          ]),
+        ],
+        options,
+        (r) => this._rewrite(r, hops, sourceId, (current) => ({ ...current, _trashId: trashId })),
+        unreadable,
+      ),
     );
   }
 
@@ -3655,20 +3826,32 @@ export abstract class Repo<
       ...this._isoConditions(isolation),
     ];
     if (action === 'remove') {
-      return this._bulk(where, options, async (r) =>
-        (await this._removeIn(this._isoOf(r.value), scalar(r.value['id']), undefined, true))
-          ? 'done'
-          : 'skip',
+      return this._ofEvent((unreadable) =>
+        this._bulk(
+          where,
+          options,
+          async (r) =>
+            (await this._removeIn(this._isoOf(r.value), scalar(r.value['id']), undefined, true))
+              ? 'done'
+              : 'skip',
+          unreadable,
+        ),
       );
     }
     if (trashId === undefined) {
       return 0;
     }
     where.push({ path: '_trashId', op: 'undefined' });
-    return this._bulk(where, options, async (r) =>
-      (await this._trashIn(this._isoOf(r.value), scalar(r.value['id']), trashId, false))
-        ? 'done'
-        : 'skip',
+    return this._ofEvent((unreadable) =>
+      this._bulk(
+        where,
+        options,
+        async (r) =>
+          (await this._trashIn(this._isoOf(r.value), scalar(r.value['id']), trashId, false))
+            ? 'done'
+            : 'skip',
+        unreadable,
+      ),
     );
   }
 
@@ -3959,7 +4142,10 @@ export abstract class Repo<
         const lookups = await this._lookupsOf(entity, ids, language ?? '');
         // The cache is per isolation, never per caller: what the caller may see is asked per call.
         const shown = ids.filter((id) => lookups?.has(id) === true);
-        const hidden = await this._hiddenOf(entity, shown);
+        // A caller-bound remote was asked for this caller: what it did not answer is hidden.
+        const hidden = this._isBound(lookupSources.find(entity))
+          ? new Set(ids.filter((id) => !shown.includes(id)))
+          : await this._hiddenOf(entity, shown);
         const gone = new Set<string>();
         for (const { ref } of group) {
           const id = scalar(ref['id']);
@@ -4082,7 +4268,16 @@ export abstract class Repo<
     // A connection named wrong is a developer error, never a source that cannot be read.
     const shared = sharedLookupCache.connection();
     try {
-      const iso = this._sourceIso(source);
+      // What a caller-bound remote answers holds for this caller only: no cache reads or keeps it.
+      // The same inside an open transaction of the database, of this store or of the source's: what
+      // it reads may roll back.
+      const target = repositories.findByFqn(entity)?.storage.store;
+      const iso =
+        this._isBound(source) ||
+        entityTransactions.isJoined(this._store()) ||
+        (target !== undefined && entityTransactions.isJoined(recordStores.get(target)))
+          ? undefined
+          : this._sourceIso(source);
       const out = new Map<string, DisplayLookup>();
       let misses: string[] = [];
       for (const id of ids) {
@@ -4097,7 +4292,12 @@ export abstract class Repo<
       const known =
         shared === undefined || iso === undefined
           ? new Map<string, SharedLookups>()
-          : await sharedLookupCache.read(shared, entity, iso, misses);
+          : await sharedLookupCache.read(
+              shared,
+              entity,
+              iso,
+              misses.filter((id) => !lookupCache.isClearing(entity, iso, id)),
+            );
       if (known.size > 0 && iso !== undefined) {
         misses = misses.filter((id) => {
           const kept = known.get(id);
@@ -4143,6 +4343,11 @@ export abstract class Repo<
       });
       return undefined;
     }
+  }
+
+  /** Whether a source answers by the caller (`RemoteOptions.isCallerBound`), and there is one. */
+  private _isBound(source: LookupSource | undefined): boolean {
+    return source?.isCallerBound === true && this._isCaller();
   }
 
   /**
@@ -4223,7 +4428,7 @@ export abstract class Repo<
       partsOf(wanted).map(async (part) => {
         const records = await col.getMany(part.map((id) => this._docKey(iso, id)));
         const live = records.filter((r) => r !== undefined && r.value['_trashId'] === undefined);
-        return this._readFound(live as StoreRecord[], select);
+        return this._readFound(live as StoreRecord[], select, true);
       }),
     );
     const found = new Map(parts.flat().map((d) => [String(d['id']), d]));
@@ -4526,13 +4731,11 @@ export abstract class Repo<
     id: string | number,
     call: (h: RecordHooks<T>) => void | Promise<void>,
   ): Promise<void> {
-    const unit = this._unit();
-    if (unit !== undefined) {
-      // Inside a transaction of the call the write is not committed yet: after its commit.
-      unit.afterCommit(() => this._afterNow(hook, id, call));
-      return;
-    }
-    await this._afterNow(hook, id, call);
+    // Inside a transaction of the call the write is not committed yet: after its commit.
+    await entityTransactions.afterCommit(this._store(), {
+      kind: 'hook',
+      run: () => this._afterNow(hook, id, call),
+    });
   }
 
   /** Runs an `after*` hook of every source now; see `_after`. */
@@ -4904,10 +5107,9 @@ export abstract class Repo<
     const revision = (r.value['_revision'] as number) + 1;
     next['_revision'] = revision;
     const iso = this._isoOf(r.value);
-    const updated = this._lifecycle('record-updated', iso, this._opened(next), {
-      before: this._opened(r.value),
-      isSystem: true,
-    });
+    // A field that cannot be opened stays as it is and out of the event.
+    const [clear, before] = this._openedAll((open) => [open(next), open(r.value)] as const);
+    const updated = this._lifecycle('record-updated', iso, clear, { before, isSystem: true });
     if (
       (await this._replaceWithEvents(r.key, r.value['_revision'], next, [updated], r.cas)) !==
       'done'
@@ -4928,6 +5130,7 @@ export abstract class Repo<
     const id = scalar(r.value['id']);
     let revision: number | undefined;
     let unsure: readonly string[] = [];
+    let unreadable: readonly string[] = [];
     try {
       await this._transaction(async (tx) => {
         revision = undefined;
@@ -4936,7 +5139,7 @@ export abstract class Repo<
           return;
         }
         const found = encryptedFields.reseal(this.definition, read.value);
-        unsure = found.unsure;
+        ({ unsure, unreadable } = found);
         if (found.sealed.length + found.rebound.length + found.indexed.length === 0) {
           return;
         }
@@ -4946,10 +5149,11 @@ export abstract class Repo<
         };
         await tx.replace(col, read, next);
         const written = next['_revision'] as number;
-        // The clear values did not change: the event names no field. A field left unsure can't
-        // be opened, and the event carries no value of it either.
+        // The clear values did not change: the event names no field. A field that can't be
+        // opened stays out of the event too.
+        const unopened = [...found.unsure, ...found.unreadable];
         const clear = this._opened(
-          Object.fromEntries(Object.entries(next).filter(([k]) => !found.unsure.includes(k))),
+          Object.fromEntries(Object.entries(next).filter(([k]) => !unopened.includes(k))),
         );
         const emit = this._emitter(tx, iso, written);
         await emit(
@@ -4972,6 +5176,13 @@ export abstract class Repo<
         entity: this.definition.fqn,
         id,
         fields: unsure,
+      });
+    }
+    if (unreadable.length > 0) {
+      log.warn('an encrypted field keeps a payload whose key is gone or whose end passed', {
+        entity: this.definition.fqn,
+        id,
+        fields: unreadable,
       });
     }
     if (revision === undefined) {
@@ -5116,6 +5327,7 @@ export abstract class Repo<
     where: readonly StoreWhere[],
     options: BulkOptions,
     handle: (r: StoreRecord) => Promise<BulkStep>,
+    unreadable?: unknown[],
   ): Promise<number> {
     const size = options.batchSize ?? 500;
     const skipped = new Set<string>();
@@ -5136,7 +5348,7 @@ export abstract class Repo<
       let done = 0;
       for (const r of records) {
         this._checkStop(options);
-        const step = await this._handled(r, handle);
+        const step = await this._handled(r, handle, unreadable);
         if (step === 'done') {
           done++;
         } else if (step === 'skip') {
@@ -5171,6 +5383,7 @@ export abstract class Repo<
     where: readonly StoreWhere[],
     options: BulkOptions,
     handle: (r: StoreRecord) => Promise<BulkStep>,
+    unreadable?: unknown[],
   ): Promise<number> {
     const size = options.batchSize ?? 500;
     const orderBy: StoreOrder[] = [
@@ -5193,7 +5406,7 @@ export abstract class Repo<
       });
       for (const r of records) {
         this._checkStop(options);
-        if ((await this._retrying(r, options, handle)) === 'done') {
+        if ((await this._retrying(r, options, handle, unreadable)) === 'done') {
           count++;
           if (progress !== undefined) {
             progress.count++;
@@ -5236,10 +5449,11 @@ export abstract class Repo<
     r: StoreRecord,
     options: BulkOptions,
     handle: (r: StoreRecord) => Promise<BulkStep>,
+    unreadable: unknown[] | undefined,
   ): Promise<BulkStep> {
     let record = r;
     for (let attempt = 0; attempt <= PAGE_RETRIES; attempt++) {
-      const step = await this._handled(record, handle);
+      const step = await this._handled(record, handle, unreadable);
       if (step !== 'retry') {
         return step;
       }
@@ -5255,21 +5469,58 @@ export abstract class Repo<
   }
 
   /**
+   * Runs a job that one event starts. Unlike a job that runs again (an upgrade, a purge), nothing
+   * comes back to a record it leaves out, e.g. the child of a removed parent, so the job fails once
+   * every other record is handled.
+   * @throws {BulkUnreadableError} When a record could not be read.
+   */
+  private async _ofEvent(run: (unreadable: unknown[]) => Promise<number>): Promise<number> {
+    const unreadable: unknown[] = [];
+    const count = await run(unreadable);
+    if (unreadable.length > 0) {
+      throw BulkUnreadableError.from(unreadable[0], {
+        entity: this.definition.fqn,
+        count: unreadable.length,
+      });
+    }
+    return count;
+  }
+
+  /**
    * Handles a record of a bulk job. A handling the store aborts (`StoreAbortedError`: a deadlock,
    * a serialization failure, an aborted transaction; nothing of it was kept) runs again on the
    * same record, a few times with a random wait (`RevisionSettings.conflictRetries`), as a write
    * of a caller does. After the last try the abort ends the job: what it did stays done, and its
    * place (`BulkOptions.progress`) stays before this record, so a later run handles it again.
+   * A record that cannot be read is left out and logged, its error added to `unreadable`, which
+   * the jobs of one event give (`_ofEvent`).
    */
   private _handled(
     r: StoreRecord,
     handle: (r: StoreRecord) => Promise<BulkStep>,
+    unreadable: unknown[] | undefined,
   ): Promise<BulkStep> {
     return this._retried(
       undefined,
       true,
       'a record of a bulk job met an abort of the store; it is handled again',
-      () => handle(r),
+      async () => {
+        try {
+          return await handle(r);
+        } catch (e) {
+          if (!this._isUnreadable(e)) {
+            throw e;
+          }
+          // One record nobody can read never keeps a job from the others.
+          log.error('a bulk job leaves out a record that cannot be read', {
+            entity: this.definition.fqn,
+            id: scalar(r.value['id']),
+            error: e,
+          });
+          unreadable?.push(e);
+          return 'skip';
+        }
+      },
     );
   }
 
@@ -5304,10 +5555,9 @@ export abstract class Repo<
     const next: EntityDocument = { ...r.value, ...set, _revision: revision };
     unset.forEach((n) => Reflect.deleteProperty(next, n));
     const iso = this._isoOf(r.value);
-    const updated = this._lifecycle('record-updated', iso, this._opened(next), {
-      before: this._opened(r.value),
-      isSystem: true,
-    });
+    // A field that cannot be opened stays as it is and out of the event.
+    const [clear, before] = this._openedAll((open) => [open(next), open(r.value)] as const);
+    const updated = this._lifecycle('record-updated', iso, clear, { before, isSystem: true });
     const written = await this._replaceWithEvents(
       r.key,
       r.value['_revision'],
@@ -6160,6 +6410,16 @@ export abstract class Repo<
     }
   }
 
+  /**
+   * The key of a record in the store: its isolation values (in the order of
+   * `definition.isolation`) and its id, as the store keeps its keys (`hasIsolationKeys`). For code
+   * that reads the stored records itself, as a mirror does.
+   * @throws {DeveloperError} `leyyo.entity.invalid-isolation`, `leyyo.entity.invalid-id`.
+   */
+  storedKey(isolation: readonly string[], id: string): string {
+    return this._docKey(isolation, id);
+  }
+
   private _docKey(iso: readonly string[], id: string): string {
     if (!iso.every((v) => this._isIsolationValue(v))) {
       throw new DeveloperError(
@@ -6246,7 +6506,9 @@ export abstract class Repo<
       if (version > (this.definition.schema ?? 1)) {
         return undefined;
       }
-      return this._live(record);
+      const live = this._tryLive(record);
+      // Read from the store then, whose record tells whether it can be read.
+      return live instanceof FailedRecord ? undefined : live;
     }
     log.warn('a cached record cannot be read; it is read from the store again', {
       entity: this.definition.fqn,
@@ -6279,7 +6541,9 @@ export abstract class Repo<
    * `<entity>:<isolation>:`; it ends with `:`.
    */
   private _cachePrefix(iso?: readonly string[]): string {
-    const parts = [encodeURIComponent(this.name)];
+    // The FQN, not the name alone: two entities of one service may end with the same name.
+    const { name } = this._options;
+    const parts = [encodeURIComponent(name ?? entityNames.key(this.definition.fqn))];
     if (iso !== undefined) {
       // Each value is a `keyPart`: it holds no `.`, so two isolations never share a prefix.
       parts.push(iso.length === 0 ? '-' : iso.map((v) => entityNames.keyPart(v)).join('.'));
@@ -7224,6 +7488,20 @@ export abstract class Repo<
         }
       }
     }
+    if (out.size > 0 && this._isBound(source)) {
+      // The refs are a read of the service: whether the caller sees the records is asked apart.
+      const ids = [...new Set([...out.values()].map((ref) => scalar(ref['id'])))];
+      const asked = ids.filter((id) => !kept.has(`${entity}\u0000${id}`));
+      const seen = new Set(
+        (asked.length === 0 ? [] : await source.lookupsOf(asked)).map((l) => l.id),
+      );
+      for (const [value, ref] of [...out]) {
+        const id = scalar(ref['id']);
+        if (asked.includes(id) && !seen.has(id)) {
+          out.delete(value);
+        }
+      }
+    }
     return out;
   }
 
@@ -7702,8 +7980,19 @@ export abstract class Repo<
   /** Unprotects the encrypted fields of a stored document; the caller's isolation when it has none. */
   private _opened(doc: EntityDocument): EntityDocument {
     return this._isEncrypted()
-      ? encryptedFields.open(this.definition, doc, () => this._iso())
+      ? this._unreadable(() => encryptedFields.open(this.definition, doc, () => this._iso()))
       : doc;
+  }
+
+  /** Runs `work` on one stored record; its error is marked as the record's own (`UNREADABLE`). */
+  private _unreadable<R>(work: () => R): R {
+    try {
+      return work();
+    } catch (e) {
+      const error = e instanceof Error ? e : BaseError.cast(e);
+      UNREADABLE.add(error);
+      throw error;
+    }
   }
 
   /** A document as it is written: its encrypted fields protected. */
@@ -7732,9 +8021,11 @@ export abstract class Repo<
       );
     }
     const out = structuredClone(doc);
-    for (let v = version + 1; v <= schema; v++) {
-      upgrades?.[v]?.(out);
-    }
+    this._unreadable(() => {
+      for (let v = version + 1; v <= schema; v++) {
+        upgrades?.[v]?.(out);
+      }
+    });
     out['_schema'] = schema;
     return out as T;
   }
@@ -7767,10 +8058,15 @@ export abstract class Repo<
   private async _fetch(
     iso: readonly string[],
     ids: readonly string[],
+    broken?: Map<string, unknown>,
   ): Promise<Map<string, EntityDocument | undefined>> {
+    const col = this._collection();
     const unit = this._unit();
     if (unit !== undefined) {
-      return this._fetchIn(unit, iso, ids);
+      return this._fetchIn((key) => unit.tx.get(col, key), iso, ids, broken);
+    }
+    if (entityTransactions.isJoined(this._store())) {
+      return this._fetchIn((key) => col.get(key), iso, ids, broken);
     }
     const memo = this._memo();
     const out = new Map<string, EntityDocument | undefined>();
@@ -7791,8 +8087,13 @@ export abstract class Repo<
     if (misses.length > 0) {
       const read = await this._enqueue(iso, misses);
       for (const id of misses) {
-        const doc = read.get(id);
-        out.set(id, doc);
+        const doc = this._readOf(id, read.get(id), broken);
+        // The read is shared with every caller that asked meanwhile: each gets a copy of its own.
+        out.set(id, doc === undefined ? undefined : structuredClone(doc));
+        // Left out for this caller only: a later `get` of the call throws its error.
+        if (broken?.has(id) === true) {
+          continue;
+        }
         memo?.set(this._memoKey(iso, id), doc === undefined ? undefined : structuredClone(doc));
       }
     }
@@ -7800,30 +8101,74 @@ export abstract class Repo<
   }
 
   /**
-   * Reads records of the isolation inside the transaction of the call (`repositories.transaction`):
-   * through the transaction, so a record it wrote is read as written; never the memo, the cache or
+   * Reads records of the isolation inside the transaction of the call (`repositories.transaction`,
+   * or one of the database the store joins): through the transaction, so a record it wrote is read as written; never the memo, the cache or
    * the reads of the tick, which other calls share and which would keep a value that rolls back.
    */
   private async _fetchIn(
-    unit: EntityUnit,
+    read: (key: string) => Promise<StoreRecord | undefined>,
     iso: readonly string[],
     ids: readonly string[],
+    broken: Map<string, unknown> | undefined,
   ): Promise<Map<string, EntityDocument | undefined>> {
-    const col = this._collection();
     const out = new Map<string, EntityDocument | undefined>();
     for (const id of ids) {
       if (out.has(id)) {
         continue;
       }
-      const record = this._isId(id) ? await unit.tx.get(col, this._docKey(iso, id)) : undefined;
+      const record = this._isId(id) ? await read(this._docKey(iso, id)) : undefined;
       out.set(
         id,
         record === undefined || record.value['_trashId'] !== undefined
           ? undefined
-          : this._live(record.value),
+          : this._readOf(id, this._tryLive(record.value), broken),
       );
     }
     return out;
+  }
+
+  /** The live form of a stored record, or its own failure. */
+  private _tryLive(doc: EntityDocument): T | FailedRecord {
+    try {
+      return this._live(doc);
+    } catch (e) {
+      return new FailedRecord(e);
+    }
+  }
+
+  /**
+   * The record of a read, for one caller: its failure is thrown to the caller that asked for it;
+   * with `broken` one that cannot be read is put there instead, as missing.
+   */
+  private _readOf(
+    id: string,
+    read: ReadRecord,
+    broken: Map<string, unknown> | undefined,
+  ): EntityDocument | undefined {
+    if (!(read instanceof FailedRecord)) {
+      return read;
+    }
+    if (broken === undefined || !this._isUnreadable(read.error)) {
+      throw read.error;
+    }
+    broken.set(id, read.error);
+    return undefined;
+  }
+
+  private _isUnreadable(e: unknown): boolean {
+    return typeof e === 'object' && e !== null && UNREADABLE.has(e);
+  }
+
+  /** One line for the records a read left out, with their ids. */
+  private _logUnreadable(broken: ReadonlyMap<string, unknown> | undefined): void {
+    const [error] = broken?.values() ?? [];
+    if (broken !== undefined && broken.size > 0) {
+      log.error('stored records cannot be read; they are left out', {
+        entity: this.definition.fqn,
+        ids: [...broken.keys()],
+        error,
+      });
+    }
   }
 
   /**
@@ -7886,10 +8231,13 @@ export abstract class Repo<
 
   /**
    * How often a write that met another write is tried again: never inside a transaction of the
-   * call, whose first failed write rolls it back.
+   * call, whose first failed write rolls it back, nor in one of the database the store joins,
+   * where what the failed try wrote stays until its end.
    */
   private _conflictRetries(configured: number): number {
-    return entityTransactions.current() === undefined ? Math.max(0, Math.trunc(configured)) : 0;
+    return entityTransactions.current() === undefined && !entityTransactions.isJoined(this._store())
+      ? Math.max(0, Math.trunc(configured))
+      : 0;
   }
 
   /**
@@ -7900,7 +8248,7 @@ export abstract class Repo<
   private _enqueue(
     iso: readonly string[],
     ids: readonly string[],
-  ): Promise<ReadonlyMap<string, EntityDocument | undefined>> {
+  ): Promise<ReadonlyMap<string, ReadRecord>> {
     const isoKey = iso.join('::');
     let batch = this._batches.get(isoKey);
     if (batch === undefined) {
@@ -7930,8 +8278,8 @@ export abstract class Repo<
   private async _read(
     iso: readonly string[],
     rest: readonly string[],
-  ): Promise<Map<string, EntityDocument | undefined>> {
-    const out = new Map<string, EntityDocument | undefined>();
+  ): Promise<Map<string, ReadRecord>> {
+    const out = new Map<string, ReadRecord>();
     const cacheKeys = rest.map((id) => this._cacheKey(iso, '@', id));
     const cached = await this._cacheGetMany(cacheKeys);
     const unread: string[] = [];
@@ -7940,8 +8288,10 @@ export abstract class Repo<
     // observed first, so none of them rejects unobserved.
     this._observeOnThrow(waits, () => {
       rest.forEach((id, index) => {
-        const value = cached[index];
         const key = cacheKeys[index] ?? '';
+        // The cache holds a copy from before a write it did not hear of: the store is read until
+        // the clear is done again.
+        const value = this._isLost(key) ? undefined : cached[index];
         // A text that cannot be read is a miss, like no text.
         const doc =
           value === undefined || value === NEGATIVE ? undefined : this._parseCached(key, value);
@@ -7961,10 +8311,10 @@ export abstract class Repo<
     });
     if (unread.length > 0) {
       const flight = this._readStore(iso, unread);
-      const ones = new Map<string, Promise<T | undefined>>();
+      const ones = new Map<string, Promise<ReadRecord>>();
       for (const id of unread) {
         const key = this._cacheKey(iso, '@', id);
-        const one = flight.then((m) => m.get(id) as T | undefined);
+        const one = flight.then((m) => m.get(id));
         // A failed read rejects its callers through `flight`; the copies only keep the key busy.
         one.catch(() => undefined);
         this._flights.set(key, one);
@@ -8015,23 +8365,21 @@ export abstract class Repo<
   private async _readStore(
     iso: readonly string[],
     ids: readonly string[],
-  ): Promise<Map<string, EntityDocument | undefined>> {
+  ): Promise<Map<string, ReadRecord>> {
     const col = this._collection();
     const keys = ids.map((id) => this._docKey(iso, id));
     const records =
       keys.length === 1
         ? [await col.get(keys[0] ?? '')]
         : (await Promise.all(partsOf(keys).map((part) => col.getMany(part)))).flat();
-    const out = new Map<string, EntityDocument | undefined>();
+    const out = new Map<string, ReadRecord>();
     const writes: Promise<void>[] = [];
-    // A record that cannot be upgraded (a newer schema while a deploy rolls) ends the read here:
-    // the cache writes started so far are observed first.
-    this._observeOnThrow(writes, () => {
-      ids.forEach((id, index) => {
-        const [doc, write] = this._fromStore(iso, id, records[index]);
-        out.set(id, doc);
-        writes.push(write);
-      });
+    // A record that cannot be read fails alone: the others of the batch, which other callers of
+    // the tick may have asked for, are answered.
+    ids.forEach((id, index) => {
+      const [doc, write] = this._fromStore(iso, id, records[index]);
+      out.set(id, doc);
+      writes.push(write);
     });
     await Promise.all(writes);
     return out;
@@ -8045,7 +8393,7 @@ export abstract class Repo<
     iso: readonly string[],
     id: string,
     record: StoreRecord | undefined,
-  ): [T | undefined, Promise<void>] {
+  ): [ReadRecord, Promise<void>] {
     const key = this._cacheKey(iso, '@', id);
     if (record === undefined || record.value['_trashId'] !== undefined) {
       // Under the revision read (0 for none), like a record: an insert that
@@ -8053,9 +8401,15 @@ export abstract class Repo<
       const revision = record === undefined ? 0 : (record.value['_revision'] as number);
       return [undefined, this._cacheGuarded(key, NEGATIVE, revision, NEGATIVE_TTL)];
     }
-    const doc = this._live(record.value);
+    const doc = this._tryLive(record.value);
+    if (doc instanceof FailedRecord) {
+      return [doc, Promise.resolve()];
+    }
     // A record with encrypted fields is cached as stored, never in clear.
     const cached = this._isEncrypted() ? record.value : doc;
+    if (encryptedFields.hasAcceptedClear(this.definition, record.value)) {
+      return [doc, Promise.resolve()];
+    }
     return [doc, this._cacheGuarded(key, JSON.stringify(cached), doc['_revision'] as number, TTL)];
   }
 
@@ -8097,22 +8451,40 @@ export abstract class Repo<
 
   /**
    * Runs the cache work of a write once the write is committed: at once, or, inside a transaction
-   * of the call (`repositories.transaction`), after its commit and never after a rollback; until
-   * then only the process forgets the record (`_forget`), so the caches never learn a revision
-   * that rolls back.
+   * of the call (`repositories.transaction`, or one of the database its store joins), after its
+   * commit and never after a rollback; until then only the process forgets the record (`_forget`), so the caches never learn a revision
+   * that rolls back. From the commit until the work ended this process reads the record from
+   * the store (`_isLost`), so the caller never reads its own committed write stale.
    */
   private async _committed(
     iso: readonly string[],
     id: string,
     work: () => Promise<void>,
   ): Promise<void> {
-    const unit = this._unit();
-    if (unit === undefined) {
-      await work();
-      return;
-    }
     this._forget(iso, id);
-    unit.afterCommit(work);
+    const key = this._cacheKey(iso, '@', id);
+    let endLookup: (() => void) | undefined;
+    await entityTransactions.afterCommit(this._store(), {
+      kind: 'clear',
+      begin: () => {
+        this._forget(iso, id);
+        this._clearing.set(key, (this._clearing.get(key) ?? 0) + 1);
+        endLookup = lookupCache.beginClear(this.definition.fqn, entityNames.isolationKey(iso), id);
+      },
+      run: async () => {
+        try {
+          await work();
+        } finally {
+          const left = (this._clearing.get(key) ?? 1) - 1;
+          if (left > 0) {
+            this._clearing.set(key, left);
+          } else {
+            this._clearing.delete(key);
+          }
+          endLookup?.();
+        }
+      },
+    });
   }
 
   /** The cache work of `_invalidate`, now. */
@@ -8143,6 +8515,16 @@ export abstract class Repo<
     if (isRecord || isLookup) {
       this._lose({ iso, id, revision, links, isRecord, isLookup });
     }
+  }
+
+  /**
+   * Whether the cache may hold the record from before a write of this process: a clear of its key
+   * runs or waits, or some were dropped past `lostMax` (then no key is known to be clean).
+   */
+  private _isLost(key: string): boolean {
+    return (
+      this._lostDropped > 0 || this._clearing.has(key) || this._lost.get(key)?.isRecord === true
+    );
   }
 
   /**

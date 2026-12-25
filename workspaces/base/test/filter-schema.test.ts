@@ -2,7 +2,8 @@ import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field, fieldsOf, PartialType, type AnyClass } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
-import { Entity, Filterable, InList, Sortable } from '@leyyo/entity';
+import { Entity, Filterable, InList, InvalidFilterError, Sortable } from '@leyyo/entity';
+import { filterCheck, type FilterFieldPolicy } from '../src/filter-check.ts';
 
 @Entity('test.filters.Product', { mode: 'current' })
 class Product {
@@ -109,6 +110,39 @@ describe('filter schema', () => {
     assert.equal(filterOf(Product, 'id'), undefined);
     // A DTO mapped from the entity says the same.
     testMatch.same(filterOf(PartialType(Product), 'price'), filterOf(Product, 'price'));
+  });
+});
+
+describe('the cost of a filter of a caller', () => {
+  const fields: FilterFieldPolicy = { isRegex: () => false, typeOf: () => undefined };
+
+  test('[entity-t1128] a group longer than the limit is refused before its conditions are looked at', () => {
+    let looked = 0;
+    const condition = {
+      get name() {
+        looked++;
+        return 'title';
+      },
+      op: 'eq',
+      values: ['x'],
+    };
+    const or = Array.from({ length: 10_000 }, () => condition);
+    assert.throws(() => {
+      filterCheck.where('test.Any', [{ or }], fields);
+    }, InvalidFilterError);
+    assert.equal(looked, 0);
+  });
+
+  test('[entity-t1129] names that are no field of the class are not kept', () => {
+    assert.equal(filterCheck.typeOf(Product, 'title'), 'text');
+    const kept = (
+      Reflect.get(filterCheck, '_types') as WeakMap<AnyClass, Map<string, unknown>>
+    ).get(Product);
+    const before = kept?.size;
+    for (let at = 0; at < 5000; at++) {
+      assert.equal(filterCheck.typeOf(Product, `nope${String(at)}`), undefined);
+    }
+    assert.equal(kept?.size, before);
   });
 });
 

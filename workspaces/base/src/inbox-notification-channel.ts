@@ -3,6 +3,7 @@ import {
   recordStores,
   StoreMissingError,
   type StoreCollection,
+  type StoreCondition,
 } from '@leyyo/record';
 import type { ListResponse } from '@leyyo/entity-types';
 import type {
@@ -25,6 +26,12 @@ export interface InboxNotificationChannelOptions {
   /** The collection; `notification_inbox` by default. */
   readonly collection?: string;
 }
+
+/**
+ * Whose inbox it is: a recipient as its notifications name it. Its id alone means one sent without
+ * a kind; ids of two kinds (`user` 42, `customer` 42) are two inboxes.
+ */
+export type InboxRecipient = string | { readonly id: string; readonly kind?: string | undefined };
 
 /** A notification in an inbox. */
 export interface InboxNotification {
@@ -94,18 +101,23 @@ export class InboxNotificationChannel implements NotificationChannel {
     }
   }
 
+  /** Never: a delivery that comes twice is kept once. */
+  isUncertain(): boolean {
+    return false;
+  }
+
   /**
    * A page of the notifications of a recipient, newest first, as `{ items, pagination }` with
    * `limit`, `offset` and `total`; a `limit` or `offset` out of range is corrected.
    */
   async list(
-    recipient: string,
+    recipient: InboxRecipient,
     window: InboxWindow = {},
   ): Promise<ListResponse<InboxNotification>> {
     const limit = Math.min(MAX_LIMIT, Math.max(1, Math.trunc(window.limit ?? DEFAULT_LIMIT)));
     const offset = Math.max(0, Math.trunc(window.offset ?? 0));
     const where = [
-      { path: 'recipient', op: 'eq' as const, values: [recipient] },
+      ...this._of(recipient),
       ...(window.isUnread === true ? [{ path: 'readAt', op: 'undefined' as const }] : []),
     ];
     const col = this._col();
@@ -128,21 +140,20 @@ export class InboxNotificationChannel implements NotificationChannel {
   }
 
   /** How many notifications of a recipient are unread. */
-  async countUnread(recipient: string): Promise<number> {
-    return this._col().count([
-      { path: 'recipient', op: 'eq', values: [recipient] },
-      { path: 'readAt', op: 'undefined' },
-    ]);
+  async countUnread(recipient: InboxRecipient): Promise<number> {
+    return this._col().count([...this._of(recipient), { path: 'readAt', op: 'undefined' }]);
   }
 
   /**
    * Marks a notification of a recipient read; one already read keeps its time.
    * @throws {RecordNotFoundError} for a notification that is not the recipient's.
    */
-  async markRead(recipient: string, id: string): Promise<void> {
+  async markRead(recipient: InboxRecipient, id: string): Promise<void> {
     const col = this._col();
     const found = await col.get(id);
-    if (found?.value['recipient'] !== recipient) {
+    const { id: owner, kind } =
+      typeof recipient === 'string' ? { id: recipient, kind: undefined } : recipient;
+    if (found?.value['recipient'] !== owner || found.value['recipientKind'] !== kind) {
       throw new RecordNotFoundError({ entity: 'notification', id });
     }
     if (found.value['readAt'] !== undefined) {
@@ -157,6 +168,18 @@ export class InboxNotificationChannel implements NotificationChannel {
       }
       throw e;
     }
+  }
+
+  /** The conditions of the notifications of a recipient. */
+  private _of(recipient: InboxRecipient): StoreCondition[] {
+    const { id, kind } =
+      typeof recipient === 'string' ? { id: recipient, kind: undefined } : recipient;
+    return [
+      { path: 'recipient', op: 'eq', values: [id] },
+      kind === undefined
+        ? { path: 'recipientKind', op: 'undefined' }
+        : { path: 'recipientKind', op: 'eq', values: [kind] },
+    ];
   }
 
   private _col(): StoreCollection {

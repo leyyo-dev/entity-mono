@@ -1,4 +1,12 @@
-import { asl, DeveloperError, hub, logger, testResets } from '@leyyo/core';
+import {
+  asl,
+  BaseError,
+  DeveloperError,
+  GatewayTimeoutError,
+  hub,
+  logger,
+  testResets,
+} from '@leyyo/core';
 import { randomUUID } from 'node:crypto';
 import type {
   EntityNotification,
@@ -6,6 +14,7 @@ import type {
   NotificationDelivery,
   NotificationRecipient,
 } from './entity-notification.ts';
+import { NotificationUncertainError } from './errors/notification-uncertain.error.ts';
 import type { OutboxEvent, OutboxHandler } from './outbox.ts';
 
 /**
@@ -52,13 +61,17 @@ export interface Notifier extends OutboxHandler {
   /**
    * Hands a delivery of the outbox to its channel; another topic is skipped, and so is data of
    * another shape (logged). A channel that rejects leaves the delivery in the outbox.
+   * @throws {NotificationUncertainError} when the channel failed but the message may have gone.
    * @throws {DeveloperError} `leyyo.entity.notification-channel-missing` for a channel not added.
    */
   handle(topic: string, data: OutboxEvent['data']): Promise<void>;
+  /** Whether it acts on a topic: `NOTIFICATION_TOPIC` only. */
+  handles(topic: string): boolean;
   /**
    * Needs `NOTIFICATION_TOPIC` from the hub of `@leyyo/core` (`mode: 'shared'`: one pod of the
-   * service sends each delivery), for an application whose outbox publishes to a broker. Returns
-   * what stops it.
+   * service sends each delivery), for an application whose outbox publishes to a broker. A delivery
+   * that may have gone (`NotificationUncertainError`) is logged and done, since the broker would
+   * send it again. Returns what stops it.
    */
   listen(): () => void;
   /** Forgets the channels. Only for tests. */
@@ -132,8 +145,12 @@ class NotifierImpl implements Notifier {
     );
   }
 
+  handles(topic: string): boolean {
+    return topic === NOTIFICATION_TOPIC;
+  }
+
   async handle(topic: string, data: OutboxEvent['data']): Promise<void> {
-    if (topic !== NOTIFICATION_TOPIC) {
+    if (!this.handles(topic)) {
       return;
     }
     if (!this._isDelivery(data)) {
@@ -154,20 +171,57 @@ class NotifierImpl implements Notifier {
         },
       );
     }
-    await channel.send(data);
+    try {
+      await channel.send(data);
+    } catch (e) {
+      if (!(channel.isUncertain?.(e) ?? this._isUncertain(e))) {
+        throw e;
+      }
+      throw NotificationUncertainError.from(e, {
+        channel: data.channel,
+        notification: data.notification,
+        delivery: data.id,
+      });
+    }
   }
 
   listen(): () => void {
     return hub.need(
       'entity',
       NOTIFICATION_TOPIC,
-      (data) => this.handle(NOTIFICATION_TOPIC, data as OutboxEvent['data']),
+      (data) => this._take(data as OutboxEvent['data']),
       { mode: 'shared' },
     );
   }
 
   $testReset(): void {
     this._channels.clear();
+  }
+
+  /** A delivery of the hub: its broker tries every rejection again, so one that may have gone ends. */
+  private async _take(data: OutboxEvent['data']): Promise<void> {
+    try {
+      await this.handle(NOTIFICATION_TOPIC, data);
+    } catch (e) {
+      if (!(e instanceof NotificationUncertainError)) {
+        throw e;
+      }
+      log.error('a notification may have gone; it is not sent again', e, { ...e.params });
+    }
+  }
+
+  /**
+   * Whether a failed send may have gone, for a channel that does not say (`isUncertain`): the counts
+   * of its error (`params.recipients`, SMS and mail) say, else a timeout may have, unless the client
+   * was still connecting (`op: 'connect'`).
+   */
+  private _isUncertain(e: unknown): boolean {
+    const counts = e instanceof BaseError ? e.params['recipients'] : undefined;
+    if (typeof counts === 'object' && counts !== null) {
+      const { accepted, unknown } = counts as { accepted?: unknown; unknown?: unknown };
+      return Number(accepted ?? 0) + Number(unknown ?? 0) > 0;
+    }
+    return e instanceof GatewayTimeoutError && e.params['op'] !== 'connect';
   }
 
   /** Whether outbox data has the shape of a delivery. */

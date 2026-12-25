@@ -96,6 +96,12 @@ stripeCustomerId!: string;
   `@InLookup` on a `@Rollup` or a `@Derived` of `when: 'read'`, or a `from` naming one, is refused
   (`leyyo.entity.invalid-lookup`): the caches and the refs elsewhere are cleared only when the
   record itself is written (entity-t874, entity-t875).
+- The cached records of a repository are named by the whole FQN of the entity (or its `name`).
+  **Behaviour change (2026-12-25):** it was the last part only, so `shop.Order` and `billing.Order`
+  on one cache connection read each other's records. While a deploy rolls, pods of the old and the
+  new version do not clear each other's keys: a record written meanwhile may be read old for up to
+  its time to live, 10 minutes (entity-t1132). A record whose clear the unavailable cache refused
+  is read from the store until the clear is done again (entity-t1131).
 - Lookups can be shared by the pods of a service through a cache connection of `@leyyo/cache`, each
   service with its own prefix:
   `{ "leyyo.entity.RelationSettings": { "sharedLookupCache": "lookups", "lookupEvents": true } }`, with
@@ -136,7 +142,8 @@ stripeCustomerId!: string;
   record that is live again under its id); a store behind the event fails it with `RecordBehindError`, so it comes
   again (entity-t421, entity-t418). `stop()` ends
   a running job between two records with `WorkerStoppedError`, so its event is tried again; a job
-  that cannot go on fails with `BulkStalledError`.
+  that cannot go on fails with `BulkStalledError`, and one that left out records it could not read
+  with `BulkUnreadableError`, after all the others (entity-t1151).
 - `entityLoops.add(loop)` hands the worker, the feeder or the lookup listener to the lifecycle
   (`EntityLoopHost`): started when the application is ready, in the order added, and stopped when
   it drains, the last added first. Opt-in; a loop not added is started and stopped by the
@@ -210,14 +217,26 @@ stripeCustomerId!: string;
   (`OutboxSettings` of `@leyyo/outbox`: `retryMs` doubling up to 5 minutes, `maxAttempts` 10)
   while the others flow; the later events of its record claimed in that round are given back
   unsent and wait behind it (entity-t220); then it is parked
-  (`parkedAt`), logged as an error, and holds its record until an operator removes `parkedAt`
-  (entity-t221). Every pod may run a relay: each claims an event under its CAS, by the record
+  (`parkedAt`), logged as an error, and holds its record until an operator sends it
+  again: `outboxes.get('main').unpark({ ids })` (entity-t1147; a version of `@leyyo/outbox` with
+  `unpark`; one that names the closed targets at a claim has their events left out by the query, so
+  a target that is down never hides the others, entity-t1154) or, by hand, `parkedAt` removed (entity-t221). Every pod may run a relay: each claims an event under its CAS, by the record
   store's clock, before sending it (`leaseMs`, 60 s), so two relays never send one event at once
   (entity-t223, entity-t224). The broker is named (`broker: 'main'`, loaded with the first event)
   or given; without one, `handlers` take the events in the process: the relay calls
   `handle(topic, data, meta)` of each (`OutboxHandler`), where `meta.eventId` (`OutboxEventMeta`)
   is the id of the event, the one a broker gets as the `event-id` header, the same at every try of
-  the event (entity-t1015). A handler that keeps what it gets drops a second copy by it; one that
+  the event (entity-t1015). One that fails holds none of the others back, and only it is
+  called again when the event is tried again (kept in the process: after a restart, or on another
+  pod, the others see the event again too, so a handler must be idempotent; entity-t1134).
+  **Behaviour change (2026-12-25):** a handler that fails with a 503 counts as a try of the event
+  (`OutboxHandlerFailedError`), which is parked after `maxAttempts`; before, one SMS provider that was
+  down held the events of every record and its message was tried without an end (entity-t1161). The
+  target is held, without a try, only when the worker stops or every handler that acts on the topic is
+  unavailable for the same connection (entity-t1162, entity-t1165). A handler says so with
+  `handles(topic)`: the notifier acts on `NOTIFICATION_TOPIC` only, the worker, the feeder, the
+  lookup listener and the ClickHouse mirror on the topics they need (entity-t1166); one without it
+  acts on every topic. So with several handlers on a topic an outage longer than the tries of one of them parks its events: unpark them after it. A handler that keeps what it gets drops a second copy by it; one that
   needs no id declares `handle(topic, data)`, and a handler called another way (a hub
   subscription, by hand) gets no `meta`. A handler that is a class
   of the container (it has `@Inject` fields, `ChangeKeeper` of a service) is taken from it in
@@ -255,7 +274,15 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   it is (then in a transaction that still finds the record at the revision read) (entity-t809).
 - An entity of another service is read through its `@Remote`:
   `lookupSources.remote(Bike, inject(BikeRemote))` (its `lookupsOf` and `refsOf` routes, and
-  `refsByCode` for codes: what the owner did not find as an id is asked for as a code).
+  `refsByCode` for codes: what the owner did not find as an id is asked for as a code). Its
+  lookups are cached for every caller of the isolation, and the record rules of the other service
+  (a query filter, `@Owner`) are not known here. When its `lookupsOf` answers by the caller (the
+  remote forwards the caller's token), say so:
+  `lookupSources.remote(Bike, inject(BikeRemote), { isCallerBound: true })`. In a caller's call the
+  lookups are then asked for each time and never cached, a record it does not answer is shown as
+  `?{id}`, and a write that names one is `RelationNotFoundError`. Without the option a name one
+  caller was given is shown to the others, so leave it out only for entities whose names every
+  caller of the isolation may see (entity-t1139).
 - A relation whose target has neither a repository in the service nor a remote fails the start
   (`leyyo.entity.no-lookup-source`), checked by `EntitySourceHost` in a verify hook (`@OnVerify` of
   `@leyyo/core`): after every `@OnReady` hook and the loads they defer, so a remote or a
@@ -536,12 +563,27 @@ await repositories.transaction(async (tx) => {
   outbox events, so no lifecycle event, and nothing a reader would keep of one, leaves for a write
   that did not stay (entity-t990). Events leave only after the commit, as always: the relay reads
   the outbox.
-- The `after*` hooks and the cache work of the writes run once the transaction committed, in the
-  order of the writes, and never after a rollback (entity-t991, entity-t999).
+- The `after*` hooks and the cache work of the writes run once the transaction committed, and never
+  after a rollback (entity-t991, entity-t999).
+- **Behaviour change (2026-12-25):** all cache clears of a commit run first, then the hooks, each in
+  the order of the writes; before, a slow hook held back the clears behind it (entity-t1157). From
+  the commit until its clear ended, the process that wrote reads the record, and its name in a
+  relation, from the store (entity-t1158). Another process may read the old one until then.
+- **Behaviour change (2026-12-25):** a write inside an open transaction of the database itself
+  (`@Transactional`, `database.transaction(...)` of `@leyyo/sql`), which its record store joins, puts
+  off its `after*` hooks and cache work to the commit of that transaction, and drops them when it
+  rolls back; before, they ran as soon as the write returned (entity-t1155, entity-t1156). Reads by id
+  go past the cache there, and a conflict is not tried again. It needs the `@leyyo/record` whose
+  stores have `afterCommit`.
 - Inside the work a repository of the store reads a record by its id through the transaction
   (`get`, `find`, `getMany`, the target of a relation), past the cache: a record written there is
-  read as written, so an order and its lines go in together (entity-t992). Lists, reports,
-  searches and reads by a unique value see only what is committed.
+  read as written, so an order and its lines go in together (entity-t992). Lists, reports and
+  searches see only what is committed.
+- **Behaviour change (2026-12-25):** `findBy` and `getBy` inside a transaction, of the repositories or
+  of the database, use no cache: in `repositories.transaction` the record is found by its committed
+  unique value and read as written; in an open transaction of the database both are as written
+  (entity-t1159). A relation whose own store joined such a transaction is read past the caches too,
+  also by a repository of another store (entity-t1160).
 - A write the store refused inside the transaction (a taken id or unique value, a record changed
   meanwhile) ends it: it rolls back with that error, also when the work caught it; such a write
   is not tried again there. A write refused before it wrote (`RecordNotFoundError`, a
@@ -698,11 +740,21 @@ notifier.listen(); // with a broker: the deliveries come from the hub
 - `notifier` hands each delivery to the channel of its name, at least once; a channel not added is
   `leyyo.entity.notification-channel-missing`, which leaves the delivery in the outbox, and a
   second channel of a name `leyyo.entity.notification-channel-taken`.
+- **Behaviour change (2026-12-25):** a delivery whose message may have gone although the channel failed
+  is parked at once (`NotificationUncertainError`) and sent again only when it is unparked: an SMS
+  or a mail whose recipient is `accepted` or `unknown` in the counts of its error, and without counts
+  any timeout (504) but one of connecting (`op: 'connect'`). A channel says otherwise with
+  `isUncertain(error)`; one that sends a delivery once by its id answers `false` (entity-t1163). With a
+  broker (`listen`) nothing can park it: it is logged as an error and done (entity-t1164).
 - A channel implements `NotificationChannel` (`name`, `send(delivery)`); `delivery.id` lets it send
   a delivery that comes twice once. `InboxNotificationChannel` keeps them in a collection of a
   record store (`notification_inbox` of `main`): `list(recipient, { limit, offset, isUnread })`
   answers `{ items, pagination }` newest first, `countUnread`, `markRead` (entity-t965,
-  entity-t966). `MemoryNotificationChannel` of `@leyyo/entity/testing` keeps what it was sent.
+  entity-t966). A recipient sent with a kind is asked for with it, `{ id, kind }`; its id alone is
+  the inbox of one sent without a kind.
+  **Behaviour change (2026-12-25):** the id alone read the notifications of every kind before, so
+  the user 42 saw and marked those of the customer 42. An application that sends kinds passes
+  them to `list`, `countUnread` and `markRead` too (entity-t1133). `MemoryNotificationChannel` of `@leyyo/entity/testing` keeps what it was sent.
 
 **Which writes run them.** The hooks follow the life of a record, not the repository's upkeep:
 
@@ -782,8 +834,41 @@ ProtectEntity.create().configure({ store: 'main' }).attach(); // @leyyo/protect,
 
 - A payload copied to another field, entity or tenant fails to read (`ProtectedPayloadInvalidError`
   of `@leyyo/protect`), and so does a stored value that is not a payload (a record written before
-  the field became encrypted). A read never takes such a value as clear: the store would then
-  decide what the record holds, unauthenticated.
+  the field became encrypted). A read does not take such a value as clear: the store would then
+  decide what the record holds, unauthenticated. The refusal is logged as an error with the field
+  and what to do (`encryptStored`), at most once a minute per field.
+- **A field with stored values that becomes `@Encrypted`.** Deploy it with
+  `@Encrypted({ acceptsClear: true })`, run `encryptStored` (below), then deploy without the
+  option. While it is on, a stored value that is not a payload is read as it is, so `get`, `list`
+  and `update` of the old records go on working; every write encrypts, a payload that does not
+  open is refused all the same, and a record with a clear value is not cached. It is a hole on
+  purpose, so it is off by default and never silent: the application warns at every start, and
+  with the count of the clear values it read (at most once a minute per field). A search by a
+  field that is also `isSearchable` finds the old records only once `encryptStored` indexed them.
+  Let every pod run the new version before `encryptStored`: an older one reads and writes the
+  field without encryption (entity-t1122).
+
+  ```ts
+  @Encrypted({ acceptsClear: true }) // until encryptStored() went through every record
+  iban!: string;
+  ```
+
+- **Behaviour change (2026-12-24):** a `list` (also `listInternal` and the list of `across()`) no
+  longer fails because one of its records holds a value it cannot open: the field is left out of
+  that record, and the ids and fields are logged as one error per page. `get`, `find` and a write
+  of the record itself still throw (entity-t1121).
+- **Behaviour change (2026-12-25):** one record that cannot be read (such a value, or an `upgrades`
+  function that throws) spoils nothing else. `getMany` answers `undefined` for it, a list leaves
+  out a record whose upgrade throws, both logged as an error with the ids; `get` and `find` throw
+  its error, but no longer to the callers of other records read in the same tick (entity-t1136,
+  entity-t1137). A bulk job (reference refresh, exchange, rollups, `upgradeStored`, `reindex`) goes
+  on past it: a field that does not open stays as stored and out of the event, a record that cannot
+  be upgraded is left as it is and logged (entity-t1138). A job that one event starts (the owners of
+  a deleted record, the refs, the stored rollups of the worker) handles every other record, of
+  every owner, and then fails with `BulkUnreadableError`, so the event is tried again and then
+  parked: nothing else would come back to the record, and the child of a removed parent would stay
+  for good (entity-t1151, entity-t1152). A record of a newer schema still fails
+  its list: it says that an older deploy is running.
 - `await repo.encryptStored(options?)` protects those values in place after a field became
   `@Encrypted`, with the purposes a write uses, in every isolation, trashed records included, and
   returns how many records changed (entity-t910). It also binds an older payload to its record
@@ -792,7 +877,9 @@ ProtectEntity.create().configure({ store: 'main' }).attach(); // @leyyo/protect,
   (`isSystem: true`, no `fields`: the clear values did not change; entity-t912); `updatedAt` stays
   and no hook runs. `null`, missing values and payloads stay. A value of the form of a payload
   that opens with no purpose of the record (copied from another tenant) stays too and is logged
-  by its field, never its value (entity-t911). No store condition tells a payload from a clear
+  by its field, never its value (entity-t911), and so does one whose key is revoked or unknown;
+  since 2026-12-24 such a field no longer ends the run: the other fields of the record and the
+  records after it are protected and indexed (entity-t1123). No store condition tells a payload from a clear
   value, so the job reads every record with a value in such a field and no worker event asks
   for it: run it once after the deploy, or start the worker with
   `new EntityWorker({ encryptsStored: true })` for that deploy, which runs it in the background
@@ -1153,30 +1240,33 @@ starts`); a field that is not filterable or sortable is `FilterFieldError`. The 
 - Lists page by page tokens, as Google's AIP-158 says (the leyyo rule `pag.7`, entity-36): an
   offset makes the store skip every record before it. Every list that has more records answers
   `pagination.nextPageToken`, counted or not (entity-t939); `repo.list(request, { pageToken })`
-  reads the page after it by keyset over the sort, `WHERE (keys) > (the token's values)` in the
-  direction of each key (`a > x OR (a = x AND b < y) OR ...` for a mixed sort). The last page has
+  reads the page after it by keyset over the sort, after the place of the last record in the
+  order of the store (`StoreQuery.after` of `@leyyo/record`). The last page has
   no token. The order always ends with the id, also without an `orderBy`; across isolations
   (`across().list`) of an entity whose ids repeat in each isolation (`counter`, `given`) the
   isolation ids follow it, so a token names one record (entity-t1029). The bulk jobs that go over
   every record (`reindex`, `encryptStored`, `refreshRefs` of a list of ids) read their pages the
   same way, never by offset (entity-t1027). A page read by a token is never counted (`{ limit, offset: 0, more, nextPageToken? }`)
-  and runs on every store through the common conditions (`eq`, `gt`, `lt` and an `or` group),
-  with no store left out (entity-t928, entity-t929).
+  and runs on every store (entity-t928, entity-t929).
   - The id is always the last key, the tie-breaker of equal values, so every list is sorted by it
     after the asked sort (by the id alone without one), and a token always points to one place.
   - The token is opaque: base64url JSON of the sort it was made for, a hash of its filters and
-    search, and the stored values of its keys in the last record of the page. A token that is not
+    search, the stored values of its keys in the last record of the page and the key of that
+    record. A token that is not
     one, one of another sort, of other filters or another search, `pageToken` with an offset other
     than 0, `pageToken` with a search ordered by relevance (a text without a sort) and `pageToken`
     on `report` are `InvalidPageTokenError` (400, entity-t930, entity-t931, entity-t940).
-  - It is not signed: it holds only values of fields the caller may sort by, and a sort on a field
+  - It is not signed: it holds only values of fields the caller may sort by and the id and
+    isolation of that record, and a sort on a field
     the caller may not see is refused before the token is read (`FilterFieldError`), so a token,
     even a system's or a hand-written one, never reaches a hidden field (entity-t933, entity-t934).
-  - A key holds a text or a number. A record without a value in a sort key (`null`, missing) has
-    no place every store agrees on, so the page that ends with it answers `more` (or `total`)
-    without `nextPageToken`, and records without a value are not reached by the pages after a
-    token (a comparison with nothing never holds). Sort lists paged by token by fields that always
-    hold a value (entity-t932).
+  - A key holds a text, a number, a boolean, `null` or nothing (a missing field): the pages go on
+    past such records in the order the store gives them (entity-t932, entity-t1126). A key that
+    holds a list or an object gives no token.
+  - **Behaviour change (2026-12-25):** a page that ends with a record without a value in a sort key
+    gives a token now; before, the records after it were never reached. A token written by an
+    earlier version is refused with `InvalidPageTokenError`, so a client in the middle of a list
+    during the deploy starts again at the first page (entity-t1127).
   - A search ordered by relevance pages by offset and gives no token.
 - The field rules of `@leyyo/security` apply (`fieldGuard.viewerOf` of `@leyyo/core`, asked once
   per call): in a caller's call (HTTP, GraphQL, WebSocket, gRPC, MQTT, or one with a token) a

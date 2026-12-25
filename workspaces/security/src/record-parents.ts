@@ -97,6 +97,9 @@ interface Kept {
 /** The longest an answer without parents is kept with the broadcast (`cas.1.5`). */
 const NEGATIVE_TTL_MS = 300_000;
 
+/** The parents read at once: the most one list answers. */
+const PAGE = 100;
+
 const NO_PARENTS: ParentRecords = Object.freeze({ allowParents: [], denyParents: [] });
 
 class RecordParentsImpl implements RecordParents {
@@ -284,14 +287,26 @@ class RecordParentsImpl implements RecordParents {
       if (refs.length > max) {
         break;
       }
-      const page = await queryFilters.without('record ACL: parent records of the caller', () =>
-        repo.listInternal(where, { limit: max + 1 - refs.length, offset: 0, select: ['id'] }),
-      );
-      for (const record of page.items) {
-        refs.push(recordRefs.of(repo, String((record as { id: unknown }).id)));
-      }
+      // Page after page: one list answers 100 records at most, whatever limit it is asked.
+      let pageToken: string | undefined;
+      do {
+        const token = pageToken;
+        const page = await queryFilters.without('record ACL: parent records of the caller', () =>
+          repo.listInternal(where, {
+            limit: PAGE,
+            select: ['id'],
+            isConsistent: true,
+            shouldCount: false,
+            ...(token === undefined ? {} : { pageToken: token }),
+          }),
+        );
+        for (const record of page.items) {
+          refs.push(recordRefs.of(repo, String((record as { id: unknown }).id)));
+        }
+        pageToken = page.pagination.more === true ? page.pagination.nextPageToken : undefined;
+      } while (pageToken !== undefined && refs.length <= max);
     }
-    return refs;
+    return refs.slice(0, max + 1);
   }
 }
 

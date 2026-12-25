@@ -15,12 +15,15 @@ import {
 } from '@leyyo/entity';
 import {
   recordStores,
-  StoreMissingError,
   type StoreCollection,
   type StoreOrder,
   type StoreWhere,
 } from '@leyyo/record';
-import { ClickhouseRecordStore, type ClickhouseStoreCollection } from './clickhouse-store.ts';
+import {
+  ClickhouseRecordStore,
+  versionOf,
+  type ClickhouseStoreCollection,
+} from './clickhouse-store.ts';
 import { clickhouseColumns } from './columns.ts';
 
 /** The events of an entity whose records leave the mirror, besides `entity.record-written`. */
@@ -31,6 +34,9 @@ const LIVE: readonly StoreWhere[] = [
   { path: '_revision', op: 'not-undefined' },
   { path: '_trashId', op: 'undefined' },
 ];
+
+/** What a record keeps besides its own fields and no copy gets: its ACL and its blind indexes. */
+const PRIVATE: readonly string[] = ['_auth', '_blind'];
 
 const log = logger.named('leyyo.entity.ClickhouseEntityMirror');
 
@@ -43,6 +49,13 @@ export interface ClickhouseEntityMirrorOptions {
    * repositories made after `start`.
    */
   readonly entities?: readonly AnyClass[];
+  /**
+   * The fields copied although their values are private: a field name (`email`, of every entity) or
+   * the FQN of one (`velo.shop.Customer.email`); `_auth` is the ACL of the records. Without it the
+   * `@Encrypted` and `@Secret` fields, the `@Pii` ones that are no `@Search` fields and `_auth`
+   * stay out of ClickHouse, whose readers no rule of the entity holds back.
+   */
+  readonly includePrivate?: readonly string[];
 }
 
 /** How `copyAll` runs. */
@@ -79,6 +92,9 @@ export interface ClickhouseCopyOptions {
 export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
   private readonly _store: string;
   private readonly _entities: readonly AnyClass[] | undefined;
+  private readonly _includePrivate: readonly string[];
+  /** The fields left out of the copies, by FQN. */
+  private readonly _hidden = new Map<string, ReadonlySet<string>>();
   /** The needs of the hub, by topic. */
   private readonly _needs = new Map<string, () => void>();
   /** What stops following each entity, by FQN. */
@@ -90,6 +106,7 @@ export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
   constructor(options: ClickhouseEntityMirrorOptions) {
     this._store = options.store;
     this._entities = options.entities;
+    this._includePrivate = options.includePrivate ?? [];
   }
 
   /** The topics needed now; empty before `start`. */
@@ -148,7 +165,12 @@ export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
         (f) => f.exchange !== undefined,
       );
       const currencies = hasExchange ? entityContext.exchange().currencies : [];
-      await target.ensureColumns(clickhouseColumns.of(repo.definition, currencies));
+      const hidden = this._hiddenOf(repo);
+      await target.ensureColumns(
+        clickhouseColumns
+          .of(repo.definition, currencies)
+          .filter((c) => !hidden.has(c.path.split('.')[0] ?? '')),
+      );
     }
   }
 
@@ -174,6 +196,7 @@ export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
       // and an offset would pass one of them, which the replica then lacks until its next write.
       let after: StoreWhere | undefined;
       for (;;) {
+        const version = await versionOf(source.store);
         const records = await source.find({
           where: after === undefined ? LIVE : [...LIVE, after],
           orderBy,
@@ -181,7 +204,7 @@ export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
           isConsistent: true,
         });
         for (const r of records) {
-          await target.upsert(r.key, r.value);
+          await target.mirror(r.key, this._cleared(repo, r.value), version);
           count++;
         }
         const last = records.at(-1);
@@ -254,6 +277,20 @@ export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
     await this._copy(repo, record);
   }
 
+  /** Whether it acts on a topic: `entity.record-written` and the deletes of the copied entities. */
+  handles(topic: string): boolean {
+    return this._followed().includes(topic);
+  }
+
+  /** The topics of every copied entity. */
+  private _followed(): readonly string[] {
+    const repos = this.repositories;
+    return [
+      ...(repos.length > 0 ? [ENTITY_TOPICS.recordWritten] : []),
+      ...repos.flatMap((r) => EVENTS.map((e) => entityNames.eventTopic(r.definition.fqn, e))),
+    ];
+  }
+
   /** Follows every copied entity not followed yet and needs its topics. */
   private _follow(): void {
     const repos = this.repositories;
@@ -263,11 +300,7 @@ export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
         this._follows.set(fqn, recordFeeds.follow(fqn));
       }
     }
-    const topics = [
-      ...(repos.length > 0 ? [ENTITY_TOPICS.recordWritten] : []),
-      ...repos.flatMap((r) => EVENTS.map((e) => entityNames.eventTopic(r.definition.fqn, e))),
-    ];
-    for (const topic of topics) {
+    for (const topic of this._followed()) {
       if (!this._needs.has(topic)) {
         this._needs.set(
           topic,
@@ -291,23 +324,51 @@ export class ClickhouseEntityMirror implements OutboxHandler, EntityLoop {
   private async _copy(repo: Repo, data: EntityEventData): Promise<void> {
     const def = repo.definition;
     // The physical key of the record (design 6.1): the isolation values and the id, joined by ::.
-    const key = [...def.isolation.map((n) => data.isolation?.[n] ?? ''), data.id].join('::');
+    const key = repo.storedKey(
+      def.isolation.map((n) => data.isolation?.[n] ?? ''),
+      data.id,
+    );
     const target = this._target(repo);
-    const found = await this._source(repo).get(key);
+    const source = this._source(repo);
+    // Before the read: of two states of the record the one read later counts (`copyAll` may hold
+    // one from before this event).
+    const version = await versionOf(source.store);
+    const found = await source.get(key);
     const value = found?.value;
     if (
       value === undefined ||
       value['_trashId'] !== undefined ||
       value['_revision'] === undefined
     ) {
-      await target.remove(key).catch((e: unknown) => {
-        if (!(e instanceof StoreMissingError)) {
-          throw e;
-        }
-      });
+      await target.mirror(key, undefined, version);
       return;
     }
-    await target.upsert(key, value);
+    await target.mirror(key, this._cleared(repo, value), version);
+  }
+
+  /**
+   * The body of a copy: without the fields whose values never go to a copy outside the record
+   * (`@Encrypted`, `@Secret`, and `@Pii` unless it is a `@Search` field) and without the record's
+   * ACL, but for those of `includePrivate`.
+   */
+  private _cleared(repo: Repo, value: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const hidden = this._hiddenOf(repo);
+    return Object.fromEntries(Object.entries(value).filter(([name]) => !hidden.has(name)));
+  }
+
+  private _hiddenOf(repo: Repo): ReadonlySet<string> {
+    const fqn = repo.definition.fqn;
+    let hidden = this._hidden.get(fqn);
+    if (hidden === undefined) {
+      const kept = new Set(this._includePrivate);
+      hidden = new Set(
+        [...repo.privateFields, ...PRIVATE].filter(
+          (name) => !kept.has(name) && !kept.has(`${fqn}.${name}`),
+        ),
+      );
+      this._hidden.set(fqn, hidden);
+    }
+    return hidden;
   }
 
   private _source(repo: Repo): StoreCollection {

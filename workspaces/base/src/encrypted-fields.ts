@@ -1,4 +1,4 @@
-import { DeveloperError, fieldsOf, testResets, type AnyClass } from '@leyyo/core';
+import { DeveloperError, fieldsOf, logger, testResets, type AnyClass } from '@leyyo/core';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import type { DataProtection, Protector } from '@leyyo/protect';
@@ -37,6 +37,11 @@ const PAYLOAD_MIN_BYTES = 50;
 /** A payload as text: base64url without padding. */
 const PAYLOAD_TEXT = /^[A-Za-z0-9_-]+$/;
 
+/** The least time between two log lines about the clear values of one field, in milliseconds. */
+const CLEAR_LOG_MS = 60_000;
+
+const log = logger.named('leyyo.entity.EncryptedFields');
+
 /** The internal field of the blind indexes of the searchable encrypted fields, by field. */
 const BLIND = '_blind';
 
@@ -55,6 +60,8 @@ interface Resealed {
    * of the record (copied from another record, tenant or field, or a clear text of that form).
    */
   readonly unsure: readonly string[];
+  /** The fields left as they are whose key is unknown or revoked, or whose end passed. */
+  readonly unreadable: readonly string[];
 }
 
 /** The `@InHistory` fields of an entity, and those whose values are carried protected. */
@@ -142,16 +149,29 @@ export interface EncryptedFields {
   /**
    * A copy of `doc` with its encrypted fields unprotected and without `_blind`. The isolation
    * comes from the record's own isolation fields, else from `iso` (a record read without them,
-   * through `select`).
+   * through `select`). A value that is no payload is refused and logged, or, for a field with
+   * `acceptsClear`, taken as it is and counted in a warning. With `onUnopened` a field that can't
+   * be opened is left out of the copy and handed there instead of ending the read.
    * @throws {ProtectedPayloadInvalidError} and the other errors of `@leyyo/protect` for a value that
    * is not a payload of its field, its entity, its isolation and its record.
    */
-  open(def: EntityDefinition, doc: EntityDocument, iso?: () => readonly string[]): EntityDocument;
+  open(
+    def: EntityDefinition,
+    doc: EntityDocument,
+    iso?: () => readonly string[],
+    onUnopened?: (field: string, error: Error) => void,
+  ): EntityDocument;
+  /** The fields with `@Encrypted({ acceptsClear: true })`. */
+  clearAcceptedOf(def: EntityDefinition): readonly string[];
+  /** Whether a stored record holds a clear value in a field with `acceptsClear`. */
+  hasAcceptedClear(def: EntityDefinition, doc: EntityDocument): boolean;
   /**
    * Brings a stored record to the protection a write gives, with the record's own isolation
    * values: protects the values that are not payloads yet (written before the field became
-   * `@Encrypted`), protects again the payloads of the older purposes (without the record id) and adds the blind index a searchable field lacks. A value of the form of a
-   * payload that opens with no purpose of the record stays as it is and is named in `unsure`.
+   * `@Encrypted`), protects again the payloads of the older purposes (without the record id) and adds the blind
+   * index a searchable field lacks. A value of the form of a payload that opens with no purpose of
+   * the record stays as it is and is named in `unsure`, one whose key is gone in `unreadable`; the
+   * other fields of the record are brought up to date all the same.
    * `null` and missing values stay. Never hands out a clear value.
    */
   reseal(def: EntityDefinition, doc: EntityDocument): Resealed;
@@ -178,6 +198,9 @@ class EncryptedFieldsImpl implements EncryptedFields {
   private readonly _history = new WeakMap<EntityDefinition, HistoryFields>();
   private readonly _private = new WeakMap<EntityDefinition, ReadonlySet<string>>();
   private readonly _sealed = new WeakMap<EntityDefinition, ReadonlySet<string>>();
+  private readonly _accepted = new WeakMap<EntityDefinition, readonly string[]>();
+  /** The clear values met in each field, by `<FQN>.<field>`, and when they were last logged. */
+  private readonly _clearSeen = new Map<string, { count: number; loggedAt: number }>();
 
   namesOf(def: EntityDefinition): readonly string[] {
     let names = this._names.get(def);
@@ -304,91 +327,105 @@ class EncryptedFieldsImpl implements EncryptedFields {
     return this._withBlind(def, doc, out);
   }
 
-  open(def: EntityDefinition, doc: EntityDocument, iso?: () => readonly string[]): EntityDocument {
-    const out = this._map(def, doc, iso, (p) => (value) => {
-      const payload = typeof value === 'string' ? value : '';
-      let text: string | undefined;
-      try {
-        text = p.current.unprotect(payload);
-      } catch (e) {
-        if (!(e instanceof Error) || e.name !== PAYLOAD_INVALID) {
-          throw e;
-        }
-        // A payload written before the record id.
-        for (const older of p.older()) {
-          try {
-            text = older.unprotect(payload);
-            break;
-          } catch {
-            // the next older purpose
-          }
-        }
-        if (text === undefined) {
-          throw e;
+  open(
+    def: EntityDefinition,
+    doc: EntityDocument,
+    iso?: () => readonly string[],
+    onUnopened?: (field: string, error: Error) => void,
+  ): EntityDocument {
+    const accepted = this.clearAcceptedOf(def);
+    const unopened: string[] = [];
+    const out = this._map(def, doc, iso, (p, name) => (value) => {
+      if (!this._isPayload(value)) {
+        const isAccepted = accepted.includes(name);
+        this._noteClear(def, name, isAccepted);
+        if (isAccepted) {
+          return value;
         }
       }
-      return JSON.parse(text) as unknown;
+      try {
+        return this._unprotect(p, typeof value === 'string' ? value : '');
+      } catch (e) {
+        if (onUnopened === undefined || !(e instanceof Error) || !this._isUnopened(e)) {
+          throw e;
+        }
+        onUnopened(name, e);
+        unopened.push(name);
+        return undefined;
+      }
     });
-    if (out[BLIND] === undefined) {
+    if (out[BLIND] === undefined && unopened.length === 0) {
       return out;
     }
     const opened: EntityDocument = out === doc ? { ...doc } : out;
-    Reflect.deleteProperty(opened, BLIND);
+    for (const name of [BLIND, ...unopened]) {
+      Reflect.deleteProperty(opened, name);
+    }
     return opened;
+  }
+
+  clearAcceptedOf(def: EntityDefinition): readonly string[] {
+    let found = this._accepted.get(def);
+    if (found === undefined) {
+      found = this.namesOf(def).filter(
+        (n) => def.fields.get(n)?.flags.isEncryptedClearAccepted === true,
+      );
+      this._accepted.set(def, found);
+    }
+    return found;
+  }
+
+  hasAcceptedClear(def: EntityDefinition, doc: EntityDocument): boolean {
+    return this.clearAcceptedOf(def).some(
+      (n) => doc[n] !== undefined && doc[n] !== null && !this._isPayload(doc[n]),
+    );
   }
 
   reseal(def: EntityDefinition, doc: EntityDocument): Resealed {
     const sealed: string[] = [];
     const rebound: string[] = [];
     const unsure: string[] = [];
+    const unreadable: string[] = [];
+    /** The clear values of the searchable fields that need an index. */
+    const toIndex: Record<string, unknown> = {};
+    const missing = this._missingBlind(def, doc);
+    const searchable = this._searchable(def);
     const out = this._map(def, doc, undefined, (p, name) => (value) => {
       if (!this._isPayload(value)) {
         sealed.push(name);
+        if (searchable.includes(name)) {
+          toIndex[name] = value;
+        }
         return p.current.protect(JSON.stringify(value));
       }
-      if (this._opens(p.current, value)) {
+      const found = this._textOf(p, value);
+      if (typeof found === 'string') {
+        (found === 'invalid' ? unsure : unreadable).push(name);
         return value;
       }
-      const older = p.older().find((o) => this._opens(o, value));
-      if (older === undefined) {
-        unsure.push(name);
+      if (missing.includes(name)) {
+        toIndex[name] = JSON.parse(found.text) as unknown;
+      }
+      if (found.isCurrent) {
         return value;
       }
-      try {
-        const again = p.current.protect(older.unprotect(value));
-        rebound.push(name);
-        return again;
-      } catch (e) {
-        // Its key is unknown or revoked, or its end passed: it stays as it is.
-        if (e instanceof Error && PAYLOAD_UNREADABLE.has(e.name)) {
-          return value;
-        }
-        throw e;
-      }
+      rebound.push(name);
+      return p.current.protect(found.text);
     });
-    const indexed = this._missingBlind(def, doc).filter((n) => !unsure.includes(n));
+    const indexed = missing.filter((n) => n in toIndex);
+    const found = { sealed, rebound, indexed, unsure, unreadable };
     if (sealed.length + rebound.length + indexed.length === 0) {
-      return { doc, sealed, rebound, indexed, unsure };
+      return { doc, ...found };
     }
-    let next = out;
-    if (indexed.length > 0) {
-      try {
-        // The index is made of the clear value; a field that can't be opened gets none.
-        next = this._withBlind(def, this.open(def, out), out);
-      } catch (e) {
-        if (!(e instanceof Error) || !PAYLOAD_UNREADABLE.has(e.name)) {
-          throw e;
-        }
-        return {
-          doc: sealed.length + rebound.length === 0 ? doc : out,
-          sealed,
-          rebound,
-          indexed: [],
-          unsure,
-        };
-      }
-    }
-    return { doc: next, sealed, rebound, indexed, unsure };
+    // Only the fields that need one: a field that can't be opened keeps the others from nothing.
+    const blind = this._blindOf(def, doc, toIndex);
+    return {
+      doc:
+        Object.keys(blind).length === 0
+          ? out
+          : { ...out, [BLIND]: { ...(doc[BLIND] as object | undefined), ...blind } },
+      ...found,
+    };
   }
 
   blindWhere(
@@ -417,6 +454,68 @@ class EncryptedFieldsImpl implements EncryptedFields {
 
   $testReset(): void {
     this._protectors.clear();
+    this._clearSeen.clear();
+  }
+
+  /**
+   * The value of a payload of the record's purposes, the current ones first.
+   * @throws {Error} that of the current purposes when none opens it.
+   */
+  private _unprotect(p: FieldProtectors, payload: string): unknown {
+    let text: string | undefined;
+    try {
+      text = p.current.unprotect(payload);
+    } catch (e) {
+      if (!(e instanceof Error) || e.name !== PAYLOAD_INVALID) {
+        throw e;
+      }
+      // A payload written before the record id.
+      for (const older of p.older()) {
+        try {
+          text = older.unprotect(payload);
+          break;
+        } catch {
+          // the next older purpose
+        }
+      }
+      if (text === undefined) {
+        throw e;
+      }
+    }
+    return JSON.parse(text) as unknown;
+  }
+
+  /** Whether an error is about the one payload, not about the setup of the protection. */
+  private _isUnopened(e: Error): boolean {
+    return e.name === PAYLOAD_INVALID || PAYLOAD_UNREADABLE.has(e.name);
+  }
+
+  /**
+   * Counts a clear value met in an encrypted field and logs the count, the first one at once and
+   * then at most once per `CLEAR_LOG_MS`: every read of such a record meets it again.
+   */
+  private _noteClear(def: EntityDefinition, field: string, isAccepted: boolean): void {
+    const key = `${def.fqn}.${field}`;
+    const seen = this._clearSeen.get(key) ?? { count: 0, loggedAt: -Infinity };
+    this._clearSeen.set(key, seen);
+    seen.count++;
+    const now = performance.now();
+    if (now - seen.loggedAt < CLEAR_LOG_MS) {
+      return;
+    }
+    seen.loggedAt = now;
+    const params = { entity: def.fqn, field, count: seen.count };
+    if (isAccepted) {
+      log.warn('clear values of an encrypted field are accepted, unauthenticated', {
+        ...params,
+        fix: 'Run encryptStored() (or a worker with encryptsStored), then remove acceptsClear from @Encrypted.',
+      });
+    } else {
+      log.error('a stored value of an encrypted field is not encrypted; it cannot be read', {
+        ...params,
+        fix: 'Run encryptStored() (or a worker with encryptsStored); set @Encrypted({ acceptsClear: true }) until it is done to keep such records readable.',
+      });
+    }
   }
 
   /**
@@ -436,22 +535,29 @@ class EncryptedFieldsImpl implements EncryptedFields {
   }
 
   /**
-   * Whether a payload is one of the protector's purposes: it opens, or its key is unknown or
-   * revoked, or its end passed. Only `ProtectedPayloadInvalidError` says it is not.
+   * The JSON text of a payload and whether the current purposes gave it; `unreadable` when it is of
+   * the record but its key is unknown or revoked, or its end passed; `invalid` when it is of no
+   * purpose of the record.
    */
-  private _opens(protector: Protector, payload: string): boolean {
-    try {
-      protector.unprotect(payload);
-      return true;
-    } catch (e) {
-      if (e instanceof Error && e.name === PAYLOAD_INVALID) {
-        return false;
+  private _textOf(
+    p: FieldProtectors,
+    payload: string,
+  ): { readonly text: string; readonly isCurrent: boolean } | 'invalid' | 'unreadable' {
+    for (const protectors of [() => [p.current], p.older]) {
+      for (const protector of protectors()) {
+        try {
+          return { text: protector.unprotect(payload), isCurrent: protector === p.current };
+        } catch (e) {
+          if (e instanceof Error && PAYLOAD_UNREADABLE.has(e.name)) {
+            return 'unreadable';
+          }
+          if (!(e instanceof Error) || e.name !== PAYLOAD_INVALID) {
+            throw e;
+          }
+        }
       }
-      if (e instanceof Error && PAYLOAD_UNREADABLE.has(e.name)) {
-        return true;
-      }
-      throw e;
     }
+    return 'invalid';
   }
 
   /**
@@ -567,14 +673,11 @@ class EncryptedFieldsImpl implements EncryptedFields {
     if (names.length === 0) {
       return sealed;
     }
-    const values = this._isolationOf(def, clear, undefined);
-    const blind: Record<string, string> = {};
-    for (const name of names) {
-      const value = clear[name];
-      if (value !== undefined && value !== null) {
-        blind[name] = this._blindProtector(def, name, values).blind(JSON.stringify(value));
-      }
-    }
+    const blind = this._blindOf(
+      def,
+      clear,
+      Object.fromEntries(names.map((name) => [name, clear[name]])),
+    );
     const out: EntityDocument = sealed === clear ? { ...sealed } : sealed;
     if (Object.keys(blind).length === 0) {
       Reflect.deleteProperty(out, BLIND);
@@ -582,6 +685,23 @@ class EncryptedFieldsImpl implements EncryptedFields {
       out[BLIND] = blind;
     }
     return out;
+  }
+
+  /** The blind indexes of the values of `clear` that have one, of the record `doc`. */
+  private _blindOf(
+    def: EntityDefinition,
+    doc: EntityDocument,
+    clear: Readonly<Record<string, unknown>>,
+  ): Record<string, string> {
+    const blind: Record<string, string> = {};
+    for (const [name, value] of Object.entries(clear)) {
+      if (value !== undefined && value !== null) {
+        blind[name] = this._blindProtector(def, name, this._isolationOf(def, doc, undefined)).blind(
+          JSON.stringify(value),
+        );
+      }
+    }
+    return blind;
   }
 
   /** The protector of the blind index of a field, narrowed by the isolation values. */

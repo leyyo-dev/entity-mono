@@ -53,6 +53,8 @@ export interface FieldFlags {
   readonly isEncrypted: boolean;
   /** Found by equality through a blind index (`@Encrypted({ isSearchable: true })`). */
   readonly isEncryptedSearchable: boolean;
+  /** Stored clear values are read too (`@Encrypted({ acceptsClear: true })`). */
+  readonly isEncryptedClearAccepted: boolean;
 }
 
 /** A relation field, resolved. */
@@ -942,6 +944,7 @@ class EntityMetaImpl implements EntityMeta {
       isRegexFilterable: options(defs.filterable)?.isRegex === true,
       isFavoriteFilter: options(defs.filterable)?.isFavorite === true,
       isEncryptedSearchable: options(defs.encrypted)?.isSearchable === true,
+      isEncryptedClearAccepted: options(defs.encrypted)?.acceptsClear === true,
     } as unknown as FieldFlags;
     const mode = (given: RefMode | undefined): RefMode => {
       const resolved = given ?? entityMode;

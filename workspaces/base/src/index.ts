@@ -67,6 +67,7 @@ export { notifier, NOTIFICATION_TOPIC, type Notifier } from './notifier.ts';
 export {
   InboxNotificationChannel,
   type InboxNotification,
+  type InboxRecipient,
   type InboxNotificationChannelOptions,
   type InboxWindow,
 } from './inbox-notification-channel.ts';
@@ -101,6 +102,8 @@ export { ReportSyntaxError } from './errors/report-syntax.error.ts';
 export { InvalidRefError } from './errors/invalid-ref.error.ts';
 export { AcrossDeniedError } from './errors/across-denied.error.ts';
 export { IsolationMissingError } from './errors/isolation-missing.error.ts';
+export { RollupIsolationDeniedError } from './errors/rollup-isolation-denied.error.ts';
+export { RollupIsolationMissingError } from './errors/rollup-isolation-missing.error.ts';
 export { RecordNotFoundError } from './errors/record-not-found.error.ts';
 export { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
 export { RecordActionDeniedError } from './errors/record-action-denied.error.ts';
@@ -111,7 +114,10 @@ export { RevisionConflictError } from './errors/revision-conflict.error.ts';
 export { RevisionRequiredError } from './errors/revision-required.error.ts';
 export { UniqueConflictError } from './errors/unique-conflict.error.ts';
 export { BulkStalledError } from './errors/bulk-stalled.error.ts';
+export { BulkUnreadableError } from './errors/bulk-unreadable.error.ts';
 export { RecordBehindError } from './errors/record-behind.error.ts';
+export { NotificationUncertainError } from './errors/notification-uncertain.error.ts';
+export { OutboxHandlerFailedError } from './errors/outbox-handler-failed.error.ts';
 export { WorkerStoppedError } from './errors/worker-stopped.error.ts';
 export { FieldNotWritableError } from './errors/field-not-writable.error.ts';
 export { UnknownFieldError } from './errors/unknown-field.error.ts';
@@ -176,6 +182,7 @@ export { CascadeActionItems, type CascadeAction } from './cascade-action.ts';
 export {
   Repo,
   type BulkOptions,
+  type InternalListWindow,
   type BulkProgress,
   type AcrossOptions,
   type AcrossView,
@@ -219,6 +226,7 @@ export {
   type LookupSource,
   type LookupSources,
   type RemoteLookupSource,
+  type RemoteOptions,
   type RollupRequest,
   type RollupValue,
 } from './relations.ts';

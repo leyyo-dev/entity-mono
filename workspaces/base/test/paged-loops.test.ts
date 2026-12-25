@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field } from '@leyyo/core';
 import { testMatch } from '@leyyo/core/testing';
@@ -14,6 +14,7 @@ import {
   type Repo,
 } from '@leyyo/entity';
 import { repoOf } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
 import { applySchema, openStores, useStoreRun } from './stores.ts';
 
 // The docks of a rental fleet: a job that goes over all of them must not pass one because another
@@ -85,16 +86,21 @@ describe('jobs that page through every record', () => {
   });
 
   test('[entity-t1028] updateMany changes every match when one of the first page leaves the filter while the ids are read', async () => {
-    const list = docks.list.bind(docks);
+    const col = recordStores.get().collection('docks');
+    const proto = Object.getPrototypeOf(col) as typeof col;
+    const find = Reflect.get(proto, 'find');
     let reads = 0;
-    docks.list = async (request, window) => {
-      const page = await list(request, window);
+    const spy = vi.spyOn(proto, 'find').mockImplementation(async function (
+      this: typeof col,
+      query,
+    ) {
+      const page = await find.call(this, query);
       if (++reads === 1) {
         // Another call closes a dock of the first page before the second one is read.
         await docks.update('d1', { status: 'closed' });
       }
       return page;
-    };
+    });
     try {
       await docks.updateMany(
         { where: [{ name: 'status', op: 'eq', values: ['open'] }] },
@@ -102,7 +108,7 @@ describe('jobs that page through every record', () => {
         { batchSize: 2 },
       );
     } finally {
-      docks.list = list;
+      spy.mockRestore();
     }
     assert.ok(reads > 1);
     // With an offset the second page would start one dock late and `d3` would keep its 4 slots.

@@ -1,6 +1,15 @@
-import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { ConflictError, ErrorDef, Field, defineNamespace, testResets } from '@leyyo/core';
+import {
+  ConflictError,
+  ErrorDef,
+  Field,
+  GatewayTimeoutError,
+  ServiceUnavailableError,
+  defineNamespace,
+  hub,
+  testResets,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
@@ -12,6 +21,7 @@ import {
   entityContext,
   EntityNotification,
   InboxNotificationChannel,
+  type InboxRecipient,
   NOTIFICATION_TOPIC,
   notifier,
   RecordNotFoundError,
@@ -194,6 +204,82 @@ describe('notifications of the record hooks', () => {
     testMatch.same(notifier.channels, ['inbox']);
   });
 
+  test('[entity-t1163] a message that may have gone is parked at its first failure, one that did not go is tried again', async () => {
+    const sends: string[] = [];
+    const failing = (name: string, failure: Error, isUncertain?: () => boolean): void => {
+      notifier.use({
+        name,
+        send: () => {
+          sends.push(name);
+          return Promise.reject(failure);
+        },
+        ...(isUncertain === undefined ? {} : { isUncertain }),
+      });
+    };
+    const smsOf = (outcome: string): Error =>
+      new ServiceUnavailableError('sms', { recipients: { [outcome]: 1 } });
+    failing('sms-unknown', smsOf('unknown'));
+    failing('sms-unsent', smsOf('unsent'));
+    failing('mail-timeout', new GatewayTimeoutError('mail'));
+    failing('own', new GatewayTimeoutError('own'), () => false);
+    // The token of the client took too long: no message left.
+    failing('mail-connect', new GatewayTimeoutError('mail', { op: 'connect' }));
+    const outbox = EntityOutbox.create()
+      .configure({ handlers: [notifier], maxAttempts: 3, retryMs: 1 })
+      .attach();
+    const col = recordStores.get().collection('outbox');
+    for (const channel of notifier.channels) {
+      const data: NotificationDelivery = {
+        id: `d-${channel}`,
+        notification: 'test.notify.OrderShipped',
+        channel,
+        recipient: { id: 'c-1' },
+        content: {},
+        entity: 'test.notify.Order',
+        createdAt: new Date().toISOString(),
+      };
+      const event = {
+        id: data.id,
+        topic: NOTIFICATION_TOPIC,
+        key: `notification:${data.id}`,
+        data,
+        dataVersion: 1,
+        createdAt: data.createdAt,
+        revision: 0,
+        seq: 0,
+      };
+      await col.insert(data.id, event);
+    }
+    for (let round = 0; round < 8; round++) {
+      await outbox.runOnce().catch(() => undefined);
+      await testTool.settle(10);
+    }
+    const countOf = (name: string): number => sends.filter((s) => s === name).length;
+    testMatch.same(notifier.channels.map(countOf), [1, 3, 1, 3, 3]);
+    testMatch.same(await outbox.stats(), { backlog: 0, parked: 5 });
+  });
+
+  test('[entity-t1164] from the hub, a message that may have gone ends its delivery: the broker does not send it again', async () => {
+    const need = vi.spyOn(hub, 'need').mockReturnValue(() => undefined);
+    onTestFinished(() => {
+      need.mockRestore();
+    });
+    let failure: Error = new GatewayTimeoutError('sms');
+    notifier.use({ name: 'sms', send: () => Promise.reject(failure) });
+    notifier.listen();
+    const take = need.mock.calls[0]?.[2] as (data: unknown) => Promise<void>;
+    const delivery = {
+      id: 'd-1',
+      notification: 'test.notify.OrderShipped',
+      channel: 'sms',
+      recipient: { id: 'c-1' },
+      content: {},
+    };
+    await take(delivery);
+    failure = new ServiceUnavailableError('sms');
+    await assert.rejects(take(delivery), ServiceUnavailableError);
+  });
+
   test('[entity-t965] the database inbox keeps a delivery once, lists a recipient newest first and marks read', async () => {
     const inbox = new InboxNotificationChannel();
     const delivery = (id: string, recipient: string, at: string): NotificationDelivery => ({
@@ -231,6 +317,34 @@ describe('notifications of the record hooks', () => {
     );
   });
 
+  test('[entity-t1133] ids of two kinds of recipients are two inboxes', async () => {
+    const inbox = new InboxNotificationChannel();
+    const send = (id: string, kind: string | undefined): Promise<void> =>
+      inbox.send({
+        id,
+        notification: 'test.notify.OrderShipped',
+        channel: 'inbox',
+        recipient: { id: '42', ...(kind === undefined ? {} : { kind }) },
+        content: {},
+        entity: 'test.notify.Order',
+        createdAt: '2026-12-25T10:00:00.000Z',
+      });
+    await send('k-user', 'user');
+    await send('k-customer', 'customer');
+    await send('k-none', undefined);
+    const user = { id: '42', kind: 'user' };
+    const idsOf = async (recipient: InboxRecipient): Promise<string[]> =>
+      (await inbox.list(recipient)).items.map((n) => n.id);
+    testMatch.same(await idsOf(user), ['k-user']);
+    testMatch.same(await idsOf({ id: '42', kind: 'customer' }), ['k-customer']);
+    testMatch.same(await idsOf('42'), ['k-none']);
+    assert.equal(await inbox.countUnread(user), 1);
+    await assert.rejects(inbox.markRead(user, 'k-customer'), RecordNotFoundError);
+    await assert.rejects(inbox.markRead('42', 'k-user'), RecordNotFoundError);
+    await inbox.markRead(user, 'k-user');
+    assert.equal(await inbox.countUnread(user), 0);
+  });
+
   test('[entity-t966] through the outbox relay without a broker, a shipped order lands in the inbox of each recipient', async () => {
     const inbox = new InboxNotificationChannel();
     const mail = new MemoryNotificationChannel('mail');
@@ -243,7 +357,7 @@ describe('notifications of the record hooks', () => {
     await orders.update(id, { status: 'shipped' });
     await drainOutbox(outbox);
     testMatch.same(
-      (await inbox.list('c-3')).items.map((n) => n.content),
+      (await inbox.list({ id: 'c-3', kind: 'customer' })).items.map((n) => n.content),
       [{ orderId: id }],
     );
     assert.equal((await inbox.list('shop')).pagination.total, 1);

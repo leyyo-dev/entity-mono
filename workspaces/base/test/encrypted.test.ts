@@ -411,6 +411,20 @@ class PatientRepo extends Repo<Patient> {
   }
 }
 
+@Entity('test.encrypted.MovingPatient', { isolation: ['tenant'] })
+class MovingPatient {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Encrypted({ acceptsClear: true })
+  iban?: string;
+  @Field('object | undefined')
+  @Encrypted({ acceptsClear: true })
+  card?: Iban;
+}
+
 describe('protecting stored clear values', () => {
   let patients: PatientRepo;
 
@@ -525,6 +539,99 @@ describe('protecting stored clear values', () => {
     for (const secret of ['TR-FOREIGN', '5500', foreign]) {
       assert.equal(text.includes(secret), false);
     }
+  });
+
+  test('[entity-t1121] a list leaves a value it cannot open out of its record and logs it; a read of that record still fails', async () => {
+    const clearId = await clear('Ada', { iban: 'TR-CLEAR' });
+    const movedId = await clear('Bob', { iban: unbound('iban', 't2').protect('"TR-FOREIGN"') });
+    const goodId = (await patients.insert({ name: 'Cem', iban: 'TR-C' })).id;
+    // Past the pause of a line about this field that an earlier test may have caused.
+    const later = performance.now() + 3_600_000;
+    const now = vi.spyOn(performance, 'now').mockReturnValue(later);
+    onTestFinished(() => {
+      now.mockRestore();
+    });
+    const lines = logger.$testCapture();
+    for (const select of [undefined, ['name', 'iban']]) {
+      const page = await patients.list({}, select === undefined ? {} : { select });
+      assert.equal(page.pagination.total, 3);
+      const byId = new Map(page.items.map((i) => [i.id, i]));
+      assert.equal(byId.get(goodId)?.iban, 'TR-C');
+      for (const [id, name] of [
+        [clearId, 'Ada'],
+        [movedId, 'Bob'],
+      ] as const) {
+        const item = byId.get(id);
+        assert.ok(item !== undefined);
+        assert.equal(item.name, name);
+        assert.equal('iban' in item, false);
+      }
+    }
+    const told = lines.filter(
+      (l) => l.message === 'encrypted fields cannot be read; they are left out',
+    );
+    assert.equal(told.length, 2, 'one line per page');
+    testMatch.same(
+      [...(told[0]?.fields as { ids: string[] }).ids].sort(),
+      [clearId, movedId].sort(),
+    );
+    const refused = lines.filter(
+      (l) =>
+        l.message === 'a stored value of an encrypted field is not encrypted; it cannot be read',
+    );
+    assert.equal(refused.length, 1, 'said once, not at every read');
+    assert.equal(JSON.stringify(lines).includes('TR-CLEAR'), false);
+    for (const id of [clearId, movedId]) {
+      assert.ok(
+        (await testTool.rejectionOf(patients.get(id))) instanceof ProtectedPayloadInvalidError,
+      );
+    }
+  });
+
+  test('[entity-t1122] with acceptsClear a clear value is read, listed, updated and counted, and never cached; a payload of another record is still refused', async () => {
+    const moving = repoOf(MovingPatient, { collection: 'moving', cache: 'main' });
+    const storedOf = (id: string): Record<string, unknown> => {
+      const found = [...store.docs('moving').values()].find((d) => d.value['id'] === id)?.value;
+      assert.ok(found !== undefined);
+      return found;
+    };
+    const id = String((await moving.insert({ name: 'Ada' }))['id']);
+    const other = String((await moving.insert({ name: 'Bob', iban: 'TR-B' }))['id']);
+    Object.assign(storedOf(id), { iban: 'TR-CLEAR', card: { country: 'TR', number: '4111' } });
+    await moving.clearCache();
+    const lines = logger.$testCapture();
+    testMatch.like(await moving.get(id), {
+      iban: 'TR-CLEAR',
+      card: { country: 'TR', number: '4111' },
+    });
+    assert.equal((await moving.list({})).items.length, 2);
+    const warned = lines.filter(
+      (l) => l.message === 'clear values of an encrypted field are accepted, unauthenticated',
+    );
+    testMatch.same(warned.map((l) => (l.fields as { field: string; count: number }).field).sort(), [
+      'card',
+      'iban',
+    ]);
+    assert.equal(JSON.stringify(lines).includes('TR-CLEAR'), false);
+    // The cache holds no clear value: a change of the store behind it is seen at once.
+    storedOf(id)['iban'] = 'TR-CLEAR-2';
+    assert.equal((await moving.get(id))['iban'], 'TR-CLEAR-2');
+
+    await moving.update(id, { name: 'Ada L.' });
+    assert.notEqual(storedOf(id)['iban'], 'TR-CLEAR-2', 'a write encrypts');
+    assert.equal((await moving.get(id))['iban'], 'TR-CLEAR-2');
+
+    storedOf(id)['iban'] = storedOf(other)['iban'];
+    await moving.clearCache();
+    assert.ok((await testTool.rejectionOf(moving.get(id))) instanceof ProtectedPayloadInvalidError);
+    new EntityRepoHost().check();
+    const start = lines.filter(
+      (l) => l.message === 'encrypted fields accept clear values (acceptsClear)',
+    );
+    testMatch.same(
+      start.map((l) => (l.fields as { entity: string }).entity),
+      ['test.encrypted.MovingPatient'],
+    );
   });
 
   test('[entity-t912] each record changed leaves a system record-updated without fields; no hook runs', async () => {
@@ -911,6 +1018,47 @@ describe('searchable encrypted fields', () => {
     testMatch.same(
       await idsOf([{ name: 'email', op: 'eq', values: ['ada@velo.example'] }]),
       [ada, bob].sort(),
+    );
+    assert.equal(await members.encryptStored(), 0, 'a second run finds nothing');
+  });
+
+  test('[entity-t1123] encryptStored goes on past a field it cannot open: the other fields of the record and the records after it are protected and indexed', async () => {
+    const ids: string[] = [];
+    for (const name of ['Ada', 'Bob', 'Cem']) {
+      ids.push(
+        String((await members.insert({ name, email: `${name}@velo.example`, phone: '555' }))['id']),
+      );
+    }
+    ids.sort();
+    const [first = '', second = '', third = ''] = ids;
+    const email = (await members.get(first))['email'];
+    // The first record holds a phone of another record, the second one of a revoked key.
+    const phone = stored(second)['phone'];
+    const old = keyRing.defaultKey;
+    assert.ok(old !== undefined);
+    await keyRing.create({ activatesAt: new Date() });
+    for (const id of ids) {
+      await members.update(id, { name: 'New' });
+    }
+    await keyRing.revoke(old.id);
+    stored(first)['phone'] = stored(third)['phone'];
+    stored(second)['phone'] = phone;
+    for (const id of ids) {
+      Reflect.deleteProperty(stored(id), '_blind');
+    }
+    await members.clearCache();
+    const lines = logger.$testCapture();
+    assert.equal(await members.encryptStored(), 3);
+    testMatch.same(await idsOf([{ name: 'email', op: 'eq', values: [String(email)] }]), [first]);
+    testMatch.same(
+      lines
+        .filter(
+          (l) =>
+            l.message ===
+            'an encrypted field keeps a value of the form of a payload it cannot open',
+        )
+        .map((l) => (l.fields as { id: string }).id),
+      [first],
     );
     assert.equal(await members.encryptStored(), 0, 'a second run finds nothing');
   });

@@ -60,6 +60,14 @@ export interface NotificationChannel {
    * delivery may come twice, and a channel that can tell sends it once (by `delivery.id`).
    */
   send(delivery: NotificationDelivery): Promise<void>;
+  /**
+   * Whether a delivery that `send` rejected with `error` may have reached the recipient all the
+   * same: such a one is parked, never sent again by itself (`NotificationUncertainError`). Without
+   * it the notifier decides: the counts of an SMS (`params.recipients` of `@leyyo/sms`) when the
+   * error has them, else a timeout (504) may have gone. A channel that sends a delivery once
+   * whatever comes (by its id) answers `false`.
+   */
+  isUncertain?(error: unknown): boolean;
 }
 
 /**

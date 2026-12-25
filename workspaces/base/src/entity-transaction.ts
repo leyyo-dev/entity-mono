@@ -27,6 +27,19 @@ export interface EntityTransactionOptions {
 }
 
 /**
+ * What a write leaves for after its commit. The cache clears of a commit all run before its first
+ * hook, so a slow hook never holds one back.
+ * @internal
+ */
+interface CommitWork {
+  /** `clear` for the cache work, `hook` for the `after*` hooks. */
+  readonly kind: 'clear' | 'hook';
+  /** Runs in the turn of the commit, before anything else of it and before the caller goes on. */
+  readonly begin?: () => void;
+  run(): Promise<void>;
+}
+
+/**
  * One try of a transaction of `repositories.transaction`, as the repositories see it.
  * @internal
  */
@@ -42,8 +55,11 @@ export interface EntityUnit {
   assertOpen(entity: string): void;
   /** Keeps the error of a write that failed: the transaction rolls back with it. */
   fail(error: unknown): void;
-  /** Runs the work once the transaction committed, in the order given; never after a rollback. */
-  afterCommit(work: () => Promise<void>): void;
+  /**
+   * Runs the work once the transaction committed, the clears first, each kind in the order given;
+   * never after a rollback.
+   */
+  afterCommit(work: CommitWork): void;
   /**
    * Takes a way to name an error the store reports only at its commit (a unique key a buffered
    * write claimed): the first answer other than `undefined` replaces the error.
@@ -66,17 +82,41 @@ export interface EntityTransactions {
    */
   run<R>(store: RecordStore, work: () => Promise<R>): Promise<R>;
   /**
+   * Whether the running call is inside an open transaction of the store's database that its reads
+   * and writes join on their own (`@Transactional`, `transaction` of `@leyyo/sql`;
+   * `RecordStore.isInTransaction`): what it reads may roll back, so no cache keeps it, and a write
+   * that failed is not tried again there.
+   */
+  isJoined(store: RecordStore): boolean;
+  /**
+   * Runs the work once the writes the call made on the store so far are committed: after the
+   * transaction of the call (`repositories.transaction`), or after the open transaction of the
+   * database (`isJoined`), and never after a rollback; else now, awaited. Of one commit the
+   * clears run first, then the hooks, each in the order given.
+   */
+  afterCommit(store: RecordStore, work: CommitWork): Promise<void>;
+  /**
    * The error of a write of `entity` on `store` inside a transaction of another store.
    * @throws {DeveloperError} `leyyo.entity.transaction.other-store`, always.
    */
   refuseStore(unit: EntityUnit, store: RecordStore, entity?: string): never;
 }
 
+/**
+ * What a record store says of the transactions it joins; a `@leyyo/record` before 2026-12-25 has
+ * none of it.
+ */
+interface JoiningStore {
+  readonly isInTransaction?: boolean;
+  afterCommit?(work: () => void): void;
+}
+
 /** One try of a transaction: a store may run the work again (a transient conflict). */
 class EntityUnitImpl implements EntityUnit {
   readonly store: RecordStore;
   readonly tx: StoreTransaction;
-  private readonly _after: (() => Promise<void>)[] = [];
+  /** What the writes left for after the commit, in their order. */
+  readonly works: CommitWork[] = [];
   private readonly _maps: ((error: unknown) => unknown)[] = [];
   private _failure: { readonly error: unknown } | undefined;
   private _isEnded = false;
@@ -108,8 +148,8 @@ class EntityUnitImpl implements EntityUnit {
     this._failure ??= { error };
   }
 
-  afterCommit(work: () => Promise<void>): void {
-    this._after.push(work);
+  afterCommit(work: CommitWork): void {
+    this.works.push(work);
   }
 
   onCommitError(map: (error: unknown) => unknown): void {
@@ -134,26 +174,82 @@ class EntityUnitImpl implements EntityUnit {
     }
     return error;
   }
+}
 
-  /** Runs what the writes left for after the commit; a failure is logged, the writes stay. */
-  async committed(): Promise<void> {
-    for (const work of this._after) {
-      try {
-        await work();
-      } catch (e) {
-        log.error('a step after the commit of a transaction failed; the writes stay', e, {
-          store: this.store.name,
-        });
-      }
+/** Runs what follows a commit, the clears first; a failure is logged, the writes stay. */
+async function runCommitted(store: RecordStore, works: readonly CommitWork[]): Promise<void> {
+  const clears = works.filter((w) => w.kind === 'clear');
+  const hooks = works.filter((w) => w.kind === 'hook');
+  for (const work of [...clears, ...hooks]) {
+    try {
+      await work.run();
+    } catch (e) {
+      log.error('a step after the commit of a transaction failed; the writes stay', e, {
+        store: store.name,
+      });
     }
   }
 }
 
 class EntityTransactionsImpl implements EntityTransactions {
   private readonly _running = new AsyncLocalStorage<EntityUnitImpl>();
+  /** The work of the commit whose callbacks run now (they run in one turn), in their order. */
+  private _batch: CommitWork[] | undefined;
 
   current(): EntityUnit | undefined {
     return this._running.getStore();
+  }
+
+  isJoined(store: RecordStore): boolean {
+    return (store as JoiningStore).isInTransaction === true;
+  }
+
+  async afterCommit(store: RecordStore, work: CommitWork): Promise<void> {
+    const unit = this._running.getStore();
+    if (unit?.store === store) {
+      unit.afterCommit(work);
+      return;
+    }
+    if (!this._putOff(store, [work])) {
+      work.begin?.();
+      await work.run();
+    }
+  }
+
+  /**
+   * Puts the works off to the commit of the open transaction of the database; `false` when the
+   * call is in none, so they are due now.
+   */
+  private _putOff(store: RecordStore, works: readonly CommitWork[]): boolean {
+    const joining = store as JoiningStore;
+    if (joining.isInTransaction !== true || joining.afterCommit === undefined) {
+      return false;
+    }
+    const inCall = AsyncLocalStorage.snapshot();
+    joining.afterCommit(() => {
+      for (const work of works) {
+        inCall(() => work.begin?.());
+      }
+      this._later(
+        store,
+        works.map((w) => ({ kind: w.kind, run: () => inCall(() => w.run()) })),
+      );
+    });
+    return true;
+  }
+
+  /** Runs the works of one commit one after the other, from the end of the turn of the commit on. */
+  private _later(store: RecordStore, works: readonly CommitWork[]): void {
+    if (this._batch !== undefined) {
+      this._batch.push(...works);
+      return;
+    }
+    const batch = [...works];
+    this._batch = batch;
+    queueMicrotask(() => {
+      this._batch = undefined;
+      void runCommitted(store, batch);
+    });
   }
 
   async run<R>(store: RecordStore, work: () => Promise<R>): Promise<R> {
@@ -199,7 +295,14 @@ class EntityTransactionsImpl implements EntityTransactions {
     } catch (e) {
       throw tries.at(-1)?.named(e) ?? e;
     }
-    await tries.at(-1)?.committed();
+    // Awaited, unless the transaction joined an open one of the database: then after its commit.
+    const works = tries.at(-1)?.works ?? [];
+    if (!this._putOff(store, works)) {
+      for (const done of works) {
+        done.begin?.();
+      }
+      await runCommitted(store, works);
+    }
     return result;
   }
 

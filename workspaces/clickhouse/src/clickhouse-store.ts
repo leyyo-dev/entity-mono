@@ -4,6 +4,7 @@ import { ColumnarClickhouse } from '@leyyo/columnar-clickhouse';
 import {
   RecordStoreSetup,
   PooledRecordStore,
+  type RecordStore,
   StoreChangedError,
   StoreCollection,
   StoreExistsError,
@@ -66,6 +67,8 @@ const OWN_COLUMNS: ReadonlySet<string> = new Set(['key', 'value', 'cas', 'is_del
 
 /** The CAS of the last write of the process, so CAS values only grow. */
 let lastCas = 0;
+/** The last version of a mirrored state (`versionOf`). */
+let lastVersion = 0;
 
 /**
  * A new CAS: microseconds since the epoch, above the last one. It is also the version of the row
@@ -74,6 +77,16 @@ let lastCas = 0;
 function newCas(): number {
   lastCas = Math.max(Date.now() * 1000, lastCas + 1);
   return lastCas;
+}
+
+/**
+ * A version for a state about to be read from another store, by the clock of that store
+ * (`RecordStore.now()`), which every pod shares: above every one this process took before.
+ * @internal
+ */
+export async function versionOf(source: RecordStore): Promise<number> {
+  lastVersion = Math.max((await source.now()) * 1000, lastVersion + 1);
+  return lastVersion;
 }
 
 /**
@@ -442,9 +455,23 @@ export class ClickhouseStoreCollection extends StoreCollection<string> {
     return found;
   }
 
+  /**
+   * Writes the state of a record another store owns, `undefined` when it is gone there, as of
+   * `version`: a `versionOf(source)` taken before the state was read. The row with the
+   * highest version counts, so a state read earlier never hides one read later, in whatever order
+   * they are written. A record that is gone gets its row also when there is no row to hide yet.
+   */
+  async mirror(key: string, value: StoreValue | undefined, version: number): Promise<void> {
+    await this._write(key, value ?? {}, value === undefined, version);
+  }
+
   /** Adds the row of a write (or of a removal); its CAS. */
-  private async _write(key: string, value: StoreValue, isDeleted = false): Promise<string> {
-    const cas = newCas();
+  private async _write(
+    key: string,
+    value: StoreValue,
+    isDeleted = false,
+    cas = newCas(),
+  ): Promise<string> {
     await this._store.mapped({ collection: this.name, key, op: 'write' }, () =>
       this._store.native.insert(this.name, [
         { key, value: JSON.stringify(value), cas, is_deleted: isDeleted ? 1 : 0 },

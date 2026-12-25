@@ -285,4 +285,10 @@ export interface OutboxHandler {
    * reads it keeps a path without it. A handler that needs none declares two parameters.
    */
   handle(topic: string, data: OutboxEvent['data'], meta?: OutboxEventMeta): Promise<void>;
+  /**
+   * Whether it does anything with the events of a topic; without it, it acts on every topic. The
+   * relay holds the events, without a try, only when every handler that acts on the topic is
+   * unavailable, so a handler that skips a topic says so here.
+   */
+  handles?(topic: string): boolean;
 }

@@ -36,6 +36,15 @@ class TokenItem {
   rank?: number;
 }
 
+@Entity('test.page-token.Mixed', { mode: 'current' })
+class MixedItem {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('unknown')
+  @Sortable()
+  rank?: unknown;
+}
+
 let items: Repo<TokenItem>;
 /** The groups and prices, with ties on both, so the id decides between equal keys. */
 const ROWS: readonly [string, number][] = [
@@ -218,13 +227,59 @@ describe('lists by page token', () => {
     );
   });
 
-  test('[entity-t932] a record without a value in a sort key answers more without a token', async () => {
+  test('[entity-t932] a record without a value in a sort key gives a token too, and the pages go on', async () => {
     const sorted: FilterRequest = { orderBy: [{ name: 'rank', direction: 'asc' }] };
     const page = await items.list(sorted, { limit: 2, shouldCount: false, isConsistent: true });
-    testMatch.same(page.pagination, { limit: 2, offset: 0, more: true });
-    // Counted, it gives the total and no token either.
-    const counted = await items.list(sorted, { limit: 2, isConsistent: true });
-    testMatch.same(counted.pagination, { limit: 2, offset: 0, total: ROWS.length });
+    assert.equal(page.pagination.more, true);
+    assert.ok(page.pagination.nextPageToken !== undefined);
+    const all = await items.list(sorted, { limit: 100, isConsistent: true });
+    for (const isCounted of [false, true]) {
+      testMatch.same(
+        (await walk(sorted, 2, isCounted)).flat(),
+        all.items.map((d) => d.id),
+      );
+    }
+  });
+
+  test('[entity-t1126] pages go on past null, missing and boolean sort keys, up and down, and end', async () => {
+    const mixed = repoOf(MixedItem, { collection: 'page_token_mixed', ids: 'given' });
+    const values: unknown[] = [null, 2, undefined, true, null, 1, undefined, false, null];
+    for (const [at, rank] of values.entries()) {
+      await mixed.insert({ id: `m${String(at)}`, ...(rank === undefined ? {} : { rank }) });
+    }
+    for (const direction of ['asc', 'desc'] as const) {
+      const request: FilterRequest = { orderBy: [{ name: 'rank', direction }] };
+      const all = (await mixed.list(request, { limit: 100, isConsistent: true })).items;
+      assert.equal(all.length, values.length);
+      const got: unknown[] = [];
+      let pageToken: string | undefined;
+      do {
+        const page = await mixed.list(request, {
+          limit: 2,
+          isConsistent: true,
+          shouldCount: false,
+          ...(pageToken === undefined ? {} : { pageToken }),
+        });
+        got.push(...page.items.map((d) => d['id']));
+        pageToken = page.pagination.nextPageToken;
+        assert.equal(page.pagination.more, pageToken !== undefined);
+      } while (pageToken !== undefined && got.length <= values.length);
+      testMatch.same(
+        got,
+        all.map((d) => d['id']),
+      );
+    }
+  });
+
+  test('[entity-t1127] a token without the key of its record, as an earlier version wrote it, is refused', async () => {
+    const token = await firstToken(MIXED);
+    const old = JSON.parse(Buffer.from(token, 'base64url').toString('utf8')) as Record<
+      string,
+      unknown
+    >;
+    assert.ok(Reflect.deleteProperty(old, 'r') && old['k'] !== undefined);
+    const pageToken = Buffer.from(JSON.stringify(old), 'utf8').toString('base64url');
+    await assert.rejects(items.list(MIXED, { limit: 2, pageToken }), InvalidPageTokenError);
   });
 
   test('[entity-t933] a page token holds the sort, the shape of the filters and the keys of the last record', async () => {

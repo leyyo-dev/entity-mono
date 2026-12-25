@@ -1,6 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { container, DeveloperError, Field, token } from '@leyyo/core';
+import { container, DeveloperError, Field, Pii, Secret, token } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { columnars } from '@leyyo/columnar';
 import { ColumnarClickhouse, type ColumnarClickhouseOptions } from '@leyyo/columnar-clickhouse';
@@ -16,7 +16,7 @@ import {
   recordFeeds,
   repositories,
 } from '@leyyo/entity';
-import { recordStores } from '@leyyo/record';
+import { recordStores, type StoreValue } from '@leyyo/record';
 import { drainOutbox, repoOf } from '@leyyo/entity/testing';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
@@ -28,6 +28,7 @@ import {
   ClickhouseEntityMirror,
   ClickhouseRecordStore,
   clickhouseColumns,
+  type ClickhouseEntityMirrorOptions,
 } from '@leyyo/entity-clickhouse';
 import { EntityOutbox } from '@leyyo/entity/outbox';
 import type { Outbox } from '@leyyo/outbox';
@@ -95,6 +96,20 @@ class Sale {
   note?: string;
 }
 
+@Entity('test.clickhouse.Visit', { isolation: ['tenant'], mode: 'current' })
+class Visit {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  place!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Pii()
+  email?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  pin?: string;
+}
+
 describe('setup without a server', () => {
   afterEach(() => {
     recordStores.$testReset();
@@ -157,7 +172,7 @@ describe('setup without a server', () => {
     const copied: string[] = [];
     const store = ClickhouseRecordStore.create('fake').attach();
     const table = store.collection('readings');
-    table.upsert = async (key) => {
+    table.mirror = async (key) => {
       copied.push(key);
       if (copied.length === 1) {
         // Another pod removes a record of the first batch while the copy is on it.
@@ -174,6 +189,101 @@ describe('setup without a server', () => {
       repositories.$testReset();
       entityContext.$testReset();
     }
+  });
+
+  /** A fake table that keeps the row with the highest version of a key, as ClickHouse does. */
+  const fakeTable = (): {
+    rows: Map<string, { value: StoreValue | undefined; version: number }>;
+    mirrorOf: (options?: Partial<ClickhouseEntityMirrorOptions>) => ClickhouseEntityMirror;
+    hold: { before?: () => Promise<void> };
+  } => {
+    const rows = new Map<string, { value: StoreValue | undefined; version: number }>();
+    const hold: { before?: () => Promise<void> } = {};
+    const target = ClickhouseRecordStore.create('fake').attach();
+    const table = target.collection('any');
+    table.mirror = async (key, value, version) => {
+      const { before } = hold;
+      delete hold.before;
+      await before?.();
+      if ((rows.get(key)?.version ?? 0) < version) {
+        rows.set(key, { value, version });
+      }
+    };
+    target.collection = () => table;
+    onTestFinished(() => {
+      repositories.$testReset();
+      entityContext.$testReset();
+    });
+    return {
+      rows,
+      hold,
+      mirrorOf: (options = {}) => new ClickhouseEntityMirror({ store: 'fake', ...options }),
+    };
+  };
+
+  test('[entity-t1143] a state read before a write never hides the one read after it, in whatever order they arrive; a removed record stays removed', async () => {
+    await MemoryRecordStore.create().attach().connect();
+    entityContext.use({ user: () => 'arjun-mehta' });
+    const readings = repoOf(Reading, { collection: 'readings', ids: 'given' });
+    const { rows, hold, mirrorOf } = fakeTable();
+    const mirror = mirrorOf({ entities: [Reading] });
+    const written = (id: string): Promise<void> =>
+      mirror.handle('entity.record-written', {
+        entity: 'test.clickhouse.Reading',
+        id,
+        revision: 2,
+      });
+    await readings.insert({ id: 'r1', percent: 10 });
+    // The copy of the old state is on its way while the record changes and its event is handled.
+    hold.before = async () => {
+      await readings.update('r1', { percent: 20 });
+      await written('r1');
+    };
+    await mirror.copyAll(Reading);
+    assert.equal(rows.get('r1')?.value?.['percent'], 20);
+    hold.before = async () => {
+      await readings.remove('r1');
+      await written('r1');
+    };
+    await mirror.copyAll(Reading);
+    assert.equal(rows.get('r1')?.value, undefined);
+    assert.ok(rows.has('r1'));
+  });
+
+  test('[entity-t1144] an event names the stored record by its isolation; one without it is refused', async () => {
+    await MemoryRecordStore.create().attach().connect();
+    entityContext.use({ isolation: { tenant: () => 't1' } });
+    const visits = repoOf(Visit, { collection: 'visits', ids: 'given' });
+    await visits.insert({ id: 'v1', place: 'Izmir', email: 'ada@velo.example', pin: '1234' });
+    const { rows, mirrorOf } = fakeTable();
+    const mirror = mirrorOf({ entities: [Visit] });
+    const event = { entity: 'test.clickhouse.Visit', id: 'v1', revision: 1 };
+    await mirror.handle('entity.record-written', { ...event, isolation: { tenant: 't1' } });
+    const [stored] = await recordStores.get().collection('visits').find({ isConsistent: true });
+    testMatch.same([...rows.keys()], [stored?.key]);
+    await assert.rejects(mirror.handle('entity.record-written', event), DeveloperError);
+    assert.equal(rows.size, 1);
+  });
+
+  test('[entity-t1145] private fields and the ACL stay out of the copy, unless they are named', async () => {
+    await MemoryRecordStore.create().attach().connect();
+    entityContext.use({ isolation: { tenant: () => 't1' } });
+    const visits = repoOf(Visit, { collection: 'visits', ids: 'given' });
+    await visits.insert({ id: 'v1', place: 'Izmir', email: 'ada@velo.example', pin: '1234' });
+    await visits.setInternal('v1', '_auth', { allowTokens: ['ro.editor~us.ada'] });
+    const { rows, mirrorOf } = fakeTable();
+    const copied = async (options: Partial<ClickhouseEntityMirrorOptions>): Promise<string[]> => {
+      rows.clear();
+      await mirrorOf({ entities: [Visit], ...options }).copyAll(Visit);
+      const [row] = rows.values();
+      return ['place', 'email', 'pin', '_auth'].filter((n) => row?.value?.[n] !== undefined);
+    };
+    testMatch.same(await copied({}), ['place']);
+    testMatch.same(await copied({ includePrivate: ['test.clickhouse.Visit.email', '_auth'] }), [
+      'place',
+      'email',
+      '_auth',
+    ]);
   });
 
   test('[entity-t425] a transaction is refused', async () => {
@@ -365,6 +475,23 @@ describe.skipIf(!isSet)('mirror: change data capture through the outbox', () => 
         ['t1::s2', '2'],
       ],
     );
+  }, 60_000);
+
+  test('[entity-t1146] the row with the later version counts, whatever order they are written in; a tombstone without a row too', async () => {
+    const target = recordStores.get('analytics') as ClickhouseRecordStore;
+    const states = target.collection(`${table}_states`);
+    await states.ensureCollection();
+    try {
+      const early = Date.now() * 1000;
+      await states.mirror('k1', { id: 'k1', n: 2 }, early + 2);
+      await states.mirror('k1', { id: 'k1', n: 1 }, early + 1);
+      assert.equal((await states.get('k1'))?.value['n'], 2);
+      await states.mirror('k2', undefined, early + 2);
+      await states.mirror('k2', { id: 'k2', n: 1 }, early + 1);
+      assert.equal(await states.get('k2'), undefined);
+    } finally {
+      await database.execute(`DROP TABLE IF EXISTS ${states.table}`);
+    }
   }, 60_000);
 
   test('[entity-t433] a mirror into a store of another kind is a developer error', async () => {

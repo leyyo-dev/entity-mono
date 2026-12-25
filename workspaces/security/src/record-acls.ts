@@ -1,4 +1,4 @@
-import { backgroundWork, config, DeveloperError, logger, tasks } from '@leyyo/core';
+import { backgroundWork, config, DeveloperError, logger, MultipleError, tasks } from '@leyyo/core';
 import {
   queryFilters,
   repositories,
@@ -153,7 +153,10 @@ export interface RecordAcls {
   /**
    * Finishes every move left `isMoving` in the repositories of the application (a stopped process,
    * a subtree larger than the call rewrites); answers how many it finished. Safe to run at any
-   * time and on several pods: the records below are made again from their parents.
+   * time and on several pods: the records below are made again from their parents. A move that
+   * cannot be finished (a record of it cannot be read) keeps no other from it: it stays
+   * `isMoving`, is logged, and its error is thrown once every other move is finished.
+   * @throws {MultipleError} for several moves that could not be finished; one throws its own error.
    */
   resume(): Promise<number>;
 }
@@ -191,6 +194,11 @@ class RecordAclsImpl implements RecordAcls {
 
   async resume(): Promise<number> {
     let count = 0;
+    const errors: unknown[] = [];
+    // A moving record that cannot be read is left out of its page, logged by the repository.
+    const onUnreadable = (e: unknown): void => {
+      errors.push(e);
+    };
     for (const repo of repositories.list()) {
       if (recordTree.descendantsOf(repo.cls).length === 0) {
         continue;
@@ -203,14 +211,26 @@ class RecordAclsImpl implements RecordAcls {
       do {
         const token = pageToken;
         const moving = await queryFilters.without('record ACL: unfinished moves', () =>
-          this._page(repo, where, token),
+          this._page(repo, where, token, onUnreadable),
         );
         for (const record of moving.items) {
-          await this._finish(repo, String(record['id']));
-          count++;
+          const id = String(record['id']);
+          try {
+            await this._finish(repo, id);
+            count++;
+          } catch (e) {
+            log.error('a move could not be finished; the next resume tries it again', e, {
+              record: recordRefs.of(repo, id),
+            });
+            errors.push(e);
+          }
         }
         pageToken = moving.next;
       } while (pageToken !== undefined);
+    }
+    if (errors.length > 0) {
+      log.warn('some moves of record ACLs are not finished', { count, failed: errors.length });
+      throw errors.length === 1 ? errors[0] : MultipleError.of(errors);
     }
     return count;
   }
@@ -282,7 +302,8 @@ class RecordAclsImpl implements RecordAcls {
     const max = config.get(RecordAclConfig).moveSyncMax;
     const record = recordRefs.of(repo, id);
     const below = await queryFilters.without('record ACL: records below a moved record', () =>
-      this._below(repo, record, max + 1),
+      // One that cannot be read is logged and fails the move below, after the others.
+      this._below(repo, record, max + 1, () => undefined),
     );
     if (below.length <= max) {
       await this._finish(repo, id);
@@ -314,7 +335,11 @@ class RecordAclsImpl implements RecordAcls {
     });
   }
 
-  /** One pass over the records below; whether it wrote or met a newer revision. */
+  /**
+   * One pass over the records below; whether it wrote or met a newer revision. One that cannot be
+   * read keeps no other from its new lineage; once nothing else changes, its error is thrown, so
+   * the move stays unfinished.
+   */
   private async _pass(repo: Repo, id: string): Promise<boolean> {
     const top = (await this._read(repo, id)).acl;
     if (top === undefined) {
@@ -322,9 +347,11 @@ class RecordAclsImpl implements RecordAcls {
     }
     const record = recordRefs.of(repo, id);
     const acls = new Map<string, RecordAcl>([[record, top]]);
-    const below = (await this._below(repo, record, Number.POSITIVE_INFINITY)).sort(
-      (a, b) => a.acl.lineage.length - b.acl.lineage.length,
-    );
+    const unreadable: unknown[] = [];
+    const found = await this._below(repo, record, Number.POSITIVE_INFINITY, (e) => {
+      unreadable.push(e);
+    });
+    const below = found.sort((a, b) => a.acl.lineage.length - b.acl.lineage.length);
     let isChanged = false;
     for (const item of below) {
       const ref = recordRefs.of(item.repo, item.id);
@@ -364,6 +391,8 @@ class RecordAclsImpl implements RecordAcls {
     }
     if (isChanged) {
       recordParents.forget();
+    } else if (unreadable.length > 0) {
+      throw unreadable[0];
     }
     return isChanged;
   }
@@ -399,17 +428,20 @@ class RecordAclsImpl implements RecordAcls {
    * `isMoving`; with an offset each record that leaves the pages read pulls the later ones forward
    * and one of them is passed, which would keep its old lineage, so the allows of its old parents.
    * A page is as long as the list answers (its own most, below `PAGE`), so the token, not the
-   * length of a page, says whether more follow.
+   * length of a page, says whether more follow. A record that cannot be read is left out and its
+   * error given to `onUnreadable`: the caller fails with it at its end.
    */
   private async _page(
     repo: Repo,
     where: InternalCondition[],
     pageToken: string | undefined,
+    onUnreadable: (error: unknown) => void,
   ): Promise<{ items: Record<string, unknown>[]; next: string | undefined }> {
     const page = await repo.listInternal(where, {
       limit: PAGE,
       isConsistent: true,
       shouldCount: false,
+      onUnreadable,
       ...(pageToken === undefined ? {} : { pageToken }),
     });
     return {
@@ -419,7 +451,12 @@ class RecordAclsImpl implements RecordAcls {
   }
 
   /** The records below `record` in every class that may be below the repository's, at most `max`. */
-  private async _below(repo: Repo, record: string, max: number): Promise<Below[]> {
+  private async _below(
+    repo: Repo,
+    record: string,
+    max: number,
+    onUnreadable: (error: unknown) => void,
+  ): Promise<Below[]> {
     const out: Below[] = [];
     for (const cls of recordTree.descendantsOf(repo.cls)) {
       const below = repositories.find(cls);
@@ -431,7 +468,7 @@ class RecordAclsImpl implements RecordAcls {
       ];
       let pageToken: string | undefined;
       do {
-        const page = await this._page(below, where, pageToken);
+        const page = await this._page(below, where, pageToken, onUnreadable);
         for (const item of page.items) {
           const acl = item[RECORD_ACL_FIELD] as RecordAcl | undefined;
           const revision = item['_revision'];

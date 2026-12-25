@@ -198,6 +198,27 @@ describe('schema', () => {
   });
 });
 
+/** The record fields a resolver class got, by the names of its methods. */
+const recordFieldsOf = (cls: { prototype: unknown }): string[] => {
+  const names: string[] = [];
+  let at = cls.prototype as object | null;
+  while (at !== null && at !== Object.prototype) {
+    names.push(...Object.getOwnPropertyNames(at).filter((n) => n.endsWith('Record')));
+    at = Object.getPrototypeOf(at) as object | null;
+  }
+  return names.sort();
+};
+
+describe('record fields', () => {
+  test('[entity-t1142] every relation gets one by default; records takes none or the named ones', () => {
+    testMatch.same(recordFieldsOf(EntityResolver(Product)), ['countryRecord', 'marketsRecord']);
+    testMatch.same(recordFieldsOf(EntityResolver(Product, { records: false })), []);
+    testMatch.same(recordFieldsOf(EntityResolver(Product, { records: ['markets'] })), [
+      'marketsRecord',
+    ]);
+  });
+});
+
 describe('operations', () => {
   test('[entity-t441] creates, reads, patches, clones and removes a record', async () => {
     const created = await run(
