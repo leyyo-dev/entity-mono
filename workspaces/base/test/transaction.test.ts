@@ -12,7 +12,6 @@ import {
   entityNames,
   entitySchema,
   Filterable,
-  InHistory,
   RecordNotFoundError,
   Relation,
   Repo,
@@ -38,10 +37,8 @@ class Order {
   code?: string;
   @Field('leyyo.core.PlainText')
   @Filterable()
-  @InHistory()
   status!: string;
   @Field('number')
-  @InHistory()
   total!: number;
 }
 

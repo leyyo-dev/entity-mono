@@ -13,7 +13,7 @@ import {
   Enum,
   Filterable,
   FilterFieldError,
-  InHistory,
+  IgnoreHistory,
   InLookup,
   InvalidFilterError,
   queryFilters,
@@ -53,7 +53,7 @@ class Product {
   status!: { id: string };
   /** An entity field, but neither filterable nor in the lookup or the ref: others never read it. */
   @Field('leyyo.core.PlainText | undefined')
-  @InHistory()
+  @IgnoreHistory()
   cost?: string;
 }
 

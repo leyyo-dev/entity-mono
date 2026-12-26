@@ -20,6 +20,7 @@ import {
 } from './decorators.ts';
 import { LookupKeyItems, type LookupKey } from '@leyyo/entity-types';
 import { encryptedFields } from './encrypted-fields.ts';
+import { SYSTEM_FIELDS } from './system-fields.ts';
 import type { DerivedWhen } from './derived-when.ts';
 import type { FilterCondition, ReportFn } from '@leyyo/entity-types';
 import type { SearchLevel, UnitKind } from '@leyyo/entity-types';
@@ -40,7 +41,8 @@ export interface FieldFlags {
   /** In the filter row of its list by default (`@Filterable({ isFavorite: true })`). */
   readonly isFavoriteFilter: boolean;
   readonly isSortable: boolean;
-  readonly isInHistory: boolean;
+  /** Its values stay out of the lifecycle events (`@IgnoreHistory`). */
+  readonly isHistoryIgnored: boolean;
   /** Its value goes in every lifecycle event (`@InEvent`). */
   readonly isInEvent: boolean;
   /** Sent by a list that names no fields (`@InList`). */
@@ -238,7 +240,7 @@ export type RefShape = Readonly<Record<string, RefNode>>;
 const FLAG_DEFS = {
   isFilterable: defs.filterable,
   isSortable: defs.sortable,
-  isInHistory: defs.inHistory,
+  isHistoryIgnored: defs.ignoreHistory,
   isInEvent: defs.inEvent,
   isInList: defs.inList,
   isClonable: defs.clonable,
@@ -246,12 +248,6 @@ const FLAG_DEFS = {
   isImmutable: defs.immutable,
   isEncrypted: defs.encrypted,
 } as const;
-
-/**
- * Fields the repository writes. They are never relations or enums of the entity, so no source
- * change ever rewrites them; isolation fields stay `{ id }` as written.
- */
-const SYSTEM_FIELDS = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
 
 /** Nesting deeper than this is allowed but warned about. */
 const DEEP = 3;

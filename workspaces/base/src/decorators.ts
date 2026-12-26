@@ -527,7 +527,7 @@ export interface FilterableOptions {
 
 const filterableDef = fieldDef<FilterableOptions | undefined>('Filterable');
 const sortableDef = fieldDef<undefined>('Sortable');
-const inHistoryDef = fieldDef<undefined>('InHistory');
+const ignoreHistoryDef = fieldDef<undefined>('IgnoreHistory');
 const inEventDef = fieldDef<undefined>('InEvent');
 const inListDef = fieldDef<undefined>('InList');
 const plainIdDef = fieldDef<undefined>('PlainId');
@@ -590,12 +590,13 @@ export const Sortable = sortableDef.factory((): UniversalDecorator<'field'> => {
   };
 });
 /**
- * The values of the field go with the lifecycle events of its record (`record-created`,
- * `record-updated`) to a reader that keeps a history (`entities.hook({ lifecycle: { hasValues:
- * true } })`); a `@Pii` or `@Encrypted` one protected. Without such a reader it has no effect:
- * nothing is copied, protected or written for it.
+ * The values of the field stay out of the lifecycle events of its record (`EntityEventData.values`),
+ * so a reader that keeps a history (`entities.hook({ lifecycle: { hasValues: true } })`) never gets
+ * them; the field is still named when it changed (`fields`). For a value no history needs: a
+ * counter, a large text, an embedding. Without the mark every declared field goes there, a `@Pii`,
+ * `@Secret` or `@Encrypted` one protected.
  */
-export const InHistory = inHistoryDef.factory(() => inHistoryDef.decorate());
+export const IgnoreHistory = ignoreHistoryDef.factory(() => ignoreHistoryDef.decorate());
 /**
  * The value of the field goes in every lifecycle event of its record (`EntityEventData.current`),
  * also when it did not change, so a subscriber filters and decides without reading the record
@@ -1217,7 +1218,7 @@ export const defs = {
   observer: observerDef,
   filterable: filterableDef,
   sortable: sortableDef,
-  inHistory: inHistoryDef,
+  ignoreHistory: ignoreHistoryDef,
   inEvent: inEventDef,
   inList: inListDef,
   clonable: clonableDef,

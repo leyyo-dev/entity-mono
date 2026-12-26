@@ -349,7 +349,7 @@ records from their store after a short wait, `TrashSettings.retentionMs` (5 minu
 `trashRetentionMs` of the entity), in rounds of `TrashSettings.intervalMs` (a minute) of
 `EntityWorker` or `EntityTrash`. Keeping deleted records, listing them and restoring them is not
 in the entity layer (until 2026-12-23 `recover`, `listTrash` and their routes were): a product
-that wants it reads `record-trashed` and `record-removed`, which carry the `@InHistory` values of
+that wants it reads `record-trashed` and `record-removed`, which carry the values of
 the record for a reader that declared `hasValues`, keeps them where it likes and restores a
 record by writing it again.
 
@@ -1145,8 +1145,8 @@ its record alone and the application has no outbox collection (the rule that a f
 outside product is without effect until a hook is defined). Each event says which record and revision, when, who
 (`[client, user, actor]`) and whether the system wrote it (the workers' jobs, cascades, the trash
 purge). `record-updated` names the fields that changed; for a reader that keeps a history
-(`hasValues: true`) `record-created` and `record-updated` carry the values of the `@InHistory`
-fields, before and after, and `record-trashed` and `record-removed` those the record held; for any other reader no value is copied. A `@Pii` or `@Encrypted` value
+(`hasValues: true`) `record-created` and `record-updated` carry the values of its
+fields (all but those with `@IgnoreHistory`), before and after, and `record-trashed` and `record-removed` those the record held; for any other reader no value is copied. A `@Pii` or `@Encrypted` value
 goes as a payload of `@leyyo/protect` (the purposes `entity`, `history`, the FQN, the field and the isolation values, a chain),
 so only a service with the key ring reads it; with a history reader attached and no data
 protection such a field is a developer error at the first use (without such a reader it is none).
@@ -1160,12 +1160,13 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] });
 @Entity('velo.workshop.RepairTicket', { isolation: ['branch'] })
 class RepairTicket {
   @Field('leyyo.core.PlainText')
-  @InHistory()
   status!: string;
   @Field('leyyo.core.PlainText | undefined')
   @Pii()
-  @InHistory()
   customerEmail?: string;
+  @Field('leyyo.core.Integer')
+  @IgnoreHistory() // a counter no history needs
+  views!: number;
 }
 // tickets.update(id, { status: 'in-progress' }) leaves on velo.workshop.repair-ticket.record-updated:
 // { entity, id, revision: 2, isolation: { branch: 'velo-istanbul' }, at, by: ['velo-web', 'defne-yildirim'],

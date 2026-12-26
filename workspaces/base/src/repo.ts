@@ -5865,7 +5865,7 @@ export abstract class Repo<
   /**
    * A lifecycle event of a record (`{entity}.record-created`, `.record-updated`, `.record-trashed`,
    * `.record-removed`): its identity and revision, when, who, whether the system wrote it, and the
-   * `@InHistory` values (`_historyValues`): of a create those written, of an update those changed,
+   * values for a history (`_historyValues`): of a create those written, of an update those changed,
    * of a trash and a remove those the record held. An update also names the fields that changed
    * from `before`. The values of the `@InEvent` fields go in every one (`current`), those changed
    * also as they were (`previous`). `doc` and `before` are the record as the code sees it (encrypted fields in
@@ -5874,7 +5874,7 @@ export abstract class Repo<
    * its `leyyo.` topics. The values only when a reader keeps a history
    * (`entities.hook({ lifecycle: { hasValues: true } })`).
    * @throws {DeveloperError} `leyyo.entity.history-without-protection` when a reader keeps a
-   * history, an `@InHistory` field is `@Pii`, `@Secret` or `@Encrypted` and data protection is not set up.
+   * history, a field without `@IgnoreHistory` is `@Pii`, `@Secret` or `@Encrypted` and data protection is not set up.
    */
   private _lifecycle(
     event: LifecycleEvent,
@@ -6033,7 +6033,7 @@ export abstract class Repo<
   }
 
   /**
-   * Data protection is set up for the protected `@InHistory` values, checked once a reader keeps a
+   * Data protection is set up for the protected values of a history, checked once a reader keeps a
    * history (never before: without one no value leaves the record).
    * @throws {DeveloperError} `leyyo.entity.history-without-protection`.
    */
@@ -6090,7 +6090,7 @@ export abstract class Repo<
   }
 
   /**
-   * The values of the `@InHistory` fields a lifecycle event carries: of a create those written
+   * The values of the fields without `@IgnoreHistory` a lifecycle event carries: of a create those written
    * (`after`), of an update those among `changed`, before and after, of a trash and a remove
    * (no `after`) those the record held (`before`). The values of a `@Pii`, `@Secret` or
    * `@Encrypted` field, or of one whose DTO has such a field, go as payloads of `@leyyo/protect` (`encryptedFields.protectHistory`).

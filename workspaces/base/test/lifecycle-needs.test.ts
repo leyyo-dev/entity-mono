@@ -10,7 +10,6 @@ import {
   entityNames,
   entitySchema,
   Filterable,
-  InHistory,
   recordFeeds,
   Relation,
   repositories,
@@ -34,11 +33,9 @@ class Note {
   @Field('leyyo.core.PlainText')
   id!: string;
   @Field('leyyo.core.PlainText')
-  @InHistory()
   text!: string;
   @Field('leyyo.core.PlainText | undefined')
   @Pii()
-  @InHistory()
   author?: string;
 }
 
@@ -96,7 +93,6 @@ class Sale {
   @Field('leyyo.core.PlainText')
   id!: string;
   @Field('number')
-  @InHistory()
   total!: number;
 }
 
@@ -350,7 +346,7 @@ describe('a declared reader', () => {
     testMatch.same(await waiting(), []);
   });
 
-  test('[entity-t1040] the @InHistory values go only to a reader that keeps a history; without one nothing is protected and missing data protection stops nothing', async () => {
+  test('[entity-t1040] the values go only to a reader that keeps a history; without one nothing is protected and missing data protection stops nothing', async () => {
     // Events on, no history: the field is named, its value is not carried, and the @Pii field
     // without data protection is no error.
     entities.hook({ lifecycle: {} }, { models: [Note] });

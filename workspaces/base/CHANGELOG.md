@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.153 (2026-12-26)
+
+Every field goes in the history; @IgnoreHistory keeps one out, @InHistory is gone
+
 ## 2.0.152 (2026-12-25)
 
 entity: an object, a map or a list field gets no index of its whole value; @I18n names its widget (entity-t1170, entity-t1171)

@@ -499,12 +499,18 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
   the trash purge).
 - `record-updated` names the stored fields that changed (`fields`; the dates, the users and the
   revision of the write left out). For a reader that keeps a history (`hasValues: true`)
-  `record-created` and `record-updated` carry the values of the `@InHistory` fields (`values`:
+  `record-created` and `record-updated` carry the values of its fields (`values`:
   `{ status: { before: 'open', after: 'in-progress' } }`), and `record-trashed` and
   `record-removed` those the record held when it went, each as `before`
   (`{ status: { before: 'open' } }`; entity-t1052), so a product that keeps deleted records has
-  what was deleted: the `@InHistory` fields and no other. Without such a reader no value is
+  what was deleted. Without such a reader no value is
   copied or protected and the events carry none (entity-t1056).
+- **Which fields**: every declared field (`@Field`), without a mark. `@IgnoreHistory()` keeps the
+  values of a field out (a counter, a large text, an embedding); it is still named when it changed
+  (entity-t170, entity-t171). The id, the isolation, the dates and the users are not repeated: they
+  stand in the event. A stored field the class does not declare, and an internal one (`_auth`), is
+  only named, since nothing says whether it is private. A field added later is in the history from
+  then on, so a large one needs its mark when it is written.
 - The values of a `@Pii`, `@Secret` (both of `@leyyo/core`) or `@Encrypted` field go as payloads
   of `@leyyo/protect` (`isProtected: true`), and so does the whole value of a field whose DTO has a
   `@Pii` or `@Secret` field at any depth (entity-t1169). A reader with the key ring builds the purposes as a
@@ -512,7 +518,7 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
   order of the event (`tenant=t1`; `tenant#sha256=<hex of the value>` when `tenant=<value>` passes
   256 characters): `dataProtection.forPurpose('entity').forPurpose('history').forPurpose(fqn)
 .forPurpose(field).forPurpose('tenant=t1')`. With a reader that keeps a history and without data
-  protection such an `@InHistory` field is the developer error
+  protection such a field is the developer error
   `leyyo.entity.history-without-protection`: at the repository's first use, or at the first create,
   update or delete after a reader attached later. Without such a reader it is no error.
 - **`@InEvent()`: a value subscribers decide by.** The value of a marked field goes in every
@@ -1352,7 +1358,7 @@ it does not restrict the call.
   `findTrashId` and the permission `<entity FQN>:trash` are gone). An application that keeps
   deleted records, lists them and restores them builds that outside, from the events: it
   declares a reader with `entities.hook({ lifecycle: { events: ['record-trashed',
-'record-removed'], hasValues: true } })` and gets the `@InHistory` values of every deleted
+'record-removed'], hasValues: true } })` and gets the values of every deleted
   record, and it restores one with an `insert`.
 - `repo.purgeTrash()` removes the marked records for good once they waited
   `TrashSettings.retentionMs` (5 minutes; `trashRetentionMs` of `@Entity` for one entity,

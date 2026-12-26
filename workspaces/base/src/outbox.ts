@@ -39,14 +39,14 @@ export interface EntityLifecycleNeed {
   readonly events?: readonly LifecycleEvent[];
   /**
    * Whether the reader keeps a history: `record-created` and `record-updated` then carry the
-   * values of the `@InHistory` fields (`EntityEventData.values`). Without a reader that says so no
+   * values of the fields without `@IgnoreHistory` (`EntityEventData.values`). Without a reader that says so no
    * value is copied or protected, and the events carry none.
    */
   readonly hasValues?: boolean;
 }
 
 /**
- * The value of an `@InHistory` field in a lifecycle event: what was written (`after`) and, in
+ * The value of a field in a lifecycle event: what was written (`after`) and, in
  * `record-updated`, what it replaced (`before`); a missing side had no value. The value of a
  * `@Pii` or `@Encrypted` field is a payload of `@leyyo/protect` (`isProtected`): the JSON text
  * of the value protected with the nested purposes `entity`, `history`, the FQN and the field, and
@@ -93,7 +93,7 @@ export interface EntityEventData {
    */
   readonly isSystem?: boolean;
   /**
-   * The `@InHistory` fields, in `record-created` (their values, `after`), `record-updated` (the
+   * The declared fields without `@IgnoreHistory`, in `record-created` (their values, `after`), `record-updated` (the
    * changed ones, `before` and `after`) and `record-trashed` and `record-removed` (those the
    * record held when it went, `before`), when a reader keeps a history
    * (`EntityLifecycleNeed.hasValues`); missing otherwise.

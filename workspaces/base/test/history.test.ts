@@ -12,7 +12,7 @@ import {
   EntityLookupListener,
   EntitySearchFeeder,
   EntityWorker,
-  InHistory,
+  IgnoreHistory,
   Relation,
   repositories,
   type EntityEventData,
@@ -42,16 +42,14 @@ class RepairTicket {
   @Relation(() => Bike, { onDelete: 'cascade' })
   bike!: { id: string };
   @Field('leyyo.core.PlainText')
-  @InHistory()
   mechanic!: string;
   @Field('leyyo.core.PlainText')
+  @IgnoreHistory()
   issue!: string;
   @Field('leyyo.core.PlainText')
-  @InHistory()
   status!: string;
   @Field('leyyo.core.PlainText | undefined')
   @Pii()
-  @InHistory()
   customerEmail?: string;
 }
 
@@ -62,7 +60,6 @@ class Callback {
   id!: string;
   @Field('leyyo.core.PlainText | undefined')
   @Pii()
-  @InHistory()
   phone?: string;
 }
 
@@ -83,14 +80,11 @@ class Locker {
   @Field('leyyo.core.PlainText')
   id!: string;
   @Field('leyyo.core.PlainText')
-  @InHistory()
   status!: string;
   @Field('leyyo.core.PlainText')
   @Secret()
-  @InHistory()
   doorCode!: string;
   @Field('List<test.history.Contact>')
-  @InHistory()
   contacts!: Contact[];
 }
 
@@ -199,7 +193,7 @@ afterAll(() => {
 });
 
 describe('lifecycle events', () => {
-  test('[entity-t170] an insert writes record-created with who, when and the @InHistory values; a @Pii value goes protected', async () => {
+  test('[entity-t170] an insert writes record-created with who, when and the value of every field without @IgnoreHistory; a @Pii value goes protected', async () => {
     await clear();
     const before = new Date().toISOString();
     const ticket = await newTicket();
@@ -213,8 +207,10 @@ describe('lifecycle events', () => {
       isSystem: false,
     });
     assert.ok((created?.at ?? '') >= before);
-    // Only the @InHistory fields, each as written; `issue` is not one.
+    // Every declared field as written, but the @IgnoreHistory `issue`; the id and the isolation stand
+    // in the event itself.
     testMatch.same(Object.keys(created?.values ?? {}).sort(), [
+      'bike',
       'customerEmail',
       'mechanic',
       'status',
@@ -262,7 +258,7 @@ describe('lifecycle events', () => {
     }
   });
 
-  test('[entity-t171] an update writes record-updated with the changed fields and the old and new values of the @InHistory ones', async () => {
+  test('[entity-t171] an update writes record-updated with the changed fields and the old and new values of those without @IgnoreHistory', async () => {
     const ticket = await newTicket();
     await clear();
     const mechanic = veloPeople.find((p) => p.role === 'mechanic' && p.id !== ticket['mechanic']);
@@ -284,7 +280,8 @@ describe('lifecycle events', () => {
       before: ticket['mechanic'],
       after: mechanic?.id,
     });
-    // An unchanged @InHistory field is not carried.
+    // An @IgnoreHistory field is named, never carried; an unchanged one is not carried either.
+    assert.equal(updated?.values?.['issue'], undefined);
     assert.equal(updated?.values?.['customerEmail'], undefined);
   });
 
@@ -308,7 +305,7 @@ describe('lifecycle events', () => {
     );
   });
 
-  test('[entity-t1052] record-trashed and record-removed carry what the record held: the @InHistory fields as before, a protected one as a payload', async () => {
+  test('[entity-t1052] record-trashed and record-removed carry what the record held: its fields as before, a protected one as a payload', async () => {
     const ticket = await newTicket();
     const id = ticket['id'] as string;
     const [created] = await ticketEvents('record-created');
@@ -415,7 +412,7 @@ describe('protection', () => {
     await clear();
   });
 
-  test('[entity-t176] an @InHistory @Pii field without data protection is a developer error at the first use', async () => {
+  test('[entity-t176] a @Pii field in a history without data protection is a developer error at the first use', async () => {
     dataProtection.$testReset();
     try {
       const callbacks = repositories

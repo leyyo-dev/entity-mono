@@ -4,6 +4,7 @@ import './literals.ts';
 
 export {
   Clonable,
+  IgnoreHistory,
   Immutable,
   DateParts,
   Encrypted,
@@ -15,7 +16,6 @@ export {
   Filterable,
   I18n,
   InEvent,
-  InHistory,
   InList,
   InLookup,
   PlainId,

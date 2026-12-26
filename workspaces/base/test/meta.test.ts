@@ -10,7 +10,7 @@ import {
   entityMeta,
   Filterable,
   I18n,
-  InHistory,
+  IgnoreHistory,
   PlainId,
   Relation,
   Sortable,
@@ -48,7 +48,7 @@ class Product {
   @Field('leyyo.core.PlainText')
   @Filterable()
   @Sortable()
-  @InHistory()
+  @IgnoreHistory()
   name!: string;
   @Field('leyyo.core.PlainText')
   @Unique()
@@ -97,7 +97,7 @@ describe('definitions', () => {
       isRegexFilterable: false,
       isFavoriteFilter: false,
       isSortable: true,
-      isInHistory: true,
+      isHistoryIgnored: true,
       isInEvent: false,
       isInList: false,
       isClonable: false,
