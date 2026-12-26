@@ -23,7 +23,7 @@ import { encryptedFields } from './encrypted-fields.ts';
 import { SYSTEM_FIELDS } from './system-fields.ts';
 import { entityParts, type EntityPartSpec } from './entity-parts.ts';
 import { markerFields } from './marker-fields.ts';
-import { namedTargets } from './named-targets.ts';
+import { namedTargets, type NamedRefField } from './named-targets.ts';
 import type { DerivedWhen } from './derived-when.ts';
 import type { FilterCondition, ReportFn } from '@leyyo/entity-types';
 import type { SearchLevel, UnitKind } from '@leyyo/entity-types';
@@ -453,6 +453,9 @@ class EntityMetaImpl implements EntityMeta {
           options,
         ),
       );
+    }
+    for (const field of standInFor === undefined ? [] : namedTargets.refOf(standInFor)) {
+      fields.set(field.name, this._field(cls, field.name, [this._refEntry(field)], options));
     }
     for (const part of entityParts.read(cls)) {
       for (const field of this._partFields(cls, part, options)) {
@@ -931,6 +934,26 @@ class EntityMetaImpl implements EntityMeta {
     if (depth > DEEP) {
       log.warn('a ref is nested deeper than three levels', { entity: def.fqn, depth });
     }
+  }
+
+  /** A nested ref of another service's entity, as if `@Relation` were written on a class of it. */
+  private _refEntry(field: NamedRefField): DecoratorEntry {
+    return {
+      def: defs.relation,
+      kind: 'field',
+      member: field.name,
+      isStatic: false,
+      isPrivate: false,
+      // `current`: the owner of the entity keeps its ref up to date; whether a copy follows it is
+      // said by the relation of this service.
+      options: {
+        target: () => namedTargets.of(field.target),
+        inRef: true,
+        isMany: field.isMany,
+        mode: 'current',
+      },
+      origin: 'direct',
+    };
   }
 
   private _shape(cls: AnyClass, path: readonly AnyClass[]): RefShape {

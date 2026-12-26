@@ -818,8 +818,9 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
 /**
  * A relation to another entity, stored as its ref: `@Relation(() => Brand, { mode: 'current' })`.
  * An entity of another service may be named by its FQN, `@Relation('velo.tax.TaxCode')`, so this
- * service needs no class of it: the ref then holds only the `id`, and the entity is read through its
- * `@Remote` (`lookupSources.remote('velo.tax.TaxCode', ...)`). Once this process has loaded a class
+ * service needs no class of it: the ref holds the `id` and the nested refs of the interface
+ * `velo.tax.TaxCodeRef` that `leyyo gen` recorded, and the entity is read through its `@Remote`
+ * (`lookupSources.remote('velo.tax.TaxCode', ...)`). Once this process has loaded a class
  * with that FQN, the relation is to that class, as with a function.
  * Its kind follows from the options, never given: alone `many-to-one`, with `@Unique()` (without
  * `with`) `one-to-one`, with `isMany` `many-to-many`. The JSON Schema of the field says so:

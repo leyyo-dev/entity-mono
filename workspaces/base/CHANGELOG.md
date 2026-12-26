@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.159 (2026-12-27)
+
+@Relation by FQN copies the nested refs that the interface {fqn}Ref says, read from the type records; no class needed (entity-t1215 to entity-t1218)
+
 ## 2.0.158 (2026-12-27)
 
 @Relation takes the FQN of an entity of another service as plain text: @Relation('velo.tax.TaxCode') (entity-t1209 to entity-t1214)

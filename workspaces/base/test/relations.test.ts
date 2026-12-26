@@ -1,6 +1,19 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { asl, callHandler, DeveloperError, Field, hub, messaging, settings } from '@leyyo/core';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  asl,
+  callHandler,
+  DeveloperError,
+  Field,
+  hub,
+  messaging,
+  packageAssets,
+  settings,
+  typeRecords,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { brokerHubTopics, brokers } from '@leyyo/broker';
 import { BrokerMemory } from '@leyyo/broker/testing';
@@ -1306,5 +1319,133 @@ describe('a relation to an entity named by its FQN', () => {
         'leyyo.entity.invalid-relation',
       );
     }
+  });
+});
+
+describe('the interface of a ref of another service', () => {
+  let dir = '';
+
+  /** The records `leyyo gen` writes for `interface XRef extends BaseRef { ... }`. */
+  const useRefs = (refs: Readonly<Record<string, Readonly<Record<string, string>>>>): void => {
+    dir = mkdtempSync(join(tmpdir(), 'leyyo-entity-refs-'));
+    mkdirSync(join(dir, 'leyyo'));
+    const types = Object.fromEntries(
+      Object.entries(refs).map(([fqn, fields]) => [
+        fqn,
+        {
+          extends: ['leyyo.entity.BaseRef'],
+          fields: Object.fromEntries(Object.entries(fields).map(([n, type]) => [n, { type }])),
+        },
+      ]),
+    );
+    writeFileSync(
+      join(dir, 'leyyo', 'types.json'),
+      JSON.stringify({ version: 1, package: { name: '@test/app' }, types, handlers: {} }),
+    );
+    packageAssets.useAppDir(dir);
+    typeRecords.$testReset();
+  };
+
+  afterEach(() => {
+    packageAssets.useAppDir(join(dir, 'none'));
+    typeRecords.$testReset();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('[entity-t1215] says what a relation to the FQN copies besides the id', async () => {
+    useRefs({
+      'test.bank.CashAccountRef': {
+        organization: 'test.bank.PayerRef',
+        banks: 'test.bank.BankRef[] | undefined',
+      },
+      'test.bank.PayerRef': { country: 'test.bank.CountryRef' },
+      'test.bank.CountryRef': {},
+    });
+    @Entity('test.relations.Statement', { isolation: ['tenant'], mode: 'current' })
+    class Statement {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('object | undefined')
+      @Relation('test.bank.CashAccount')
+      account?: unknown;
+    }
+    testMatch.same(
+      entityMeta
+        .graph([Statement])
+        .indexPathsOf(Statement)
+        .toSorted((a, b) => a.localeCompare(b, 'en')),
+      [
+        'account.banks.id',
+        'account.id',
+        'account.organization.country.id',
+        'account.organization.id',
+      ],
+    );
+    lookupSources.remote('test.bank.CashAccount', {
+      lookupsOf: ({ ids }) => Promise.resolve({ items: ids.map((id) => ({ id, name: 'Cash' })) }),
+      refsOf: ({ ids }) =>
+        Promise.resolve({
+          items: ids.map((id) => ({
+            id,
+            organization: { id: 'o1', country: { id: 'TR' }, name: 'not in the ref' },
+            banks: [{ id: 'b1' }, { id: 'b2' }],
+            balance: 5,
+          })),
+        }),
+    });
+    const written = await repo(Statement, 'notes').insert({ account: { id: 'a1' } });
+    testMatch.same(written['account'], {
+      id: 'a1',
+      organization: { id: 'o1', country: { id: 'TR' } },
+      banks: [{ id: 'b1' }, { id: 'b2' }],
+    });
+  });
+
+  test('[entity-t1216] refuses a field that is no ref', () => {
+    useRefs({ 'test.bank.TellerRef': { name: 'string' } });
+    @Entity('test.relations.Desk', { mode: 'current' })
+    class Desk {
+      @Relation('test.bank.Teller')
+      teller!: unknown;
+    }
+    assert.equal(
+      testTool.codeOf(() => entityMeta.graph([Desk])),
+      'leyyo.entity.invalid-ref-type',
+    );
+  });
+
+  test('[entity-t1217] may name each other: the ref ends where the entity comes again', () => {
+    useRefs({
+      'test.bank.ParentRef': { child: 'test.bank.ChildRef' },
+      'test.bank.ChildRef': { parent: 'test.bank.ParentRef' },
+    });
+    @Entity('test.relations.Loop', { mode: 'current' })
+    class Loop {
+      @Relation('test.bank.Parent', { inRef: true })
+      top!: unknown;
+    }
+    testMatch.same(
+      entityMeta
+        .graph([Loop])
+        .indexPathsOf(Loop)
+        .filter((p) => p.split('.').length > 5),
+      [],
+    );
+  });
+
+  test('[entity-t1218] is not asked for once the class of the FQN is loaded', () => {
+    useRefs({ 'test.relations.OwnRef': { organization: 'test.bank.PayerRef' } });
+    @Entity('test.relations.Own', { mode: 'current' })
+    class Own {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+    }
+    @Entity('test.relations.OfOwn', { mode: 'current' })
+    class OfOwn {
+      @Relation('test.relations.Own', { inRef: true })
+      own!: unknown;
+    }
+    assert.equal(entityMeta.of(OfOwn).fields.get('own')?.relation?.target, Own);
+    testMatch.same(entityMeta.ref(OfOwn)['own']?.shape, {});
   });
 });

@@ -284,10 +284,13 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   caller was given is shown to the others, so leave it out only for entities whose names every
   caller of the isolation may see (entity-t1139).
 - The class of such an entity is not needed: `@Relation('velo.tax.TaxCode') taxCode` names it by
-  its FQN, with `lookupSources.remote('velo.tax.TaxCode', inject(TaxCodeRemote))`. The ref then
-  holds only the `id`, codes are not taken, and its lookups are not cached here, as its isolation
-  is not known (nor checked against the owner's). Import the class of the owner where the ref must
-  hold more. Once the process has loaded an entity class with that FQN, the relation is to that
+  its FQN, with `lookupSources.remote('velo.tax.TaxCode', inject(TaxCodeRemote))`. What
+  the ref holds besides the `id` is said by the interface `{FQN}Ref`, recorded by `leyyo gen`:
+  `export interface TaxCodeRef extends BaseRef, leyyo.Namespace<'velo.tax'> { country: CountryRef }`
+  (`leyyo` of `@leyyo/rule-types`). Each field is the ref of another entity or a list of them
+  (else `leyyo.entity.invalid-ref-type`), nested ones are read the same way, and without the
+  interface the ref is the `id` alone (entity-t1215 to entity-t1218). Codes are not taken, and its
+  lookups are not cached here, as its isolation is not known (nor checked against the owner's). Once the process has loaded an entity class with that FQN, the relation is to that
   class; `@Inverse` and `@Rollup` always take a class, as they need its fields (entity-t1209 to
   entity-t1213).
 - A relation whose target has neither a repository in the service nor a remote fails the start
