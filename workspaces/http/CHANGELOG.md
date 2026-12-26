@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.78 (2026-12-26)
+
+Typed fields another package adds to an entity: @EntityPart
+
 ## 2.0.77 (2026-12-25)
 
 the reason of the value form of literals (lit.2.3)

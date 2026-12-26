@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.156 (2026-12-26)
+
+Typed fields another package adds to an entity: @EntityPart
+
 ## 2.0.155 (2026-12-26)
 
 Keep a @Secret value out of the history unless its field says so: @MaskHistory, @KeepHistory with a reason

@@ -402,7 +402,10 @@ class FilterCheck {
       }
       const field = segment.replace(/\[\]$/, '');
       // A relation or an enum is stored as its ref, whatever its @Field says (`object`).
-      const ref = this._refOf(owner, field);
+      // One of a part (`@EntityPart`) is a field of the entity under its dotted path.
+      const ref =
+        this._refOf(owner, field) ??
+        (at === 0 ? undefined : this._refOf(cls, [...segments.slice(0, at), field].join('.')));
       if (ref !== undefined) {
         return this._refFieldKind(ref, segment, segments.slice(at + 1));
       }
@@ -583,12 +586,12 @@ export const filterCheck: FilterCheck = new FilterCheck();
 // `x-leyyo.list`): of the entity itself, or of the entity whose class declared the field (a DTO
 // mapped from it); the operators are the ones `condition` takes for its type.
 listInfo.use((owner, metadata, field) => {
-  const cls = entityMeta.entityOf(owner, metadata);
-  const flags = cls === undefined ? undefined : entityMeta.of(cls).fields.get(field)?.flags;
-  if (cls === undefined || flags === undefined) {
+  const found = entityMeta.fieldIn(owner, metadata, field);
+  if (found === undefined) {
     return undefined;
   }
-  const type = flags.isFilterable ? filterCheck.typeOf(cls, field) : undefined;
+  const { flags, name } = found.field;
+  const type = flags.isFilterable ? filterCheck.typeOf(found.cls, name) : undefined;
   const ops = type === undefined ? undefined : FIELD_TYPE_OPS[type];
   const filter = flags.isFilterable
     ? {

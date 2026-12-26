@@ -196,7 +196,9 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
   const fqn = getFqn(entity) ?? entity.name;
   const declared = new Set(fieldsOf(entity).map((f) => f.name));
   for (const field of entityMeta.of(entity).fields.values()) {
-    if ((field.relation !== undefined || field.enum !== undefined) && !declared.has(field.name)) {
+    // A field of a part (`@EntityPart`) always has its @Field; the definition checks it.
+    const isRelated = field.relation !== undefined || field.enum !== undefined;
+    if (isRelated && field.part === undefined && !declared.has(field.name)) {
       throw new DeveloperError(
         'leyyo.entity.graphql.missing-field-type',
         `${fqn}.${field.name}: relations and enums of an entity served over GraphQL carry @Field, e.g. @Field('object')`,
@@ -644,7 +646,10 @@ export function EntityResolver(
   const { records = true } = options;
   const hasRecord = (name: string): boolean =>
     typeof records === 'boolean' ? records : records.includes(name);
-  return [...entityMeta.of(entity).fields.values()].reduce<EntityResolverClass>(
+  // A resolver field sits on the type of the record; the refs in a part are answered inside it, as
+  // the views filled them.
+  const own = [...entityMeta.of(entity).fields.values()].filter((f) => f.part === undefined);
+  return own.reduce<EntityResolverClass>(
     (base, field) =>
       withEnumLookup(
         withLookup(hasRecord(field.name) ? withRelation(base, field) : base, field),

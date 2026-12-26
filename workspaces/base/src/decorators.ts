@@ -27,6 +27,7 @@ import type { EntityTrait } from './entity-trait.ts';
 import { ReportFnItems, type FilterCondition, type ReportFn } from '@leyyo/entity-types';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
+import { entityParts } from './entity-parts.ts';
 import { listInfo } from './list-info.ts';
 import { fileInfo } from './file-info.ts';
 import { i18nInfo } from './i18n-info.ts';
@@ -486,6 +487,76 @@ export function systemFieldsOf(cls: AnyClass): readonly string[] {
   return [...(addedSystemFields.get(cls) ?? [])];
 }
 
+/** Options of `@EntityPart`. */
+export interface EntityPartOptions {
+  /** The entity the part is added to. */
+  readonly of: AnyClass;
+  /**
+   * Where the part is in the record: camelCase names joined with dots (`extensions.doorEng`). No
+   * other part uses the path, nor a path inside it or above it.
+   */
+  readonly at: string;
+  /** The mode of the part's relations and enums that set none; the entity's when missing. */
+  readonly mode?: RefMode;
+}
+
+const entityPartDef = builtin('leyyo.entity.EntityPart', () =>
+  registry.define<EntityPartOptions, 'class'>({
+    fqn: 'leyyo.entity.EntityPart',
+    targets: ['class'],
+    category: 'entity',
+    inherit: 'none',
+    validate: (o) => {
+      checkMode(o.mode);
+    },
+  }),
+);
+
+/**
+ * Adds the fields of the class to an entity, under a path, without a change in the entity's code:
+ * `@EntityPart(FQN, { of: Part, at: 'extensions.doorEng' })` on a class of another package. In it
+ * `@Relation`, `@Enum`, `@Filterable`, `@Sortable`, `@Immutable`, `@Unique` and `@Derived` work as
+ * on the entity itself; the field `widthCm` is filtered and sorted by as
+ * `extensions.doorEng.widthCm`. The other decorators of an entity's fields are refused. The part
+ * may be missing in a record; its required fields count only where it is there. `from` and `with`
+ * name fields of the part, and `compute` gets the part, not the record.
+ *
+ * The module of the part is imported before anything reads the entity (its `EntityApi`, its
+ * controllers, the first use of its repository).
+ * @throws {DeveloperError} `leyyo.entity.invalid-part`, `leyyo.entity.late-part`,
+ * `leyyo.entity.invalid-mode`.
+ */
+export const EntityPart = entityPartDef.factory(
+  (fqn: string | Namespace, options: EntityPartOptions): UniversalDecorator<'class'> => {
+    const decorate = entityPartDef.decorate(options);
+    return (value, context) => {
+      decorate(value, context);
+      const name = classFqnOf(fqn, context.name, '@EntityPart');
+      context.addInitializer(function (this: unknown) {
+        setFqn(this as object, name);
+        stereotypes.$leyyo.mark(this as object, 'dto');
+        entityParts.add(options.of, registry.has(options.of, entityDef), {
+          cls: this as AnyClass,
+          path: options.at,
+          ...(options.mode === undefined ? {} : { mode: options.mode }),
+        });
+      });
+    };
+  },
+);
+
+/** The field decorators that work in an entity part too (`@EntityPart`). */
+const PART_FIELDS: readonly string[] = [
+  'Derived',
+  'Enum',
+  'Filterable',
+  'Immutable',
+  'PlainId',
+  'Relation',
+  'Sortable',
+  'Unique',
+];
+
 function fieldDef<O>(name: string, validate?: (options: O) => void): DecoratorDef<O, 'field'> {
   const fqn = `leyyo.entity.${name}`;
   return builtin(fqn, () =>
@@ -493,7 +564,7 @@ function fieldDef<O>(name: string, validate?: (options: O) => void): DecoratorDe
       fqn,
       targets: ['field'],
       category: 'entity',
-      requiresClass: [entityDef],
+      requiresClass: PART_FIELDS.includes(name) ? [entityDef, entityPartDef] : [entityDef],
       ...(validate === undefined ? {} : { validate }),
     }),
   );
@@ -1252,6 +1323,7 @@ export const EntityObserver = observerDef.factory(
 /** The definitions, for reading the metadata back; not exported from the package. */
 export const defs = {
   entity: entityDef,
+  entityPart: entityPartDef,
   observer: observerDef,
   filterable: filterableDef,
   sortable: sortableDef,

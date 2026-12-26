@@ -121,6 +121,7 @@ import {
   entityMeta,
   type EntityDefinition,
   type EntityField,
+  type EntityFieldPart,
   type RefNode,
   type RefShape,
   type DerivedField,
@@ -136,6 +137,8 @@ import {
   type EntityReadsWriter,
 } from './entity-reads.ts';
 import { entityNames } from './entity-names.ts';
+import { entityParts, type PartsWrite } from './entity-parts.ts';
+import { fieldPath } from './field-path.ts';
 import { encryptedFields } from './encrypted-fields.ts';
 import type { EntityNotification, NotificationRecipient } from './entity-notification.ts';
 import { notifier } from './notifier.ts';
@@ -957,7 +960,8 @@ export abstract class Repo<
     );
     // A record whose unique value and `with` values are the ones asked for.
     const isMatch = (doc: EntityDocument): boolean =>
-      scalar(doc[field]) === text && spec.with.every((n, at) => scalar(doc[n]) === withTexts[at]);
+      scalar(fieldPath.get(doc, field)) === text &&
+      spec.with.every((n, at) => scalar(fieldPath.get(doc, n)) === withTexts[at]);
     // The link holds the full key of the record: one command reads both on Redis, and drops a
     // link whose record is gone. A link has no entry of "not found": a record added a moment ago,
     // on another pod too, is found at once. Inside a transaction no cache is read or filled: it
@@ -1736,10 +1740,10 @@ export abstract class Repo<
     if (select === undefined) {
       return doc;
     }
-    const onRead = this._onRead().filter((f) => select.includes(f.name));
+    const onRead = this._onRead().filter((f) => this._isSelected(f, select));
     const source = onRead.length === 0 ? doc : { ...doc };
     for (const field of onRead) {
-      (source as EntityDocument)[field.name] = this._computeOnRead(field, source);
+      this._setOnRead(source, field, source);
     }
     const picked = storeMatcher.project(source, [...new Set(['id', ...select])]) as T;
     this._picked.set(picked, select);
@@ -1829,9 +1833,49 @@ export abstract class Repo<
     );
   }
 
+  /** Whether `select` names the field, or an object a field of a part (`@EntityPart`) is in. */
+  private _isSelected(field: EntityField, select: readonly string[]): boolean {
+    return (
+      select.includes(field.name) ||
+      (field.part !== undefined && select.some((p) => field.name.startsWith(`${p}.`)))
+    );
+  }
+
+  /** Writes the value of a field computed on read into an answer; nothing without a value. */
+  private _setOnRead(out: EntityDocument, field: EntityField, doc: EntityDocument): void {
+    const value = this._computeOnRead(field, doc);
+    if (value !== undefined) {
+      fieldPath.set(out, field.name, value);
+    }
+  }
+
   /** The fields computed on read (`@Derived` with `when: 'read'`), never stored. */
   private _onRead(): readonly EntityField[] {
     return [...this.definition.fields.values()].filter((f) => f.derived?.when === 'read');
+  }
+
+  /**
+   * Computes the value of a derived field: from the record, or, for a field of a part, from the
+   * part; `undefined` for a part the record does not have.
+   */
+  private _computeField(field: EntityField, derived: DerivedField, doc: EntityDocument): unknown {
+    const { part } = field;
+    if (part === undefined) {
+      return this._compute(field.name, derived, doc);
+    }
+    const value = fieldPath.get(doc, part.path);
+    return isObject(value)
+      ? derivedCheck.run(
+          {
+            entity: getFqn(part.cls) ?? part.cls.name,
+            field: part.name,
+            from: derived.from.map((n) => n.slice(part.path.length + 1)),
+            fields: new Set(fieldsOf(part.cls).map((f) => f.name)),
+          },
+          value,
+          derived.compute,
+        )
+      : undefined;
   }
 
   /**
@@ -1864,7 +1908,7 @@ export abstract class Repo<
   private _computeOnRead(field: EntityField, doc: EntityDocument): unknown {
     try {
       const derived = field.derived;
-      return derived === undefined ? undefined : this._compute(field.name, derived, doc);
+      return derived === undefined ? undefined : this._computeField(field, derived, doc);
     } catch (e) {
       // A mistake of the code (an undeclared from field) is not a failed value: it is told.
       if (e instanceof DeveloperError) {
@@ -1887,6 +1931,7 @@ export abstract class Repo<
     if (select === undefined) {
       return undefined;
     }
+    // An object that is selected whole (a part) brings the sources of its fields along.
     const onRead = this._onRead().filter((f) => select.includes(f.name));
     const rollups = new Set(this._rollups().map((f) => f.name));
     if (onRead.length === 0 && !select.some((p) => rollups.has(p))) {
@@ -2051,14 +2096,11 @@ export abstract class Repo<
     filterCheck.report(def.fqn, request, this._fieldPolicy());
     const shape = this._ownShape();
     const nodeAt = (path: string): RefNode | undefined => {
-      let current: RefShape = shape;
-      let node: RefNode | undefined;
-      for (const segment of path.split('.')) {
-        node = current[segment];
-        if (node === undefined) {
-          return undefined;
-        }
-        current = node.shape;
+      const root = this._fieldAt(path)?.name;
+      let node = root === undefined ? undefined : shape[root];
+      const rest = root === undefined ? '' : path.slice(root.length + 1);
+      for (const segment of rest === '' ? [] : rest.split('.')) {
+        node = node?.shape[segment];
       }
       return node;
     };
@@ -2598,7 +2640,7 @@ export abstract class Repo<
         issues.add(path, new TypeMismatchError(path, formatType(node), 'null', null));
         continue;
       }
-      changes[name] = value;
+      changes[name] = entityParts.withRemovals(this.cls, name, before[name], value);
     }
     issues.throwIfAny(() => this._issueParams());
     const cleared = this._cleared(removed);
@@ -2628,7 +2670,12 @@ export abstract class Repo<
       changes[name] =
         def.fields.get(name)?.relation !== undefined
           ? value
-          : mergePatch.apply(structuredClone(current[name]), value);
+          : entityParts.withRemovals(
+              this.cls,
+              name,
+              current[name],
+              mergePatch.apply(structuredClone(current[name]), value),
+            );
     }
     const cleared = this._cleared(nulls);
     return { changes: { ...changes, ...cleared.changes }, unset: cleared.unset };
@@ -2754,11 +2801,12 @@ export abstract class Repo<
     }
     this._checkState('update', current as T);
     const issues = new FieldIssueList();
-    const patch = this._clean(changes, issues);
+    const patch = this._clean(changes, issues, current);
     // The values as they will be stored (pipes such as trim ran in `_clean`), so a value equal to
     // the stored one only before its pipes never slips past an immutable field; the fields `_clean`
     // drops (system fields) are checked as given, so they are refused, not dropped.
-    this._guard(id, current, { ...changes, ...patch }, options.unset ?? []);
+    const raw = Object.entries(changes).filter(([k]) => !entityParts.isRoot(this.cls, k));
+    this._guard(id, current, { ...Object.fromEntries(raw), ...patch }, options.unset ?? []);
     const unset = (options.unset ?? []).filter((n) => !this._isProtected(n));
     this._checkTransitions(id, current, patch, unset);
     // The field rules of the caller: a field set, changed or cleared (`unset`) by this write.
@@ -3047,9 +3095,14 @@ export abstract class Repo<
   ): Promise<StoredRecord<E, T>> {
     this._refuseImmutable('replace');
     const given = Object.keys(input);
-    // An immutable field left out keeps its value: a replace is not meant to clear it.
+    // An immutable field left out keeps its value: a replace is not meant to clear it. So do the
+    // parts of other packages, which the caller may not know.
     const unset = this._declared().filter(
-      (n) => !given.includes(n) && !this._isProtected(n) && !this._isImmutable(n),
+      (n) =>
+        !given.includes(n) &&
+        !this._isProtected(n) &&
+        !this._isImmutable(n) &&
+        !entityParts.isRoot(this.cls, n),
     );
     return this.update(id, input, { ...options, unset });
   }
@@ -4016,10 +4069,7 @@ export abstract class Repo<
     // for already (entity-828).
     if (!this._picked.has(doc)) {
       for (const field of this._onRead()) {
-        const value = this._computeOnRead(field, doc);
-        if (value !== undefined) {
-          out[field.name] = value;
-        }
+        this._setOnRead(out, field, doc);
       }
     }
     return out;
@@ -4630,7 +4680,7 @@ export abstract class Repo<
     for (const field of def.fields.values()) {
       const relation = field.relation;
       const target = relation === undefined ? undefined : registry.find(relation.target);
-      const value = data[field.name];
+      const value = fieldPath.get(data, field.name);
       if (value === undefined || value === null) {
         continue;
       }
@@ -4639,7 +4689,7 @@ export abstract class Repo<
           // A remote target (another service owns it): its embedded ref keeps what the record
           // stored, so the @Pii and @Secret fields of the target's class are left out here.
           const strip = (ref: unknown): unknown => searchCopy.ofClass(ref, relation.target);
-          data[field.name] = Array.isArray(value) ? value.map(strip) : strip(value);
+          fieldPath.set(data, field.name, Array.isArray(value) ? value.map(strip) : strip(value));
         }
         continue;
       }
@@ -4680,8 +4730,8 @@ export abstract class Repo<
           ? { ...lookup, name: id }
           : lookup;
       };
-      const value = data[field.name];
-      data[field.name] = Array.isArray(value) ? value.map(toLookup) : toLookup(value);
+      const value = fieldPath.get(data, field.name);
+      fieldPath.set(data, field.name, Array.isArray(value) ? value.map(toLookup) : toLookup(value));
     }
     return {
       entity: def.fqn,
@@ -5008,7 +5058,7 @@ export abstract class Repo<
     enums: EnumSlot[],
   ): void {
     for (const [name, node] of Object.entries(shape)) {
-      const value = holder[name];
+      const value = fieldPath.get(holder, name);
       const items = Array.isArray(value) ? (value as unknown[]) : [value];
       for (const item of items) {
         if (!isObject(item) || item['id'] === undefined) {
@@ -5426,10 +5476,15 @@ export abstract class Repo<
    */
   private _rewrite(
     r: StoreRecord,
-    hops: readonly PathHop[],
+    path: readonly PathHop[],
     sourceId: string,
     change: (ref: EntityDocument) => EntityDocument,
   ): Promise<BulkStep> {
+    // The relation of a part (`@EntityPart`) is a dotted hop: one step per object on the way.
+    const hops = path.flatMap((h): PathHop[] => {
+      const segments = h.field.split('.');
+      return segments.map((field, i) => ({ field, isMany: h.isMany && i === segments.length - 1 }));
+    });
     const walk = (value: unknown, rest: readonly PathHop[]): unknown => {
       const [hop, ...tail] = rest;
       if (hop === undefined) {
@@ -5867,9 +5922,15 @@ export abstract class Repo<
   private _hiddenSearchPaths(viewer: CallerViewer): string[] {
     const def = this.definition;
     const hidden: string[] = [];
-    const names = new Set([...fieldsOf(this.cls).map((f) => f.name), ...def.fields.keys()]);
+    const names = new Set([
+      ...fieldsOf(this.cls).map((f) => f.name),
+      ...entityParts
+        .read(this.cls)
+        .flatMap((p) => fieldsOf(p.cls).map((f) => `${p.path}.${f.name}`)),
+      ...def.fields.keys(),
+    ]);
     for (const name of names) {
-      if (!viewer.sees(this.cls, name)) {
+      if (!viewer.isVisible(name)) {
         hidden.push(name);
         continue;
       }
@@ -6205,7 +6266,10 @@ export abstract class Repo<
         ? [String(value['id'])]
         : [];
     return Object.fromEntries(
-      vias.map((via) => [via, [...new Set([...idOf(before?.[via]), ...idOf(doc[via])])]]),
+      vias.map((via) => [
+        via,
+        [...new Set([...idOf(fieldPath.get(before, via)), ...idOf(fieldPath.get(doc, via))])],
+      ]),
     );
   }
 
@@ -6754,7 +6818,8 @@ export abstract class Repo<
     return [
       ...new Set([
         ...fieldsOf(this.cls).map((f) => f.name),
-        ...def.fields.keys(),
+        // A field of a part is declared through the top-level field it is in.
+        ...[...def.fields.values()].filter((f) => f.part === undefined).map((f) => f.name),
         ...def.isolation,
       ]),
     ];
@@ -6803,6 +6868,22 @@ export abstract class Repo<
     }
     for (const name of unset) {
       check(name, current[name] !== undefined);
+    }
+    for (const field of this.definition.fields.values()) {
+      const { part } = field;
+      if (part === undefined || !field.flags.isImmutable) {
+        continue;
+      }
+      const root = fieldPath.rootOf(field.name);
+      const isCleared = unset.includes(root);
+      // A part the record did not have is written for the first time, as by an insert.
+      if (
+        (isCleared || Object.hasOwn(changes, root)) &&
+        fieldPath.get(current, part.path) !== undefined
+      ) {
+        const value = isCleared ? undefined : fieldPath.get(changes, field.name);
+        check(field.name, !isDeepStrictEqual(fieldPath.get(current, field.name), value));
+      }
     }
     if (immutables.size > 0) {
       const fqn = this.definition.fqn;
@@ -6868,15 +6949,25 @@ export abstract class Repo<
       sees,
       isVisible: (path) => {
         // Each step is a field of the entity it is in: the entity, then the target of a relation.
-        let current: AnyClass | undefined = root;
+        // On the way to a part (`@EntityPart`) the steps are objects; in it, fields of its class.
+        let current = root;
+        let prefix = '';
         for (const segment of path.replaceAll('[]', '').split('.')) {
-          if (current === undefined) {
-            return true;
-          }
-          if (!sees(current, segment)) {
+          const parts = entityParts.read(current);
+          const part = prefix === '' ? undefined : parts.find((p) => p.path === prefix);
+          if ((prefix === '' || part !== undefined) && !sees(part?.cls ?? current, segment)) {
             return false;
           }
-          current = entityMeta.of(current).fields.get(segment)?.relation?.target;
+          const name = prefix === '' ? segment : `${prefix}.${segment}`;
+          const target = entityMeta.of(current).fields.get(name)?.relation?.target;
+          if (target !== undefined) {
+            current = target;
+            prefix = '';
+          } else if (parts.some((p) => p.path === name || p.path.startsWith(`${name}.`))) {
+            prefix = name;
+          } else {
+            return true;
+          }
         }
         return true;
       },
@@ -7149,8 +7240,13 @@ export abstract class Repo<
   }
 
   /** The input without repository fields, after the entity's policy for unknown fields. */
-  private _clean(input: EntityDocument, issues: FieldIssueList): EntityDocument {
+  private _clean(
+    input: EntityDocument,
+    issues: FieldIssueList,
+    current?: EntityDocument,
+  ): EntityDocument {
     const def = this.definition;
+    const parts = new Map<string, PartsWrite>();
     const declared = [...this._declared(), 'ext'];
     const doc: EntityDocument = {};
     const unknown: string[] = [];
@@ -7165,11 +7261,23 @@ export abstract class Repo<
         unknown.push(k);
       }
       doc[k] = structuredClone(v);
+      // A field with parts of other packages: only the parts given are checked and written.
+      if (isObject(v) && entityParts.isRoot(this.cls, k)) {
+        const write = entityParts.given(this.cls, k, doc[k], current?.[k]);
+        parts.set(k, write);
+        doc[k] = write.value;
+      }
     }
     if (unknown.length > 0 && def.unknownFields === 'reject') {
       throw new UnknownFieldError({ entity: def.fqn, fields: unknown });
     }
     this._typed(doc, issues);
+    for (const [name, write] of parts) {
+      if (doc[name] !== undefined) {
+        const typed = { ...write, value: doc[name] };
+        doc[name] = entityParts.merged(this.cls, name, current?.[name], typed);
+      }
+    }
     return doc;
   }
 
@@ -7251,6 +7359,10 @@ export abstract class Repo<
       if (derived === undefined) {
         continue;
       }
+      if (field.part !== undefined) {
+        this._derivePart(doc, current, field, field.part, derived);
+        continue;
+      }
       const isNew = current === undefined;
       const sourceChanged = derived.from.some((n) => changed.includes(n));
       if (derived.when === 'read') {
@@ -7267,6 +7379,46 @@ export abstract class Repo<
       } else if (current !== undefined && derived.when === 'insert') {
         doc[field.name] = current[field.name];
       }
+    }
+  }
+
+  /**
+   * `_derive` for a field of a part: a part is written whole, so a value that is not computed
+   * again is the stored one, never what the body says; a part the record lacks gets none.
+   */
+  private _derivePart(
+    doc: EntityDocument,
+    current: EntityDocument | undefined,
+    field: EntityField,
+    part: EntityFieldPart,
+    derived: DerivedField,
+  ): void {
+    const { name } = field;
+    if (!isObject(fieldPath.get(doc, part.path))) {
+      return;
+    }
+    if (derived.when === 'read') {
+      fieldPath.delete(doc, name);
+      return;
+    }
+    const isNew = !isObject(fieldPath.get(current, part.path));
+    const given = fieldPath.get(doc, name);
+    const run =
+      derived.when === 'if-empty'
+        ? given === undefined || given === ''
+        : isNew ||
+          (derived.when === 'always' &&
+            derived.from.some(
+              (n) => !isDeepStrictEqual(fieldPath.get(current, n), fieldPath.get(doc, n)),
+            ));
+    const value = run ? this._computeField(field, derived, doc) : fieldPath.get(current, name);
+    if (derived.when === 'if-empty' && !run) {
+      return;
+    }
+    if (value === undefined) {
+      fieldPath.delete(doc, name);
+    } else {
+      fieldPath.set(doc, name, value);
     }
   }
 
@@ -7328,17 +7480,22 @@ export abstract class Repo<
     for (const field of def.fields.values()) {
       const isRelated =
         field.relation !== undefined || field.enum !== undefined || field.polymorphic !== undefined;
-      if (!isRelated || !names.includes(field.name) || doc[field.name] === undefined) {
+      const value = fieldPath.get(doc, field.name);
+      if (!isRelated || !names.includes(fieldPath.rootOf(field.name)) || value === undefined) {
+        continue;
+      }
+      const before = fieldPath.get(previous, field.name);
+      // The write named the top-level field, not this part of it: the ref stays as stored.
+      if (field.part !== undefined && isDeepStrictEqual(before, value)) {
         continue;
       }
       const isMany =
         field.relation?.isMany ?? field.enum?.isMany ?? field.polymorphic?.isMany ?? false;
-      const value = doc[field.name];
       if (value === null) {
         if (isMany) {
-          doc[field.name] = [];
+          fieldPath.set(doc, field.name, []);
         } else {
-          Reflect.deleteProperty(doc, field.name);
+          fieldPath.delete(doc, field.name);
         }
         continue;
       }
@@ -7354,7 +7511,7 @@ export abstract class Repo<
       }
       const list = (isMany ? value : [value]) as unknown[];
       if (field.enum !== undefined) {
-        doc[field.name] = this._enumRef(field, list, isMany);
+        fieldPath.set(doc, field.name, this._enumRef(field, list, isMany));
         continue;
       }
       fields.push(field);
@@ -7362,7 +7519,6 @@ export abstract class Repo<
         const related = this._related(field, item);
         items.set(related.entity, [...(items.get(related.entity) ?? []), related]);
       }
-      const before = previous?.[field.name];
       const parent = isParent ? polymorphicParents.parse(field, before) : undefined;
       if (parent !== undefined) {
         kept.add(`${parent.entity}\u0000${parent.id}`);
@@ -7389,7 +7545,8 @@ export abstract class Repo<
     );
     for (const field of fields) {
       const isMany = field.relation?.isMany ?? field.polymorphic?.isMany ?? false;
-      const list = (isMany ? doc[field.name] : [doc[field.name]]) as unknown[];
+      const value = fieldPath.get(doc, field.name);
+      const list = (isMany ? value : [value]) as unknown[];
       const seen = new Set<string>();
       const out: unknown[] = [];
       for (const item of list) {
@@ -7416,7 +7573,7 @@ export abstract class Repo<
           out.push({ entity: related.entity, id: ref['id'] });
         }
       }
-      doc[field.name] = isMany ? out : out[0];
+      fieldPath.set(doc, field.name, isMany ? out : out[0]);
     }
   }
 
@@ -7686,11 +7843,11 @@ export abstract class Repo<
   private _uniques(doc: EntityDocument, iso: readonly string[]): UniqueEntry[] {
     const out: UniqueEntry[] = [];
     for (const field of this.definition.fields.values()) {
-      const value = doc[field.name];
+      const value = fieldPath.get(doc, field.name);
       if (field.unique === undefined || value === undefined || value === null || value === '') {
         continue;
       }
-      const withValues = field.unique.with.map((n) => scalar(doc[n]));
+      const withValues = field.unique.with.map((n) => scalar(fieldPath.get(doc, n)));
       const text = scalar(value);
       out.push({
         field: field.name,
@@ -7918,12 +8075,13 @@ export abstract class Repo<
     unset: readonly string[],
   ): void {
     for (const [field, map] of this._transitions()) {
-      const from = current[field];
-      const isCleared = unset.includes(field);
-      if (typeof from !== 'string' || (!isCleared && !Object.hasOwn(patch, field))) {
+      const from = fieldPath.get(current, field);
+      const root = fieldPath.rootOf(field);
+      const isCleared = unset.includes(root);
+      if (typeof from !== 'string' || (!isCleared && !Object.hasOwn(patch, root))) {
         continue;
       }
-      const to = isCleared ? undefined : patch[field];
+      const to = isCleared ? undefined : fieldPath.get(patch, field);
       if (to === from) {
         continue;
       }
@@ -7943,11 +8101,17 @@ export abstract class Repo<
   private _transitions(): ReadonlyMap<string, TransitionMap> {
     if (this._transitionMaps === undefined) {
       const maps = new Map<string, TransitionMap>();
-      for (const spec of fieldsOf(this.cls)) {
-        const rule = spec.validators.find((v) => v.spec.fqn === 'leyyo.core.Transitions');
-        if (rule !== undefined) {
-          maps.set(spec.name, rule.options as TransitionMap);
+      const read = (cls: AnyClass, prefix: string): void => {
+        for (const spec of fieldsOf(cls)) {
+          const rule = spec.validators.find((v) => v.spec.fqn === 'leyyo.core.Transitions');
+          if (rule !== undefined) {
+            maps.set(`${prefix}${spec.name}`, rule.options as TransitionMap);
+          }
         }
+      };
+      read(this.cls, '');
+      for (const part of entityParts.read(this.cls)) {
+        read(part.cls, `${part.path}.`);
       }
       this._transitionMaps = maps;
     }
@@ -8077,8 +8241,26 @@ export abstract class Repo<
 
   /** Whether `matches` takes a regular expression on the field (`@Filterable({ isRegex: true })`). */
   private _isRegexField(name: string): boolean {
-    const root = name.replaceAll('[]', '').split('.')[0] ?? name;
-    return this.definition.fields.get(root)?.flags.isRegexFilterable === true;
+    return this._fieldAt(name.replaceAll('[]', ''))?.flags.isRegexFilterable === true;
+  }
+
+  /**
+   * The field a dotted path is in: its first segment, or the field of a part (`@EntityPart`) that
+   * the path names or goes into.
+   */
+  private _fieldAt(path: string): EntityField | undefined {
+    const { fields } = this.definition;
+    const own = fields.get(fieldPath.rootOf(path));
+    if (own !== undefined) {
+      return own;
+    }
+    for (let at = path.length; at > 0; at = path.lastIndexOf('.', at - 1)) {
+      const field = fields.get(path.slice(0, at));
+      if (field !== undefined) {
+        return field;
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -8107,7 +8289,7 @@ export abstract class Repo<
       root = date;
       path = date;
     }
-    const flags = this.definition.fields.get(root)?.flags;
+    const flags = this._fieldAt(path)?.flags;
     const ok =
       ALWAYS_LISTABLE.includes(path) ||
       // Found by equality through its blind index (`_conditionOf`), never sorted or grouped.

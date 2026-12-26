@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.49 (2026-12-26)
+
+Typed fields another package adds to an entity: @EntityPart
+
 ## 2.0.48 (2026-12-25)
 
 entity: inherited access, outbox events and bulk reads hold on failures; uncertain notifications are parked

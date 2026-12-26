@@ -10,8 +10,10 @@ import {
   entityContext,
   entityNames,
   EntityLookupListener,
+  EntityPart,
   EntitySearchFeeder,
   EntityWorker,
+  Filterable,
   EntityHookHost,
   KeepHistory,
   MaskHistory,
@@ -109,6 +111,26 @@ class Locker {
   keyring?: Keyring;
   @Field('List<test.history.Contact>')
   contacts!: Contact[];
+}
+
+// A part another package adds, with a private value in it (entity-t1196).
+@Entity('test.history.Crate', { isolation: ['branch'], mode: 'current' })
+class Crate {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
+@EntityPart('test.history.CrateOwner', { of: Crate, at: 'extensions.owner' })
+export class CrateOwner {
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  label!: string;
+  @Field('leyyo.core.PlainText')
+  @Pii()
+  phone!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  pin?: string;
 }
 
 const [istanbul, amsterdam] = veloBranches;
@@ -493,6 +515,30 @@ describe('protection', () => {
     });
     // The record itself is whole.
     testMatch.like(await lockers.get('l4'), { keyring });
+    await clear();
+  });
+
+  test('[entity-t1196] a part of another package goes with its top-level field, protected when it has a private field', async () => {
+    await clear();
+    const crates = repoOf(Crate, { collection: 'crates', ids: 'given' });
+    const owner = { label: 'home', phone: '+1 555 0142' };
+    const extensions = { owner: { ...owner, pin: 'pin-4471' }, version: '1.0.0' };
+    const crate = await crates.insert({ id: 'c1', extensions });
+    await crates.update('c1', { extensions: { owner: { ...extensions.owner, label: 'work' } } });
+    const events = (await waiting()).filter((e) => e.topic.startsWith('test.history.crate.'));
+    assert.equal(JSON.stringify(events).includes(owner.phone), false);
+    const [created, updated] = events.map((e) => (e.data as EntityEventData).values);
+    testMatch.same(Object.keys(created ?? {}), ['extensions']);
+    testMatch.same(Object.keys(updated ?? {}), ['extensions']);
+    assert.equal(updated?.['extensions']?.isPartial, true);
+    testMatch.same(
+      opened('extensions', updated['extensions'].after, branch, 'test.history.Crate'),
+      // The @Secret of the part is left out, also inside the payload.
+      { owner: { label: 'work', phone: owner.phone }, version: '1.0.0' },
+    );
+    // Nor does it reach a search engine.
+    const { data } = await crates.searchDocument(crate);
+    testMatch.same(data['extensions'], { owner: { label: 'home' }, version: '1.0.0' });
     await clear();
   });
 

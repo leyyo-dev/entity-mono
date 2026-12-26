@@ -3,6 +3,7 @@ import type { CascadeAction } from './cascade-action.ts';
 import type { EntityEvent } from './entity-event.ts';
 import { entityNames } from './entity-names.ts';
 import type { EntityGraph } from './graph.ts';
+import { fieldPath } from './field-path.ts';
 import { entityMeta } from './meta.ts';
 import { entityEventCheck } from './entity-event-check.ts';
 import { entityFiles } from './file-relations.ts';
@@ -635,8 +636,12 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
         if (rollup?.when !== 'always' || rollup.target !== source) {
           continue;
         }
-        const used = [rollup.via, ...(rollup.name === undefined ? [] : [rollup.name])];
-        used.push(...rollup.where.map((w) => w.name.split('.')[0] ?? w.name));
+        // An event names the changed top-level fields; one of a part (`@EntityPart`) is below one.
+        const used = [
+          rollup.via,
+          ...(rollup.name === undefined ? [] : [rollup.name]),
+          ...rollup.where.map((w) => w.name),
+        ].map((n) => fieldPath.rootOf(n));
         if (event === 'record-updated' && !used.some((n) => data.fields?.includes(n) ?? true)) {
           continue;
         }

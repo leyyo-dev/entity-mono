@@ -539,6 +539,19 @@ slug!: string;
   - `reject`: a write that carries one fails.
 - Fields defined at run time (a tenant adds "age" to its form) live in one container, `ext: { age: 30 }`, never at the root. Their definitions (name, type, flags) come from config or a store and go through the same metadata as declared fields.
 
+### 5.3.1 Parts of other packages (2026-12-25)
+
+A package adds typed fields to an entity it does not own: `@EntityPart(FQN, { of, at })` on a class of its own, under a path of the entity (`extensions.doorEng`). Unlike the run-time fields of 5.3, these are known when the application starts and have everything the entity's fields have.
+
+- The part is declared as a `@Field` of the entity's class, with a generated class for each object on the way. So the pipeline, OpenAPI, GraphQL and the field rules of `@leyyo/security` see nested DTOs and need no knowledge of parts.
+- `EntityDefinition.fields` holds the decorated fields of a part under their dotted paths, with `part` naming the class. The graph, the indexes, the unique keys and the workers join paths with dots already; only the places that read a value go through `fieldPath`.
+- Nested and not flat: an object per part was chosen over a name prefix at the root, so a package's fields stay together, can be removed at once and cannot meet a field the entity gets later. A path segment is camelCase without a dot; a filter name gets no quoting. Keys that are FQNs are kept in a registry above this package.
+- Writes merge along the way to the parts, by key, since a caller usually knows one part and not the others: a key that is not given stays, also in `replace`; `null` removes it. A part itself is a value, replaced whole. A part equal to the stored one is not checked again, so a record written before a type grew stricter can still change elsewhere.
+- Decorators not made ready for parts are refused through `requiresClass`, never ignored. `@InLookup` and the record markers speak of the whole record and stay refused for good.
+- A part added after the entity's fields were read stops the start (`leyyo.entity.late-part`): an `EntityApi` reads them when its module loads, and the fields would be missing there without a word.
+- `compute` of a derived field gets the part only. A value from both the record and a part is left to the application's `beforeUpdate`.
+- Left open: `changed` and the values of the lifecycle events, `@IgnoreHistory`, `@InEvent` and `clone` know the top-level field only (its history value leaves the `@Secret` fields of the parts out and is one payload when a part has a `@Pii` field; a key no loaded part declares has no marks and goes in clear); the field rules of a write are checked inside the part by its class.
+
 ### 5.4 Texts (`assets/i18n`)
 
 Labels come from one file per language, `src/assets/i18n/{language}.json` (always inside `assets`, copied to `dist/assets/i18n/` by the build), keyed by FQN:

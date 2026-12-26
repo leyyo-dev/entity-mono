@@ -737,7 +737,9 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
   const fqn = getFqn(entity) ?? entity.name;
   const declared = new Set(fieldsOf(entity).map((f) => f.name));
   for (const field of entityMeta.of(entity).fields.values()) {
-    if ((field.relation !== undefined || field.enum !== undefined) && !declared.has(field.name)) {
+    // A field of a part (`@EntityPart`) always has its @Field; the definition checks it.
+    const isRelated = field.relation !== undefined || field.enum !== undefined;
+    if (isRelated && field.part === undefined && !declared.has(field.name)) {
       throw new DeveloperError(
         'leyyo.entity.http.missing-field-type',
         `${fqn}.${field.name}: relations and enums of an entity served over HTTP carry @Field, e.g. @Field('object')`,

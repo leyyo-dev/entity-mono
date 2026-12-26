@@ -1015,6 +1015,51 @@ machine, where the value is still computed. On a server `compute` runs on the re
 no cost (entity-870, entity-t869). The fields are not taken from the source of `compute`: a parser
 misses computed keys (`d[name]`), helpers and bundled code, while the proxy sees every read.
 
+## Parts of other packages
+
+A package adds typed fields to an entity it does not own with `@EntityPart`: a class with field
+decorators, put under a path of the entity. The entity's code does not change.
+
+```ts
+@EntityPart(FQN, { of: Part, at: 'extensions.doorEng' })
+export class DoorEng {
+  @Field('leyyo.core.Integer')
+  @Filterable()
+  widthCm!: number;
+
+  @Field('object | undefined')
+  @Relation(() => FireRating)
+  rating?: Ref<FireRating>;
+}
+```
+
+- **Names.** A field is named by its path everywhere: `extensions.doorEng.widthCm` in a filter, a
+  sort, `fields`, a report, an index and an error. `from` and `with` name fields of the part, and
+  the `compute` of `@Derived` gets the part, not the record.
+- **Decorators.** `@Relation`, `@Enum`, `@PlainId`, `@Filterable`, `@Sortable`, `@Immutable`,
+  `@Unique` and `@Derived` (each `when`) work as on the entity. Another decorator of an entity's
+  fields (`@Encrypted`, `@IgnoreHistory`, `@MaskHistory`, `@KeepHistory`, `@FileRelation`, `@Rollup`, ...) fails, as do `inRef`,
+  `isCode` and a parent relation: they are never without effect. Every decorated field has its
+  `@Field`.
+- **A part may be missing.** Its required fields count only in a record that has it.
+- **Writes.** On the way to the parts every key is written on its own: `update` and `replace` leave
+  the parts and keys they do not name, `null` removes one. The value of a part itself is replaced
+  whole; `merge` changes single fields of it. An immutable field refuses to be left out of a part
+  that is written again, and the part with it cannot be removed; adding the part to a record sets
+  it.
+- **Other keys on the way** (`extensions.version`) are kept as they are, without a check.
+- **Order.** The module of the part is imported before anything reads the entity: its `EntityApi`,
+  its controllers and resolvers, a DTO mapped from it. A part that comes later is
+  `leyyo.entity.late-part`, never left out in silence. So the entity class lives in a module of its
+  own, apart from its `EntityApi`.
+- **The entity** may declare the property's type (`extensions?: Extensions`), without decorators.
+- **Indexes.** Each filterable or sortable field of a part has its index, like the entity's own;
+  a store has a limit (64 in MongoDB and MySQL), and `entitySchema.plan()` lists them all.
+- **Events and history** know the top-level field: `record-updated` says `extensions`, and a history
+  carries its whole value, without the `@Secret` fields of the parts and protected as one payload
+  when a part has a `@Pii` field.
+  A key on the way that no loaded part declares has no marks, so its value goes in clear.
+
 ## Quantities in units
 
 `@Units(kind)` stores a quantity with its value in every unit of its kind, as a `UnitDimension`

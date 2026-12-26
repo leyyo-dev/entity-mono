@@ -305,6 +305,8 @@ class EncryptedFieldsImpl implements EncryptedFields {
         return (
           !n.startsWith('_') &&
           !own.has(n) &&
+          // A field of a part (`@EntityPart`) goes with the top-level field it is in.
+          def.fields.get(n)?.part === undefined &&
           def.fields.get(n)?.flags.isHistoryIgnored !== true &&
           (spec === undefined || !secretCopy.isPrivate(spec) || isMasked(n) || isKept(n))
         );

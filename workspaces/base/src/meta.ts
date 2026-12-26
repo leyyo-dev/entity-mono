@@ -21,6 +21,8 @@ import {
 import { LookupKeyItems, type LookupKey } from '@leyyo/entity-types';
 import { encryptedFields } from './encrypted-fields.ts';
 import { SYSTEM_FIELDS } from './system-fields.ts';
+import { entityParts, type EntityPartSpec } from './entity-parts.ts';
+import { markerFields } from './marker-fields.ts';
 import type { DerivedWhen } from './derived-when.ts';
 import type { FilterCondition, ReportFn } from '@leyyo/entity-types';
 import type { SearchLevel, UnitKind } from '@leyyo/entity-types';
@@ -140,9 +142,22 @@ export interface PolymorphicField {
   readonly onDelete: OnDelete;
 }
 
+/** Where a field of an entity part (`@EntityPart`) is declared. */
+export interface EntityFieldPart {
+  /** The class of the part. */
+  readonly cls: AnyClass;
+  /** The path of the part in the record. */
+  readonly path: string;
+  /** The name of the field in the part. */
+  readonly name: string;
+}
+
 /** A field of an entity with everything its decorators say. */
 export interface EntityField {
+  /** Its name; the dotted path in the record for a field of a part. */
   readonly name: string;
+  /** Only for a field of a part (`@EntityPart`); `from` and `with` are dotted paths then too. */
+  readonly part?: EntityFieldPart;
   readonly flags: FieldFlags;
   readonly unique?: { readonly with: readonly string[]; readonly isCode: boolean };
   readonly relation?: RelationField;
@@ -275,8 +290,18 @@ export interface EntityMeta {
    */
   entityOf(owner: AnyClass, metadata: DecoratorMetadataObject): AnyClass | undefined;
   /**
+   * The field `name` of `owner` as its entity knows it: of the entity itself or a DTO mapped from
+   * it (`entityOf`), or of a part (`@EntityPart`), then under its dotted path.
+   */
+  fieldIn(
+    owner: AnyClass,
+    metadata: DecoratorMetadataObject,
+    name: string,
+  ): { readonly cls: AnyClass; readonly field: EntityField } | undefined;
+  /**
    * The definition of an entity class.
-   * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.missing-mode`.
+   * @throws {DeveloperError} `leyyo.entity.not-entity`, `leyyo.entity.missing-mode`,
+   * `leyyo.entity.late-part`, `leyyo.entity.invalid-part`.
    */
   of(cls: AnyClass): EntityDefinition;
   /**
@@ -382,6 +407,20 @@ class EntityMetaImpl implements EntityMeta {
     });
   }
 
+  fieldIn(
+    owner: AnyClass,
+    metadata: DecoratorMetadataObject,
+    name: string,
+  ): { readonly cls: AnyClass; readonly field: EntityField } | undefined {
+    const part = entityParts.ownerOf(owner);
+    const cls = part === undefined ? this.entityOf(owner, metadata) : part.target;
+    if (cls === undefined) {
+      return undefined;
+    }
+    const field = this.of(cls).fields.get(part === undefined ? name : `${part.path}.${name}`);
+    return field === undefined ? undefined : { cls, field };
+  }
+
   of(cls: AnyClass): EntityDefinition {
     const cached = this._cache.get(cls);
     if (cached !== undefined) {
@@ -412,6 +451,11 @@ class EntityMetaImpl implements EntityMeta {
           options,
         ),
       );
+    }
+    for (const part of entityParts.read(cls)) {
+      for (const field of this._partFields(cls, part, options)) {
+        fields.set(field.name, field);
+      }
     }
     const isImmutable = options.traits?.includes('immutable') === true;
     const isTree = [...fields.values()].some(
@@ -554,6 +598,90 @@ class EntityMetaImpl implements EntityMeta {
     }
   }
 
+  /**
+   * The decorated fields of a part, named by their paths in the record.
+   * @throws {DeveloperError} `leyyo.entity.invalid-part` for what speaks of the whole record.
+   */
+  private _partFields(
+    cls: AnyClass,
+    part: EntityPartSpec,
+    entityOptions: EntityOptions,
+  ): EntityField[] {
+    const entries = registry
+      .decoratorsOf(part.cls, { category: 'entity' })
+      .filter((e) => e.member !== undefined);
+    const typed = new Map(fieldsOf(part.cls).map((f) => [f.name, f.node]));
+    const options = part.mode === undefined ? entityOptions : { ...entityOptions, mode: part.mode };
+    const at = (name: string): string => `${part.path}.${name}`;
+    const fail = (name: string, problem: string, fix: string): never => {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-part',
+        `${getFqn(part.cls) ?? part.cls.name}.${name}: ${problem}`,
+        {
+          entity: getFqn(cls) ?? cls.name,
+          part: getFqn(part.cls) ?? part.cls.name,
+          field: name,
+          hint: 'A part adds fields to a record; what names, owns or guards the whole record stays on the entity itself.',
+          fix,
+        },
+      );
+    };
+    const [marked] = markerFields.of(part.cls).all;
+    if (marked !== undefined) {
+      fail(
+        marked,
+        'a record marker is a field of the entity itself',
+        `Remove the marker of ${marked}, or move the field to ${cls.name}.`,
+      );
+    }
+    return [...new Set(entries.map((e) => String(e.member)))].map((name): EntityField => {
+      const field = this._field(
+        part.cls,
+        name,
+        entries.filter((e) => e.member === name),
+        options,
+      );
+      if (field.unique?.isCode === true) {
+        fail(name, 'a part gives no code', `Drop isCode from the @Unique of ${name}.`);
+      }
+      if (field.relation?.role === 'parent') {
+        fail(name, 'a part has no parent', `Drop role: 'parent' from the @Relation of ${name}.`);
+      }
+      if (field.relation?.isInRef === true || field.enum?.isInRef === true) {
+        fail(name, 'a part adds nothing to the ref of the entity', `Drop inRef from ${name}.`);
+      }
+      const node = typed.get(name);
+      if (node === undefined) {
+        return fail(
+          name,
+          'a field of a part carries @Field',
+          `Add @Field next to the decorators of ${name}, e.g. @Field('object') for a relation or an enum.`,
+        );
+      }
+      if (field.derived !== undefined && !this._takesUndefined(node)) {
+        fail(
+          name,
+          'a derived field is written by the repository, so a body leaves it out',
+          `Let its type take undefined: @Field('leyyo.core.Integer | undefined') ${name}?: number.`,
+        );
+      }
+      const { unique, derived } = field;
+      return {
+        ...field,
+        name: at(name),
+        part: { cls: part.cls, path: part.path, name },
+        ...(unique === undefined ? {} : { unique: { ...unique, with: unique.with.map(at) } }),
+        ...(derived === undefined ? {} : { derived: { ...derived, from: derived.from.map(at) } }),
+      };
+    });
+  }
+
+  private _takesUndefined(node: TypeNode): boolean {
+    return node.kind === 'union'
+      ? node.items.some((n) => this._takesUndefined(n))
+      : node.kind === 'ref' && node.name === 'undefined';
+  }
+
   private _verify(cls: AnyClass): void {
     const def = this.of(cls);
     const declared = new Set([
@@ -562,6 +690,7 @@ class EntityMetaImpl implements EntityMeta {
         .filter((name) => !isSystemField(cls, name)),
       ...def.fields.keys(),
       ...def.isolation,
+      ...entityParts.read(cls).flatMap((p) => fieldsOf(p.cls).map((f) => `${p.path}.${f.name}`)),
     ]);
     for (const name of declared) {
       if (name.startsWith('_')) {
@@ -1402,8 +1531,7 @@ export const entityMeta: EntityMeta = new EntityMetaImpl();
 // The JSON Schema of a relation field reads its definition here (`x-leyyo.relation`): of the
 // entity itself, or of the entity whose class declared the field (a DTO mapped from it).
 relationInfo.use((owner, metadata, field) => {
-  const cls = entityMeta.entityOf(owner, metadata);
-  const relation = cls === undefined ? undefined : entityMeta.of(cls).fields.get(field)?.relation;
+  const relation = entityMeta.fieldIn(owner, metadata, field)?.field.relation;
   return relation === undefined
     ? undefined
     : { target: entityMeta.of(relation.target).fqn, kind: relation.kind, role: relation.role };
