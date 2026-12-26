@@ -1,5 +1,6 @@
 import { DeveloperError, Injectable, OnVerify } from '@leyyo/core';
 import { entityMeta } from './meta.ts';
+import { namedTargets } from './named-targets.ts';
 import { lookupSources } from './relations.ts';
 import { repositories } from './repositories.ts';
 
@@ -28,6 +29,7 @@ export class EntitySourceHost {
         }
         const fqn = entityMeta.of(target).fqn;
         if (lookupSources.find(fqn) === undefined) {
+          const named = namedTargets.fqnOf(target) === undefined ? target.name : `'${fqn}'`;
           throw new DeveloperError(
             'leyyo.entity.no-lookup-source',
             `${def.fqn}.${field.name}: the relation targets ${fqn}, which has no repository or remote (lookupSources.remote)`,
@@ -36,7 +38,7 @@ export class EntitySourceHost {
               field: field.name,
               target: fqn,
               hint: 'A relation reads the refs of its target from the local repository or from the remote of the service that owns it; a repository is registered when its module loads, so a module that nothing imports never registers it.',
-              fix: `Import the module of the repository of ${target.name} where the application starts (src/main.ts), create one, or register the owner: lookupSources.remote(${target.name}, inject(${target.name}Remote)).`,
+              fix: `Import the module of the repository of ${target.name} where the application starts (src/main.ts), create one, or register the owner: lookupSources.remote(${named}, inject(${target.name}Remote)).`,
             },
           );
         }

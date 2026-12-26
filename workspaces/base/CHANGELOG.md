@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.158 (2026-12-27)
+
+@Relation takes the FQN of an entity of another service as plain text: @Relation('velo.tax.TaxCode') (entity-t1209 to entity-t1214)
+
 ## 2.0.157 (2026-12-26)
 
 graphql: record fields only for the relations named in records; trash: a round ends at its deadline inside one repository (entity-t1142, entity-t1206, entity-t1207)

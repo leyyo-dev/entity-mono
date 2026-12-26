@@ -111,6 +111,27 @@ describe('entity editor', () => {
     assert.deepEqual(names('Repo } from', 1), []);
   });
 
+  test('[entity-t1214] a relation named by an FQN is a relation, with no field names below it', () => {
+    const named = ENTITIES.replace('@Relation(() => Brand)', "@Relation('velo.catalog.Brand')");
+    const service = editorServiceOf({ 'src/bike.ts': named, 'src/bike.repo.ts': REPO });
+    const completions = (text: string, delta: number): [string, string | undefined][] =>
+      (
+        editor.completions?.(
+          service.contextOf('src/bike.repo.ts'),
+          service.at('src/bike.repo.ts', text, delta),
+        ) ?? []
+      ).map((c) => [c.name, c.detail]);
+    assert.equal(
+      new Map(completions("{ name: 'brand.id'", 9)).get('brand'),
+      'a relation of velo.catalog.Bike',
+    );
+    assert.deepEqual(completions("'brand.name'", 7), []);
+    assert.equal(
+      findingsOf(editor, service, 'src/bike.repo.ts').some((f) => f.includes('brand')),
+      false,
+    );
+  });
+
   test('[entity-t129] fixes a misspelt name with the closest field', () => {
     const service = editorServiceOf({ 'src/bike.ts': ENTITIES, 'src/bike.repo.ts': REPO });
     const at = service.at('src/bike.repo.ts', "'modl'");

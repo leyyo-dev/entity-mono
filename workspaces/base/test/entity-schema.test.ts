@@ -715,4 +715,30 @@ describe('the sources of the relations at start', () => {
     });
     lookupSources.remote(Ghost, remote);
   });
+
+  test('[entity-t1213] an entity named by its FQN without a source fails the start, and the fix names the FQN', async () => {
+    @Entity('test.schema.Receipt', { mode: 'current' })
+    class Receipt {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Relation('test.elsewhere.Office')
+      office!: unknown;
+    }
+    repo(Receipt, 'receipts');
+    const error = await testTool.rejectionOf(
+      testTool.lifecycle([RecordStoreHost, EntitySourceHost]).start(),
+    );
+    testMatch.like(error, {
+      code: 'leyyo.entity.no-lookup-source',
+      params: { target: 'test.elsewhere.Office' },
+    });
+    assert.match(
+      String((error as DeveloperError).params['fix']),
+      /lookupSources\.remote\('test\.elsewhere\.Office', /,
+    );
+    lookupSources.remote('test.elsewhere.Office', {
+      lookupsOf: () => Promise.resolve({ items: [] }),
+      refsOf: () => Promise.resolve({ items: [] }),
+    });
+  });
 });

@@ -295,7 +295,9 @@ class EntityEditorImpl implements EditorEntry {
     if (field.node === undefined) {
       return 'a field the repository writes';
     }
-    return field.target === undefined ? 'a field' : 'a relation';
+    return field.target !== undefined || field.decorators.has('Relation')
+      ? 'a relation'
+      : 'a field';
   }
 
   /** `<entity FQN>:<action>` completions in any string. */

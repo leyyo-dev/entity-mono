@@ -39,16 +39,17 @@ export interface LookupTypes {
 }
 
 class LookupTypesImpl implements LookupTypes {
-  private readonly _types = new Map<AnyClass, DtoClass>();
+  /** By FQN: a relation may name an entity whose class loads later. */
+  private readonly _types = new Map<string, DtoClass>();
   private readonly _enums = new Map<string, DtoClass>();
 
   of(entity: AnyClass): DtoClass {
-    const known = this._types.get(entity);
+    const definition = entityMeta.of(entity);
+    const fqn = definition.fqn;
+    const known = this._types.get(fqn);
     if (known !== undefined) {
       return known;
     }
-    const definition = entityMeta.of(entity);
-    const fqn = definition.fqn;
     const shape = entityMeta.ref(entity);
     // One subclass per field of the ref: a decorated field needs a name written in the class.
     let type: DtoClass = definition.lookup.isDisplay ? DisplayLookupDto : LookupDto;
@@ -58,7 +59,7 @@ class LookupTypesImpl implements LookupTypes {
     const lookup = class extends (type as new () => object) {};
     Object.defineProperty(lookup, 'name', { value: `${entity.name}Lookup` });
     setFqn(lookup, `${fqn}Lookup`);
-    this._types.set(entity, lookup);
+    this._types.set(fqn, lookup);
     // The targets after the entity: a cycle (a category's parent) finds the entity's type made.
     for (const node of Object.values(shape)) {
       if (node.kind === 'relation' && node.target !== undefined) {

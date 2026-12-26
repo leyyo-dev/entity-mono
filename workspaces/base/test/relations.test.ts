@@ -1235,3 +1235,76 @@ describe('codes of a remote target', () => {
     testMatch.same(calls, ['v1', 'VEN']);
   });
 });
+
+describe('a relation to an entity named by its FQN', () => {
+  test('[entity-t1209] writes the ref through the remote of the FQN; a missing record fails', async () => {
+    @Entity('test.relations.Invoice', { isolation: ['tenant'], mode: 'historical' })
+    class Invoice {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('object | undefined')
+      @Relation('test.elsewhere.TaxCode')
+      taxCode?: unknown;
+    }
+    lookupSources.remote('test.elsewhere.TaxCode', {
+      lookupsOf: ({ ids }) => Promise.resolve({ items: ids.map((id) => ({ id, name: 'VAT' })) }),
+      refsOf: ({ ids }) =>
+        Promise.resolve({
+          items: ids.filter((i) => i === 'vat').map((id) => ({ id, rate: 20 })),
+        }),
+    });
+    const invoices = repo(Invoice, 'notes');
+    // Only the id: no class says what else the ref would hold.
+    testMatch.same((await invoices.insert({ taxCode: { id: 'vat' } }))['taxCode'], { id: 'vat' });
+    await assert.rejects(invoices.insert({ taxCode: { id: 'nope' } }), RelationNotFoundError);
+  });
+
+  test('[entity-t1210] has one stand-in per FQN, which is no entity of the service', () => {
+    @Entity('test.relations.NamedTwice', { mode: 'current' })
+    class NamedTwice {
+      @Relation('test.elsewhere.Unit', { inRef: true })
+      first!: unknown;
+      @Relation('test.elsewhere.Unit')
+      second!: unknown;
+    }
+    const { fields } = entityMeta.of(NamedTwice);
+    const target = fields.get('first')?.relation?.target;
+    assert.ok(target !== undefined);
+    assert.equal(fields.get('second')?.relation?.target, target);
+    assert.equal(target.name, 'Unit');
+    assert.equal(entityMeta.of(target).fqn, 'test.elsewhere.Unit');
+    testMatch.same(entityMeta.ref(NamedTwice)['first']?.shape, {});
+    entityMeta.verify([NamedTwice]);
+    const known = entityMeta.graph().edges.map((e) => entityMeta.of(e.owner).fqn);
+    assert.ok(known.includes('test.relations.NamedTwice'));
+    assert.ok(!known.includes('test.elsewhere.Unit'));
+  });
+
+  test('[entity-t1211] is to the class of the FQN once one is loaded', () => {
+    @Entity('test.relations.Early', { mode: 'current' })
+    class Early {
+      @Relation('test.relations.LoadedLater', { inRef: true })
+      later!: unknown;
+    }
+    const relation = entityMeta.of(Early).fields.get('later')?.relation;
+    assert.equal(relation?.target.name, 'LoadedLater');
+    @Entity('test.relations.LoadedLater', { mode: 'current' })
+    class LoadedLater {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Relation(() => Country, { inRef: true })
+      country!: unknown;
+    }
+    assert.equal(relation.target, LoadedLater);
+    testMatch.same(Object.keys(entityMeta.ref(Early)['later']?.shape ?? {}), ['country']);
+  });
+
+  test('[entity-t1212] refuses a name that is no full FQN', () => {
+    for (const name of ['TaxCode', '', 'velo..TaxCode', 'velo tax.TaxCode']) {
+      assert.equal(
+        testTool.codeOf(() => Relation(name)),
+        'leyyo.entity.invalid-relation',
+      );
+    }
+  });
+});

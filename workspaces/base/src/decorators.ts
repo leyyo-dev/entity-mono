@@ -3,6 +3,7 @@ import {
   builtin,
   DeveloperError,
   Field,
+  isValidFqn,
   refType,
   registry,
   ServerSet,
@@ -28,6 +29,7 @@ import { ReportFnItems, type FilterCondition, type ReportFn } from '@leyyo/entit
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
 import { entityParts } from './entity-parts.ts';
+import { namedTargets } from './named-targets.ts';
 import { listInfo } from './list-info.ts';
 import { fileInfo } from './file-info.ts';
 import { i18nInfo } from './i18n-info.ts';
@@ -771,10 +773,10 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
   if (typeof o.target !== 'function') {
     throw new DeveloperError(
       'leyyo.entity.invalid-relation',
-      'A relation takes its target as a function',
+      'A relation takes its target as a function or as the FQN of an entity',
       {
         hint: 'The target is read later through a function, so entities may refer to each other before both classes exist.',
-        fix: 'Pass an arrow function that returns the class: @Relation(() => Brand), not @Relation(Brand).',
+        fix: "Pass an arrow function that returns the class, @Relation(() => Brand), not @Relation(Brand); an entity of another service may be named by its FQN: @Relation('velo.tax.TaxCode').",
       },
     );
   }
@@ -815,6 +817,10 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
 
 /**
  * A relation to another entity, stored as its ref: `@Relation(() => Brand, { mode: 'current' })`.
+ * An entity of another service may be named by its FQN, `@Relation('velo.tax.TaxCode')`, so this
+ * service needs no class of it: the ref then holds only the `id`, and the entity is read through its
+ * `@Remote` (`lookupSources.remote('velo.tax.TaxCode', ...)`). Once this process has loaded a class
+ * with that FQN, the relation is to that class, as with a function.
  * Its kind follows from the options, never given: alone `many-to-one`, with `@Unique()` (without
  * `with`) `one-to-one`, with `isMany` `many-to-many`. The JSON Schema of the field says so:
  * `x-leyyo: { relation: { target, kind, role } }`.
@@ -822,9 +828,26 @@ const relationDef = fieldDef<RelationDefinition>('Relation', (o) => {
  * `invalid-role`.
  */
 export const Relation = relationDef.factory(
-  (target: () => AnyClass, options: RelationOptions = {}): UniversalDecorator<'field'> => {
+  (
+    target: (() => AnyClass) | string,
+    options: RelationOptions = {},
+  ): UniversalDecorator<'field'> => {
+    if (typeof target === 'string' && !(target.includes('.') && isValidFqn(target))) {
+      throw new DeveloperError(
+        'leyyo.entity.invalid-relation',
+        `A relation names its target by the full FQN, not by "${target}"`,
+        {
+          target,
+          hint: 'A bare class name is not unique across services; the FQN is what the owner gives in @Entity.',
+          fix: `Give the FQN of the owner: @Relation('velo.sales.${target}').`,
+        },
+      );
+    }
     // Made at once, so wrong options fail when the factory is called.
-    const decorate = relationDef.decorate({ ...options, target });
+    const decorate = relationDef.decorate({
+      ...options,
+      target: typeof target === 'string' ? (): AnyClass => namedTargets.of(target) : target,
+    });
     return (value, context) => {
       decorate(value, context);
       relationInfo.decorate(context);

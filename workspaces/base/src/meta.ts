@@ -23,6 +23,7 @@ import { encryptedFields } from './encrypted-fields.ts';
 import { SYSTEM_FIELDS } from './system-fields.ts';
 import { entityParts, type EntityPartSpec } from './entity-parts.ts';
 import { markerFields } from './marker-fields.ts';
+import { namedTargets } from './named-targets.ts';
 import type { DerivedWhen } from './derived-when.ts';
 import type { FilterCondition, ReportFn } from '@leyyo/entity-types';
 import type { SearchLevel, UnitKind } from '@leyyo/entity-types';
@@ -392,7 +393,7 @@ class EntityMetaImpl implements EntityMeta {
   }
 
   isEntity(cls: AnyClass): boolean {
-    return registry.has(cls, defs.entity);
+    return registry.has(cls, defs.entity) || namedTargets.fqnOf(cls) !== undefined;
   }
 
   entityOf(owner: AnyClass, metadata: DecoratorMetadataObject): AnyClass | undefined {
@@ -427,14 +428,15 @@ class EntityMetaImpl implements EntityMeta {
       return cached;
     }
     const [entry] = registry.decoratorsOf(cls, { def: defs.entity });
-    if (entry === undefined) {
+    const standInFor = namedTargets.fqnOf(cls);
+    if (entry === undefined && standInFor === undefined) {
       throw new DeveloperError('leyyo.entity.not-entity', `${cls.name} is not an entity`, {
         cls: cls.name,
         hint: 'Repositories, relations and views read the definition that @Entity puts on the class.',
         fix: `Decorate the class with its FQN: @Entity('velo.sales.${cls.name}') class ${cls.name} { ... }, or pass an entity class instead.`,
       });
     }
-    const options = entry.options as EntityOptions;
+    const options = (entry?.options ?? {}) as EntityOptions;
     const entries = registry
       .decoratorsOf(cls, { category: 'entity' })
       .filter((e) => e.member !== undefined);
@@ -467,7 +469,7 @@ class EntityMetaImpl implements EntityMeta {
     ];
     const definition: EntityDefinition = {
       cls,
-      fqn: getFqn(cls) ?? cls.name,
+      fqn: standInFor ?? getFqn(cls) ?? cls.name,
       isolation: options.isolation ?? [],
       // An immutable record is never deleted, so it has no trash.
       hasSoftDelete: !isImmutable && (options.softDelete ?? true),
@@ -1234,7 +1236,10 @@ class EntityMetaImpl implements EntityMeta {
         ? {}
         : {
             relation: {
-              target: relation.target(),
+              // Asked for on every read: a target named by its FQN may load later.
+              get target(): AnyClass {
+                return relation.target();
+              },
               // A parent is followed: its child changes with it.
               mode: mode(relation.mode ?? (role === 'parent' ? 'current' : undefined)),
               isInRef: relation.inRef ?? false,

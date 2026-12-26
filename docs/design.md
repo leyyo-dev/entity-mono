@@ -372,6 +372,13 @@ Built on 2026-11-08. Every entity FQN has a **lookup source** (`lookupSources` o
 - going out, its `lookupsOf` gives the lookups, through the local and the shared lookup cache (4.5; only for a remote given by class, whose isolation is known), which this service clears when it hears the owner's `{entity}.lookup-changed`;
 - ids are sent in parts of `RelationSettings.partSize`. The address comes from the `@Remote`'s config.
 
+**A target named by its FQN** (built on 2026-12-27, asked for by the user: in a large system a relation should not need the class of another service). `@Relation('velo.tax.TaxCode')` stands next to `@Relation(() => TaxCode)`:
+
+- The target is the loaded entity class with that FQN, else a stand-in that declares only `id`, one per FQN (`src/named-targets.ts`). It is asked for on every read of the relation, so a class that loads later takes its place; the stand-in never claims the FQN and is not in the registry, so it is no entity of the service (graph, schema task, announcement).
+- The ref holds only the `id`. A code is not taken and the lookups are not cached here, because the code field and the isolation of the owner are not known; for the same reason the isolation is not checked.
+- A name that is not a full FQN is `leyyo.entity.invalid-relation` when the class loads; a wrong but well-formed one has no source and fails the start (`leyyo.entity.no-lookup-source`).
+- `@Inverse` and `@Rollup` keep taking a class: they read the fields of their target.
+
 ### 4.9 Kinds, inverses and roles (2026-12-02)
 
 Built on 2026-12-02 (todo entity-657 and entity-658, set `mid` by the user on 2026-12-01).
