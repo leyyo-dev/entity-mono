@@ -85,7 +85,7 @@ class Bike {
 }
 
 @GraphqlResolver(Bike)
-class BikeResolver extends EntityResolver(Bike) {}
+class BikeResolver extends EntityResolver(Bike, { records: true }) {}
 
 /** Three brands of the dictionary, two models each. */
 const BRANDS = veloBrands.slice(0, 3);

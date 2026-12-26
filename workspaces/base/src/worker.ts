@@ -206,14 +206,30 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     return this._purge(deadline);
   }
 
-  /** Purges the repositories one by one; none is started after `deadline`. */
+  /**
+   * Purges the repositories one by one; none is started after `deadline`, and the one running then
+   * ends between two records: the rest of its trash waits for the next round.
+   */
   private async _purge(deadline: Date | undefined): Promise<number> {
     let count = 0;
     for (const repo of repositories.list()) {
-      if (deadline !== undefined && Date.now() >= deadline.getTime()) {
+      const leftMs = deadline === undefined ? undefined : deadline.getTime() - Date.now();
+      if (leftMs !== undefined && leftMs <= 0) {
         break;
       }
-      const purged = await repo.purgeTrash(undefined, this._bulk());
+      const bulk = this._bulk();
+      const late = leftMs === undefined ? undefined : AbortSignal.timeout(leftMs);
+      const signals = [bulk.signal, late].filter((s) => s !== undefined);
+      const progress = { count: 0 };
+      try {
+        await repo.purgeTrash(undefined, { ...bulk, progress, signal: AbortSignal.any(signals) });
+      } catch (e) {
+        // `stop` ends the round with its error, as before; the deadline only ends the purge.
+        if (!(e instanceof WorkerStoppedError) || bulk.signal?.aborted === true) {
+          throw e;
+        }
+      }
+      const purged = progress.count;
       if (purged > 0) {
         log.info('expired trash removed', { entity: repo.definition.fqn, count: purged });
       }

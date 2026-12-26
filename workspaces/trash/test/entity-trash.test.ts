@@ -160,6 +160,35 @@ describe('the loop', () => {
     assert.equal(keeper.calls.length, 3);
   });
 
+  test('[entity-t1206] a tick ends at its deadline inside one repository, tells what it removed, and the next one goes on', async () => {
+    settings.$testSet(TrashSettings, { retentionMs: 0, intervalMs: 0 });
+    for (const id of ['d1', 'd2', 'd3']) {
+      await notes.insert({ id, text: id });
+      await notes.trash(id);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The deadline passes once the first record is gone.
+    const late = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(late.signal);
+    const inner = notes as unknown as { _removeIn(...args: unknown[]): Promise<boolean> };
+    const removeIn = inner._removeIn.bind(notes);
+    vi.spyOn(inner, '_removeIn').mockImplementation(async (...args) => {
+      const isRemoved = await removeIn(...args);
+      late.abort();
+      return isRemoved;
+    });
+    const trash = new EntityTrash();
+    try {
+      testMatch.same(await trash.tick(new Date(Date.now() + 60_000)), {
+        records: 1,
+        tombstones: 0,
+      });
+    } finally {
+      timeout.mockRestore();
+    }
+    testMatch.same(await trash.tick(new Date(Date.now() + 60_000)), { records: 2, tombstones: 0 });
+  });
+
   test('[entity-t1007] under the isolate host a started trash runs no round and plans no wait; its rounds come at the ticks of entityLoops', async () => {
     settings.$testSet(TrashSettings, { intervalMs: 0 });
     const keeper = keeperOf(1);

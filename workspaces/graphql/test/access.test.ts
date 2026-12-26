@@ -79,7 +79,7 @@ class Bike {
 
 @GraphqlResolver(Bike)
 @Guard()
-class BikeResolver extends EntityResolver(Bike) {
+class BikeResolver extends EntityResolver(Bike, { records: ['brand'] }) {
   /** Everyone reads a bike; the rest of the resolver is behind the class guard. */
   @Public()
   override one(input: IdInput): Promise<EntityDocument> {

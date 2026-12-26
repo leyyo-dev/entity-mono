@@ -105,10 +105,11 @@ export interface EntityResolverOptions {
   /** `products` by default: the name with an English plural ending. */
   readonly plural?: string;
   /**
-   * The relations that get a record field (`brandRecord`, the whole view of the brand): every one
-   * by default, `false` for none, or the names of the relation fields (`['brand']`). A record
+   * The relations that get a record field (`brandRecord`, the whole view of the brand): none by
+   * default, the names of the relation fields (`['brand']`), or `true` for every one. A record
    * field reads the target with the caller's query filter, but not with the guards and permissions
-   * of the target's own resolver or controller: leave out the relations whose target has some.
+   * of the target's own resolver or controller: name only relations whose target every caller of
+   * this resolver may read.
    */
   readonly records?: boolean | readonly string[];
 }
@@ -643,7 +644,7 @@ export function EntityResolver(
     }
   }
 
-  const { records = true } = options;
+  const { records = false } = options;
   const hasRecord = (name: string): boolean =>
     typeof records === 'boolean' ? records : records.includes(name);
   // A resolver field sits on the type of the record; the refs in a part are answered inside it, as

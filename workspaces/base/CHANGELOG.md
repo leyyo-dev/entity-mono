@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.157 (2026-12-26)
+
+graphql: record fields only for the relations named in records; trash: a round ends at its deadline inside one repository (entity-t1142, entity-t1206, entity-t1207)
+
 ## 2.0.156 (2026-12-26)
 
 Typed fields another package adds to an entity: @EntityPart

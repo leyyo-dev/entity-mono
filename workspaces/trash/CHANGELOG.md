@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 (2026-12-26)
+
+graphql: record fields only for the relations named in records; trash: a round ends at its deadline inside one repository (entity-t1142, entity-t1206, entity-t1207)
+
 ## 0.1.3 (2026-12-23)
 
 tests: the conflict retries really set in the concurrent-writer tests (core floor with the $testSet fix)

@@ -978,8 +978,8 @@ fragment short on Lookup {
 - No extra read: the lookups come from the views, one read per target entity for the whole page
   through the lookup cache or the remote's `lookupsOf`, never one per bike (20 bikes of 3 brands: the
   page, one read of the models, one `lookupsOf` call for the brands).
-- Codegen sees `BrandLookup`, `Lookup` and `DisplayLookup`; `brandRecord` still loads the full brand when a screen needs
-  it.
+- Codegen sees `BrandLookup`, `Lookup` and `DisplayLookup`; `EntityResolver(Bike, { records: ['brand'] })`
+  adds `brandRecord`, which loads the full brand when a screen needs it.
 - Refs stay inside the services: GraphQL shows only lookups.
 
 **entity-u67**

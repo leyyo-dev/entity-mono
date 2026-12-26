@@ -209,7 +209,8 @@ export interface BulkOptions {
    * it came: a job ended by its `signal` leaves the place of the last record it handled here, and
    * a later run given the same object reads on after it instead of from the first record. Kept
    * by the caller, in memory only; a job that finds its records by a condition its own writes
-   * close needs none and leaves it alone.
+   * close (`purgeTrash`) needs no place and only counts here, so a run ended by its `signal` still
+   * tells how many it did.
    */
   readonly progress?: BulkProgress;
 }
@@ -5548,6 +5549,9 @@ export abstract class Repo<
         const step = await this._handled(r, handle, unreadable);
         if (step === 'done') {
           done++;
+          if (options.progress !== undefined) {
+            options.progress.count++;
+          }
         } else if (step === 'skip') {
           skipped.add(r.key);
         }

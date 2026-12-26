@@ -88,18 +88,36 @@ export class EntityTrash implements EntityLoop {
   /**
    * One round now: the expired trash of every repository, then the old tombstones of every
    * keeper. A keeper that fails is logged and the others still run. No repository or keeper is
-   * started after `deadline`.
+   * started after `deadline`, and the one running then ends between two records or pages: the
+   * rest waits for the next round.
    */
   async purge(deadline?: Date): Promise<EntityTrashRound> {
     const isLate = (): boolean => deadline !== undefined && Date.now() >= deadline.getTime();
-    const signal = this._stopper.signal;
+    const stop = this._stopper.signal;
+    const signal =
+      deadline === undefined
+        ? stop
+        : AbortSignal.any([
+            stop,
+            AbortSignal.timeout(Math.max(0, deadline.getTime() - Date.now())),
+          ]);
     let records = 0;
     if (this._options.purgesRecords ?? true) {
       for (const repo of repositories.list()) {
         if (isLate() || signal.aborted) {
           break;
         }
-        const purged = await repo.purgeTrash(undefined, { signal });
+        const progress = { count: 0 };
+        let purged: number;
+        try {
+          purged = await repo.purgeTrash(undefined, { signal, progress });
+        } catch (e) {
+          // `stop` ends the round with its error, as before; the deadline only ends the purge.
+          if (!(e instanceof WorkerStoppedError) || stop.aborted) {
+            throw e;
+          }
+          purged = progress.count;
+        }
         if (purged > 0) {
           log.info('expired trash removed', { entity: repo.definition.fqn, count: purged });
         }

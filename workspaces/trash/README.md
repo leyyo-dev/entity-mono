@@ -74,7 +74,8 @@ the drain. At the start and every `TrashSettings.intervalMs` (a minute) a round 
   search server of the application. A keeper that fails is logged and the others still run.
 - `trash.purge()` runs a round now and answers `{ records, tombstones }`; `trash.tick(deadline)`
   runs one when the interval passed since the last tick, for a platform cron
-  (`entityLoops.tick`), and none while the loop runs.
+  (`entityLoops.tick`), and none while the loop runs. A round that meets its deadline ends between
+  two records or pages, also inside one repository; the next one goes on (entity-t1206).
 - Under `isolateBackgroundWorkHost` of `@leyyo/core` (an edge or function host) `start()` runs no
   round and plans no wait: the rounds come only at the ticks (`scheduledRounds.run` of the
   platform's cron), at the interval of `TrashSettings` (entity-t1007).

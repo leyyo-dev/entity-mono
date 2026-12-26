@@ -60,7 +60,7 @@ class ProductRepo extends Repo {
 }
 
 @GraphqlResolver(Product)
-class ProductResolver extends EntityResolver(Product) {}
+class ProductResolver extends EntityResolver(Product, { records: true }) {}
 
 /** A memo whose writes must name the revision they read. */
 @Entity('test.graphql.Memo', { mode: 'current', requireRevision: true })
@@ -210,9 +210,12 @@ const recordFieldsOf = (cls: { prototype: unknown }): string[] => {
 };
 
 describe('record fields', () => {
-  test('[entity-t1142] every relation gets one by default; records takes none or the named ones', () => {
-    testMatch.same(recordFieldsOf(EntityResolver(Product)), ['countryRecord', 'marketsRecord']);
-    testMatch.same(recordFieldsOf(EntityResolver(Product, { records: false })), []);
+  test('[entity-t1142] no relation gets one by default; records takes the named ones or all', () => {
+    testMatch.same(recordFieldsOf(EntityResolver(Product)), []);
+    testMatch.same(recordFieldsOf(EntityResolver(Product, { records: true })), [
+      'countryRecord',
+      'marketsRecord',
+    ]);
     testMatch.same(recordFieldsOf(EntityResolver(Product, { records: ['markets'] })), [
       'marketsRecord',
     ]);

@@ -595,6 +595,40 @@ describe('stale events, stalls and stops', () => {
     }
   });
 
+  test('[entity-t1207] a tick ends at its deadline inside one repository, tells what it removed, and the next one goes on', async () => {
+    tenant = 't1';
+    for (let i = 0; i < 3; i++) {
+      await orders.trash((await orders.insert({}))['id'] as string);
+    }
+    const marked = recordStores.get().collection('orders');
+    const waiting = (): Promise<number> =>
+      marked.count([{ path: '_trashId', op: 'not-undefined' }], { isConsistent: true });
+    settings.$testSet(TrashSettings, { retentionMs: 0, intervalMs: 0 });
+    await testTool.settle(5);
+    const before = await waiting();
+    // The deadline passes once the first record is gone.
+    const late = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(late.signal);
+    const inner = orders as unknown as { _removeIn(...args: unknown[]): Promise<boolean> };
+    const removeIn = inner._removeIn.bind(orders);
+    vi.spyOn(inner, '_removeIn').mockImplementation(async (...args) => {
+      const isRemoved = await removeIn(...args);
+      late.abort();
+      return isRemoved;
+    });
+    const ticking = new EntityWorker();
+    try {
+      assert.equal(await ticking.tick(new Date(Date.now() + 60_000)), 1);
+      assert.equal(await waiting(), before - 1);
+      timeout.mockRestore();
+      assert.ok((await ticking.tick(new Date(Date.now() + 60_000))) >= 2);
+      assert.equal(await waiting(), 0);
+    } finally {
+      vi.restoreAllMocks();
+      settings.$testReset();
+    }
+  });
+
   test('[entity-t1006] under the isolate host a started worker runs no purge loop and plans no wait; the purge comes at a tick', async () => {
     tenant = 't1';
     for (let i = 0; i < 2; i++) {
