@@ -1831,6 +1831,28 @@ class Bike {
 
 **entity-d1119** entity-t1112, entity-t1113
 
+## Who looked at this record (`entities.hook({ reads })`, 2026-12-26)
+
+**Situation.** A clinic must show who opened a patient's file, from where and when. The writes are
+in the history; the reads leave no trace.
+
+**In NestJS.** An interceptor per route logs the URL. It does not see which records a list showed,
+and a read by another route or a job is missed.
+
+**What Leyyo offers.** `entities.hook({ reads: {} }, { models: [Patient] })`: every read through the
+repository is kept, with the ids shown, the user, the address and the route.
+
+**What it brings.**
+
+- Off until someone reads it, and per entity: nothing is written for the rest (entity-t1189).
+- Lists name the records they showed, never the value that was looked for (entity-t1190).
+- A page that reads one record five times is one read (entity-t1191).
+- No read waits for its trace or fails with it (entity-t1192, entity-t1193).
+
+**entity-u1194** entity-t1189, entity-t1190, entity-t1191, entity-t1192, entity-t1193
+
+**entity-d1195** entity-t1189, entity-t1190
+
 ## At parity with NestJS
 
 - Named connections opened and closed by the lifecycle, with typed lazy injection: what

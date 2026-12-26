@@ -8,6 +8,7 @@ import {
   type HookEmitScope,
   type HookTransport,
 } from '@leyyo/core';
+import { entityReads, type EntityReadNeed } from './entity-reads.ts';
 import { entityMeta } from './meta.ts';
 import type { EntityLifecycleNeed, LifecycleEvent } from './outbox.ts';
 import type { RelationKind } from '@leyyo/entity-types';
@@ -149,6 +150,12 @@ export interface EntityHook {
    * a relation that marks or cascades, a stored rollup, a feed) no lifecycle event is written.
    */
   readonly lifecycle?: EntityLifecycleNeed;
+  /**
+   * The hook's side keeps who read what: the repositories of the hook's entities write their reads
+   * to the outbox from the attach on (`{entity}.records-read`, `EntityReadsData`), `{}` for each of
+   * them. A declaration like `lifecycle`, and a transport declares none; without it no read is kept.
+   */
+  readonly reads?: EntityReadNeed;
 }
 
 /**
@@ -168,6 +175,8 @@ export interface EntityHooksLeyyo {
    * package of leyyo (`needLifecycle`). A transport declares none.
    */
   hasLifecycle(entity: string, event: LifecycleEvent): boolean;
+  /** Whether a hook keeps the reads of the entity (`reads`), and the code is not inside `withoutReads`. */
+  hasReads(entity: string): boolean;
   /** Whether a declared need of the entity keeps a history (`hasValues`). */
   hasHistory(entity: string): boolean;
   /**
@@ -213,6 +222,11 @@ export interface EntityHooks {
    * `leyyo.entity.invalid-hook` for `override` together with `models`; the errors of `attachGuard`.
    */
   hook(value: EntityHook | HookTransport, options?: EntityHookOptions): void;
+  /**
+   * Runs `work`; the reads inside it are not kept (`EntityHook.reads`): for a route or a job that
+   * reads records but shows them to no one, such as a health check or an export of counts.
+   */
+  withoutReads<T>(work: () => Promise<T>): Promise<T>;
   /** Only for tests: forgets every hook. */
   $testReset(): void;
   /**
@@ -261,6 +275,9 @@ class EntityHooksImpl implements EntityHooks {
   /** The declared lifecycle needs by FQN (`EVERY` for every entity), and their sums. */
   private readonly _needs = new Map<string, readonly EntityLifecycleNeed[]>();
   private readonly _sums = new Map<string, LifecycleSum>();
+  /** Who keeps reads: the entities named, and the ones a need of every entity leaves out. */
+  private readonly _reads = new Set<string>();
+  private readonly _readsOfAll: ReadonlySet<string>[] = [];
   private readonly _view: EntityHooksLeyyo;
 
   constructor() {
@@ -270,6 +287,9 @@ class EntityHooksImpl implements EntityHooks {
       hasLifecycle: (entity, event) =>
         this._sums.get(EVERY)?.events.has(event) === true ||
         this._sums.get(entity)?.events.has(event) === true,
+      hasReads: (entity) =>
+        (this._reads.has(entity) || this._readsOfAll.some((left) => !left.has(entity))) &&
+        !entityReads.isOff,
       hasHistory: (entity) =>
         this._sums.get(EVERY)?.hasValues === true || this._sums.get(entity)?.hasValues === true,
       needLifecycle: (entity, need) => this._need(entity, need),
@@ -332,7 +352,13 @@ class EntityHooksImpl implements EntityHooks {
     this._needOf(value, fqns);
   }
 
+  withoutReads<T>(work: () => Promise<T>): Promise<T> {
+    return entityReads.without(work);
+  }
+
   $testReset(): void {
+    this._reads.clear();
+    this._readsOfAll.length = 0;
     this._defaults.$testReset();
     this._defaultEntries = [];
     this._own.clear();
@@ -341,9 +367,22 @@ class EntityHooksImpl implements EntityHooks {
     this._sums.clear();
   }
 
-  /** Declares the lifecycle need of an attached hook, if it has one; a transport has none. */
+  /** Declares the needs of an attached hook (`lifecycle`, `reads`), if it has one; a transport has none. */
   private _needOf(value: EntityHook | HookTransport, keys: readonly string[]): void {
-    if (isHookTransport(value) || value.lifecycle === undefined) {
+    if (isHookTransport(value)) {
+      return;
+    }
+    if (value.reads !== undefined) {
+      const left = new Set((value.reads.except ?? []).map((m) => entityMeta.of(m).fqn));
+      for (const key of keys) {
+        if (key === EVERY) {
+          this._readsOfAll.push(left);
+        } else if (!left.has(key)) {
+          this._reads.add(key);
+        }
+      }
+    }
+    if (value.lifecycle === undefined) {
       return;
     }
     for (const key of keys) {

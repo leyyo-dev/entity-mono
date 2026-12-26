@@ -1,5 +1,6 @@
 import type { SysUser } from '@leyyo/entity-types';
 import type { EntityEvent } from './entity-event.ts';
+import type { EntityReadsData } from './entity-reads.ts';
 
 /**
  * The shared topics of entity events, by what happened. The events of an entity have a topic per
@@ -193,7 +194,7 @@ export interface OutboxEvent {
   readonly id: string;
   /**
    * One of `ENTITY_TOPICS`, an event topic of the entity (`{entity}.record-updated`, ...), its
-   * `{entity}.lookup-changed`, or the topic of an event the caller wrote with the record
+   * `{entity}.lookup-changed` or `{entity}.records-read`, or the topic of an event the caller wrote with the record
    * (`RecordOutboxEvent`).
    */
   readonly topic: string;
@@ -204,6 +205,7 @@ export interface OutboxEvent {
     | SchemaEventData
     | ExchangeEventData
     | FilesEventData
+    | EntityReadsData
     | RecordOutboxEvent['data'];
   readonly dataVersion: number;
   /**

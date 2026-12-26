@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.154 (2026-12-26)
+
+Keep who read which records, for a reader that asks: entities.hook({ reads })
+
 ## 2.0.153 (2026-12-26)
 
 Every field goes in the history; @IgnoreHistory keeps one out, @InHistory is gone

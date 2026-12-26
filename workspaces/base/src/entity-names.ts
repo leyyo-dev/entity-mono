@@ -127,6 +127,14 @@ class EntityNames {
   }
 
   /**
+   * The topic of the reads of an entity (`entities.hook({ reads })`), `{key}.records-read`:
+   * `velo.sales.Customer` -> `velo.sales.customer.records-read`.
+   */
+  readsTopic(fqn: string): string {
+    return `${this.key(fqn)}.records-read`;
+  }
+
+  /**
    * Names a class made for an entity (its view, the input of a route) in contracts after the
    * entity, the same on every run: the view of `velo.orders.Order` is `velo.orders.OrderView`.
    * Two classes made for one entity with one suffix are one type in a document.

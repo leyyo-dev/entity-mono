@@ -127,6 +127,13 @@ import {
 } from './meta.ts';
 import { entities, type EntitySearchDocument } from './search.ts';
 import { entitySchema } from './entity-schema.ts';
+import {
+  entityReads,
+  readCorrelation,
+  type EntityRead,
+  type EntityReadsData,
+  type EntityReadsWriter,
+} from './entity-reads.ts';
 import { entityNames } from './entity-names.ts';
 import { encryptedFields } from './encrypted-fields.ts';
 import type { EntityNotification, NotificationRecipient } from './entity-notification.ts';
@@ -615,6 +622,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INTEGER = /^-?\d+$/;
 /** The request memo of the records read in one call (`asl.memo`). */
 const MEMO = token<Map<string, EntityDocument | undefined>>('leyyo.entity.memo');
+/** The records whose read is kept already in the call. */
+const READ_SEEN = token<Set<string>>('leyyo.entity.readSeen');
 
 const log = logger.named('leyyo.entity.Repo');
 /** The stored rollups warned about for having no source, once each per process. */
@@ -792,9 +801,16 @@ export abstract class Repo<
    * `getMany`, and the call's memo keeps what was read for the rest of the call.
    */
   async find(id: string | number): Promise<StoredRecord<E, T> | undefined> {
+    const found = await this._findLive(id);
+    this._noteRecords([found]);
+    return this._stored(found);
+  }
+
+  /** `find` without a trace of the read. */
+  private async _findLive(id: string | number): Promise<T | undefined> {
     const iso = this._iso();
     const filter = await this._filter('read');
-    return this._stored(this._readable(filter, await this._load(iso, String(id))));
+    return this._readable(filter, await this._load(iso, String(id)));
   }
 
   /**
@@ -820,6 +836,7 @@ export abstract class Repo<
       throw new RecordNotFoundError({ entity: fqn, id });
     }
     log.info('a record is read as stored', { entity: fqn, id, caller: this._user() });
+    this._noteRead({ kind: 'raw', ids: [String(id)], permission: `${fqn}:raw` });
     return structuredClone<EntityDocument>(record.value);
   }
 
@@ -841,7 +858,9 @@ export abstract class Repo<
   async getMany(ids: readonly (string | number)[]): Promise<(StoredRecord<E, T> | undefined)[]> {
     const filter = await this._filter('read');
     const found = await this._getMany(ids, true);
-    return found.map((d) => this._stored(this._readable(filter, d)));
+    const shown = found.map((d) => this._readable(filter, d));
+    this._noteRecords(shown);
+    return shown.map((d) => this._stored(d));
   }
 
   /**
@@ -863,7 +882,7 @@ export abstract class Repo<
 
   /** Whether a live record of the id exists. */
   async exists(id: string | number): Promise<boolean> {
-    return (await this.find(id)) !== undefined;
+    return (await this._findLive(id)) !== undefined;
   }
 
   /**
@@ -879,7 +898,9 @@ export abstract class Repo<
     withValues?: Readonly<Record<string, unknown>>,
   ): Promise<StoredRecord<E, T> | undefined> {
     const filter = await this._filter('read');
-    return this._stored(this._readable(filter, await this._findBy(field, value, withValues)));
+    const found = this._readable(filter, await this._findBy(field, value, withValues));
+    this._noteRecords([found]);
+    return this._stored(found);
   }
 
   /** `findBy` without the query filter. */
@@ -990,9 +1011,9 @@ export abstract class Repo<
     request: FilterRequest = {},
     window: ListWindow = {},
   ): Promise<ListResponse<StoredRecord<E, T>>> {
-    return (await this._listOwn(request, window, true)) as unknown as ListResponse<
-      StoredRecord<E, T>
-    >;
+    const page = await this._listOwn(request, window, true);
+    this._noteList(request, page.items);
+    return page as unknown as ListResponse<StoredRecord<E, T>>;
   }
 
   /** `list`, which leaves out the records that cannot be read only with `isLenient`. */
@@ -1081,17 +1102,19 @@ export abstract class Repo<
       id: string | number,
       isolation?: EntityIsolation,
     ): Promise<StoredRecord<E, T> | undefined> =>
-      this._stored((await this._acrossMany('find', scope, [id], isolation))[0]);
+      this._stored((await this._acrossShown('find', scope, [id], isolation))[0]);
     return {
       find: one,
       get: async (id, isolation) => this._stored(this._found(await one(id, isolation), id)),
       getMany: async (ids, isolation) =>
-        (await this._acrossMany('getMany', scope, ids, isolation)).map((d) => this._stored(d)),
-      exists: async (id, isolation) => (await one(id, isolation)) !== undefined,
-      list: async (request = {}, window = {}) =>
-        (await this._acrossList(scope, request, window)) as unknown as ListResponse<
-          StoredRecord<E, T>
-        >,
+        (await this._acrossShown('getMany', scope, ids, isolation)).map((d) => this._stored(d)),
+      exists: async (id, isolation) =>
+        (await this._acrossMany('find', scope, [id], isolation))[0] !== undefined,
+      list: async (request = {}, window = {}) => {
+        const page = await this._acrossList(scope, request, window);
+        this._noteList(request, page.items, true);
+        return page as unknown as ListResponse<StoredRecord<E, T>>;
+      },
       lookups: async (ids, isolation) =>
         (await this._acrossMany('lookups', scope, ids, isolation)).flatMap((d) =>
           d === undefined ? [] : [this.lookup(d)],
@@ -1198,6 +1221,115 @@ export abstract class Repo<
     walk(scope);
     return [...names].sort();
   }
+
+  /** `_acrossMany` of records the caller sees: the read is kept for a reader of reads. */
+  private async _acrossShown(
+    read: string,
+    scope: readonly StoreWhere[] | 'none',
+    ids: readonly (string | number)[],
+    isolation: EntityIsolation | undefined,
+  ): Promise<(T | undefined)[]> {
+    const found = await this._acrossMany(read, scope, ids, isolation);
+    this._noteRecords(found, { isAcross: true, ...(isolation === undefined ? {} : { isolation }) });
+    return found;
+  }
+
+  /** Whether a reader keeps the reads of this entity (`entities.hook({ reads })`). */
+  private get _hasReads(): boolean {
+    return this._options.leyyoOwned !== true && entities.$leyyo.hasReads(this.definition.fqn);
+  }
+
+  /** Keeps a read of records, once per record in a call: a handler may ask for one many times. */
+  private _noteRecords(
+    shown: readonly (T | undefined)[],
+    place: { readonly isAcross?: true; readonly isolation?: EntityIsolation } = {},
+  ): void {
+    if (!this._hasReads) {
+      return;
+    }
+    const seen =
+      asl.isActive && asl.kind !== 'app' ? asl.memo(READ_SEEN, () => new Set()) : undefined;
+    const ids: string[] = [];
+    for (const doc of shown) {
+      if (doc === undefined) {
+        continue;
+      }
+      const id = scalar((doc as EntityDocument)['id']);
+      const key = JSON.stringify([this.definition.fqn, place, id]);
+      if (seen?.has(key) !== true) {
+        seen?.add(key);
+        ids.push(id);
+      }
+    }
+    if (ids.length > 0) {
+      this._noteRead({ kind: 'record', ids, ...place });
+    }
+  }
+
+  /** Keeps a read of a page: the ids it showed and what it was filtered by, never the values. */
+  private _noteList(request: FilterRequest, shown: readonly T[], isAcross = false): void {
+    if (!this._hasReads) {
+      return;
+    }
+    const fields = [
+      ...(request.where ?? []).flatMap((c) => ('or' in c ? c.or : [c]).map((i) => i.name)),
+      ...(request.orderBy ?? []).map((o) => o.name),
+    ];
+    this._noteRead({
+      kind: 'list',
+      // A page of selected fields may leave the id out.
+      ids: shown.flatMap((d) => {
+        const id = (d as EntityDocument)['id'];
+        return id === undefined ? [] : [scalar(id)];
+      }),
+      ...(fields.length === 0 ? {} : { fields: [...new Set(fields)].sort() }),
+      ...((request.query ?? '').trim() === '' ? {} : { hasSearch: true }),
+      ...(isAcross ? { isAcross } : {}),
+    });
+  }
+
+  /** Keeps a read, with who, when and from where, for the next write of reads. */
+  private _noteRead(read: Omit<EntityRead, 'at' | 'by' | 'address' | 'correlationId'>): void {
+    if (!this._hasReads) {
+      return;
+    }
+    const address = entityContext.address();
+    const permission = read.permission ?? entityContext.permission();
+    const isolation =
+      read.isolation ??
+      (read.isAcross === true || this.definition.isolation.length === 0
+        ? undefined
+        : this._isolationOf(this._iso()));
+    entityReads.add(this._writeReads, this.definition.fqn, {
+      ...read,
+      at: new Date().toISOString(),
+      by: this._user(),
+      ...(address === undefined || address === '' ? {} : { address }),
+      ...(permission === undefined || permission === '' ? {} : { permission }),
+      ...(isolation === undefined ? {} : { isolation }),
+      ...readCorrelation(),
+    });
+  }
+
+  /** Writes reads as one event of the outbox; the reads of an entity stay in their order. */
+  private readonly _writeReads: EntityReadsWriter = async (reads) => {
+    const { fqn } = this.definition;
+    const data: EntityReadsData = { entity: fqn, reads };
+    const event: OutboxEvent = {
+      id: randomUUID(),
+      topic: entityNames.readsTopic(fqn),
+      key: fqn,
+      data,
+      dataVersion: 1,
+      createdAt: new Date().toISOString(),
+      revision: 0,
+      seq: 0,
+    };
+    await this._outboxCollection().insert(
+      this._eventKey([], event.id),
+      event as unknown as EntityDocument,
+    );
+  };
 
   /** The records of the ids in a view, in their order; see `AcrossView`. */
   private async _acrossMany(
@@ -2015,6 +2147,15 @@ export abstract class Repo<
       };
     }
     where.push(...(filter ?? []));
+    if (this._hasReads) {
+      const used = [
+        ...asked,
+        ...columns.map((c) => c.name),
+        ...(request.values ?? []).flatMap((v) => (v.name === undefined ? [] : [v.name])),
+        ...(request.where ?? []).map((c) => c.name),
+      ];
+      this._noteRead({ kind: 'report', ids: [], fields: [...new Set(used)].sort() });
+    }
     const result = await this._regexLimited(() =>
       this._collection().aggregate({
         where,
@@ -6001,6 +6142,7 @@ export abstract class Repo<
     const def = this.definition;
     return (
       LIFECYCLE_EVENTS.some((event) => this.hasLifecycle(event)) ||
+      this._hasReads ||
       (this._options.leyyoOwned !== true &&
         (this._isSource() || settings.get(RelationSettings).lookupEvents)) ||
       this._isFed() ||

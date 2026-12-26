@@ -549,6 +549,40 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
 - Handlers check the shape of an event's data first (`entityEventCheck`); data of another shape
   is logged and skipped.
 
+### Who read what
+
+Off by default. A reader of reads declares it, for the entities where it matters (health records,
+salaries, customers), and the repositories then write who read which records to the outbox:
+
+```ts
+entities.hook({ reads: {} }, { models: [Patient, Salary] });
+entities.hook({ reads: { except: [Country] } }); // or every entity but some
+entityContext.use({ address: () => caller.ip }); // where a read came from
+```
+
+- One event holds many reads (`{entity}.records-read`, `EntityReadsData`): `{ kind, ids, by, at,
+address, permission, isolation, correlationId }`. `by.source` names the route
+  (`GET /patients/:id`), `permission` is what `entityContext.use({ permission })` reads; core keeps
+  no permission a call was let in with, so without that reader only a `raw` read names one
+  (entity-t1189).
+- What counts: `find`, `get`, `getMany`, `findBy`, `getBy` (`record`), `list`, `report`, `raw` and
+  the same of `across()`. A list is one read with the ids it showed, never one per record. A record
+  asked several times in one call is one read; one that was not found, or that the caller may not
+  read, is none, and neither are `exists`, refs, lookups and the repository's own reads
+  (entity-t1191).
+- Never a value: of a filter only the names of its fields and whether there was a search text, as
+  the email someone looked for is personal too (entity-t1190). The ids, the user and the address
+  are personal data: say how long the reader keeps them.
+- `await entities.withoutReads(() => ...)` leaves a route or a job out that shows the records to
+  no one.
+- A read never waits for its trace. Reads are kept in the process and written together after a second
+  (at once from 500 on; within the call on an edge host), and when the application stops
+  (entity-t1192). A store that takes no write fails no read: they are tried again every 5 s, the
+  newest 10,000 of an entity are kept, and lost ones are logged (entity-t1193). A process that is
+  killed loses the reads of its last second: this is a record of use, not a gate.
+- The outbox collection is made by the schema step when a reader is declared; run it again
+  (`leyyo run entity.schema`) when the first one appears.
+
 ## Transactions and bulk updates
 
 A write of a record with unique key documents or outbox events is a transaction of its own (the

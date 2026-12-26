@@ -22,6 +22,13 @@ export interface EntityContextOptions {
    * (`messaging.destination`) when a transport did not write it.
    */
   readonly source?: ContextReader;
+  /**
+   * The address the call came from (`() => caller.ip`), in the reads a reader keeps
+   * (`entities.hook({ reads })`); without it they name none.
+   */
+  readonly address?: ContextReader;
+  /** The permission the call was let in with, in the reads a reader keeps. */
+  readonly permission?: ContextReader;
   /** The language of views and lookups, for I18n fields. */
   readonly language?: ContextReader;
   /** One reader per isolation name, e.g. `{ tenant: () => ctx.tenantId }`. */
@@ -75,6 +82,10 @@ export interface EntityContext {
    * `undefined`.
    */
   source(): string | undefined;
+  /** The address the call came from, or `undefined`. */
+  address(): string | undefined;
+  /** The permission the call was let in with, or `undefined`. */
+  permission(): string | undefined;
   /** The language of the call, or `undefined`. */
   language(): string | undefined;
   /**
@@ -128,6 +139,14 @@ class EntityContextImpl implements EntityContext {
 
   actor(): string | undefined {
     return this._options.actor?.();
+  }
+
+  address(): string | undefined {
+    return this._options.address?.();
+  }
+
+  permission(): string | undefined {
+    return this._options.permission?.();
   }
 
   kind(): string | undefined {

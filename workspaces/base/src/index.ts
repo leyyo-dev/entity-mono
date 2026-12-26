@@ -244,6 +244,13 @@ export { EntitySearchFeeder } from './feeder.ts';
 export { EntityHookHost } from './hook-host.ts';
 export { EntityRepoHost } from './repo-host.ts';
 export { EntitySourceHost } from './entity-source.host.ts';
+export { EntityReadKindItems, type EntityReadKind } from './entity-read-kind.ts';
+export {
+  EntityReadHost,
+  type EntityRead,
+  type EntityReadNeed,
+  type EntityReadsData,
+} from './entity-reads.ts';
 export { EntityLoopHost, entityLoops, type EntityLoop, type EntityLoops } from './loop-host.ts';
 export {
   entities,
