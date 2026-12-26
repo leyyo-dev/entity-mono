@@ -5,6 +5,9 @@ import './literals.ts';
 export {
   Clonable,
   IgnoreHistory,
+  KeepHistory,
+  MaskHistory,
+  type KeepHistoryOptions,
   Immutable,
   DateParts,
   Encrypted,
@@ -262,6 +265,7 @@ export {
   type EntityHooksLeyyo,
   type EntityIdSearch,
   type EntityIdSearchResult,
+  type EntityFieldHistory,
   type EntityModelInfo,
   type EntityRelationInfo,
   type EntitySearchDocument,

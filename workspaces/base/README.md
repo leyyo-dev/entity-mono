@@ -505,15 +505,43 @@ entities.hook({ lifecycle: { hasValues: true } }, { models: [RepairTicket] }); /
   (`{ status: { before: 'open' } }`; entity-t1052), so a product that keeps deleted records has
   what was deleted. Without such a reader no value is
   copied or protected and the events carry none (entity-t1056).
-- **Which fields**: every declared field (`@Field`), without a mark. `@IgnoreHistory()` keeps the
+- **Which fields**: every declared field (`@Field`), without a mark, except a `@Secret` one (below). `@IgnoreHistory()` keeps the
   values of a field out (a counter, a large text, an embedding); it is still named when it changed
   (entity-t170, entity-t171). The id, the isolation, the dates and the users are not repeated: they
   stand in the event. A stored field the class does not declare, and an internal one (`_auth`), is
   only named, since nothing says whether it is private. A field added later is in the history from
   then on, so a large one needs its mark when it is written.
-- The values of a `@Pii`, `@Secret` (both of `@leyyo/core`) or `@Encrypted` field go as payloads
-  of `@leyyo/protect` (`isProtected: true`), and so does the whole value of a field whose DTO has a
-  `@Pii` or `@Secret` field at any depth (entity-t1169). A reader with the key ring builds the purposes as a
+- **Secrets, three ways.** A history outlives the record and more people read it, so the value of a
+  `@Secret` field (of `@leyyo/core`) is never written there unless the field says so; that it
+  changed is still told in `fields` (entity-t1169):
+
+  | Mark                                                       | The history gets                                                                |
+  | ---------------------------------------------------------- | ------------------------------------------------------------------------------- |
+  | none on a `@Secret` field; `@IgnoreHistory()` on any other | only that the field changed                                                     |
+  | `@MaskHistory()`                                           | `***` for each value, with `isMasked: true` (entity-t1197); `null` stays `null` |
+  | `@KeepHistory({ reason: '...' })`                          | the value, protected (`isProtected: true`) (entity-t1198)                       |
+
+  ```ts
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @KeepHistory({ reason: 'the branch proves which door code was valid on a day' })
+  doorCode!: string;
+  ```
+
+  The reason is required: without one the code does not compile, and an empty one is the developer
+  error `leyyo.entity.keep-history-without-reason` (entity-t1200). It stands in the announced model
+  (`EntityModelInfo.history`: `{ doorCode: { mode: 'kept', reason } }`), never in an event. The
+  marks may stand on a `@Pii` or `@Encrypted` field too; a masked one needs no data protection
+  (entity-t1202). Two marks on one field, or `@KeepHistory` on a field that is none of the three,
+  are `leyyo.entity.history-marks` (entity-t1201).
+
+- A `@Secret` field inside a DTO is left out of the DTO's value, which then says `isPartial: true`
+  (entity-t1199); `@KeepHistory` on the field that holds the DTO keeps it. Whoever restores a
+  record from a history skips the masked values and knows a partial one lacks something: neither
+  may overwrite what the record holds.
+- The values of a `@Pii` (of `@leyyo/core`) or `@Encrypted` field, and the kept secrets, go as
+  payloads of `@leyyo/protect` (`isProtected: true`), and so does the whole value of a field whose
+  DTO has a `@Pii` field at any depth (entity-t1169). A reader with the key ring builds the purposes as a
   chain: `entity`, `history`, the entity's FQN, the field, then one per isolation value in the
   order of the event (`tenant=t1`; `tenant#sha256=<hex of the value>` when `tenant=<value>` passes
   256 characters): `dataProtection.forPurpose('entity').forPurpose('history').forPurpose(fqn)

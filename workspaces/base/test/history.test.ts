@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { randomBytes } from 'node:crypto';
 import { config, Field, Fqn, logger, Pii, Secret, type DeveloperError } from '@leyyo/core';
@@ -12,6 +12,10 @@ import {
   EntityLookupListener,
   EntitySearchFeeder,
   EntityWorker,
+  EntityHookHost,
+  KeepHistory,
+  MaskHistory,
+  type EntityAnnounced,
   IgnoreHistory,
   Relation,
   repositories,
@@ -74,6 +78,15 @@ class Contact {
   backup?: Contact;
 }
 
+@Fqn('test.history.Keyring')
+class Keyring {
+  @Field('leyyo.core.PlainText')
+  label!: string;
+  @Field('List<leyyo.core.PlainText>')
+  @Secret()
+  codes!: string[];
+}
+
 // Private values that are not a @Pii field of the record itself (entity-t1169).
 @Entity('test.history.Locker', { isolation: ['branch'], mode: 'current' })
 class Locker {
@@ -84,6 +97,16 @@ class Locker {
   @Field('leyyo.core.PlainText')
   @Secret()
   doorCode!: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @MaskHistory()
+  pin?: string;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @KeepHistory({ reason: 'the branch proves which spare code was valid on a day' })
+  spareCode?: string;
+  @Field('test.history.Keyring | undefined')
+  keyring?: Keyring;
   @Field('List<test.history.Contact>')
   contacts!: Contact[];
 }
@@ -388,7 +411,7 @@ describe('lifecycle events', () => {
 });
 
 describe('protection', () => {
-  test('[entity-t1169] a @Secret value and a DTO with a private field inside go protected, never in clear', async () => {
+  test('[entity-t1169] a DTO with a private field inside goes protected, never in clear; a @Secret value is not written, only that it changed', async () => {
     await clear();
     const contacts = [
       { label: 'home', phone: '+1 555 0142', backup: { label: 'work', phone: '+1 555 0199' } },
@@ -402,13 +425,74 @@ describe('protection', () => {
       assert.equal(written.includes(value), false, value);
     }
     const [created, updated] = events.map((e) => (e.data as EntityEventData).values);
+    testMatch.same((events[1]?.data as EntityEventData).fields, ['doorCode', 'status']);
     testMatch.same(created?.['status'], { after: 'free' });
-    testMatch.like(created, { doorCode: { isProtected: true }, contacts: { isProtected: true } });
+    testMatch.like(created, { contacts: { isProtected: true } });
+    assert.equal('doorCode' in (created ?? { doorCode: 1 }), false);
+    assert.equal('doorCode' in (updated ?? { doorCode: 1 }), false);
     const open = (field: string, payload: unknown): unknown =>
       opened(field, payload, branch, 'test.history.Locker');
     testMatch.like(open('contacts', created?.['contacts']?.after), contacts);
-    assert.equal(open('doorCode', updated?.['doorCode']?.before), 'dc-4471');
-    assert.equal(open('doorCode', updated?.['doorCode']?.after), 'dc-9902');
+    await clear();
+  });
+
+  test('[entity-t1197] @MaskHistory writes the mask in place of the value, marked as one', async () => {
+    await clear();
+    await lockers.insert({ id: 'l2', status: 'free', doorCode: 'd', contacts: [], pin: '7731' });
+    await lockers.update('l2', { pin: '8842' });
+    const events = (await waiting()).map((e) => e.data as EntityEventData);
+    assert.equal(/7731|8842/.test(JSON.stringify(events)), false);
+    testMatch.same(events[0]?.values?.['pin'], { after: '***', isMasked: true });
+    testMatch.same(events[1]?.values?.['pin'], { before: '***', after: '***', isMasked: true });
+    await clear();
+  });
+
+  test('[entity-t1198] @KeepHistory writes a secret protected; its reason is in the announced model, never in an event', async () => {
+    await clear();
+    await lockers.insert({
+      id: 'l3',
+      status: 'free',
+      doorCode: 'd',
+      contacts: [],
+      spareCode: 'sp-1180',
+    });
+    const [event] = (await waiting()).map((e) => e.data as EntityEventData);
+    const spare = event?.values?.['spareCode'];
+    assert.equal(spare?.isProtected, true);
+    assert.equal(opened('spareCode', spare.after, branch, 'test.history.Locker'), 'sp-1180');
+    assert.equal(/sp-1180|valid on a day/.test(JSON.stringify(event)), false);
+    const sent: EntityAnnounced[] = [];
+    entities.hook({
+      announced: (e) => {
+        sent.push(e);
+      },
+    });
+    new EntityHookHost().announce();
+    await vi.waitFor(() => {
+      assert.ok(sent.length > 0);
+    });
+    testMatch.same(sent[0]?.models.find((m) => m.entity === 'test.history.Locker')?.history, {
+      pin: { mode: 'masked' },
+      spareCode: {
+        mode: 'kept',
+        reason: 'the branch proves which spare code was valid on a day',
+      },
+      doorCode: { mode: 'never' },
+    });
+    await clear();
+  });
+
+  test('[entity-t1199] a @Secret field inside a DTO is left out of its value, which says so', async () => {
+    await clear();
+    const keyring = { label: 'front desk', codes: ['k-4410', 'k-4411'] };
+    await lockers.insert({ id: 'l4', status: 'free', doorCode: 'd', contacts: [], keyring });
+    const [event] = (await waiting()).map((e) => e.data as EntityEventData);
+    testMatch.same(event?.values?.['keyring'], {
+      after: { label: 'front desk' },
+      isPartial: true,
+    });
+    // The record itself is whole.
+    testMatch.like(await lockers.get('l4'), { keyring });
     await clear();
   });
 
@@ -426,6 +510,31 @@ describe('protection', () => {
     } finally {
       dataProtection.attachMemory();
       await keyRing.refresh();
+    }
+  });
+
+  test('[entity-t1202] a masked @Pii value needs no data protection, and a missing value (null) is no mask', async () => {
+    @Entity('test.history.Visitor')
+    class Visitor {
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @Field('leyyo.core.PlainText | null')
+      @Pii()
+      @MaskHistory()
+      phone!: string | null;
+    }
+    const visitors = repoOf(Visitor, { collection: 'visitors', ids: 'given' });
+    await clear();
+    dataProtection.$testReset();
+    try {
+      await visitors.insert({ id: 'v1', phone: '+1 555 0142' });
+      await visitors.update('v1', { phone: null });
+      const [, updated] = (await waiting()).map((e) => (e.data as EntityEventData).values);
+      testMatch.same(updated?.['phone'], { before: '***', after: null, isMasked: true });
+    } finally {
+      dataProtection.attachMemory();
+      await keyRing.refresh();
+      await clear();
     }
   });
 });

@@ -95,6 +95,13 @@ export interface EntityRelationInfo {
   readonly inverseOf?: string;
 }
 
+/** What a history gets of a field, and why it keeps a secret. */
+export interface EntityFieldHistory {
+  readonly mode: 'never' | 'masked' | 'kept';
+  /** The reason of `@KeepHistory`. */
+  readonly reason?: string;
+}
+
 /** A model as `announced` tells a server about it. */
 export interface EntityModelInfo {
   /** The FQN of the entity. */
@@ -112,6 +119,12 @@ export interface EntityModelInfo {
   readonly sortable: readonly string[];
   /** The fields whose values go in the lifecycle events (`@InEvent`); missing without one. */
   readonly inEvent?: readonly string[];
+  /**
+   * What a history gets of the fields that say so: `never` (`@IgnoreHistory`, a `@Secret` without a
+   * mark), `masked` (`@MaskHistory`) or `kept` with the developer's reason (`@KeepHistory`); missing
+   * without one. The values of every other field go there.
+   */
+  readonly history?: Readonly<Record<string, EntityFieldHistory>>;
 }
 
 /** The models of a process, sent at start. */

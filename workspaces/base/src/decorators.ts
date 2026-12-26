@@ -525,9 +525,31 @@ export interface FilterableOptions {
   readonly isFavorite?: boolean;
 }
 
+/** Options of `@KeepHistory`. */
+export interface KeepHistoryOptions {
+  /**
+   * Why a history keeps the value: the developer's reason, for a review. It stands in the manifest
+   * and in the announced model (`EntityModelInfo.history`), never in an event.
+   */
+  readonly reason: string;
+}
+
 const filterableDef = fieldDef<FilterableOptions | undefined>('Filterable');
 const sortableDef = fieldDef<undefined>('Sortable');
 const ignoreHistoryDef = fieldDef<undefined>('IgnoreHistory');
+const maskHistoryDef = fieldDef<undefined>('MaskHistory');
+const keepHistoryDef = fieldDef<KeepHistoryOptions>('KeepHistory', (o) => {
+  if (typeof o.reason !== 'string' || o.reason.trim() === '') {
+    throw new DeveloperError(
+      'leyyo.entity.keep-history-without-reason',
+      '@KeepHistory needs the reason why a history keeps the value',
+      {
+        hint: 'A secret in a history outlives the record and is read by more people than it; whoever reviews that must find why.',
+        fix: "Say it in the mark: @KeepHistory({ reason: 'support proves which door code was valid on a day' }); without a reason leave the mark out, and a @Secret value is not written.",
+      },
+    );
+  }
+});
 const inEventDef = fieldDef<undefined>('InEvent');
 const inListDef = fieldDef<undefined>('InList');
 const plainIdDef = fieldDef<undefined>('PlainId');
@@ -593,10 +615,25 @@ export const Sortable = sortableDef.factory((): UniversalDecorator<'field'> => {
  * The values of the field stay out of the lifecycle events of its record (`EntityEventData.values`),
  * so a reader that keeps a history (`entities.hook({ lifecycle: { hasValues: true } })`) never gets
  * them; the field is still named when it changed (`fields`). For a value no history needs: a
- * counter, a large text, an embedding. Without the mark every declared field goes there, a `@Pii`,
- * `@Secret` or `@Encrypted` one protected.
+ * counter, a large text, an embedding. Without the mark every declared field goes there, a `@Pii`
+ * or `@Encrypted` one protected; a `@Secret` one does not, it behaves as if it had this mark.
  */
 export const IgnoreHistory = ignoreHistoryDef.factory(() => ignoreHistoryDef.decorate());
+/**
+ * A reader that keeps a history gets `***` in place of every value of the field, marked
+ * `isMasked`, so it shows that a value was there and never writes the mask back when it restores a
+ * record. For a `@Secret`, `@Pii` or `@Encrypted` field whose value no history may hold.
+ */
+export const MaskHistory = maskHistoryDef.factory(() => maskHistoryDef.decorate());
+/**
+ * The values of a `@Secret` field (or of a field whose DTO holds one) go to a reader that keeps a
+ * history, protected (`isProtected`), for the reason given: `@KeepHistory({ reason: '...' })`.
+ * Without it a secret is not written there. On a `@Pii` or `@Encrypted` field, which goes there
+ * protected anyway, it only says why; refused on a field without any of them.
+ */
+export const KeepHistory = keepHistoryDef.factory((options: KeepHistoryOptions) =>
+  keepHistoryDef.decorate(options),
+);
 /**
  * The value of the field goes in every lifecycle event of its record (`EntityEventData.current`),
  * also when it did not change, so a subscriber filters and decides without reading the record
@@ -1219,6 +1256,8 @@ export const defs = {
   filterable: filterableDef,
   sortable: sortableDef,
   ignoreHistory: ignoreHistoryDef,
+  maskHistory: maskHistoryDef,
+  keepHistory: keepHistoryDef,
   inEvent: inEventDef,
   inList: inListDef,
   clonable: clonableDef,

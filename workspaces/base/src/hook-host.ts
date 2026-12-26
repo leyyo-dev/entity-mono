@@ -1,4 +1,5 @@
 import { Injectable, OnReady, systemInfo } from '@leyyo/core';
+import { encryptedFields } from './encrypted-fields.ts';
 import { entityMeta } from './meta.ts';
 import { repositories } from './repositories.ts';
 import { entities, type EntityModelInfo, type EntityRelationInfo } from './search.ts';
@@ -35,6 +36,7 @@ export class EntityHookHost {
     for (const key of Object.keys(def.lookup.computed)) {
       lookup[key] = null;
     }
+    const history = encryptedFields.historyMarksOf(cls, def);
     const inEvent = fields.filter((f) => f.flags.isInEvent).map((f) => f.name);
     return {
       entity: def.fqn,
@@ -57,6 +59,7 @@ export class EntityHookHost {
       filterable: fields.filter((f) => f.flags.isFilterable).map((f) => f.name),
       sortable: fields.filter((f) => f.flags.isSortable).map((f) => f.name),
       ...(inEvent.length === 0 ? {} : { inEvent }),
+      ...(Object.keys(history).length === 0 ? {} : { history }),
     };
   }
 }

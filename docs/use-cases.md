@@ -1146,7 +1146,7 @@ outside product is without effect until a hook is defined). Each event says whic
 (`[client, user, actor]`) and whether the system wrote it (the workers' jobs, cascades, the trash
 purge). `record-updated` names the fields that changed; for a reader that keeps a history
 (`hasValues: true`) `record-created` and `record-updated` carry the values of its
-fields (all but those with `@IgnoreHistory`), before and after, and `record-trashed` and `record-removed` those the record held; for any other reader no value is copied. A `@Pii` or `@Encrypted` value
+fields (all but those with `@IgnoreHistory` and the secrets, see "A secret in a history"), before and after, and `record-trashed` and `record-removed` those the record held; for any other reader no value is copied. A `@Pii` or `@Encrypted` value
 goes as a payload of `@leyyo/protect` (the purposes `entity`, `history`, the FQN, the field and the isolation values, a chain),
 so only a service with the key ring reads it; with a history reader attached and no data
 protection such a field is a developer error at the first use (without such a reader it is none).
@@ -1852,6 +1852,30 @@ repository is kept, with the ids shown, the user, the address and the route.
 **entity-u1194** entity-t1189, entity-t1190, entity-t1191, entity-t1192, entity-t1193
 
 **entity-d1195** entity-t1189, entity-t1190
+
+## A secret in a history (2026-12-26)
+
+**Situation.** A locker has a door code. The history of the lockers is kept for years and read by
+the whole support team; the code must not lie there, yet a change of it must show.
+
+**In NestJS.** A TypeORM subscriber copies the entity into an audit table; every secret column has
+to be remembered in that code, and a new one is copied until somebody notices.
+
+**What Leyyo offers.** `@Secret()` is enough: the history says that `doorCode` changed, never its
+value. `@MaskHistory()` shows `***` instead, and `@KeepHistory({ reason: '...' })` keeps the value,
+protected, for a reason the code must state.
+
+**What it brings.**
+
+- Safe without thinking of it: a new secret field never reaches the history (entity-t1169), nor
+  one inside a DTO (entity-t1199).
+- A restore can tell a mask from a value (entity-t1197).
+- A reviewer reads in the model which secrets are kept, and why (entity-t1198, entity-t1200).
+
+**entity-u1203** entity-t1169, entity-t1197, entity-t1198, entity-t1199, entity-t1200, entity-t1201,
+entity-t1202
+
+**entity-d1204** entity-t1169, entity-t1198
 
 ## At parity with NestJS
 

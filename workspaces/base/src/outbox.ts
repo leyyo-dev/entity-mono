@@ -49,7 +49,7 @@ export interface EntityLifecycleNeed {
 /**
  * The value of a field in a lifecycle event: what was written (`after`) and, in
  * `record-updated`, what it replaced (`before`); a missing side had no value. The value of a
- * `@Pii` or `@Encrypted` field is a payload of `@leyyo/protect` (`isProtected`): the JSON text
+ * `@Pii` or `@Encrypted` field, and of a `@Secret` one with `@KeepHistory`, is a payload of `@leyyo/protect` (`isProtected`): the JSON text
  * of the value protected with the nested purposes `entity`, `history`, the FQN and the field, and
  * one more per isolation value (`tenant=t1`; `tenant#sha256=<hex>` when `tenant=<value>` passes
  * 256 characters), so only a service with the key ring reads it.
@@ -59,6 +59,16 @@ export interface HistoryValue {
   readonly after?: unknown;
   /** Whether `before` and `after` are payloads of `@leyyo/protect`. */
   readonly isProtected?: boolean;
+  /**
+   * Whether `before` and `after` are the mask `***` in place of the values (`@MaskHistory`): never
+   * write them back into a record.
+   */
+  readonly isMasked?: boolean;
+  /**
+   * Whether the `@Secret` fields inside the values were left out: a record restored from them lacks
+   * those.
+   */
+  readonly isPartial?: boolean;
 }
 
 /**
@@ -94,7 +104,8 @@ export interface EntityEventData {
    */
   readonly isSystem?: boolean;
   /**
-   * The declared fields without `@IgnoreHistory`, in `record-created` (their values, `after`), `record-updated` (the
+   * The declared fields without `@IgnoreHistory` (a `@Secret` one only with `@MaskHistory` or
+   * `@KeepHistory`), in `record-created` (their values, `after`), `record-updated` (the
    * changed ones, `before` and `after`) and `record-trashed` and `record-removed` (those the
    * record held when it went, `before`), when a reader keeps a history
    * (`EntityLifecycleNeed.hasValues`); missing otherwise.

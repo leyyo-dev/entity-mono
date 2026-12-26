@@ -39,8 +39,10 @@ export interface SearchCopy {
 }
 
 class SearchCopyImpl implements SearchCopy {
+  constructor(private readonly _marks: ReadonlyMap<string, string>) {}
+
   isPrivate(field: FieldSpec): boolean {
-    return [...field.pipes.values()].flat().some((p) => PRIVATE_PIPES.has(p.spec.fqn));
+    return [...field.pipes.values()].flat().some((p) => this._marks.has(p.spec.fqn));
   }
 
   ofNode(value: unknown, node: TypeNode): unknown {
@@ -60,7 +62,7 @@ class SearchCopyImpl implements SearchCopy {
   /** Adds the marks of `field` and of the types in it; `seen` ends a type that holds itself. */
   private _collect(field: FieldSpec, marks: Set<string>, seen: Set<string>): void {
     for (const pipe of [...field.pipes.values()].flat()) {
-      const mark = PRIVATE_PIPES.get(pipe.spec.fqn);
+      const mark = this._marks.get(pipe.spec.fqn);
       if (mark !== undefined) {
         marks.add(mark);
       }
@@ -153,4 +155,8 @@ class SearchCopyImpl implements SearchCopy {
 }
 
 /** The copy of values for the search engine; see `SearchCopy`. */
-export const searchCopy: SearchCopy = new SearchCopyImpl();
+export const searchCopy: SearchCopy = new SearchCopyImpl(PRIVATE_PIPES);
+/** The same with only the `@Secret` fields left out: the copy of a value for a history. */
+export const secretCopy: SearchCopy = new SearchCopyImpl(
+  new Map([['leyyo.core.Secret', '@Secret']]),
+);

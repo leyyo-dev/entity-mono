@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.155 (2026-12-26)
+
+Keep a @Secret value out of the history unless its field says so: @MaskHistory, @KeepHistory with a reason
+
 ## 2.0.154 (2026-12-26)
 
 Keep who read which records, for a reader that asks: entities.hook({ reads })

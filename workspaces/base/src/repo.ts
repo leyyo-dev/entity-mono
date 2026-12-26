@@ -12,6 +12,7 @@ import {
   fieldsOf,
   getFqn,
   logger,
+  piiMasker,
   parseInput,
   PartialType,
   GatewayTimeoutError,
@@ -77,7 +78,7 @@ import { clients, users } from './sys-user-hooks.ts';
 import { queryFilters, type QueryFilterAnswer, type QueryUse } from './query-filter.ts';
 import { storeMatcher } from '@leyyo/record';
 import { datePartsTool } from './date-parts.ts';
-import { searchCopy } from './search-copy.ts';
+import { searchCopy, secretCopy } from './search-copy.ts';
 import { mergePatch } from './merge-patch.ts';
 import { jsonPatch, type JsonPatchOperation } from './json-patch.ts';
 import { reportYaml } from './report-yaml.ts';
@@ -6015,7 +6016,7 @@ export abstract class Repo<
    * its `leyyo.` topics. The values only when a reader keeps a history
    * (`entities.hook({ lifecycle: { hasValues: true } })`).
    * @throws {DeveloperError} `leyyo.entity.history-without-protection` when a reader keeps a
-   * history, a field without `@IgnoreHistory` is `@Pii`, `@Secret` or `@Encrypted` and data protection is not set up.
+   * history, one of its values goes protected (`encryptedFields.historyOf`) and data protection is not set up.
    */
   private _lifecycle(
     event: LifecycleEvent,
@@ -6244,7 +6245,10 @@ export abstract class Repo<
     changed: readonly string[] | undefined,
   ): Record<string, HistoryValue> {
     const def = this.definition;
-    const { names, protectedNames } = encryptedFields.historyOf(this.cls, def);
+    const { names, protectedNames, maskedNames, partial } = encryptedFields.historyOf(
+      this.cls,
+      def,
+    );
     const out: Record<string, HistoryValue> = {};
     for (const name of names) {
       if (
@@ -6253,16 +6257,26 @@ export abstract class Repo<
         continue;
       }
       const isProtected = protectedNames.has(name);
-      const carry = (value: unknown): unknown =>
-        isProtected
-          ? encryptedFields.protectHistory(def, iso, name, value)
-          : structuredClone(value);
+      const isMasked = maskedNames.has(name);
+      const spec = partial.get(name);
+      const carry = (value: unknown): unknown => {
+        if (isMasked) {
+          // That a field has no value is no secret, and a restore may set it.
+          return value === null ? null : piiMasker.full();
+        }
+        const shown = spec === undefined ? value : secretCopy.ofNode(value, spec.node);
+        return isProtected
+          ? encryptedFields.protectHistory(def, iso, name, shown)
+          : structuredClone(shown);
+      };
       const old = before?.[name];
       const now = after?.[name];
       out[name] = {
         ...(old === undefined ? {} : { before: carry(old) }),
         ...(now === undefined ? {} : { after: carry(now) }),
         ...(isProtected ? { isProtected: true } : {}),
+        ...(isMasked ? { isMasked: true } : {}),
+        ...(spec === undefined ? {} : { isPartial: true }),
       };
     }
     return out;

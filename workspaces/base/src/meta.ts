@@ -43,6 +43,8 @@ export interface FieldFlags {
   readonly isSortable: boolean;
   /** Its values stay out of the lifecycle events (`@IgnoreHistory`). */
   readonly isHistoryIgnored: boolean;
+  /** A history gets a mask in place of its values (`@MaskHistory`). */
+  readonly isHistoryMasked: boolean;
   /** Its value goes in every lifecycle event (`@InEvent`). */
   readonly isInEvent: boolean;
   /** Sent by a list that names no fields (`@InList`). */
@@ -158,6 +160,8 @@ export interface EntityField {
   readonly lookupKey?: LookupKey;
   /** Its level in the search document (`@Search`). */
   readonly search?: SearchLevel;
+  /** Why a history keeps its secret (`@KeepHistory`). */
+  readonly historyReason?: string;
   /** Its parts are stored next to it (`@DateParts`). */
   readonly hasDateParts: boolean;
   /** An exchange amount (`@Exchange`). */
@@ -241,6 +245,7 @@ const FLAG_DEFS = {
   isFilterable: defs.filterable,
   isSortable: defs.sortable,
   isHistoryIgnored: defs.ignoreHistory,
+  isHistoryMasked: defs.maskHistory,
   isInEvent: defs.inEvent,
   isInList: defs.inList,
   isClonable: defs.clonable,
@@ -298,7 +303,7 @@ export interface EntityMeta {
    * refs deeper than three levels. The repository calls it before the first use.
    * @throws {DeveloperError} `leyyo.entity.reserved-field`, `invalid-relation`, `isolation-mismatch`,
    * `missing-mode`, `invalid-derived`, `invalid-unique`, `invalid-exchange`, `invalid-date-parts`,
-   * `invalid-code`, `invalid-inverse`, `in-event-field`.
+   * `invalid-code`, `invalid-inverse`, `in-event-field`, `history-marks`.
    */
   verify(classes?: readonly AnyClass[]): void;
 }
@@ -513,6 +518,42 @@ class EntityMetaImpl implements EntityMeta {
     }
   }
 
+  /**
+   * A field says one thing about the history: never, masked or kept with a reason; the last only
+   * where there is something to keep on purpose.
+   * @throws {DeveloperError} `leyyo.entity.history-marks`.
+   */
+  private _verifyHistory(cls: AnyClass, def: EntityDefinition): void {
+    for (const field of def.fields.values()) {
+      const marks = [
+        ...(field.flags.isHistoryIgnored ? ['@IgnoreHistory'] : []),
+        ...(field.flags.isHistoryMasked ? ['@MaskHistory'] : []),
+        ...(field.historyReason === undefined ? [] : ['@KeepHistory']),
+      ];
+      const isPlain =
+        !field.flags.isEncrypted && encryptedFields.personalMarksOf(cls, field.name).length === 0;
+      if (marks.length < 2 && (field.historyReason === undefined || !isPlain)) {
+        continue;
+      }
+      throw new DeveloperError(
+        'leyyo.entity.history-marks',
+        marks.length > 1
+          ? `${def.fqn}.${field.name} says ${marks.join(' and ')}; a field says one of them`
+          : `${def.fqn}.${field.name}: @KeepHistory is for a @Secret, @Pii or @Encrypted value`,
+        {
+          entity: def.fqn,
+          field: field.name,
+          marks,
+          hint: 'A history never gets the value (@IgnoreHistory, and a @Secret without a mark), gets *** (@MaskHistory), or gets it protected for a stated reason (@KeepHistory); the value of any other field goes there by itself.',
+          fix:
+            marks.length > 1
+              ? `Keep one of the marks on ${field.name}.`
+              : `Remove @KeepHistory from ${field.name}: its value is in the history already. If it is a secret, mark it @Secret() too.`,
+        },
+      );
+    }
+  }
+
   private _verify(cls: AnyClass): void {
     const def = this.of(cls);
     const declared = new Set([
@@ -538,6 +579,7 @@ class EntityMetaImpl implements EntityMeta {
     }
     this._verifyEncrypted(def);
     this._verifyInEvent(cls, def);
+    this._verifyHistory(cls, def);
     for (const field of def.fields.values()) {
       const params = { entity: def.fqn, field: field.name };
       const isSystem = SYSTEM_FIELDS.includes(field.name) || def.isolation.includes(field.name);
@@ -968,6 +1010,7 @@ class EntityMetaImpl implements EntityMeta {
     const rollup = options(defs.rollup);
     const inLookup = options(defs.inLookup);
     const search = options(defs.search);
+    const keepHistory = options(defs.keepHistory);
     const exchange = options(defs.exchange);
     const units = options(defs.units);
     if (
@@ -1111,6 +1154,7 @@ class EntityMetaImpl implements EntityMeta {
           }),
       ...(inLookup === undefined ? {} : { lookupKey: inLookup.key }),
       ...(search === undefined ? {} : { search: search.level }),
+      ...(keepHistory === undefined ? {} : { historyReason: keepHistory.reason }),
       hasDateParts: has(defs.dateParts),
       ...(exchange === undefined
         ? {}

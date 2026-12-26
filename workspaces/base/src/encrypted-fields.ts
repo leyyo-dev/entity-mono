@@ -1,10 +1,18 @@
-import { DeveloperError, fieldsOf, logger, testResets, type AnyClass } from '@leyyo/core';
+import {
+  DeveloperError,
+  fieldsOf,
+  logger,
+  testResets,
+  type AnyClass,
+  type FieldSpec,
+} from '@leyyo/core';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import type { DataProtection, Protector } from '@leyyo/protect';
 import type { EntityDocument } from './decorators.ts';
 import type { EntityDefinition } from './meta.ts';
-import { searchCopy } from './search-copy.ts';
+import type { EntityFieldHistory } from './search.ts';
+import { searchCopy, secretCopy } from './search-copy.ts';
 import { SYSTEM_FIELDS } from './system-fields.ts';
 
 /**
@@ -69,8 +77,12 @@ interface Resealed {
 /** The fields of an entity whose values a history gets, and those carried protected. */
 interface HistoryFields {
   readonly names: readonly string[];
-  /** The `@Encrypted` ones among them, and those with a `@Pii` or `@Secret` value in them. */
+  /** The `@Encrypted` ones among them, and those with a `@Pii` value or a kept secret in them. */
   readonly protectedNames: ReadonlySet<string>;
+  /** Those whose values go as a mask (`@MaskHistory`). */
+  readonly maskedNames: ReadonlySet<string>;
+  /** Those whose DTO holds a `@Secret` field, which is left out of the value; how each is typed. */
+  readonly partial: ReadonlyMap<string, FieldSpec>;
 }
 /** The protectors of one encrypted field of one record. */
 interface FieldProtectors {
@@ -109,12 +121,15 @@ export interface EncryptedFields {
    */
   personalMarksOf(cls: AnyClass, field: string): readonly string[];
   /**
-   * The fields of an entity whose values its lifecycle events carry (every declared one without
-   * `@IgnoreHistory`; the id, the isolation, the dates and the users stand in the event), and those of
-   * them whose values are carried protected: the `@Encrypted` ones and those that are, or hold a
-   * DTO with a field that is, `@Pii` or `@Secret` (of `@leyyo/core`).
+   * The fields of an entity whose values its lifecycle events carry: every declared one, but those
+   * with `@IgnoreHistory` and the `@Secret` ones without `@MaskHistory` or `@KeepHistory`; the id,
+   * the isolation, the dates and the users stand in the event. How each is carried: protected (the
+   * `@Encrypted` ones and those that are, or hold a DTO with a field that is, `@Pii`, and the kept
+   * secrets), masked, or without the `@Secret` fields of its DTO.
    */
   historyOf(cls: AnyClass, def: EntityDefinition): HistoryFields;
+  /** What a history gets of the fields that say so, by name (`EntityModelInfo.history`). */
+  historyMarksOf(cls: AnyClass, def: EntityDefinition): Record<string, EntityFieldHistory>;
   /**
    * The fields of an entity whose values never go to a copy outside the record (the search
    * document): the `@Encrypted` and `@Secret` ones, and the `@Pii` ones unless they are `@Search`
@@ -129,7 +144,7 @@ export interface EncryptedFields {
   sealedOf(cls: AnyClass, def: EntityDefinition): ReadonlySet<string>;
   /**
    * Data protection is set up for an entity whose lifecycle events carry protected values: an
-   * history field that is or holds a `@Pii`, `@Secret` or `@Encrypted` value needs `@leyyo/protect` with a key store, as
+   * history field that is or holds a `@Pii` or `@Encrypted` value or a kept `@Secret` one needs `@leyyo/protect` with a key store, as
    * an `@Encrypted` field does, so its value never leaves the service in clear. The repository
    * asks only once a reader keeps a history; without one no value leaves the record.
    * @throws {DeveloperError} `leyyo.entity.history-without-protection`.
@@ -282,23 +297,64 @@ class EncryptedFieldsImpl implements EncryptedFields {
       // Who, when and which record it is stand in the event itself; `_revision` and the like are
       // the repository's.
       const own = new Set([...SYSTEM_FIELDS, ...def.isolation]);
-      const names = [
-        ...new Set([...fieldsOf(cls).map((f) => f.name), ...def.fields.keys()]),
-      ].filter(
-        (n) =>
-          !n.startsWith('_') && !own.has(n) && def.fields.get(n)?.flags.isHistoryIgnored !== true,
-      );
+      const specs = new Map(fieldsOf(cls).map((f) => [f.name, f]));
+      const isMasked = (n: string): boolean => def.fields.get(n)?.flags.isHistoryMasked === true;
+      const isKept = (n: string): boolean => def.fields.get(n)?.historyReason !== undefined;
+      const names = [...new Set([...specs.keys(), ...def.fields.keys()])].filter((n) => {
+        const spec = specs.get(n);
+        return (
+          !n.startsWith('_') &&
+          !own.has(n) &&
+          def.fields.get(n)?.flags.isHistoryIgnored !== true &&
+          (spec === undefined || !secretCopy.isPrivate(spec) || isMasked(n) || isKept(n))
+        );
+      });
+      const maskedNames = new Set(names.filter(isMasked));
+      const open = names.filter((n) => !maskedNames.has(n));
       const protectedNames = new Set(
-        names.filter(
-          (n) =>
+        open.filter((n) => {
+          const marks = this.personalMarksOf(cls, n);
+          return (
             def.fields.get(n)?.flags.isEncrypted === true ||
-            this.personalMarksOf(cls, n).length > 0,
-        ),
+            marks.includes('@Pii') ||
+            (marks.length > 0 && isKept(n))
+          );
+        }),
       );
-      found = { names, protectedNames };
+      const partial = new Map(
+        open.flatMap((n): [string, FieldSpec][] => {
+          const spec = specs.get(n);
+          return spec === undefined || isKept(n) || secretCopy.marksOf(spec).length === 0
+            ? []
+            : [[n, spec]];
+        }),
+      );
+      found = { names, protectedNames, maskedNames, partial };
       this._history.set(def, found);
     }
     return found;
+  }
+
+  historyMarksOf(cls: AnyClass, def: EntityDefinition): Record<string, EntityFieldHistory> {
+    const { names, maskedNames } = this.historyOf(cls, def);
+    const secrets = fieldsOf(cls)
+      .filter((f) => secretCopy.isPrivate(f))
+      .map((f) => f.name);
+    const out: Record<string, EntityFieldHistory> = {};
+    for (const name of new Set([...def.fields.keys(), ...secrets])) {
+      const field = def.fields.get(name);
+      if (maskedNames.has(name)) {
+        out[name] = { mode: 'masked' };
+      } else if (field?.historyReason !== undefined) {
+        out[name] = { mode: 'kept', reason: field.historyReason };
+      } else if (
+        !names.includes(name) &&
+        (field?.flags.isHistoryIgnored === true || secrets.includes(name))
+      ) {
+        out[name] = { mode: 'never' };
+      }
+    }
+    return out;
   }
 
   assertHistoryProtection(cls: AnyClass, def: EntityDefinition): void {
@@ -310,8 +366,8 @@ class EncryptedFieldsImpl implements EncryptedFields {
         {
           entity: def.fqn,
           fields: names,
-          hint: 'The lifecycle events carry the values of every field without @IgnoreHistory; a @Pii, @Secret or @Encrypted value, also inside a DTO, goes out only as a payload of @leyyo/protect.',
-          fix: "Install @leyyo/protect, import it and set its key store where the stores are set up: ProtectEntity.create().configure({ store: 'main' }).attach() of @leyyo/protect-entity (dataProtection.attachMemory() in a test), with PROTECT_MASTER_KEYS in the environment; or put @IgnoreHistory on these fields, so no history gets them.",
+          hint: 'The lifecycle events carry the values of every field without @IgnoreHistory; a @Pii or @Encrypted value, also inside a DTO, and a @Secret one with @KeepHistory go out only as a payload of @leyyo/protect.',
+          fix: "Install @leyyo/protect, import it and set its key store where the stores are set up: ProtectEntity.create().configure({ store: 'main' }).attach() of @leyyo/protect-entity (dataProtection.attachMemory() in a test), with PROTECT_MASTER_KEYS in the environment; or put @IgnoreHistory or @MaskHistory on these fields, so no history gets their values.",
         },
       );
     }
