@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/security-entity",
-  "version": "2.0.40",
+  "version": "2.0.41",
   "description": "Applies the record rules of the Leyyo security (@AuthorizeQuery, @AuthorizeRecord) to the repositories of @leyyo/entity, as conditions of their queries",
   "keywords": [
     "leyyo",
@@ -42,7 +42,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -58,17 +58,17 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/entity": "^2.0.70",
-    "@leyyo/security": "^2.0.63"
+    "@leyyo/security": "^2.0.64"
   },
   "devDependencies": {
     "@leyyo/cache": "^2.0.0",
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/entity": "*",
-    "@leyyo/record": "^0.1.1",
-    "@leyyo/security": "^2.0.63",
-    "@leyyo/test": "^2.0.0",
+    "@leyyo/record": "^0.1.30",
+    "@leyyo/security": "^2.0.64",
+    "@leyyo/test": "^2.0.52",
     "vitest": "^5.0.5"
   }
 }

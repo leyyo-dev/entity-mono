@@ -71,6 +71,18 @@
     "AcrossDeniedError": "Reading {{entity}} across isolations needs the permission {{permission}}",
     "JsonPatchMalformedError": "The JSON Patch is malformed at {{at}}",
     "JsonPatchTargetMissingError": "Operation {{index}} of the JSON Patch names {{path}}, which does not exist",
-    "JsonPatchTestFailedError": "Operation {{index}} of the JSON Patch tested {{path}} and found another value"
+    "JsonPatchTestFailedError": "Operation {{index}} of the JSON Patch tested {{path}} and found another value",
+    "JsonPatchTooLargeError": "Operation {{index}} of the JSON Patch copies too much; a patch copies {{maxBytes}} bytes",
+    "ReservedIdError": "{{id}} is a reserved id of {{entity}}: only a seed creates its record"
+  },
+  "leyyo.entity.EntityReadKind": {
+    "record": "Record",
+    "list": "List",
+    "report": "Report",
+    "raw": "Record as stored"
+  },
+  "leyyo.entity.EntityTrait": {
+    "immutable": "Never changed",
+    "tree": "Tree"
   }
 }

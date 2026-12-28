@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 (2026-12-28)
+
+texts of the reserved id and the JSON Patch limit, two literals defined; leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)
+
 ## 0.1.6 (2026-12-28)
 
 RefFieldNode names the ref of a field, i18n of common-i18n names the texts (common-2286); leyyo extract in the hints (cli-1087)

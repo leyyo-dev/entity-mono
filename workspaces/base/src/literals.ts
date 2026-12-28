@@ -12,6 +12,8 @@ import {
 import { CascadeActionItems } from './cascade-action.ts';
 import { DerivedWhenItems } from './derived-when.ts';
 import { EntityEventItems } from './entity-event.ts';
+import { EntityReadKindItems } from './entity-read-kind.ts';
+import { EntityTraitItems } from './entity-trait.ts';
 import { JsonPatchOpItems } from './json-patch-op.ts';
 import { OnDeleteItems } from './on-delete.ts';
 import { RefModeItems } from './ref-mode.ts';
@@ -31,3 +33,5 @@ defineLiteral(FilterOpItems, FQN.of('FilterOp'));
 defineLiteral(LookupKeyItems, FQN.of('LookupKey'));
 defineLiteral(ReportFnItems, FQN.of('ReportFn'));
 defineLiteral(SearchLevelItems, FQN.of('SearchLevel'));
+defineLiteral(EntityReadKindItems, FQN.of('EntityReadKind'));
+defineLiteral(EntityTraitItems, FQN.of('EntityTrait'));

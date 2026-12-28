@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-trash",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "The trash of the entities of @leyyo/entity as a loop of its own: expired trash removed for good, the search tombstones purged by their age, and a turn per record for the search writes of several processes",
   "keywords": [
     "leyyo",
@@ -46,7 +46,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -62,9 +62,9 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/entity": "^2.0.123",
-    "@leyyo/lock": "^2.0.5"
+    "@leyyo/lock": "^2.0.11"
   },
   "peerDependenciesMeta": {
     "@leyyo/lock": {
@@ -73,12 +73,12 @@
   },
   "devDependencies": {
     "@leyyo/cache": "^2.0.34",
-    "@leyyo/core": "^2.0.321",
+    "@leyyo/core": "^2.0.322",
     "@leyyo/entity": "*",
-    "@leyyo/lock": "^2.0.5",
-    "@leyyo/record": "^0.1.8",
-    "@leyyo/search": "^2.0.0",
-    "@leyyo/test": "^2.0.0",
+    "@leyyo/lock": "^2.0.11",
+    "@leyyo/record": "^0.1.30",
+    "@leyyo/search": "^2.0.55",
+    "@leyyo/test": "^2.0.52",
     "vitest": "^5.0.5"
   }
 }

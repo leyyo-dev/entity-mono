@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.55 (2026-12-28)
+
+texts of the reserved id and the JSON Patch limit, two literals defined; leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)
+
 ## 2.0.54 (2026-12-28)
 
 raise the floors of the leyyo ranges to the versions the code needs
