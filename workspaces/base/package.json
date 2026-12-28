@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity",
-  "version": "2.0.162",
+  "version": "2.0.163",
   "description": "Entities of the Leyyo platform for Node.js: definitions, repositories, refs, isolation, trash and cache-aside",
   "keywords": [
     "leyyo",
@@ -71,11 +71,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/broker": "^2.0.114",
+    "@leyyo/broker": "^2.0.117",
     "@leyyo/cache": "^2.0.34",
-    "@leyyo/cli-ts": "^2.0.53",
+    "@leyyo/cli-ts": "^2.0.55",
     "@leyyo/common-i18n": "^2.0.69",
-    "@leyyo/core": "^2.0.322",
+    "@leyyo/core": "^2.0.323",
     "@leyyo/document": "^2.0.59",
     "@leyyo/entity-types": "^2.0.32",
     "@leyyo/outbox": "^2.0.19",
@@ -86,12 +86,12 @@
     "@leyyo/util-uuid": "^2.0.12"
   },
   "devDependencies": {
-    "@leyyo/broker": "^2.0.114",
+    "@leyyo/broker": "^2.0.117",
     "@leyyo/cache": "^2.0.34",
     "@leyyo/cache-redis": "^2.0.23",
-    "@leyyo/cli-ts": "^2.0.53",
+    "@leyyo/cli-ts": "^2.0.55",
     "@leyyo/common-i18n": "^2.0.69",
-    "@leyyo/core": "^2.0.322",
+    "@leyyo/core": "^2.0.323",
     "@leyyo/document": "^2.0.59",
     "@leyyo/document-cosmos": "^2.0.33",
     "@leyyo/document-couchbase": "^2.0.39",
@@ -120,7 +120,7 @@
     "@leyyo/record-sqlite": "^0.1.11",
     "@leyyo/search": "^2.0.55",
     "@leyyo/search-meili": "^2.0.28",
-    "@leyyo/server": "^2.0.171",
+    "@leyyo/server": "^2.0.172",
     "@leyyo/sql": "^2.0.63",
     "@leyyo/sql-mssql": "^2.0.40",
     "@leyyo/sql-mysql": "^2.0.39",

@@ -255,6 +255,7 @@ export { EntityReadKindItems, type EntityReadKind } from './entity-read-kind.ts'
 export {
   EntityReadHost,
   type EntityRead,
+  type EntityReadHealth,
   type EntityReadNeed,
   type EntityReadsData,
 } from './entity-reads.ts';

@@ -1319,9 +1319,9 @@ export abstract class Repo<
   }
 
   /** Writes reads as one event of the outbox; the reads of an entity stay in their order. */
-  private readonly _writeReads: EntityReadsWriter = async (reads) => {
+  private readonly _writeReads: EntityReadsWriter = async (reads, lost) => {
     const { fqn } = this.definition;
-    const data: EntityReadsData = { entity: fqn, reads };
+    const data: EntityReadsData = { entity: fqn, reads, ...(lost === 0 ? {} : { lost }) };
     const event: OutboxEvent = {
       id: randomUUID(),
       topic: entityNames.readsTopic(fqn),

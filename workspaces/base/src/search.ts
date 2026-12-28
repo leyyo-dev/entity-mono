@@ -8,7 +8,7 @@ import {
   type HookEmitScope,
   type HookTransport,
 } from '@leyyo/core';
-import { entityReads, type EntityReadNeed } from './entity-reads.ts';
+import { entityReads, type EntityReadHealth, type EntityReadNeed } from './entity-reads.ts';
 import { entityMeta } from './meta.ts';
 import type { EntityLifecycleNeed, LifecycleEvent } from './outbox.ts';
 import type { RelationKind } from '@leyyo/entity-types';
@@ -169,6 +169,11 @@ export interface EntityHook {
    * them. A declaration like `lifecycle`, and a transport declares none; without it no read is kept.
    */
   readonly reads?: EntityReadNeed;
+  /**
+   * The reads of an entity that wait to be written are in trouble, or out of it: a write failed,
+   * reads were lost, or a write works again. Best-effort, whatever the log level is.
+   */
+  readsHealth?(health: EntityReadHealth): void | Promise<void>;
 }
 
 /**
@@ -240,6 +245,11 @@ export interface EntityHooks {
    * reads records but shows them to no one, such as a health check or an export of counts.
    */
   withoutReads<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * How the reads of each entity this process read are doing (`EntityHook.reads`): how many wait,
+   * how long the oldest does, how many writes failed and how many reads were lost since the start.
+   */
+  readsHealth(): readonly EntityReadHealth[];
   /** Only for tests: forgets every hook. */
   $testReset(): void;
   /**
@@ -294,6 +304,9 @@ class EntityHooksImpl implements EntityHooks {
   private readonly _view: EntityHooksLeyyo;
 
   constructor() {
+    entityReads.onHealth((health) => {
+      this._defaults.$leyyo.emit('readsHealth', () => health, this._scope(health));
+    });
     this._view = {
       hasDocuments: (entity) => this._targets(entity).some((e) => takesDocuments(e.value)),
       hasSearch: (entity) => this._targets(entity).some((e) => answers(e.value)),
@@ -367,6 +380,10 @@ class EntityHooksImpl implements EntityHooks {
 
   withoutReads<T>(work: () => Promise<T>): Promise<T> {
     return entityReads.without(work);
+  }
+
+  readsHealth(): readonly EntityReadHealth[] {
+    return entityReads.health();
   }
 
   $testReset(): void {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.51 (2026-12-28)
+
+the reads that wait to be written tell their health: a hook, a query and metrics; a store that is down is no longer asked per read (entity-1223)
+
 ## 2.0.50 (2026-12-28)
 
 texts of the reserved id and the JSON Patch limit, two literals defined; leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)
