@@ -20,7 +20,7 @@ import {
   AuthorizeRecord,
   Boundary,
   Classification,
-  Contains,
+  ContainsRecord,
   Owner,
   Parent,
   PlainSecurityProvider,
@@ -56,7 +56,7 @@ class Doc {
 }
 
 @Entity('test.http.Folder', { mode: 'current' })
-@Contains(() => Doc)
+@ContainsRecord(() => Doc)
 class Folder {
   @Field('leyyo.core.PlainText')
   id!: string;

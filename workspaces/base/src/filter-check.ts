@@ -24,7 +24,7 @@ import {
   type FilterFieldType,
 } from '@leyyo/record';
 import { listInfo } from './list-info.ts';
-import { entityMeta, type RefNode } from './meta.ts';
+import { entityMeta, type RefFieldNode } from './meta.ts';
 
 /**
  * The most a filter or a report from a caller may hold; more is refused with
@@ -422,7 +422,7 @@ class FilterCheck {
   }
 
   /** The relation or the enum field of an entity as its ref; `undefined` for other fields. */
-  private _refOf(owner: AnyClass, field: string): RefNode | undefined {
+  private _refOf(owner: AnyClass, field: string): RefFieldNode | undefined {
     if (!entityMeta.isEntity(owner)) {
       return undefined;
     }
@@ -449,7 +449,7 @@ class FilterCheck {
    * (`array` for a list).
    */
   private _refFieldKind(
-    node: RefNode,
+    node: RefFieldNode,
     segment: string,
     rest: readonly string[],
   ): FilterFieldType | undefined {

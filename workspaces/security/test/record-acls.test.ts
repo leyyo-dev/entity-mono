@@ -12,7 +12,7 @@ import {
 } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
-import { Contains } from '@leyyo/security';
+import { ContainsRecord } from '@leyyo/security';
 import {
   RecordAclCycleError,
   RecordAclMoveError,
@@ -21,8 +21,8 @@ import {
 } from '@leyyo/security-entity';
 
 @Entity('test.acl.Project', { mode: 'current' })
-@Contains(() => Project)
-@Contains(() => Task)
+@ContainsRecord(() => Project)
+@ContainsRecord(() => Task)
 class Project {
   @Field('leyyo.core.PlainText')
   id!: string;

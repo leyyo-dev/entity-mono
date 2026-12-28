@@ -1,7 +1,7 @@
 import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch } from '@leyyo/core/testing';
-import { texts as i18n } from '@leyyo/common-i18n';
+import { i18n } from '@leyyo/common-i18n';
 import { getFqn } from '@leyyo/core';
 import {
   AcrossDeniedError,

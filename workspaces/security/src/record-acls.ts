@@ -66,7 +66,7 @@ export interface RecordAclInput {
   /** The tokens that may never act on it; left out, the current ones stay; `[]` removes them. */
   readonly denyTokens?: readonly string[];
   /**
-   * The parent record, of an entity that may contain this one (`@Contains`): its lineage goes on;
+   * The parent record, of an entity that may contain this one (`@ContainsRecord`): its lineage goes on;
    * its allows come down unless `inherit` is `false` (a deny always does). Left out, the current
    * parent stays; another parent or `inherit` is a move: the records below are rewritten.
    */

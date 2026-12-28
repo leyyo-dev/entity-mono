@@ -144,7 +144,7 @@ export {
   type EntityTexts,
   type EnumField,
   type FieldFlags,
-  type RefNode,
+  type RefFieldNode,
   type RefShape,
   type InverseField,
   type PolymorphicField,

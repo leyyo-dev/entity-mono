@@ -37,7 +37,7 @@ export interface NamedTargets {
   fqnOf(cls: AnyClass): string | undefined;
   /**
    * The nested refs that a ref of the entity carries, from the interface `{fqn}Ref` in the type
-   * records (`leyyo gen`); empty without such an interface: the ref is the `id` alone.
+   * records (`leyyo extract`); empty without such an interface: the ref is the `id` alone.
    * @throws {DeveloperError} `leyyo.entity.invalid-ref-type` for a field that is no ref.
    */
   refOf(fqn: string): readonly NamedRefField[];
@@ -76,7 +76,7 @@ class NamedTargetsImpl implements NamedTargets {
               field: name,
               found: field.type,
               hint: `@Relation('${fqn}') copies the fields of the interface ${fqn}${REF}; each one but the id is the ref of another entity, named {entity FQN}Ref.`,
-              fix: `Type ${name} with the ref interface of its entity (interface BrandRef extends BaseRef, leyyo.Namespace<'velo.sales'> {}), or remove it and read the value through the lookup; then run leyyo gen.`,
+              fix: `Type ${name} with the ref interface of its entity (interface BrandRef extends BaseRef, leyyo.Namespace<'velo.sales'> {}), or remove it and read the value through the lookup; then run leyyo extract.`,
             },
           );
         }

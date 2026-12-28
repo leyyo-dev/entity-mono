@@ -35,7 +35,7 @@ export interface BaseLookup<I extends EntityId = string> {
  * a value are left out.
  */
 export interface DisplayLookup<I extends EntityId = string> extends BaseLookup<I> {
-  // `id` and `name` repeated: `leyyo gen` does not record a parent with type arguments yet.
+  // `id` and `name` repeated: `leyyo extract` does not record a parent with type arguments yet.
   /** The id of the entity, or the key of the enum value. */
   id: I;
   /** The display name. */
@@ -56,7 +56,7 @@ export interface DisplayLookup<I extends EntityId = string> extends BaseLookup<I
  * loads one level at a time.
  */
 export interface LookupNode<I extends EntityId = string> extends DisplayLookup<I> {
-  // `id` and `name` repeated: `leyyo gen` does not record a parent with type arguments yet.
+  // `id` and `name` repeated: `leyyo extract` does not record a parent with type arguments yet.
   /** The id of the entity. */
   id: I;
   /** The display name. */

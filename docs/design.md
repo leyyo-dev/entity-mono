@@ -375,7 +375,7 @@ Built on 2026-11-08. Every entity FQN has a **lookup source** (`lookupSources` o
 **A target named by its FQN** (built on 2026-12-27, asked for by the user: in a large system a relation should not need the class of another service). `@Relation('velo.tax.TaxCode')` stands next to `@Relation(() => TaxCode)`:
 
 - The target is the loaded entity class with that FQN, else a stand-in that declares the `id` and what the ref interface says (below), one per FQN (`src/named-targets.ts`). It is asked for on every read of the relation, so a class that loads later takes its place; the stand-in never claims the FQN and is not in the registry, so it is no entity of the service (graph, schema task, announcement).
-- **The ref interface** (2026-12-27, asked for by the user: nothing of another service should need a class). The fields of the ref come from the interface `{FQN}Ref`, which `leyyo gen` records in `types.json`: `interface TaxCodeRef extends BaseRef, leyyo.Namespace<'velo.tax'> { country: CountryRef }`. Each field but the `id` is the ref of another entity, one or a list, found by its own name in the same way, so nested refs work to any depth; another type is `leyyo.entity.invalid-ref-type`. Without the interface the ref holds only the `id`. A nested ref counts as `current`; whether a copy follows its source is said by the relation. An application's merged `types.json` keeps the ref interfaces of its packages (cli-t1062).
+- **The ref interface** (2026-12-27, asked for by the user: nothing of another service should need a class). The fields of the ref come from the interface `{FQN}Ref`, which `leyyo extract` records in `types.json`: `interface TaxCodeRef extends BaseRef, leyyo.Namespace<'velo.tax'> { country: CountryRef }`. Each field but the `id` is the ref of another entity, one or a list, found by its own name in the same way, so nested refs work to any depth; another type is `leyyo.entity.invalid-ref-type`. Without the interface the ref holds only the `id`. A nested ref counts as `current`; whether a copy follows its source is said by the relation. An application's merged `types.json` keeps the ref interfaces of its packages (cli-t1062).
 - A code is not taken and the lookups are not cached here, because the code field and the isolation of the owner are not known; for the same reason the isolation is not checked.
 - A name that is not a full FQN is `leyyo.entity.invalid-relation` when the class loads; a wrong but well-formed one has no source and fails the start (`leyyo.entity.no-lookup-source`).
 - `@Inverse` and `@Rollup` keep taking a class: they read the fields of their target.
@@ -420,7 +420,7 @@ Folder, 'parent') children`. Trashing a folder cascades to its children level by
   mapped from the entity (`PartialType(Line)`) finds the entity through the metadata of the class
   that declared the field. Only a field with `@Field` is in a schema, as before.
 - **Filters in JSON Schema** (2026-12-10, asked by a front end): `@Filterable` puts the same kind of rule on its field, `x-leyyo.filter: { ops, isFavorite?, isRegex? }`, read from the resolved definition and from `filterCheck.typeOf`, so the operators in the schema are the ones the repository takes (`FIELD_TYPE_OPS`) and only the fields it allows to filter (`pag.2.8`) carry it; nothing is written by hand a second time. `isFavorite` (`@Filterable({ isFavorite: true })`) is for the front end only: the field is in the filter row by default. A field the caller may not see (`viewer`) is still in the schema, which is the same for every caller; the repository refuses it with the same error as a field that is not filterable.
-- **Manifest.** The manifest of `leyyo gen` (`ManifestRelation` of leyyo/cli-mono) reads the
+- **Manifest.** The manifest of `leyyo extract` (`ManifestRelation` of leyyo/cli-mono) reads the
   decorators from the source and derives `kind` and `role` by the same rules, with the `@Inverse`
   sides and their `inverseOf` (2026-12-02); cli-mono cannot load this package, so its tests mirror
   the rules on a fixture of their own.
@@ -722,8 +722,8 @@ and `fields` selects them. The other `_` fields stay in the backend.
   it is a reserved action of Leyyo. Jobs and events without a token write the markers as the
   system (the caller rule of `fieldGuard.authorizeWrite`). A caller's `insert` fills an empty
   `@Owner` with its user and needs `set-marker` for another owner; a `@Parent` set or changed by a
-  caller must be readable by it (the relation's target, else an entity that `@Contains` this one),
-  else `RelationNotFoundError`. A plain-id parent of an entity that no repository `@Contains` is
+  caller must be readable by it (the relation's target, else an entity that `@ContainsRecord` this one),
+  else `RelationNotFoundError`. A plain-id parent of an entity that no repository `@ContainsRecord` is
   not checked.
 - `replace` keeps an immutable field it is not given; it removes only the other declared fields.
 - `upsert(id, input)` is an `update` when a live record has the id and an `insert` under that id

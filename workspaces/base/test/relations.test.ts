@@ -1325,7 +1325,7 @@ describe('a relation to an entity named by its FQN', () => {
 describe('the interface of a ref of another service', () => {
   let dir = '';
 
-  /** The records `leyyo gen` writes for `interface XRef extends BaseRef { ... }`. */
+  /** The records `leyyo extract` writes for `interface XRef extends BaseRef { ... }`. */
   const useRefs = (refs: Readonly<Record<string, Readonly<Record<string, string>>>>): void => {
     dir = mkdtempSync(join(tmpdir(), 'leyyo-entity-refs-'));
     mkdirSync(join(dir, 'leyyo'));

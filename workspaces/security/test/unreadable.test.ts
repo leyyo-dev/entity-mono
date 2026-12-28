@@ -5,7 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { Entity, entityContext, Repo, repositories, type EntityDocument } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
-import { Contains } from '@leyyo/security';
+import { ContainsRecord } from '@leyyo/security';
 import { recordAcls, recordParents, recordRefs } from '@leyyo/security-entity';
 
 // A record whose upgrade throws is missing from no answer that grants something.
@@ -25,8 +25,8 @@ class Doc {
     },
   },
 })
-@Contains(() => Folder)
-@Contains(() => Doc)
+@ContainsRecord(() => Folder)
+@ContainsRecord(() => Doc)
 class Folder {
   @Field('leyyo.core.PlainText')
   id!: string;

@@ -7,7 +7,7 @@ import {
   type AnyClass,
   type DtoClass,
 } from '@leyyo/core';
-import { entityMeta, type RefNode } from '@leyyo/entity';
+import { entityMeta, type RefFieldNode } from '@leyyo/entity';
 import { DisplayLookupDto } from './display-lookup.dto.ts';
 import { LookupDto } from './lookup.dto.ts';
 
@@ -103,7 +103,7 @@ class LookupTypesImpl implements LookupTypes {
   }
 
   /** The type of a field of the ref, by the FQN of the target's lookup type (read when used). */
-  private _typeOf(node: RefNode): string {
+  private _typeOf(node: RefFieldNode): string {
     let item = 'object';
     if (node.kind === 'relation' && node.target !== undefined) {
       item = `${entityMeta.of(node.target).fqn}Lookup`;

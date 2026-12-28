@@ -9,7 +9,7 @@ import {
   type DecoratorEntry,
   type TypeNode,
 } from '@leyyo/core';
-import { texts } from '@leyyo/common-i18n';
+import { i18n } from '@leyyo/common-i18n';
 import { entityContext } from './context.ts';
 import {
   defs,
@@ -245,7 +245,7 @@ export interface EntityDefinition {
  * One field of a ref: a relation or an enum, stored as `{ id }` (or `{ id }[]`) plus the
  * nested fields of `shape`; an empty shape is a basic ref.
  */
-export interface RefNode {
+export interface RefFieldNode {
   readonly kind: 'relation' | 'enum';
   readonly target?: AnyClass;
   readonly mode: RefMode;
@@ -256,7 +256,7 @@ export interface RefNode {
 }
 
 /** The fields of a ref besides `id`, by name. */
-export type RefShape = Readonly<Record<string, RefNode>>;
+export type RefShape = Readonly<Record<string, RefFieldNode>>;
 
 const FLAG_DEFS = {
   isFilterable: defs.filterable,
@@ -510,7 +510,7 @@ class EntityMetaImpl implements EntityMeta {
 
   texts(cls: AnyClass, options: { readonly language?: string } = {}): EntityTexts {
     const language = options.language ?? entityContext.language();
-    const all = texts.entries(this.of(cls).fqn, language === undefined ? {} : { language });
+    const all = i18n.entries(this.of(cls).fqn, language === undefined ? {} : { language });
     const out = { meta: {}, property: {}, actions: {} } as Record<
       keyof EntityTexts,
       Record<string, string>
@@ -958,7 +958,7 @@ class EntityMetaImpl implements EntityMeta {
   }
 
   private _shape(cls: AnyClass, path: readonly AnyClass[]): RefShape {
-    const shape: Record<string, RefNode> = {};
+    const shape: Record<string, RefFieldNode> = {};
     for (const field of this.of(cls).fields.values()) {
       if (field.enum?.isInRef === true) {
         const { mode, isMany, keys } = field.enum;

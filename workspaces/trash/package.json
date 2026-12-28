@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/entity-trash",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "The trash of the entities of @leyyo/entity as a loop of its own: expired trash removed for good, the search tombstones purged by their age, and a turn per record for the search writes of several processes",
   "keywords": [
     "leyyo",
@@ -62,7 +62,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/entity": "^2.0.123",
     "@leyyo/lock": "^2.0.5"
   },
@@ -73,7 +73,7 @@
   },
   "devDependencies": {
     "@leyyo/cache": "^2.0.34",
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/entity": "*",
     "@leyyo/lock": "^2.0.5",
     "@leyyo/record": "^0.1.8",

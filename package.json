@@ -54,9 +54,9 @@
     "x:type": "tsc -p tsconfig.json && npm run x:type --workspaces"
   },
   "devDependencies": {
-    "@leyyo/build": "^2.0.78",
-    "@leyyo/cli-eslint": "^2.0.63",
-    "@leyyo/cli-ts": "^2.0.47",
+    "@leyyo/build": "^2.0.80",
+    "@leyyo/cli-eslint": "^2.0.65",
+    "@leyyo/cli-ts": "^2.0.53",
     "@types/node": "^26.6.5",
     "@vitest/coverage-v8": "^5.0.5",
     "esbuild": "^0.28.2",

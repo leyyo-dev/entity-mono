@@ -124,7 +124,7 @@ stripeCustomerId!: string;
   clears the shared cache, every pod its local lookup cache.
 - Texts translated on the text server (leyyo/i18n-mono) reach the `@I18n` fields of the records
   with `TextSettings.shouldTakeResourceTexts` on (off by default):
-  `new EntityTextListener({ channel: textHub }).start()` listens to the resources of
+  `new EntityTextListener({ channel: i18nHub }).start()` listens to the resources of
   every entity with `@I18n` fields and writes a changed one into its record (`within` runs the
   write of an isolated entity in its isolation). Enum names and entity texts need nothing: they
   are read from `@leyyo/common-i18n` at every read.
@@ -285,7 +285,7 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   caller of the isolation may see (entity-t1139).
 - The class of such an entity is not needed: `@Relation('velo.tax.TaxCode') taxCode` names it by
   its FQN, with `lookupSources.remote('velo.tax.TaxCode', inject(TaxCodeRemote))`. What
-  the ref holds besides the `id` is said by the interface `{FQN}Ref`, recorded by `leyyo gen`:
+  the ref holds besides the `id` is said by the interface `{FQN}Ref`, recorded by `leyyo extract`:
   `export interface TaxCodeRef extends BaseRef, leyyo.Namespace<'velo.tax'> { country: CountryRef }`
   (`leyyo` of `@leyyo/rule-types`). Each field is the ref of another entity or a list of them
   (else `leyyo.entity.invalid-ref-type`), nested ones are read the same way, and without the
@@ -1503,7 +1503,7 @@ decides it); jobs and events without a token write them as the system.
 - `insert` fills an empty `@Owner` with the caller's user (`entityContext.user()`); another owner
   needs `set-marker`.
 - A `@Parent` a caller sets or changes must be a record the caller may see: one of the relation's
-  target, else of an entity that `@Contains` this one, read with the query filter of the call
+  target, else of an entity that `@ContainsRecord` this one, read with the query filter of the call
   (a hidden parent is `RelationNotFoundError`, like a missing one).
 - Every relation a caller sets or changes is read the same way: a target the query filter of the
   call hides is `RelationNotFoundError`, like a missing one, so a write never tells whether a

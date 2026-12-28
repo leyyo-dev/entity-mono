@@ -13,7 +13,7 @@ type TextValue = Readonly<Record<string, string>>;
 type ResourceTexts = Readonly<Record<string, TextValue>>;
 
 /**
- * Where the listener hears of resource changes: `textHub` of `@leyyo/i18n-client` fits as it is
+ * Where the listener hears of resource changes: `i18nHub` of `@leyyo/i18n-client` fits as it is
  * (it needs the topics from the hub of `@leyyo/core`; only this method is used, so this package
  * does not depend on it).
  */
@@ -51,7 +51,7 @@ const log = logger.named(FQN.of('EntityTextListener'));
  * and its `{entity}.lookup-changed` clears the lookups other services hold.
  *
  * ```ts
- * const listener = new EntityTextListener({ channel: textHub });
+ * const listener = new EntityTextListener({ channel: i18nHub });
  * await listener.start(); // e.g. in @OnReady
  * await listener.stop(); // e.g. in @OnDrain
  * ```

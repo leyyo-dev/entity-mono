@@ -1,8 +1,8 @@
 import { registry, testResets, type AnyClass } from '@leyyo/core';
-import { Contains, recordMarking } from '@leyyo/security';
+import { ContainsRecord, recordMarking } from '@leyyo/security';
 
 /**
- * Which record classes may contain which (`@Contains` of `@leyyo/security`), read once from the
+ * Which record classes may contain which (`@ContainsRecord` of `@leyyo/security`), read once from the
  * registry: the classes whose records may be above or below a record of a class, at any depth. A
  * class may contain itself (a folder in a folder).
  */
@@ -58,7 +58,7 @@ class RecordTreeImpl implements RecordTree {
     return out;
   }
 
-  /** Reads the `@Contains` of every class once. */
+  /** Reads the `@ContainsRecord` of every class once. */
   private _build(): {
     readonly children: Map<AnyClass, readonly AnyClass[]>;
     readonly parents: Map<AnyClass, AnyClass[]>;
@@ -68,7 +68,7 @@ class RecordTreeImpl implements RecordTree {
     }
     const children = new Map<AnyClass, readonly AnyClass[]>();
     const parents = new Map<AnyClass, AnyClass[]>();
-    for (const cls of registry.classesBy(registry.get(Contains))) {
+    for (const cls of registry.classesBy(registry.get(ContainsRecord))) {
       const contained = recordMarking.of(cls).contains;
       children.set(cls, contained);
       for (const child of contained) {

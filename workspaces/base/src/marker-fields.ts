@@ -2,13 +2,13 @@ import { registry, type AnyClass } from '@leyyo/core';
 
 /**
  * The record markers of `@leyyo/security` (`@Owner`, `@Parent`, `@Classification`, `@Boundary`,
- * `@Contains`), read through the registry of `@leyyo/core` by their tag and FQN, so the entity does
+ * `@ContainsRecord`), read through the registry of `@leyyo/core` by their tag and FQN, so the entity does
  * not depend on the security package.
  */
 const TAG = 'record-marker';
 const OWNER = 'leyyo.security.Owner';
 const PARENT = 'leyyo.security.Parent';
-const CONTAINS = 'leyyo.security.Contains';
+const CONTAINS = 'leyyo.security.ContainsRecord';
 
 /** The fields of a record class that carry a record marker. */
 interface MarkedFields {
@@ -50,7 +50,7 @@ class MarkerFields {
     return fields;
   }
 
-  /** The classes among `candidates` that may contain records of `cls` (`@Contains(cls)`). */
+  /** The classes among `candidates` that may contain records of `cls` (`@ContainsRecord(cls)`). */
   containersOf(cls: AnyClass, candidates: readonly AnyClass[]): AnyClass[] {
     return candidates.filter((c) =>
       registry

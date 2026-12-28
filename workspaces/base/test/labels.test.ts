@@ -5,7 +5,7 @@ import { defineLiteral, Field, Injectable, packageAssets, stereotypes } from '@l
 import { testKit, type TestFolder } from '@leyyo/test';
 import { cache } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
-import { texts } from '@leyyo/common-i18n';
+import { i18n } from '@leyyo/common-i18n';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   Entity,
@@ -87,7 +87,7 @@ beforeAll(async () => {
     }),
   });
   packageAssets.useAppDir(root.path);
-  texts.load();
+  i18n.load();
   await MemoryRecordStore.create().attach().connect();
   await CacheMemory.create().configure({ prefix: 'labels' }).attach().connect();
   entityContext.use({ language: () => language });
@@ -107,7 +107,7 @@ afterAll(() => {
   cache.$testReset();
   repositories.$testReset();
   entityContext.$testReset();
-  texts.$testReset();
+  i18n.$testReset();
   packageAssets.$testReset();
   root.remove();
 });

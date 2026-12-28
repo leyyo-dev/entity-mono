@@ -5,7 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { Entity, entityContext, queryFilters, Repo, repositories } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
-import { Contains } from '@leyyo/security';
+import { ContainsRecord } from '@leyyo/security';
 import { recordAcls, recordParents, recordRefs, recordTree } from '@leyyo/security-entity';
 
 @Entity('test.parents.Doc', { mode: 'current' })
@@ -15,7 +15,7 @@ class Doc {
 }
 
 @Entity('test.parents.Folder', { mode: 'current' })
-@Contains(() => Doc)
+@ContainsRecord(() => Doc)
 class Folder {
   @Field('leyyo.core.PlainText')
   id!: string;
@@ -34,7 +34,7 @@ class Page {
 }
 
 @Entity('test.parents.Shelf', { mode: 'current' })
-@Contains(() => Page)
+@ContainsRecord(() => Page)
 class Shelf {
   @Field('leyyo.core.PlainText')
   id!: string;
@@ -47,7 +47,7 @@ class Leaf {
 }
 
 @Entity('test.parents.Bin', { mode: 'current' })
-@Contains(() => Leaf)
+@ContainsRecord(() => Leaf)
 class Bin {
   @Field('leyyo.core.PlainText')
   id!: string;
@@ -162,7 +162,7 @@ afterAll(() => {
 });
 
 describe('recordTree and recordParents', () => {
-  test('[entity-t575] the tree follows @Contains both ways; a class nothing contains reads no parent', async () => {
+  test('[entity-t575] the tree follows @ContainsRecord both ways; a class nothing contains reads no parent', async () => {
     testMatch.same(recordTree.ancestorsOf(Doc), [Folder]);
     testMatch.same(recordTree.descendantsOf(Folder), [Doc]);
     testMatch.same(recordTree.ancestorsOf(Note), []);

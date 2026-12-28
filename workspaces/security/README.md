@@ -108,7 +108,7 @@ class VoucherApi {
   (`glo:` or the entity's FQN); an insert takes the caller as its owner when it gives none, and a
   `@Parent` must be a record the caller may see.
 - Only record classes with record markers (`@Owner`, `@Parent`, `@Classification`, `@Boundary`,
-  `@Contains`) are filtered; what records show of their targets (views, lookups, refs) is not.
+  `@ContainsRecord`) are filtered; what records show of their targets (views, lookups, refs) is not.
 - `install()` also gives `entitySchema` of `@leyyo/entity` the four token lists of the record ACL
   (`allowTokens`, `denyTokens`, `inheritLineage`, `lineage` of `RecordAccessConfig`, `_auth.*` by
   default), so `leyyo run entity.schema` makes a list index per list on every record collection
@@ -122,7 +122,7 @@ class VoucherApi {
 `recordAcls` writes the ACL of a record (`_auth`), the lists the record rules read: the tokens
 that may act on it (`allowTokens`, empty is open), the tokens that may never act (`denyTokens`; entity-t484),
 and its place under other records (`parent`, `lineage`, `inheritLineage`). Which record classes
-may hold which comes from `@Contains` of `@leyyo/security` (`recordTree`, any depth; a class may
+may hold which comes from `@ContainsRecord` of `@leyyo/security` (`recordTree`, any depth; a class may
 contain itself). The application decides who may call it and how its tokens are made; its own
 fields (what the tokens are made of) go in `fields`.
 

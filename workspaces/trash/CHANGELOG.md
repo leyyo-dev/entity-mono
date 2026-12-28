@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 (2026-12-28)
+
+RefFieldNode names the ref of a field, i18n of common-i18n names the texts (common-2286); leyyo extract in the hints (cli-1087)
+
 ## 0.1.5 (2026-12-28)
 
 the leyyo files stand in src/leyyo/ and names are FQN.of (fil.2); the system files are the ones every repository shares (tol.3.1); every lint rule of leyyo is on

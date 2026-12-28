@@ -34,7 +34,7 @@ import {
   TypeMismatchError,
   type TypeNode,
 } from '@leyyo/core';
-import { texts } from '@leyyo/common-i18n';
+import { i18n } from '@leyyo/common-i18n';
 import { cache, type CacheBase } from '@leyyo/cache';
 import { uuidTool } from '@leyyo/util-uuid';
 import { retryTool } from '@leyyo/util-retry';
@@ -122,7 +122,7 @@ import {
   type EntityDefinition,
   type EntityField,
   type EntityFieldPart,
-  type RefNode,
+  type RefFieldNode,
   type RefShape,
   type DerivedField,
   type RollupField,
@@ -2097,7 +2097,7 @@ export abstract class Repo<
     }
     filterCheck.report(def.fqn, request, this._fieldPolicy());
     const shape = this._ownShape();
-    const nodeAt = (path: string): RefNode | undefined => {
+    const nodeAt = (path: string): RefFieldNode | undefined => {
       const root = this._fieldAt(path)?.name;
       let node = root === undefined ? undefined : shape[root];
       const rest = root === undefined ? '' : path.slice(root.length + 1);
@@ -4318,7 +4318,7 @@ export abstract class Repo<
       const label =
         fqn === undefined
           ? undefined
-          : texts.find(fqn, id, language === undefined ? {} : { language });
+          : i18n.find(fqn, id, language === undefined ? {} : { language });
       ref['name'] = label ?? id;
       // A list that gives its values display fields (`nam.6.5`) is on DisplayLookup.
       const display = valueDisplays.find(keys, id);
@@ -5033,7 +5033,7 @@ export abstract class Repo<
 
   /** The relations and enums of the entity, each with the ref shape below it. */
   private _ownShape(): RefShape {
-    const shape: Record<string, RefNode> = {};
+    const shape: Record<string, RefFieldNode> = {};
     for (const f of this.definition.fields.values()) {
       if (f.relation !== undefined) {
         const { target, mode, isMany } = f.relation;
@@ -6985,7 +6985,7 @@ export abstract class Repo<
    */
   private _hideInGroups(
     rows: readonly ReportRow[],
-    groups: readonly { name: string; node: RefNode | undefined }[],
+    groups: readonly { name: string; node: RefFieldNode | undefined }[],
     viewer: CallerViewer,
   ): void {
     for (const { name, node } of groups) {
@@ -7053,7 +7053,7 @@ export abstract class Repo<
 
   /**
    * Refuses a parent (`@Parent`) the caller may not see, when a caller sets or changes it: a
-   * record of the relation's target, else of an entity that may contain this one (`@Contains`),
+   * record of the relation's target, else of an entity that may contain this one (`@ContainsRecord`),
    * read with the query filter of the call; a hidden parent is not found, like a missing one.
    * Without a relation or a containing entity with a repository, the parent is not checked.
    * @throws {RelationNotFoundError}
