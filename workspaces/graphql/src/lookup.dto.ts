@@ -1,5 +1,6 @@
 import { Field, setFqn } from '@leyyo/core';
 import { GraphqlInterface, GraphqlValueType } from '@leyyo/graphql';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * A lookup as GraphQL sends it, `interface Lookup`: the id and the name every lookup has
@@ -17,4 +18,4 @@ export class LookupDto {
   @Field('leyyo.core.PlainText')
   name!: string;
 }
-setFqn(LookupDto, 'leyyo.entity.graphql.LookupDto');
+setFqn(LookupDto, FQN.of('LookupDto'));

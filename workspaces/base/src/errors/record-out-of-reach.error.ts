@@ -1,5 +1,5 @@
 import { ErrorDef, ForbiddenError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * A write would store a record the caller may not act on (the query filter of the call, e.g. the

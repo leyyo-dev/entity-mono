@@ -1,8 +1,9 @@
 import { attachGuard, DeveloperError, isHookTransport, logger, testResets } from '@leyyo/core';
 import type { HookTransport } from '@leyyo/core';
 import type { DisplayLookup } from '@leyyo/entity-types';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.entity.SysUserHooks');
+const log = logger.named(FQN.of('SysUserHooks'));
 
 /** How long a lookup a hook gave is kept in the process (`cas.1.5`): 10 minutes. */
 const TTL_MS = 600_000;

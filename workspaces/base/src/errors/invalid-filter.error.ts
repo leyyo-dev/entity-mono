@@ -1,5 +1,5 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * A list filter or a report from the caller is not well formed: `problem` says why (an unknown

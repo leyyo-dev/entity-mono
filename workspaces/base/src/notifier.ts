@@ -16,6 +16,7 @@ import type {
 } from './entity-notification.ts';
 import { NotificationUncertainError } from './errors/notification-uncertain.error.ts';
 import type { OutboxEvent, OutboxHandler } from './outbox.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The topic of a notification delivery in the outbox, one event per recipient and channel
@@ -23,7 +24,7 @@ import type { OutboxEvent, OutboxHandler } from './outbox.ts';
  */
 export const NOTIFICATION_TOPIC = 'entity.notification-due';
 
-const log = logger.named('leyyo.entity.Notifier');
+const log = logger.named(FQN.of('Notifier'));
 
 /**
  * Sends the notifications of the record hooks (entity-23): a hook calls `ctx.notify(recipients,

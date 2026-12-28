@@ -1,5 +1,5 @@
 import { ConflictError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * A `test` operation of a JSON Patch (RFC 6902 4.6) found another value, or none, at its path:

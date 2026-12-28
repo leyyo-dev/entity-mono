@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 import './stereotypes.ts';
 import './literals.ts';
 
@@ -213,7 +213,8 @@ export {
   type EntityUniqueIndex,
   type InternalPathIndex,
 } from './entity-schema.ts';
-export { EntitySchemaConfig, EntitySchemaHost } from './entity-schema.host.ts';
+export { EntitySchemaConfig } from './config/entity-schema.config.ts';
+export { EntitySchemaHost } from './entity-schema.host.ts';
 export { reportYaml, type ReportQuery, type ReportYaml } from './report-yaml.ts';
 export { mergePatch, type MergePatch } from './merge-patch.ts';
 export { jsonPatch, type JsonPatch, type JsonPatchOperation } from './json-patch.ts';

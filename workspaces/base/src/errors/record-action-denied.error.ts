@@ -1,5 +1,5 @@
 import { ErrorDef, ForbiddenError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The state of the record does not allow the action now (`actionsOf` of its repository): an

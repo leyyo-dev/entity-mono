@@ -1,6 +1,6 @@
 import { Field, Fqn } from '@leyyo/core';
 import type { SysUser } from '@leyyo/entity-types';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * Who wrote a record, as it is stored in `createdBy` and `updatedBy` (`SysUser` of

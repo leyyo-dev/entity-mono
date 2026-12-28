@@ -8,12 +8,13 @@ import {
 } from '@leyyo/entity';
 import { RecordAclCycleError } from './errors/record-acl-cycle.error.ts';
 import { RecordAclMoveError } from './errors/record-acl-move.error.ts';
-import { RecordAclConfig } from './record-acl.config.ts';
+import { RecordAclConfig } from './config/record-acl.config.ts';
 import { recordParents } from './record-parents.ts';
 import { recordRefs } from './record-refs.ts';
 import { recordTree } from './record-tree.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.security.entity.RecordAcls');
+const log = logger.named(FQN.of('RecordAcls'));
 
 /**
  * The ACL of a record, at `_auth` (`RECORD_ACL_FIELD`); `isInheriting`, `isMoving` and

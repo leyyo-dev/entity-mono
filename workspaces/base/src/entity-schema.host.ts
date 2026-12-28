@@ -1,7 +1,5 @@
 import {
-  Config,
   config,
-  Field,
   Injectable,
   OnBootstrap,
   OnReady,
@@ -9,26 +7,13 @@ import {
   schemaSteps,
   type HookCall,
 } from '@leyyo/core';
+import { EntitySchemaConfig } from './config/entity-schema.config.ts';
 import { entitySchema } from './entity-schema.ts';
 import { repositories } from './repositories.ts';
 import { RecordStoreHost } from '@leyyo/record';
 
 /** How long the schema may take at bootstrap: 10 minutes. */
 const SCHEMA_TIMEOUT_MS = 600_000;
-
-/** Whether the entity schema is made when the application starts (`ENTITY_SCHEMA_*`). */
-@Config('leyyo.entity.EntitySchemaConfig', { prefix: 'ENTITY_SCHEMA', onDemand: true })
-export class EntitySchemaConfig {
-  /**
-   * `ENTITY_SCHEMA_ON_START`: makes the collections and indexes of the repositories at bootstrap
-   * (`entitySchema.apply()`), for the entities alone; without it `SCHEMA_ON_START` of
-   * `@leyyo/core` decides for every package (`schemaSteps.isOnStart`): on by default in
-   * `development` and `test`, off in `staging` and `production`, where the deploy step
-   * `leyyo run core.schema` makes the schema of every package (the entities are its step `entity`).
-   */
-  @Field('boolean | undefined')
-  onStart?: boolean;
-}
 
 /**
  * Makes the repositories declared `@Injectable()` but not asked for yet, in every environment, and

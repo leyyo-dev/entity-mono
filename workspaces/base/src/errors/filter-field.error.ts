@@ -1,5 +1,5 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** A list filters or sorts by a field that does not allow it. */
 @ErrorDef(FQN, {

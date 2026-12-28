@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DeveloperError, logger, testResets, type AnyClass } from '@leyyo/core';
 import type { StoreWhere } from '@leyyo/record';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * Which call of a repository asks: a list (`list`), a report (`report`), a read by id or key
@@ -66,7 +67,7 @@ export interface QueryFilters {
   $testReset(): void;
 }
 
-const log = logger.named('leyyo.entity.QueryFilters');
+const log = logger.named(FQN.of('QueryFilters'));
 
 class QueryFiltersImpl implements QueryFilters {
   private _filter: QueryFilter | undefined;

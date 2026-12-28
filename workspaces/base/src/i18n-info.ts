@@ -1,4 +1,5 @@
 import { defineValidator } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The one custom keyword of leyyo in JSON Schema; see `relation-info.ts`. */
 const LEYYO_KEYWORD = 'x-leyyo';
@@ -15,7 +16,7 @@ export interface I18nInfo {
 
 class I18nInfoImpl implements I18nInfo {
   private readonly _rule = defineValidator({
-    fqn: 'leyyo.entity.I18nInfo',
+    fqn: FQN.of('I18nInfo'),
     message: 'Is a text per language',
     check: () => undefined,
     properties: { 'json-schema': () => ({ [LEYYO_KEYWORD]: { widgets: ['i18n'] } }) },

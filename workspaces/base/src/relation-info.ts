@@ -1,5 +1,6 @@
 import { defineValidator, type AnyClass } from '@leyyo/core';
 import type { SchemaRelation } from '@leyyo/entity-types';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The one custom keyword of leyyo in JSON Schema (`LEYYO_KEYWORD` of `@leyyo/doc`, which this
@@ -46,7 +47,7 @@ class RelationInfoImpl implements RelationInfo {
   private _reader: RelationReader | undefined;
 
   private readonly _rule = defineValidator<RelationInfoOptions>({
-    fqn: 'leyyo.entity.RelationInfo',
+    fqn: FQN.of('RelationInfo'),
     message: 'Is a relation',
     check: () => undefined,
     properties: {

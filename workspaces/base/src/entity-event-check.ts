@@ -5,8 +5,9 @@ import type {
   FilesEventData,
   SchemaEventData,
 } from './outbox.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.entity.EntityEventCheck');
+const log = logger.named(FQN.of('EntityEventCheck'));
 
 /** Whether the value is a plain object (not `null`, not a list). */
 const isObject = (v: unknown): v is Record<string, unknown> =>

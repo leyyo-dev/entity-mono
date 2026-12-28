@@ -66,6 +66,9 @@
       "params": [
         "I"
       ],
+      "extends": [
+        "leyyo.entity.BaseLookup<I>"
+      ],
       "fields": {
         "id": {
           "type": "I"
@@ -162,6 +165,9 @@
     "leyyo.entity.LookupNode": {
       "params": [
         "I"
+      ],
+      "extends": [
+        "leyyo.entity.DisplayLookup<I>"
       ],
       "fields": {
         "id": {

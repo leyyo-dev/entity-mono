@@ -1,5 +1,5 @@
 import { BadRequestError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * A write gives another value to fields it may not change: system fields (`id`, `createdAt`, ...,

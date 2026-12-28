@@ -25,6 +25,7 @@ import { lookupSources } from './relations.ts';
 import { repositories } from './repositories.ts';
 import { TrashSettings } from './trash.settings.ts';
 import { WorkerSettings } from './worker.settings.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * How hard the entity worker works; a batch setting left out is read from `WorkerSettings` at
@@ -44,7 +45,7 @@ export interface EntityWorkerOptions extends BulkOptions {
   readonly encryptsStored?: boolean;
 }
 
-const log = logger.named('leyyo.entity.EntityWorker');
+const log = logger.named(FQN.of('EntityWorker'));
 
 /** The events of a source whose deletes owners act on (`onDelete` other than `keep`). */
 const DELETE_EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-removed'];

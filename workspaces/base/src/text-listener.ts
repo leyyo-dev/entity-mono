@@ -4,6 +4,7 @@ import type { EntityLoop } from './loop-host.ts';
 import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { TextSettings } from './text.settings.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** A text in every language: `{ tr: '…', en: '…' }`. */
 type TextValue = Readonly<Record<string, string>>;
@@ -39,7 +40,7 @@ export interface EntityTextListenerOptions {
   readonly within?: (entity: string, key: string, write: () => Promise<void>) => Promise<void>;
 }
 
-const log = logger.named('leyyo.entity.EntityTextListener');
+const log = logger.named(FQN.of('EntityTextListener'));
 
 /**
  * Takes the texts translated on the text server into the records (roadmap item [5] of this

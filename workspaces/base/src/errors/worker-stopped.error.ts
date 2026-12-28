@@ -1,5 +1,5 @@
 import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The worker stops: the running job ends between two records and its event is left for later. */
 @ErrorDef(FQN, {

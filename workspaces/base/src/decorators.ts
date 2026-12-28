@@ -38,6 +38,7 @@ import { polymorphicInfo } from './polymorphic-info.ts';
 import { RelationRoleItems, type RelationRole } from '@leyyo/entity-types';
 import { UnknownFieldPolicyItems, type UnknownFieldPolicy } from './unknown-field-policy.ts';
 import type { RecordHooks } from './record-hooks.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 registry.defineCategory('entity');
 
@@ -395,9 +396,9 @@ function checkEntity(options: EntityOptions): void {
   }
 }
 
-const entityDef = builtin('leyyo.entity.Entity', () =>
+const entityDef = builtin(FQN.of('Entity'), () =>
   registry.define<EntityOptions, 'class'>({
-    fqn: 'leyyo.entity.Entity',
+    fqn: FQN.of('Entity'),
     targets: ['class'],
     category: 'entity',
     tags: [ENTITY_TAG],
@@ -502,9 +503,9 @@ export interface EntityPartOptions {
   readonly mode?: RefMode;
 }
 
-const entityPartDef = builtin('leyyo.entity.EntityPart', () =>
+const entityPartDef = builtin(FQN.of('EntityPart'), () =>
   registry.define<EntityPartOptions, 'class'>({
-    fqn: 'leyyo.entity.EntityPart',
+    fqn: FQN.of('EntityPart'),
     targets: ['class'],
     category: 'entity',
     inherit: 'none',
@@ -1294,9 +1295,9 @@ export interface EntityObserverOptions {
   readonly entity: AnyClass;
 }
 
-const observerDef = builtin('leyyo.entity.EntityObserver', () =>
+const observerDef = builtin(FQN.of('EntityObserver'), () =>
   registry.define<EntityObserverOptions, 'class'>({
-    fqn: 'leyyo.entity.EntityObserver',
+    fqn: FQN.of('EntityObserver'),
     targets: ['class'],
     // A host class: the container makes it (one instance), like a `@Subscriber`; no `@Injectable`.
     category: 'host',

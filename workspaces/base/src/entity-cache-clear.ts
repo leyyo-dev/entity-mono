@@ -5,6 +5,7 @@ import { entityViews } from './entity-view.ts';
 import { EntityViewSettings } from './entity-view.settings.ts';
 import { lookupCache, sharedLookupCache } from './relations.ts';
 import { repositories } from './repositories.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * A clear of the cache of records, sent down by the central application on `entity.clear-cache`
@@ -36,7 +37,7 @@ export interface EntityCacheClearer {
   $testApply(clear: EntityCacheClear, isShared: boolean): Promise<void>;
 }
 
-const log = logger.named('leyyo.entity.EntityCacheClearer');
+const log = logger.named(FQN.of('EntityCacheClearer'));
 
 class EntityCacheClearerImpl implements EntityCacheClearer {
   async apply(data: unknown, isShared: boolean): Promise<void> {

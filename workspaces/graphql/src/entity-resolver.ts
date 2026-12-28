@@ -39,6 +39,7 @@ import { graphqlEngine, GraphqlField, GraphqlMutation, GraphqlQuery } from '@ley
 import { FilterConditionDto } from './filter-condition.dto.ts';
 import { FilterOrderDto } from './filter-order.dto.ts';
 import { lookupTypes } from './lookup-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The id of a record. */
 export interface IdInput {
@@ -92,7 +93,7 @@ const MAX_IDS = 1000;
 
 /** A list has at most this many items; more is a `ValidationError` of the input. */
 const MaxItems = defineValidator<number>({
-  fqn: 'leyyo.entity.graphql.MaxItems',
+  fqn: FQN.of('MaxItems'),
   message: 'Must have at most {{max}} items',
   check: (value, max) => (Array.isArray(value) && value.length > max ? { max } : undefined),
   properties: { 'json-schema': (max) => ({ maxItems: max }) },
@@ -258,9 +259,9 @@ function inputsOf(entity: AnyClass): Record<'create' | 'replace' | 'patch' | 'cl
  * hide it. The class guard keeps covering the resolver's own operations and the record fields
  * (`brandRecord`), which read the related records with the caller's query filter.
  */
-const followsParentDef = builtin('leyyo.entity.graphql.FollowsParent', () =>
+const followsParentDef = builtin(FQN.of('FollowsParent'), () =>
   registry.define({
-    fqn: 'leyyo.entity.graphql.FollowsParent',
+    fqn: FQN.of('FollowsParent'),
     targets: ['method'],
     tags: ['opens-security'],
   }),

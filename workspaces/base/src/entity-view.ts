@@ -13,6 +13,7 @@ import {
 import type { FilterOrder } from '@leyyo/entity-types';
 import { EntityViewSettings } from './entity-view.settings.ts';
 import { repositories } from './repositories.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** A view of an entity: the fields a list reads and the order it takes when the call gives none. */
 export interface EntityViewSpec {
@@ -33,11 +34,11 @@ const VIEW_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 /** The fields every record has, written by the repository (`@Entity` declares them). */
 const SYSTEM_FIELDS = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', '_revision'];
 
-const log = logger.named('leyyo.entity.EntityViews');
+const log = logger.named(FQN.of('EntityViews'));
 
-const viewDef = builtin('leyyo.entity.EntityView', () =>
+const viewDef = builtin(FQN.of('EntityView'), () =>
   registry.define<EntityViewEntry, 'class'>({
-    fqn: 'leyyo.entity.EntityView',
+    fqn: FQN.of('EntityView'),
     targets: ['class'],
     category: 'entity',
     inherit: 'none',

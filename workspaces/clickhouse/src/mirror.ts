@@ -25,6 +25,7 @@ import {
   type ClickhouseStoreCollection,
 } from './clickhouse-store.ts';
 import { clickhouseColumns } from './columns.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The events of an entity whose records leave the mirror, besides `entity.record-written`. */
 const EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-removed'];
@@ -38,7 +39,7 @@ const LIVE: readonly StoreWhere[] = [
 /** What a record keeps besides its own fields and no copy gets: its ACL and its blind indexes. */
 const PRIVATE: readonly string[] = ['_auth', '_blind'];
 
-const log = logger.named('leyyo.entity.ClickhouseEntityMirror');
+const log = logger.named(FQN.of('ClickhouseEntityMirror'));
 
 /** Where the mirror copies to and which entities it copies. */
 export interface ClickhouseEntityMirrorOptions {

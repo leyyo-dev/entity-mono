@@ -1,5 +1,5 @@
 import { ErrorDef, InternalServerError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * A job one event started left out records that cannot be read (a payload that does not open, an

@@ -1,5 +1,5 @@
 import { ErrorDef, PreconditionFailedError } from '@leyyo/core';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * A write with `If-Match` found the record at another revision, or found none (RFC 9110 13.1.1):

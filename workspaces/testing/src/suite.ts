@@ -22,12 +22,13 @@ import {
   type FilesEventData,
 } from '@leyyo/entity';
 import type { StoreCollection, StoreWhere } from '@leyyo/record';
+import { FQN } from './leyyo/namespace.ts';
 
 // Creating and removing the place of a run on a real server takes long (a scope, a database).
 const SETUP_MS = 120_000;
 
 /** A record of the repository section: a code that the hook checks. */
-@Entity('leyyo.entity.testing.SuiteBasket', { softDelete: false })
+@Entity(FQN, { softDelete: false })
 class SuiteBasket {
   @Field('leyyo.core.PlainText')
   id!: string;
@@ -74,7 +75,7 @@ class SuiteBasketRepo extends Repo {
 }
 
 /** A record of the file section: a single file, a list and a wrapped file. */
-@Entity('leyyo.entity.testing.SuiteAlbum', { softDelete: false })
+@Entity(FQN, { softDelete: false })
 class SuiteAlbum {
   @Field('leyyo.core.PlainText')
   id!: string;

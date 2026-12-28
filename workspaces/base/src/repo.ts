@@ -181,6 +181,7 @@ import type {
   RecordWriteHookContext,
 } from './record-hooks.ts';
 import { entityObservers } from './entity-observers.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The isolation values of a record, by name; empty for a global entity. */
 export type EntityIsolation = Readonly<Record<string, string>>;
@@ -630,7 +631,7 @@ const MEMO = token<Map<string, EntityDocument | undefined>>('leyyo.entity.memo')
 /** The records whose read is kept already in the call. */
 const READ_SEEN = token<Set<string>>('leyyo.entity.readSeen');
 
-const log = logger.named('leyyo.entity.Repo');
+const log = logger.named(FQN.of('Repo'));
 /** The stored rollups warned about for having no source, once each per process. */
 const UNSOURCED_ROLLUPS = new Set<string>();
 const registry = repositories as RepositoriesImpl;

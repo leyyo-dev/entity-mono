@@ -1,5 +1,5 @@
 import { ErrorDef, PreconditionRequiredError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * A write of a caller that names no revision, on an entity or a route that requires one

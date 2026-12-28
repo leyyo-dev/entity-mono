@@ -1,5 +1,5 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** A relation or enum value is not `{ id }` (or `{ id }[]`), or the enum has no such key. */
 @ErrorDef(FQN, {

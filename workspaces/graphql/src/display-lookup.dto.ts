@@ -1,6 +1,7 @@
 import { Field, setFqn } from '@leyyo/core';
 import { GraphqlInterface, GraphqlValueType } from '@leyyo/graphql';
 import { LookupDto } from './lookup.dto.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * A lookup with the display keys, `interface DisplayLookup implements Lookup` (`DisplayLookup` of
@@ -21,4 +22,4 @@ export class DisplayLookupDto extends LookupDto {
   @Field('leyyo.core.PlainText | undefined')
   url?: string;
 }
-setFqn(DisplayLookupDto, 'leyyo.entity.graphql.DisplayLookupDto');
+setFqn(DisplayLookupDto, FQN.of('DisplayLookupDto'));

@@ -7,7 +7,7 @@ import {
   type EntityLoop,
   type SearchTombstones,
 } from '@leyyo/entity';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { SearchTombstoneSettings } from './search-tombstone.settings.ts';
 
 const DAY_MS = 86_400_000;

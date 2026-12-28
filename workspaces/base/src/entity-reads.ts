@@ -14,6 +14,7 @@ import {
 import type { SysUser } from '@leyyo/entity-types';
 import { RecordStoreHost } from '@leyyo/record';
 import type { EntityReadKind } from './entity-read-kind.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** How long a read waits for others before they are written together. */
 const FLUSH_MS = 1_000;
@@ -97,7 +98,7 @@ interface Waiting {
   reads: EntityRead[];
 }
 
-const log = logger.named('leyyo.entity.EntityReads');
+const log = logger.named(FQN.of('EntityReads'));
 
 /** Runs outside every call: a write of reads never joins the transaction or the tenant of one. */
 const detached = AsyncLocalStorage.snapshot();

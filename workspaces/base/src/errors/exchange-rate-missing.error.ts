@@ -1,5 +1,5 @@
 import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The rates of a day are not available (yet) from the exchange rate source. */
 @ErrorDef(FQN, {

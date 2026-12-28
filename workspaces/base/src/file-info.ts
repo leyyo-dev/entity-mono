@@ -1,4 +1,5 @@
 import { defineValidator, getFqn, type AnyClass } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The one custom keyword of leyyo in JSON Schema; see `relation-info.ts`. */
 const LEYYO_KEYWORD = 'x-leyyo';
@@ -24,7 +25,7 @@ export interface FileInfo {
 
 class FileInfoImpl implements FileInfo {
   private readonly _rule = defineValidator<FileInfoOptions>({
-    fqn: 'leyyo.entity.FileInfo',
+    fqn: FQN.of('FileInfo'),
     message: 'Is a file relation',
     check: () => undefined,
     properties: {

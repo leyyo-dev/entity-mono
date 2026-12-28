@@ -1,4 +1,5 @@
 import { Field, Settings } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * How long a record marked deleted waits before `purgeTrash` (`EntityWorker`, `EntityTrash`)
@@ -8,7 +9,7 @@ import { Field, Settings } from '@leyyo/core';
  * back (`prd.11.5`), so it only has to outlast the reads and jobs that still name the record. A
  * product that keeps deleted records reads `record-trashed` and `record-removed` instead.
  */
-@Settings('leyyo.entity.TrashSettings')
+@Settings(FQN)
 export class TrashSettings {
   /** Milliseconds a marked record waits (5 minutes); 0 removes it at the next round. */
   @Field('leyyo.core.Integer')

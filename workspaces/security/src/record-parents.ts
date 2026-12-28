@@ -9,11 +9,12 @@ import {
 } from '@leyyo/core';
 import { queryFilters, repositories, type InternalCondition, type Repo } from '@leyyo/entity';
 import { RecordAccessConfig } from '@leyyo/security';
-import { RecordAclConfig } from './record-acl.config.ts';
+import { RecordAclConfig } from './config/record-acl.config.ts';
 import { recordRefs } from './record-refs.ts';
 import { recordTree } from './record-tree.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.security.entity.RecordParents');
+const log = logger.named(FQN.of('RecordParents'));
 
 /** The parent records whose ACL lets a caller act on the records below them, or stops it. */
 export interface ParentRecords {

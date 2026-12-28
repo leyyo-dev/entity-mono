@@ -1,5 +1,6 @@
 import { defineValidator, type AnyClass } from '@leyyo/core';
 import type { SchemaFilter, SchemaList } from '@leyyo/entity-types';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The one custom keyword of leyyo in JSON Schema (`LEYYO_KEYWORD` of `@leyyo/doc`). */
 const LEYYO_KEYWORD = 'x-leyyo';
@@ -49,7 +50,7 @@ class ListInfoImpl implements ListInfo {
   private readonly _decorated = new WeakMap<DecoratorMetadataObject, Set<string>>();
 
   private readonly _rule = defineValidator<ListInfoOptions>({
-    fqn: 'leyyo.entity.ListInfo',
+    fqn: FQN.of('ListInfo'),
     message: 'Is listed',
     check: () => undefined,
     properties: {

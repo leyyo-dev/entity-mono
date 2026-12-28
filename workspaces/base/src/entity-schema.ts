@@ -19,6 +19,7 @@ import { StoreExistsError } from '@leyyo/record';
 import { StoreMissingError } from '@leyyo/record';
 import { storeCheck, type StoreScalar } from '@leyyo/record';
 import { recordStores } from '@leyyo/record';
+import { FQN } from './leyyo/namespace.ts';
 
 /** A unique index of a repository's records, with the field it keeps unique. */
 export interface EntityUniqueIndex {
@@ -204,7 +205,7 @@ const MAX_NAME = 63;
 /** "Not trashed": the condition of every unique index. */
 const LIVE = { path: '_trashId', op: 'undefined' } as const;
 
-const log = logger.named('leyyo.entity.EntitySchema');
+const log = logger.named(FQN.of('EntitySchema'));
 
 /** Further tries of one step of `entitySchema.apply` when the store fails. */
 const SCHEMA_RETRIES = 5;

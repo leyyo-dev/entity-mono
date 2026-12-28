@@ -8,6 +8,7 @@ import type {
   EntityIdSearchResult,
   EntitySearchDocument,
 } from './search.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** Options of `searchIndexHook`. */
 export interface SearchIndexHookOptions {
@@ -60,7 +61,7 @@ export interface SearchIndexHook
     Required<Pick<EntityHook, 'documentUpserted' | 'documentDeleted' | 'searchIds'>>,
     SearchTombstones {}
 
-const log = logger.named('leyyo.entity.SearchIndexHook');
+const log = logger.named(FQN.of('SearchIndexHook'));
 
 /** A search engine answers at most this many documents per page, and this far into a result. */
 const PAGE = 250;

@@ -2,8 +2,9 @@ import { DeveloperError, logger, type AnyClass } from '@leyyo/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { RecordStore, StoreTransaction } from '@leyyo/record';
 import type { Repo } from './repo.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.entity.EntityTransactions');
+const log = logger.named(FQN.of('EntityTransactions'));
 
 /**
  * The transaction `repositories.transaction` hands to its work: the writes of every repository of

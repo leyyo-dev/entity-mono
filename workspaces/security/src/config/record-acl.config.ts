@@ -1,5 +1,5 @@
 import { Config, Field } from '@leyyo/core';
-import { FQN } from './namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The limits of the record ACLs (`SECURITY_RECORD_ACL_*`): the parents of a caller and the moves. */
 @Config(FQN, { prefix: 'SECURITY_RECORD_ACL', onDemand: true })

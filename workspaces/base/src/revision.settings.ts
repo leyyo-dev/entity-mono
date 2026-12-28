@@ -1,4 +1,5 @@
 import { Field, Settings } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * How an unconditional write (an `update` or `replace` without `revision`) meets a write that
@@ -17,7 +18,7 @@ import { Field, Settings } from '@leyyo/core';
  * another collection (`StoreChangedError`). Never inside a transaction of the call
  * (`repositories.transaction`).
  */
-@Settings('leyyo.entity.RevisionSettings')
+@Settings(FQN)
 export class RevisionSettings {
   /** Tries after the first one; 0 fails at the first conflict. */
   @Field('leyyo.core.Integer')

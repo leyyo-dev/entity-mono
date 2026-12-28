@@ -22,6 +22,7 @@ import type {
   OutboxTransaction,
 } from '@leyyo/outbox';
 import type { OutboxEvent } from '../outbox.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The collection of the outbox when the options name none, the one the repositories write to. */
 export const ENTITY_OUTBOX_COLLECTION = 'outbox';
@@ -36,7 +37,7 @@ const MAX_PAGE = 1000;
 /** The most records (their keys) a page of due events leaves out; DynamoDB takes 100 in an `in`. */
 const MAX_PASSED = 100;
 
-const log = logger.named('leyyo.entity.EntityOutboxStore');
+const log = logger.named(FQN.of('EntityOutboxStore'));
 
 /**
  * An event as it waits in the outbox collection: the shape the repositories write

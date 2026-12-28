@@ -56,6 +56,7 @@ import type {
   ReportValue,
 } from '@leyyo/entity-types';
 import { EntityRouteItems, type EntityRoute } from './entity-route.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The id of a record, from the path. */
 export interface IdInput {
@@ -139,7 +140,7 @@ const MAX_IDS = 1000;
 
 /** A list has at most this many items; more is a `ValidationError` (4xx) of the input. */
 const MaxItems = defineValidator<number>({
-  fqn: 'leyyo.entity.http.MaxItems',
+  fqn: FQN.of('MaxItems'),
   message: 'Must have at most {{max}} items',
   check: (value, max) => (Array.isArray(value) && value.length > max ? { max } : undefined),
   properties: { 'json-schema': (max) => ({ maxItems: max }) },
@@ -147,7 +148,7 @@ const MaxItems = defineValidator<number>({
 
 /** A list has at least this many items; fewer is a `ValidationError` (4xx) of the input. */
 const MinItems = defineValidator<number>({
-  fqn: 'leyyo.entity.http.MinItems',
+  fqn: FQN.of('MinItems'),
   message: 'Must have at least {{min}} items',
   check: (value, min) => (Array.isArray(value) && value.length < min ? { min } : undefined),
   properties: { 'json-schema': (min) => ({ minItems: min }) },
@@ -162,7 +163,7 @@ class FilterConditionDto {
   @Field('(string | number | boolean)[] | undefined')
   values?: (string | number | boolean)[];
 }
-setFqn(FilterConditionDto, 'leyyo.entity.http.FilterConditionDto');
+setFqn(FilterConditionDto, FQN.of('FilterConditionDto'));
 
 /** Conditions of `POST .../filter` joined with OR: one of them holds (two at least). */
 class FilterGroupDto {
@@ -171,7 +172,7 @@ class FilterGroupDto {
   @MinItems(2)
   or!: FilterCondition[];
 }
-setFqn(FilterGroupDto, 'leyyo.entity.http.FilterGroupDto');
+setFqn(FilterGroupDto, FQN.of('FilterGroupDto'));
 
 /** A sort key of `POST .../filter` and `.../report`: a field and `asc` or `desc`. */
 class FilterOrderDto {
@@ -180,7 +181,7 @@ class FilterOrderDto {
   @Field("'asc' | 'desc'")
   direction!: 'asc' | 'desc';
 }
-setFqn(FilterOrderDto, 'leyyo.entity.http.FilterOrderDto');
+setFqn(FilterOrderDto, FQN.of('FilterOrderDto'));
 
 /** A value of each group of `POST .../report`. */
 class ReportValueDto {
@@ -191,7 +192,7 @@ class ReportValueDto {
   @Field('leyyo.core.PlainText | undefined')
   name?: string;
 }
-setFqn(ReportValueDto, 'leyyo.entity.http.ReportValueDto');
+setFqn(ReportValueDto, FQN.of('ReportValueDto'));
 
 /** A lookup as the routes send it (`BaseLookup` of `@leyyo/entity-types`): the id and the name. */
 class LookupDto {
@@ -200,7 +201,7 @@ class LookupDto {
   @Field('leyyo.core.PlainText')
   name!: string;
 }
-setFqn(LookupDto, 'leyyo.entity.http.LookupDto');
+setFqn(LookupDto, FQN.of('LookupDto'));
 
 /**
  * A lookup with the display keys (`DisplayLookup` of `@leyyo/entity-types`): of an entity whose
@@ -216,7 +217,7 @@ class DisplayLookupDto extends LookupDto {
   @Field('leyyo.core.PlainText | undefined')
   url?: string;
 }
-setFqn(DisplayLookupDto, 'leyyo.entity.http.DisplayLookupDto');
+setFqn(DisplayLookupDto, FQN.of('DisplayLookupDto'));
 
 /** A node of a lookup tree (`LookupNode` of `@leyyo/entity-types`), of an entity without display keys. */
 class LookupNodeDto extends LookupDto {
@@ -225,7 +226,7 @@ class LookupNodeDto extends LookupDto {
   @Field('boolean')
   hasChildren!: boolean;
 }
-setFqn(LookupNodeDto, 'leyyo.entity.http.LookupNodeDto');
+setFqn(LookupNodeDto, FQN.of('LookupNodeDto'));
 
 /** A node of a lookup tree with the display keys. */
 class DisplayLookupNodeDto extends DisplayLookupDto {
@@ -234,7 +235,7 @@ class DisplayLookupNodeDto extends DisplayLookupDto {
   @Field('boolean')
   hasChildren!: boolean;
 }
-setFqn(DisplayLookupNodeDto, 'leyyo.entity.http.DisplayLookupNodeDto');
+setFqn(DisplayLookupNodeDto, FQN.of('DisplayLookupNodeDto'));
 
 /** Who wrote, as the routes send it (`SysUserView` of `@leyyo/entity-types`). */
 class SysUserViewDto {
@@ -249,7 +250,7 @@ class SysUserViewDto {
   @Field('leyyo.core.PlainText | undefined')
   source?: string;
 }
-setFqn(SysUserViewDto, 'leyyo.entity.http.SysUserViewDto');
+setFqn(SysUserViewDto, FQN.of('SysUserViewDto'));
 
 /** The routes each `EntityApi` class serves, read by `EntityController` for `_actions`. */
 export const servedRoutes = new WeakMap<AnyClass, ReadonlySet<EntityRoute>>();
@@ -270,7 +271,7 @@ class IdOnlyDto {
   @Field('leyyo.core.PlainText')
   id!: string;
 }
-setFqn(IdOnlyDto, 'leyyo.entity.http.IdOnlyDto');
+setFqn(IdOnlyDto, FQN.of('IdOnlyDto'));
 
 /**
  * The id of a record and the revision of its delete: `?revision` (a stale one is 409) or the
@@ -285,7 +286,7 @@ class IfMatchDto extends IdOnlyDto {
   @Field('leyyo.core.PlainText | undefined')
   ifMatch?: string;
 }
-setFqn(IfMatchDto, 'leyyo.entity.http.IfMatchDto');
+setFqn(IfMatchDto, FQN.of('IfMatchDto'));
 
 /**
  * The input of a `PATCH` with `Content-Type: application/json-patch+json` (`@InputFor`,
@@ -301,7 +302,7 @@ class JsonPatchInputDto extends IfMatchDto {
   @Field('unknown[]')
   operations!: unknown[];
 }
-setFqn(JsonPatchInputDto, 'leyyo.entity.http.JsonPatchInputDto');
+setFqn(JsonPatchInputDto, FQN.of('JsonPatchInputDto'));
 
 /**
  * The id of a record, how its answer is cut and the tag the caller holds (`GET /:id`). Shared by
@@ -318,7 +319,7 @@ class OneQueryDto extends IdOnlyDto {
   @Field('leyyo.core.PlainText | undefined')
   ifNoneMatch?: string;
 }
-setFqn(OneQueryDto, 'leyyo.entity.http.OneQueryDto');
+setFqn(OneQueryDto, FQN.of('OneQueryDto'));
 
 /**
  * A page of views and how they are cut (`GET`), and how it is paged by tokens: `pageToken` (the
@@ -339,7 +340,7 @@ class ViewQueryDto extends PageQuery {
   @Field('boolean | undefined')
   count?: boolean;
 }
-setFqn(ViewQueryDto, 'leyyo.entity.http.ViewQueryDto');
+setFqn(ViewQueryDto, FQN.of('ViewQueryDto'));
 
 /**
  * A page of lookups and the text searched: the input of `GET .../lookups` of every entity without
@@ -359,7 +360,7 @@ export class LookupQuery extends PageQuery {
   @Field('leyyo.core.PlainText | undefined')
   query?: string;
 }
-setFqn(LookupQuery, 'leyyo.entity.http.LookupQuery');
+setFqn(LookupQuery, FQN.of('LookupQuery'));
 
 /** The fields of `LookupQuery` and its base: the paging and the search, no option of an entity. */
 const LOOKUP_QUERY_FIELDS: ReadonlySet<string> = new Set(fieldsOf(LookupQuery).map((f) => f.name));
@@ -413,7 +414,7 @@ class IdsDto {
   @MaxItems(MAX_IDS)
   ids!: string[];
 }
-setFqn(IdsDto, 'leyyo.entity.http.IdsDto');
+setFqn(IdsDto, FQN.of('IdsDto'));
 
 /**
  * The rollup of `POST .../rollups`: another entity's `@Rollup` of this one, asked by the service
@@ -434,7 +435,7 @@ class RollupsDto {
   @MaxItems(MAX_IDS)
   ids!: string[];
 }
-setFqn(RollupsDto, 'leyyo.entity.http.RollupsDto');
+setFqn(RollupsDto, FQN.of('RollupsDto'));
 
 /** A value of `POST .../rollups`: an owner id with its value. */
 class RollupValueDto {
@@ -443,7 +444,7 @@ class RollupValueDto {
   @Field('unknown')
   value!: unknown;
 }
-setFqn(RollupValueDto, 'leyyo.entity.http.RollupValueDto');
+setFqn(RollupValueDto, FQN.of('RollupValueDto'));
 
 /** The codes of `POST .../refs/find`. Shared by every entity, so a document has it once. */
 class CodesDto {
@@ -451,7 +452,7 @@ class CodesDto {
   @MaxItems(MAX_IDS)
   codes!: string[];
 }
-setFqn(CodesDto, 'leyyo.entity.http.CodesDto');
+setFqn(CodesDto, FQN.of('CodesDto'));
 
 /** The search, conditions and sort of `POST .../filter`. Shared by every entity, so a document has it once. */
 class FilterDto extends ViewQueryDto {
@@ -467,7 +468,7 @@ class FilterDto extends ViewQueryDto {
   @Field(listOf(FilterOrderDto))
   orderBy?: FilterOrder[];
 }
-setFqn(FilterDto, 'leyyo.entity.http.FilterDto');
+setFqn(FilterDto, FQN.of('FilterDto'));
 
 /**
  * The groups, values, conditions and sort of `POST .../report`, and `count=false` in the query
@@ -490,7 +491,7 @@ class ReportDto extends PageQuery {
   @Field(listOf(FilterOrderDto))
   orderBy?: FilterOrder[];
 }
-setFqn(ReportDto, 'leyyo.entity.http.ReportDto');
+setFqn(ReportDto, FQN.of('ReportDto'));
 
 /** The ids whose lookups are wanted (at most 1000). */
 export interface IdsInput {

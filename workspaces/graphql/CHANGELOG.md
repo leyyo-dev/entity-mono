@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.52 (2026-12-28)
+
+the leyyo files stand in src/leyyo/ and names are FQN.of (fil.2); the system files are the ones every repository shares (tol.3.1); every lint rule of leyyo is on
+
 ## 2.0.51 (2026-12-27)
 
 @Relation takes the FQN of an entity of another service as plain text: @Relation('velo.tax.TaxCode') (entity-t1209 to entity-t1214)

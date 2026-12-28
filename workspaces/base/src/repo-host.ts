@@ -3,8 +3,9 @@ import { RecordStoreHost } from '@leyyo/record';
 import { entityFiles } from './file-relations.ts';
 import { encryptedFields } from './encrypted-fields.ts';
 import { repositories } from './repositories.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.entity.EntityRepoHost');
+const log = logger.named(FQN.of('EntityRepoHost'));
 
 /**
  * Checks the repositories at bootstrap, before the record stores open (`RecordStoreHost` of

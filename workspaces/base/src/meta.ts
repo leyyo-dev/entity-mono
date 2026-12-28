@@ -35,6 +35,7 @@ import type { RelationKind } from '@leyyo/entity-types';
 import type { RelationRole } from '@leyyo/entity-types';
 import type { UnknownFieldPolicy } from './unknown-field-policy.ts';
 import type { EntityTrait } from './entity-trait.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The flags of a field. */
 export interface FieldFlags {
@@ -273,7 +274,7 @@ const FLAG_DEFS = {
 /** Nesting deeper than this is allowed but warned about. */
 const DEEP = 3;
 
-const log = logger.named('leyyo.entity.EntityMeta');
+const log = logger.named(FQN.of('EntityMeta'));
 
 /** The texts of an entity by group, each by key (`title`, `title#hint`); see `entityMeta.texts`. */
 export interface EntityTexts {

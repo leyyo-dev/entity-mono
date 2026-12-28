@@ -1,5 +1,6 @@
 import { defineValidator, getFqn, type AnyClass } from '@leyyo/core';
 import type { RelationRole } from '@leyyo/entity-types';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The one custom keyword of leyyo in JSON Schema; see `relation-info.ts`. */
 const LEYYO_KEYWORD = 'x-leyyo';
@@ -25,7 +26,7 @@ export interface PolymorphicInfo {
 
 class PolymorphicInfoImpl implements PolymorphicInfo {
   private readonly _rule = defineValidator<PolymorphicInfoOptions>({
-    fqn: 'leyyo.entity.PolymorphicInfo',
+    fqn: FQN.of('PolymorphicInfo'),
     message: 'Is a polymorphic relation',
     check: () => undefined,
     properties: {

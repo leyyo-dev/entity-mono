@@ -1,4 +1,5 @@
 import { Field, setFqn } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
 /** A sort key of `<plural>Filter`: a field and `asc` or `desc`. */
 export class FilterOrderDto {
@@ -7,4 +8,4 @@ export class FilterOrderDto {
   @Field("'asc' | 'desc'")
   direction!: 'asc' | 'desc';
 }
-setFqn(FilterOrderDto, 'leyyo.entity.graphql.FilterOrderDto');
+setFqn(FilterOrderDto, FQN.of('FilterOrderDto'));

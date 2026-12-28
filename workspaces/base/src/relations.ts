@@ -15,6 +15,7 @@ import { entityFiles } from './file-relations.ts';
 import { entityMeta } from './meta.ts';
 import { RelationSettings } from './relation.settings.ts';
 import { repositories } from './repositories.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * Where the relations to an entity read its records: the lookups going out (views, reports) and the
@@ -449,7 +450,7 @@ export type SharedLookups = Record<string, DisplayLookup>;
 /** A key the writer retired stays closed to readers this long, in seconds. */
 const LOOKUP_GUARD_SECONDS = 60;
 
-const log = logger.named('leyyo.entity.SharedLookupCache');
+const log = logger.named(FQN.of('SharedLookupCache'));
 
 /**
  * The shared lookup cache: the second level after the local lookup cache, on the cache connection

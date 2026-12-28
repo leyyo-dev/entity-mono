@@ -1,11 +1,12 @@
 import { Field, Settings } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * How relations are read: the size of one read of a target, the local lookup cache of the process,
  * the shared lookup cache and the lookup events, e.g.
  * `{ "leyyo.entity.RelationSettings": { "lookupCacheTtlMs": 600000, "sharedLookupCache": "lookups" } }`.
  */
-@Settings('leyyo.entity.RelationSettings')
+@Settings(FQN)
 export class RelationSettings {
   /** The most ids of one target read at once (`getMany`, `lookupsOf`, `refsOf`). */
   @Field('leyyo.core.Integer')

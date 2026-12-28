@@ -1,5 +1,5 @@
 import { Field, Settings } from '@leyyo/core';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * How long a tombstone of a record that left search is kept before `EntityTrash` deletes it:
@@ -9,7 +9,7 @@ import { FQN } from './namespace.ts';
  * trash: its age counts, whatever the retention of the trash is, and an entity without a trash
  * has tombstones too.
  */
-@Settings(FQN.of('SearchTombstoneSettings'))
+@Settings(FQN)
 export class SearchTombstoneSettings {
   /** Days a tombstone is kept; 0 deletes every tombstone at the next round. */
   @Field('leyyo.core.Integer')

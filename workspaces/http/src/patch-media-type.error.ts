@@ -1,5 +1,5 @@
 import { ErrorDef, UnsupportedMediaTypeError } from '@leyyo/core';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * A `PATCH` of an entity came with a body of a media type it does not take (RFC 5789 2.2): nothing

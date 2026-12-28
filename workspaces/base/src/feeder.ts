@@ -12,11 +12,12 @@ import {
 import type { Repo } from './repo.ts';
 import { repositories } from './repositories.ts';
 import { entities } from './search.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The events of an entity whose records change in search, besides `entity.record-written`. */
 const EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-removed'];
 
-const log = logger.named('leyyo.entity.EntitySearchFeeder');
+const log = logger.named(FQN.of('EntitySearchFeeder'));
 
 /**
  * Keeps the search documents of the records current (`docs/search.md`, section 4): for every

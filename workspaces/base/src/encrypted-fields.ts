@@ -14,6 +14,7 @@ import type { EntityDefinition } from './meta.ts';
 import type { EntityFieldHistory } from './search.ts';
 import { searchCopy, secretCopy } from './search-copy.ts';
 import { SYSTEM_FIELDS } from './system-fields.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The key under which `@leyyo/protect` keeps its `dataProtection` on `globalThis`
@@ -50,7 +51,7 @@ const PAYLOAD_TEXT = /^[A-Za-z0-9_-]+$/;
 /** The least time between two log lines about the clear values of one field, in milliseconds. */
 const CLEAR_LOG_MS = 60_000;
 
-const log = logger.named('leyyo.entity.EncryptedFields');
+const log = logger.named(FQN.of('EncryptedFields'));
 
 /** The internal field of the blind indexes of the searchable encrypted fields, by field. */
 const BLIND = '_blind';

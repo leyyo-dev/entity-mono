@@ -87,7 +87,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   Its types have FQNs under `leyyo.entity` (`"leyyo": { "fqn": "leyyo.entity" }` in its
   package.json), recorded in `src/assets/leyyo/types.json` by `leyyo gen -w types`; run it again
   after changing a type, so `leyyo gen` of an application finds them (`SysUser` of an entity).
-- Every other package registers itself with `packageGuard` of `@leyyo/core` in `src/guard.ts`,
+- Every other package registers itself with `packageGuard` of `@leyyo/core` in `src/leyyo/guard.ts`,
   the first import of its `index.ts`.
 - Document fields written by the repository start with `_` (`_revision`, `_trashId`,
   `_schema`); an exception to the naming rules for document fields only.

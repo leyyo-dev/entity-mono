@@ -1,4 +1,5 @@
 import { Field, Settings } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The cache of the records: whether the repositories take `entity.clear-cache` of the hub
@@ -6,7 +7,7 @@ import { Field, Settings } from '@leyyo/core';
  * { "canClearFromHub": true } }`, off by default like the reader commands and read when the hub
  * starts; and how the clears a cache outage lost are kept and done again (design 13).
  */
-@Settings('leyyo.entity.EntityCacheSettings')
+@Settings(FQN)
 export class EntityCacheSettings {
   /** Whether the hub may clear the cache of records. */
   @Field('boolean')

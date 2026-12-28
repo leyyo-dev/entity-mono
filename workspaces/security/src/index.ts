@@ -1,8 +1,8 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { RecordAclCycleError } from './errors/record-acl-cycle.error.ts';
 export { RecordAclMoveError } from './errors/record-acl-move.error.ts';
-export { RecordAclConfig } from './record-acl.config.ts';
+export { RecordAclConfig } from './config/record-acl.config.ts';
 export {
   RECORD_ACL_FIELD,
   recordAcls,

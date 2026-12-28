@@ -13,6 +13,7 @@ import {
   timeLimits,
 } from '@leyyo/core';
 import { RecordStoreHost } from '@leyyo/record';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The name of the round of the entity loops in `scheduledRounds` of `@leyyo/core`. */
 const ROUND = 'leyyo.entity.loops';
@@ -88,7 +89,7 @@ export interface EntityLoops {
   $testReset(): void;
 }
 
-const log = logger.named('leyyo.entity.EntityLoops');
+const log = logger.named(FQN.of('EntityLoops'));
 
 class EntityLoopsImpl implements EntityLoops {
   private readonly _loops: EntityLoop[] = [];

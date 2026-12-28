@@ -4,6 +4,7 @@ import { jsonPatch, mergePatch, type JsonPatchOperation } from '@leyyo/entity';
 import { JsonPatchTooLongError } from './json-patch-too-long.error.ts';
 import { PatchMediaTypeError } from './patch-media-type.error.ts';
 import { PatchSettings } from './patch.settings.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The media type of a JSON Merge Patch document. */
 const MERGE_PATCH = 'application/merge-patch+json';
@@ -36,7 +37,7 @@ interface PatchBody {
 }
 
 /** The body of the running `PATCH`, put into the call's context by `PatchMediaCheck`. */
-const PATCH_BODY = token<PatchBody>('leyyo.entity.http.PatchBody');
+const PATCH_BODY = token<PatchBody>(FQN.of('PatchBody'));
 
 /**
  * The media types of a `PATCH` of an entity.
@@ -138,7 +139,7 @@ export const patchMedia: PatchMedia = new PatchMediaImpl();
  * what the body is in the call's context for the handler.
  */
 const patchMediaDef = defineCheck({
-  fqn: 'leyyo.entity.http.PatchMedia',
+  fqn: FQN.of('PatchMedia'),
   contexts: ['http'],
   failure: PatchMediaTypeError,
   callback: (ctx: HandlerContext): boolean => {
