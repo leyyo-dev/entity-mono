@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.54 (2026-12-28)
+
+raise the floors of the leyyo ranges to the versions the code needs
+
 ## 2.0.53 (2026-12-28)
 
 RefFieldNode names the ref of a field, i18n of common-i18n names the texts (common-2286); leyyo extract in the hints (cli-1087)
