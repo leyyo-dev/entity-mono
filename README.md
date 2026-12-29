@@ -39,16 +39,16 @@ stores of leyyo/record-mono, the ClickHouse replica on leyyo/columnar-mono, the 
 The design is in [`docs/design.md`](docs/design.md), the later phases in
 `docs/todo.md` of leyyo/common-mono.
 
-| Workspace  | Folder                  | Package                    | What it is                                                                       |
-| ---------- | ----------------------- | -------------------------- | -------------------------------------------------------------------------------- |
-| types      | `workspaces/types`      | `@leyyo/entity-types`      | types and literal lists shared with front ends                                   |
-| base       | `workspaces/base`       | `@leyyo/entity`            | entity definitions, repositories and cache-aside                                 |
-| testing    | `workspaces/testing`    | `@leyyo/entity-testing`    | the shared repository tests, on Vitest; a dev dependency of tests only           |
-| http       | `workspaces/http`       | `@leyyo/entity-http`       | the standard endpoints of an entity as a contract                                |
-| security   | `workspaces/security`   | `@leyyo/security-entity`   | the record rules of `@leyyo/security` on repositories                            |
-| graphql    | `workspaces/graphql`    | `@leyyo/entity-graphql`    | the standard GraphQL fields of an entity                                         |
-| clickhouse | `workspaces/clickhouse` | `@leyyo/entity-clickhouse` | a replica of the records on ClickHouse, fed from the outbox (CDC)                |
-| trash      | `workspaces/trash`      | `@leyyo/entity-trash`      | the purge loop: records marked deleted, search tombstones, a search write's turn |
+| Workspace                                                                              | Package                                                                              | What it is                                                                       |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| [types](https://github.com/leyyo-dev/entity-mono/tree/main/workspaces/types)           | [`@leyyo/entity-types`](https://www.npmjs.com/package/@leyyo/entity-types)           | types and literal lists shared with front ends                                   |
+| [base](https://github.com/leyyo-dev/entity-mono/tree/main/workspaces/base)             | [`@leyyo/entity`](https://www.npmjs.com/package/@leyyo/entity)                       | entity definitions, repositories and cache-aside                                 |
+| [testing](https://github.com/leyyo-dev/entity-mono/tree/main/workspaces/testing)       | [`@leyyo/entity-testing`](https://www.npmjs.com/package/@leyyo/entity-testing)       | the shared repository tests, on Vitest; a dev dependency of tests only           |
+| [http](https://github.com/leyyo-dev/entity-mono/tree/main/workspaces/http)             | [`@leyyo/entity-http`](https://www.npmjs.com/package/@leyyo/entity-http)             | the standard endpoints of an entity as a contract                                |
+| [security](https://github.com/leyyo-dev/entity-mono/tree/main/workspaces/security)     | [`@leyyo/security-entity`](https://www.npmjs.com/package/@leyyo/security-entity)     | the record rules of `@leyyo/security` on repositories                            |
+| [graphql](https://github.com/leyyo-dev/entity-mono/tree/main/workspaces/graphql)       | [`@leyyo/entity-graphql`](https://www.npmjs.com/package/@leyyo/entity-graphql)       | the standard GraphQL fields of an entity                                         |
+| [clickhouse](https://github.com/leyyo-dev/entity-mono/tree/main/workspaces/clickhouse) | [`@leyyo/entity-clickhouse`](https://www.npmjs.com/package/@leyyo/entity-clickhouse) | a replica of the records on ClickHouse, fed from the outbox (CDC)                |
+| [trash](https://github.com/leyyo-dev/entity-mono/tree/main/workspaces/trash)           | [`@leyyo/entity-trash`](https://www.npmjs.com/package/@leyyo/entity-trash)           | the purge loop: records marked deleted, search tombstones, a search write's turn |
 
 ## Commands
 
