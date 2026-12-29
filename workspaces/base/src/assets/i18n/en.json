@@ -25,7 +25,8 @@
   "leyyo.entity.OnDelete": {
     "keep": "Keep",
     "mark": "Mark as deleted",
-    "cascade": "Delete too"
+    "cascade": "Delete too",
+    "restrict": "Refuse the delete"
   },
   "leyyo.entity.CascadeAction": {
     "trash": "Mark as deleted",
@@ -46,6 +47,7 @@
     "RawDeniedError": "Reading {{entity}} as stored needs the permission {{permission}}",
     "OutboxHandlerFailedError": "The outbox handler {{handler}} is unavailable for an event of {{topic}}",
     "NotificationUncertainError": "A notification may have gone on the channel {{channel}}; it is not sent again",
+    "RecordInUseError": "{{entity}} {{id}} is still named by {{owner}}.{{field}}",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",
     "RevisionRequiredError": "A write of {{entity}} {{id}} must name the revision it read",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.83 (2026-12-29)
+
+entity: onDelete 'restrict' and RecordInUseError (entity-1229, entity-1230); jobs find refs of numeric ids
+
 ## 2.0.82 (2026-12-28)
 
 the reads that wait to be written tell their health: a hook, a query and metrics; a store that is down is no longer asked per read (entity-1223)

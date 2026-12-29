@@ -63,6 +63,7 @@ import {
   type UnitDimension,
   type FilterOp,
   type FilterRequest,
+  type FilterWhere,
   type ListResponse,
   type DisplayLookup,
   type RecordIdentity,
@@ -97,6 +98,7 @@ import { unitTable } from './unit-table.ts';
 import { InvalidRefError } from './errors/invalid-ref.error.ts';
 import { IsolationMissingError } from './errors/isolation-missing.error.ts';
 import { FieldNotWritableError } from './errors/field-not-writable.error.ts';
+import { RecordInUseError } from './errors/record-in-use.error.ts';
 import { RecordNotFoundError } from './errors/record-not-found.error.ts';
 import { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
 import { StateTransitionDeniedError } from './errors/state-transition-denied.error.ts';
@@ -560,6 +562,28 @@ interface CallerViewer {
   sees(cls: AnyClass, field: string): boolean;
 }
 
+/** What a caller's delete is checked for, on the record its transaction read. */
+interface DeleteCall {
+  /** The verb the state of the record must allow (`actionsOf`). */
+  readonly action?: string;
+  /** The revision the caller read. */
+  readonly expected?: number | undefined;
+  /** The relation that refuses it (`_restrictedBy`). */
+  readonly restriction?: Restriction;
+  /** The revision `_restrictedBy` read the record at; at another one it is asked again. */
+  readonly asked?: number;
+}
+
+/** A relation with `onDelete: 'restrict'`, seen from the record it names. */
+interface Restriction {
+  /** The repository of the records that hold the relation. */
+  readonly owner: Repo;
+  readonly field: string;
+  readonly isMany: boolean;
+  /** The field holds the URN of its polymorphic parent, not a ref. */
+  readonly isParent: boolean;
+}
+
 /** A trash or a remove that was written, for its cache and its `after*` hooks. */
 interface HookedWrite {
   readonly revision: number;
@@ -659,6 +683,22 @@ const scalar = (v: unknown): string => {
   return ['number', 'boolean', 'bigint'].includes(typeof raw) ? String(raw) : JSON.stringify(raw);
 };
 
+/**
+ * The forms an id known only as a text (an event, a key, a call of another service) may be stored
+ * in: the text, and the number when the text is one (`ids: 'counter'`, a given number). A store
+ * compares a value with its own type only, so a condition on the text alone misses `{ id: 1 }`.
+ */
+const idForms = (id: string): StoreScalar[] => {
+  const number = Number(id);
+  return Number.isFinite(number) && String(number) === id ? [id, number] : [id];
+};
+
+/** The condition that the id at `path` of a ref is `id`, in the form it is stored in (`idForms`). */
+const idIs = (path: string, id: string): StoreCondition => {
+  const values = idForms(id);
+  return { path, op: values.length === 1 ? 'eq' : 'in', values };
+};
+
 /** Whether a field type takes `undefined` or `null`: a member of its union, or `unknown`. */
 const nodeTakes = (node: TypeNode, empty: 'undefined' | 'null'): boolean => {
   switch (node.kind) {
@@ -715,6 +755,9 @@ export abstract class Repo<
   private _inEventCache: readonly string[] | undefined;
   /** The lifecycle events leyyo itself reads of this entity (`_derivedNeeds`), per `repositories.count`. */
   private _derivedNeedCache: { readonly count: number; readonly needs: DerivedNeeds } | undefined;
+  /** The relations that refuse a delete of this entity (`_restrictions`), per `repositories.count`. */
+  private _restrictionCache:
+    { readonly count: number; readonly owners: readonly Restriction[] } | undefined;
   /** Whether the protection of the history values was checked (`_assertHistory`). */
   private _isHistoryChecked = false;
   /** The names of the entity's fields (`_fieldNames`). */
@@ -1792,10 +1835,11 @@ export abstract class Repo<
           return;
         }
         const counted = repositories.find(rollup.target);
-        const ids = [...new Set(indexes.map((i) => String(docs[i]?.['id'])))];
+        // As stored: a report refuses the text of a number id.
+        const ids = [...new Set(indexes.map((i) => docs[i]?.['id'] as string | number))];
         const values =
           counted === undefined
-            ? await this._remoteRollupValues(rollup, ids)
+            ? await this._remoteRollupValues(rollup, ids.map(String))
             : new Map<string, unknown>();
         for (let start = 0; counted !== undefined && start < ids.length; start += LIMIT.max) {
           const part = ids.slice(start, start + LIMIT.max);
@@ -1946,6 +1990,29 @@ export abstract class Repo<
         ...onRead.flatMap((f) => f.derived?.from ?? []),
       ]),
     ];
+  }
+
+  /**
+   * The conditions of a list for the records whose relation `name` is the record `id`, when the id
+   * is known only as a text (a path, a query value): in the type the target's id is stored in,
+   * since a filter refuses the text of a number id. A text that is no number is the id of no
+   * record then: the conditions match nothing, as those of an unknown id.
+   */
+  idWhere(name: string, id: string): FilterWhere[] {
+    const path = `${name}.id`;
+    const type = filterCheck.typeOf(this.cls, path);
+    const values =
+      type === undefined
+        ? idForms(id)
+        : type === 'number'
+          ? idForms(id).filter((v) => typeof v === 'number')
+          : [id];
+    return values.length === 0
+      ? [
+          { name: path, op: 'undefined' },
+          { name: path, op: 'not-undefined' },
+        ]
+      : [{ name: path, op: values.length === 1 ? 'eq' : 'in', values }];
   }
 
   /**
@@ -3163,6 +3230,7 @@ export abstract class Repo<
    * With `options.revision`, a record at another revision is not moved.
    * @throws {RecordNotFoundError}; {RecordActionDeniedError} when the record's state does not allow
    * `delete` (`actionsOf`); {RevisionConflictError} when `options.revision` is not the record's;
+   * {RecordInUseError} when a live record names it through a relation with `onDelete: 'restrict'`;
    * {DeveloperError} `leyyo.entity.no-soft-delete`.
    */
   async trash(id: string | number, options: DeleteOptions = {}): Promise<string> {
@@ -3181,9 +3249,14 @@ export abstract class Repo<
     this._checkId(id);
     const trashId = randomUUID();
     const filter = await this._filter('write');
-    const isMoved = await this._deleteRetried(id, options.revision, 'trash', () =>
-      this._trashIn(this._iso(), String(id), trashId, true, filter, 'delete', options.revision),
-    );
+    const isMoved = await this._deleteRetried(id, options.revision, 'trash', async () => {
+      const iso = this._iso();
+      return this._trashIn(iso, String(id), trashId, true, filter, {
+        action: 'delete',
+        expected: options.revision,
+        ...(await this._restrictedBy(iso, String(id))),
+      });
+    });
     if (!isMoved) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
@@ -3224,19 +3297,132 @@ export abstract class Repo<
   }
 
   /**
+   * The relations of this service's repositories that refuse a delete of this entity: `@Relation`
+   * and the polymorphic parents with `onDelete: 'restrict'`.
+   */
+  private _restrictions(): readonly Restriction[] {
+    const count = repositories.count;
+    const { fqn } = this.definition;
+    if (this._restrictionCache?.count !== count) {
+      const owners = repositories.list().flatMap((owner) =>
+        [...owner.definition.fields.values()].flatMap((f): Restriction[] => {
+          if (f.relation?.onDelete === 'restrict' && getFqn(f.relation.target) === fqn) {
+            return [{ owner, field: f.name, isMany: f.relation.isMany, isParent: false }];
+          }
+          return f.polymorphic?.onDelete === 'restrict' &&
+            polymorphicParents.targetsOf(f).includes(fqn)
+            ? [{ owner, field: f.name, isMany: false, isParent: true }]
+            : [];
+        }),
+      );
+      this._restrictionCache = { count, owners };
+    }
+    return this._restrictionCache.owners;
+  }
+
+  /**
+   * The first relation with `onDelete: 'restrict'` through which a live record names this one, if
+   * any, with the revision this one was read at. Read before the delete's own transaction: a
+   * store's transaction reads by key only, and a query beside it would take a second connection
+   * while the first is held. So a record written between this read and the commit of the delete is
+   * not seen, on any store, unless its transaction wrote this one too: the revision moved then, and
+   * the delete asks again (design 4.3.3). In every isolation the record reaches (all of them for a
+   * global one), without the query filter: a record the caller may not see holds the delete back
+   * too. The record itself never does.
+   */
+  private async _restrictedBy(
+    iso: readonly string[],
+    id: string,
+  ): Promise<Pick<DeleteCall, 'restriction' | 'asked'>> {
+    const restrictions = this._restrictions();
+    if (restrictions.length === 0) {
+      return {};
+    }
+    const key = this._docKey(iso, id);
+    const read = (await this._recordAt(key))?.value;
+    if (read === undefined) {
+      return {};
+    }
+    const asked = read['_revision'] as number;
+    for (const r of restrictions) {
+      const where: StoreWhere[] = [
+        ...(r.isParent
+          ? [
+              {
+                path: r.field,
+                op: 'eq' as const,
+                values: [polymorphicParents.urnOf(this.definition.fqn, id)],
+              },
+            ]
+          : this._nest([{ field: r.field, isMany: r.isMany }], (at) => [idIs(at('id'), id)])),
+        ...this._isoConditions(this._isolationOf(iso)),
+        { path: '_trashId', op: 'undefined' },
+      ];
+      if (await r.owner._isNaming(where, r.owner === (this as unknown) ? key : undefined)) {
+        return { restriction: r, asked };
+      }
+    }
+    return { asked };
+  }
+
+  /**
+   * Whether a stored record matches, other than the one of `own`. A query sees what is committed;
+   * inside `repositories.transaction` each match is read again through it, so a record the work
+   * already deleted or moved away holds nothing back.
+   */
+  private async _isNaming(where: readonly StoreWhere[], own: string | undefined): Promise<boolean> {
+    const col = this._collection();
+    const unit = this._unit();
+    const size = unit === undefined ? 2 : 100;
+    const passed = new Set<string>(own === undefined ? [] : [own]);
+    for (;;) {
+      const limit = size + passed.size;
+      const found = await col.find({ where, limit, isConsistent: true });
+      for (const r of found.filter((f) => !passed.has(f.key))) {
+        const now = unit === undefined ? r : await unit.tx.get(col, r.key);
+        if (now !== undefined && storeMatcher.matches(now.value, where)) {
+          return true;
+        }
+        passed.add(r.key);
+      }
+      if (found.length < limit) {
+        return false;
+      }
+    }
+  }
+
+  /** @throws {RecordInUseError} When a relation refuses the delete. */
+  private _checkRestriction(id: string, restriction: Restriction | undefined): void {
+    if (restriction !== undefined) {
+      throw new RecordInUseError({
+        entity: this.definition.fqn,
+        id,
+        owner: restriction.owner.definition.fqn,
+        field: restriction.field,
+      });
+    }
+  }
+
+  /**
    * Deletes a record for good, trashed or not, with its unique keys. With `options.revision`, a
    * record at another revision is not deleted.
    * @throws {RecordNotFoundError} When there is none, or the query filter of the call (`write`)
    * hides it; {RecordActionDeniedError} when the record's state does not allow `delete`
-   * (`actionsOf`); {RevisionConflictError} when `options.revision` is not the record's.
+   * (`actionsOf`); {RevisionConflictError} when `options.revision` is not the record's;
+   * {RecordInUseError} when a live record names it through a relation with `onDelete: 'restrict'`.
    */
   async remove(id: string | number, options: DeleteOptions = {}): Promise<void> {
     this._refuseImmutable('remove');
     this._checkId(id);
     const filter = await this._filter('write');
-    const isRemoved = await this._deleteRetried(id, options.revision, 'remove', () =>
-      this._removeIn(this._iso(), String(id), undefined, false, filter, 'delete', options.revision),
-    );
+    const isRemoved = await this._deleteRetried(id, options.revision, 'remove', async () => {
+      const iso = this._iso();
+      return this._removeIn(iso, String(id), undefined, false, filter, {
+        action: 'delete',
+        expected: options.revision,
+        ...(await this._restrictedBy(iso, String(id))),
+      });
+    });
     if (!isRemoved) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
@@ -3386,7 +3572,7 @@ export abstract class Repo<
     const hops = path.hops.map((h) => ({ field: h.field, isMany: h.isMany }));
     const where = (inner: (at: (p: string) => string) => StoreWhere[]): StoreWhere[] => [
       ...this._isoConditions(isolation),
-      ...this._nest(hops, (at) => [{ path: at('id'), op: 'eq', values: [sourceId] }, ...inner(at)]),
+      ...this._nest(hops, (at) => [idIs(at('id'), sourceId), ...inner(at)]),
     ];
     const write = (r: StoreRecord): Promise<BulkStep> =>
       this._rewrite(r, hops, sourceId, (current) => {
@@ -3455,8 +3641,9 @@ export abstract class Repo<
         isolation[n] === undefined ? [] : [[n, isolation[n]]],
       ),
     ) as EntityIsolation;
-    for (let start = 0; start < ownerIds.length; start += LIMIT.max) {
-      const part = ownerIds.slice(start, start + LIMIT.max);
+    const ids = ownerIds.flatMap(idForms);
+    for (let start = 0; start < ids.length; start += LIMIT.max) {
+      const part = ids.slice(start, start + LIMIT.max);
       const result = await this._regexLimited(() =>
         this._collection().aggregate({
           where: [
@@ -3990,7 +4177,7 @@ export abstract class Repo<
         [
           ...this._isoConditions(isolation),
           ...this._nest(hops, (at) => [
-            { path: at('id'), op: 'eq', values: [sourceId] },
+            idIs(at('id'), sourceId),
             { path: at('_trashId'), op: 'undefined' },
           ]),
         ],
@@ -4019,7 +4206,7 @@ export abstract class Repo<
   ): Promise<number> {
     const isParent = this.definition.fields.get(field)?.polymorphic?.role === 'parent';
     const where: StoreCondition[] = [
-      { path: isParent ? field : `${field}.id`, op: 'eq', values: [sourceId] },
+      isParent ? { path: field, op: 'eq', values: [sourceId] } : idIs(`${field}.id`, sourceId),
       ...this._isoConditions(isolation),
     ];
     if (action === 'remove') {
@@ -5105,8 +5292,8 @@ export abstract class Repo<
   /**
    * Marks a live record deleted in a transaction of its own; `isFirst` for the record of the call
    * (a cascaded record carries its source's trash id and is the system's write). Returns false when there is no live record, or the
-   * query filter's answer (`filter`, a caller's trash) hides it. An `expected` revision other than
-   * the record's is `RevisionConflictError`.
+   * query filter's answer (`filter`, a caller's trash) hides it. Only a caller's delete has a `call`:
+   * a cascade and the purge are refused for nothing.
    */
   private async _trashIn(
     iso: readonly string[],
@@ -5114,8 +5301,7 @@ export abstract class Repo<
     trashId: string,
     isFirst: boolean,
     filter?: QueryFilterAnswer,
-    action?: string,
-    expected?: number,
+    call: DeleteCall = {},
   ): Promise<boolean> {
     const col = this._collection();
     const now = new Date().toISOString();
@@ -5130,10 +5316,12 @@ export abstract class Repo<
       if (this._readable(filter, current as T) === undefined) {
         return;
       }
-      if (action !== undefined) {
-        this._checkState(action, current as T);
+      if (call.action !== undefined) {
+        this._checkState(call.action, current as T);
       }
-      this._checkRevision(id, expected, current);
+      this._checkRevision(id, call.expected, current);
+      this._checkRevision(id, call.asked, current);
+      this._checkRestriction(id, call.restriction);
       // A cascaded record (not the first) is trashed by the system.
       const [ctx, works] = this._beforeContext(!isFirst, trashId);
       if (this._hasHook('beforeTrash')) {
@@ -5171,8 +5359,7 @@ export abstract class Repo<
   /**
    * Deletes a record for good, trashed or not, or only while it is in the trash `trashId`; returns
    * false when there is none, or the query filter's answer (`filter`, a caller's remove) hides it.
-   * `isSystem` for the trash purge and a cascade. An `expected` revision other than the record's is
-   * `RevisionConflictError`.
+   * `isSystem` for the trash purge and a cascade, which have no `call` and are refused for nothing.
    */
   private async _removeIn(
     iso: readonly string[],
@@ -5180,8 +5367,7 @@ export abstract class Repo<
     trashId: string | undefined,
     isSystem: boolean,
     filter?: QueryFilterAnswer,
-    action?: string,
-    expected?: number,
+    call: DeleteCall = {},
   ): Promise<boolean> {
     const col = this._collection();
     let found: HookedWrite | undefined;
@@ -5195,10 +5381,12 @@ export abstract class Repo<
       if (this._readable(filter, live) === undefined) {
         return;
       }
-      if (action !== undefined) {
-        this._checkState(action, live);
+      if (call.action !== undefined) {
+        this._checkState(call.action, live);
       }
-      this._checkRevision(id, expected, read.value);
+      this._checkRevision(id, call.expected, read.value);
+      this._checkRevision(id, call.asked, read.value);
+      this._checkRestriction(id, call.restriction);
       const stored = read.value['_trashId'];
       inTrash = typeof stored === 'string' ? stored : undefined;
       const [ctx, works] = this._beforeContext(isSystem, inTrash);
@@ -6231,8 +6419,11 @@ export abstract class Repo<
         needs: {
           // The owners are the repositories of this service, as for the worker that acts on them.
           hasDeletes:
-            owners.some((f) => f.relation?.target === this.cls && f.relation.onDelete !== 'keep') ||
-            polymorphicParents.deleteSources().includes(fqn),
+            owners.some(
+              (f) =>
+                f.relation?.target === this.cls &&
+                (f.relation.onDelete === 'mark' || f.relation.onDelete === 'cascade'),
+            ) || polymorphicParents.deleteSources().includes(fqn),
           // Every write of a counted entity may change a stored rollup (entity-830).
           hasAll: owners.some((f) => f.rollup?.when === 'always' && f.rollup.target === this.cls),
         },

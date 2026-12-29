@@ -1,6 +1,7 @@
 import { DeveloperError, Injectable, OnVerify } from '@leyyo/core';
-import { entityMeta } from './meta.ts';
+import { entityMeta, type EntityDefinition, type EntityField } from './meta.ts';
 import { namedTargets } from './named-targets.ts';
+import { polymorphicParents } from './polymorphic-parents.ts';
 import { lookupSources } from './relations.ts';
 import { repositories } from './repositories.ts';
 
@@ -10,19 +11,21 @@ import { repositories } from './repositories.ts';
  * with the same error (`leyyo.entity.no-lookup-source`); the usual cause is a repository module
  * that nothing imports. Runs as a verify hook (`@OnVerify` of `@leyyo/core`): after every ready
  * hook and the loads they deferred, so a remote or a repository registered in an `@OnReady` hook
- * counts. Joins the application when the package is imported; never call it yourself.
+ * counts. It also fails for `onDelete: 'restrict'` on a target of another service, which would
+ * hold nothing back. Joins the application when the package is imported; never call it yourself.
  */
 @Injectable()
 export class EntitySourceHost {
   /**
    * Checks the relation targets of every repository made so far.
-   * @throws {DeveloperError} `leyyo.entity.no-lookup-source`.
+   * @throws {DeveloperError} `leyyo.entity.no-lookup-source`, `leyyo.entity.restrict-not-local`.
    */
   @OnVerify()
   check(): void {
     for (const repo of repositories.list()) {
       const def = repo.definition;
       for (const field of def.fields.values()) {
+        this._checkRestrict(def, field);
         const target = field.relation?.target;
         if (target === undefined) {
           continue;
@@ -43,6 +46,32 @@ export class EntitySourceHost {
           );
         }
       }
+    }
+  }
+  /** The service that owns a remote target does not know this relation, so it would never ask. */
+  private _checkRestrict(def: EntityDefinition, field: EntityField): void {
+    if ((field.relation ?? field.polymorphic)?.onDelete !== 'restrict') {
+      return;
+    }
+    const targets =
+      field.relation === undefined
+        ? polymorphicParents.targetsOf(field)
+        : [entityMeta.of(field.relation.target).fqn];
+    const remote = targets.find(
+      (t) => lookupSources.find(t) !== undefined && repositories.findByFqn(t) === undefined,
+    );
+    if (remote !== undefined) {
+      throw new DeveloperError(
+        'leyyo.entity.restrict-not-local',
+        `${def.fqn}.${field.name}: onDelete restrict cannot hold back a delete of ${remote}, which another service owns`,
+        {
+          entity: def.fqn,
+          field: field.name,
+          target: remote,
+          hint: 'Before a delete a repository asks the repositories of its own service whether a record names it; the service that owns this target does not know this relation and would delete the record all the same.',
+          fix: "Use onDelete: 'keep', 'mark' or 'cascade' (on a polymorphic parent also a closed list of local targets), and refuse the delete in the service that owns the target, e.g. in its beforeTrash and beforeRemove hooks.",
+        },
+      );
     }
   }
 }

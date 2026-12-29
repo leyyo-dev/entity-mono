@@ -152,8 +152,9 @@ MikroORM), done by the database, which is simpler and better for relational data
 stores, and for a soft delete, nothing marks or cascades; it is written by hand.
 
 **What Leyyo offers.** `onDelete` sits on the edge: `keep` (default, nothing is written), `mark`
-(the owner's ref gets the source's trash id, `brand: { id: 'b1', _trashId: 't-42' }`) or
-`cascade` (owners are marked deleted with the same trash id, and removed with it). `entityMeta.graph()` builds the
+(the owner's ref gets the source's trash id, `brand: { id: 'b1', _trashId: 't-42' }`),
+`cascade` (owners are marked deleted with the same trash id, and removed with it) or `restrict`
+(the delete is refused with `RecordInUseError`, 409, while a live owner names the source). `entityMeta.graph()` builds the
 dependency graph that every cross-entity feature reads.
 
 **What it brings.**
@@ -163,8 +164,9 @@ dependency graph that every cross-entity feature reads.
 - Misuse fails at definition: `mark` on a historical edge, `cascade` on a many relation, or a
   cascade into an entity without a trash are developer errors.
 
-**Why it is shaped this way.** `restrict` and `detach` are left out: the first makes a delete
-depend on millions of owners, the second loses data for good.
+**Why it is shaped this way.** `keep` is the default, since a gone record is named as gone and most
+relations need no more. `restrict` is a check and no foreign key: the README of `@leyyo/entity` says
+what it holds on each store. `detach` is left out: it loses data for good.
 
 **entity-u43**
 

@@ -741,9 +741,11 @@ class EntitySchemaImpl implements EntitySchema {
     if (iso.length > 0 && out.length === 0) {
       out.push(this._index(collection, iso));
     }
-    // The owners the workers update, mark or cascade, across isolations.
+    // The owners the workers update, mark or cascade, and those a delete is refused for (only by
+    // their own ref, never a nested one), across isolations.
     for (const p of entityMeta.graph().paths) {
-      if (p.owner === def.cls && !p.isMany && (p.isCurrent || p.onDelete !== 'keep')) {
+      const isAsked = p.onDelete === 'restrict' ? p.hops.length === 1 : p.onDelete !== 'keep';
+      if (p.owner === def.cls && !p.isMany && (p.isCurrent || isAsked)) {
         out.push(this._index(collection, [`${p.path}.id`]));
       }
     }

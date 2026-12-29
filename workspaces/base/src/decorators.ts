@@ -127,7 +127,9 @@ export interface RelationOptions {
   readonly cycleDepth?: number;
   /**
    * What the deletion of the target does to this record; `cascade` for a `parent`, else the
-   * entity's `onDelete`, when missing.
+   * entity's `onDelete`, when missing. `restrict` refuses the deletion instead (`RecordInUseError`,
+   * 409) while a live record of this entity names the target; the target needs its repository in
+   * the same service.
    */
   readonly onDelete?: OnDelete;
   /**
@@ -201,7 +203,8 @@ export interface PolymorphicOptions {
   readonly targets?: () => readonly (AnyClass | string)[];
   /**
    * What the deletion of a `parent` does to this record: `cascade` (by default) trashes
-   * and removes it with its parent, `keep` leaves it. Only on a `parent`; `mark` is not taken: the
+   * and removes it with its parent, `keep` leaves it, `restrict` refuses the deletion of the
+   * parent while the record is live. Only on a `parent`; `mark` is not taken: the
    * URN is a text with no place for the trash mark, and a view names a gone parent anyway.
    */
   readonly onDelete?: OnDelete;
@@ -268,11 +271,11 @@ function checkOnDelete(onDelete: string | undefined): void {
   if (onDelete !== undefined && !(OnDeleteItems as readonly string[]).includes(onDelete)) {
     throw new DeveloperError(
       'leyyo.entity.invalid-on-delete',
-      `onDelete is keep, mark or cascade, not ${onDelete}`,
+      `onDelete is keep, mark, cascade or restrict, not ${onDelete}`,
       {
         onDelete,
-        hint: 'onDelete says what a deleted source does to the records that embed it; only three behaviors exist.',
-        fix: "Set onDelete: 'keep', 'mark' or 'cascade', or leave it out ('keep', or the entity's onDelete on a relation).",
+        hint: 'onDelete says what a deleted source does to the records that embed it; only four behaviors exist.',
+        fix: "Set onDelete: 'keep', 'mark', 'cascade' or 'restrict', or leave it out ('keep', or the entity's onDelete on a relation).",
       },
     );
   }
@@ -958,9 +961,9 @@ const polymorphicDef = fieldDef<PolymorphicOptions>('Polymorphic', (o) => {
   }
   if (o.onDelete === 'mark') {
     invalid(
-      'A polymorphic parent is kept or cascaded, never marked',
+      'A polymorphic parent is kept, cascaded or restricted, never marked',
       'A mark writes the trash id into the stored ref; a parent is stored as a URN text, which has no place for it, and a view names a gone parent ?{id} anyway.',
-      "Use onDelete: 'cascade' (the default) or onDelete: 'keep'.",
+      "Use onDelete: 'cascade' (the default), 'keep' or 'restrict'.",
     );
   }
   if (o.targets !== undefined && typeof o.targets !== 'function') {
@@ -983,7 +986,7 @@ const polymorphicDef = fieldDef<PolymorphicOptions>('Polymorphic', (o) => {
  * field (`where: [{ name: 'parent', op: 'eq', values: [urn] }]`). A write takes the URN of a
  * target entity (`targets`, else every entity the service knows) with exactly one part, its id or
  * code, and stores it with the id; the deletion of the parent cascades to it unless
- * `onDelete: 'keep'`. Going out it stays the URN.
+ * `onDelete: 'keep'` or `'restrict'`. Going out it stays the URN.
  *
  * Either way the record is in the owner's isolation or global, so a URN carries the id only, never
  * the isolation values: the child's own isolation names the parent's.

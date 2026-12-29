@@ -827,17 +827,19 @@ class EntityMetaImpl implements EntityMeta {
       if (
         def.isImmutable &&
         relation !== undefined &&
-        (relation.mode === 'current' || relation.onDelete !== 'keep')
+        (relation.mode === 'current' ||
+          relation.onDelete === 'mark' ||
+          relation.onDelete === 'cascade')
       ) {
         throw new DeveloperError(
           'leyyo.entity.invalid-traits',
-          `${def.fqn}.${field.name}: a relation of an immutable entity keeps its ref as written (historical) and its record when the target goes (keep)`,
+          `${def.fqn}.${field.name}: a relation of an immutable entity keeps its ref as written (historical) and its record when the target goes (keep or restrict)`,
           {
             ...params,
             mode: relation.mode,
             onDelete: relation.onDelete,
             hint: 'A current ref is rewritten when its source changes, and cascade or mark change or delete the record when the target is deleted; an immutable record is never changed or deleted.',
-            fix: `@Relation(() => Target, { mode: 'historical', onDelete: 'keep' }) on ${field.name}, or remove immutable from the traits.`,
+            fix: `@Relation(() => Target, { mode: 'historical', onDelete: 'keep' }) on ${field.name} (or 'restrict', which refuses the delete of the target), or remove immutable from the traits.`,
           },
         );
       }
@@ -1096,15 +1098,15 @@ class EntityMetaImpl implements EntityMeta {
         },
       );
     }
-    if (def.isImmutable && polymorphic.onDelete !== 'keep') {
+    if (def.isImmutable && polymorphic.onDelete === 'cascade') {
       throw new DeveloperError(
         'leyyo.entity.invalid-traits',
-        `${def.fqn}.${name}: a polymorphic parent of an immutable entity keeps its record when the parent goes (keep)`,
+        `${def.fqn}.${name}: a polymorphic parent of an immutable entity keeps its record when the parent goes (keep or restrict)`,
         {
           ...params,
           onDelete: polymorphic.onDelete,
           hint: 'A cascade trashes and removes the children of a deleted parent; an immutable record is never changed or deleted.',
-          fix: `@Polymorphic({ role: 'parent', onDelete: 'keep' }) on ${name}, or remove immutable from the traits.`,
+          fix: `@Polymorphic({ role: 'parent', onDelete: 'keep' }) on ${name} (or 'restrict', which refuses the delete of the parent), or remove immutable from the traits.`,
         },
       );
     }
@@ -1457,7 +1459,7 @@ class EntityMetaImpl implements EntityMeta {
         {
           ...params,
           hint: 'An owner of many sources would go to the trash with any one of them.',
-          fix: "Use onDelete: 'keep' or 'mark' on the isMany relation, or make it a single relation.",
+          fix: "Use onDelete: 'keep', 'mark' or 'restrict' on the isMany relation, or make it a single relation.",
         },
       );
     }
@@ -1468,7 +1470,7 @@ class EntityMetaImpl implements EntityMeta {
         {
           ...params,
           hint: 'A cascade marks the owners deleted with their source, as one delete; an entity without soft delete cannot take the mark.',
-          fix: "Remove softDelete: false from the owner's @Entity, or use onDelete: 'keep' or 'mark'.",
+          fix: "Remove softDelete: false from the owner's @Entity, or use onDelete: 'keep', 'mark' or 'restrict'.",
         },
       );
     }
@@ -1479,7 +1481,7 @@ class EntityMetaImpl implements EntityMeta {
         {
           ...params,
           hint: 'A historical ref never changes after it is written, so a deletion mark could not reach it.',
-          fix: "Set mode: 'current' on the relation (or the entity), or use onDelete: 'keep'.",
+          fix: "Set mode: 'current' on the relation (or the entity), or use onDelete: 'keep' or 'restrict'.",
         },
       );
     }

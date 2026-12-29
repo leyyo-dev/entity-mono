@@ -114,6 +114,7 @@ export { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
 export { RecordActionDeniedError } from './errors/record-action-denied.error.ts';
 export { StateTransitionDeniedError } from './errors/state-transition-denied.error.ts';
 export { RawDeniedError } from './errors/raw-denied.error.ts';
+export { RecordInUseError } from './errors/record-in-use.error.ts';
 export { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 export { RevisionConflictError } from './errors/revision-conflict.error.ts';
 export { RevisionRequiredError } from './errors/revision-required.error.ts';

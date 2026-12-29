@@ -47,7 +47,7 @@ export interface EntityWorkerOptions extends BulkOptions {
 
 const log = logger.named(FQN.of('EntityWorker'));
 
-/** The events of a source whose deletes owners act on (`onDelete` other than `keep`). */
+/** The events of a source whose deletes owners act on (`onDelete` `mark` or `cascade`). */
 const DELETE_EVENTS: readonly EntityEvent[] = ['record-trashed', 'record-removed'];
 
 /** The cascade action of each delete event. */
@@ -68,7 +68,7 @@ const DELETE_ACTIONS: Readonly<Record<'record-trashed' | 'record-removed', Casca
  * heard (`hub.useTopics(brokerHubTopics(broker))`). The topics are the shared ones of
  * `ENTITY_TOPICS`, the `{entity}.ref-changed` of every entity another one follows through a
  * `current` ref path, and the `{entity}.record-trashed` and
- * `.record-removed` of every entity a relation with an `onDelete` other than `keep` points to,
+ * `.record-removed` of every entity a relation with `onDelete` `mark` or `cascade` points to,
  * and of every entity a polymorphic parent that cascades may name (its closed targets, else every
  * entity the service knows: its repositories and its remotes, also those added after `start`).
  *
@@ -475,7 +475,7 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
       if (graph.currentPathsTo(source).length > 0) {
         topics.push(entityNames.eventTopic(fqn, 'ref-changed'));
       }
-      if (graph.edgesTo(source).some((e) => e.onDelete !== 'keep')) {
+      if (graph.deleteEdgesTo(source).length > 0) {
         topics.push(...DELETE_EVENTS.map((event) => entityNames.eventTopic(fqn, event)));
       }
     }
@@ -689,8 +689,8 @@ export class EntityWorker implements OutboxHandler, EntityLoop {
     // A delete event may be written for another reader (a feed, a declared one); without an owner
     // that acts on it there is nothing to read.
     const edges = this._graph()
-      .edgesTo(source)
-      .filter((e) => e.onDelete !== 'keep' && repositories.find(e.owner) !== undefined);
+      .deleteEdgesTo(source)
+      .filter((e) => repositories.find(e.owner) !== undefined);
     if (edges.length === 0) {
       return;
     }

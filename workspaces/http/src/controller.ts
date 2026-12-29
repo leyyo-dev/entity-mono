@@ -145,12 +145,12 @@ function emptyAt(name: string): FilterWhere {
  * of an optional text takes it as missing.
  */
 function optionsWhere(
-  entity: AnyClass,
+  r: Repo,
   input: LookupSearchInput,
   names: readonly string[],
   ctx: HandlerContext | undefined,
 ): FilterWhere[] {
-  const fields = entityMeta.of(entity).fields;
+  const fields = r.definition.fields;
   const query = ctx?.find(HTTP_REQUEST)?.query ?? {};
   return names.flatMap((name): FilterWhere[] => {
     const value = input[name];
@@ -160,7 +160,11 @@ function optionsWhere(
     if (value === undefined) {
       return [];
     }
-    const path = fields.get(name)?.relation === undefined ? name : `${name}.id`;
+    const isRelation = fields.get(name)?.relation !== undefined;
+    if (isRelation && typeof value === 'string') {
+      return r.idWhere(name, value);
+    }
+    const path = isRelation ? `${name}.id` : name;
     return [{ name: path, op: 'eq', values: [value as string | number | boolean] }];
   });
 }
@@ -380,7 +384,7 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       // A lookup search looks at the high and middle fields only.
       // Only the fields of a lookup are read (with the `from` fields of a computed key).
       const select = r.lookupSelect();
-      const where = optionsWhere(entity, input, optionNames, ctx);
+      const where = optionsWhere(r, input, optionNames, ctx);
       const page = await r.list(
         {
           ...(input.query === undefined ? {} : { query: input.query }),
@@ -416,12 +420,12 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
       const select = r.lookupSelect();
       const level =
         input.parentId === undefined || input.parentId === ''
-          ? emptyAt(parent)
-          : { name: `${parent}.id`, op: 'eq' as const, values: [input.parentId] };
+          ? [emptyAt(parent)]
+          : r.idWhere(parent, input.parentId);
       const page = await r.list(
         {
           ...(input.query === undefined ? {} : { query: input.query }),
-          where: [level, ...optionsWhere(entity, input, optionNames, ctx)],
+          where: [...level, ...optionsWhere(r, input, optionNames, ctx)],
         },
         {
           limit: input.limit,
@@ -430,7 +434,8 @@ export function EntityController<A extends EntityApiClass>(api: A, entity: AnyCl
           select: [...select, parent],
         },
       );
-      const ids = page.items.map((d) => String(d['id']));
+      // As stored: a filter refuses the text of a number id.
+      const ids = page.items.map((d) => d['id'] as string | number);
       const parents = new Set<string>();
       if (ids.length > 0) {
         const counted = await r.report(

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.165 (2026-12-29)
+
+entity: onDelete 'restrict' and RecordInUseError (entity-1229, entity-1230); jobs find refs of numeric ids
+
 ## 2.0.164 (2026-12-29)
 
 docs: the opening line of the README says what the package is today

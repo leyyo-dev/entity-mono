@@ -79,6 +79,11 @@ export class EntityGraph {
     return this.edges.filter((e) => e.target === source);
   }
 
+  /** The relations to a source whose owners change with its deletion: `mark` and `cascade`. */
+  deleteEdgesTo(source: AnyClass): GraphEdge[] {
+    return this.edgesTo(source).filter((e) => e.onDelete === 'mark' || e.onDelete === 'cascade');
+  }
+
   /** Every place a source is stored. */
   pathsTo(source: AnyClass): GraphPath[] {
     return this.paths.filter((p) => p.source === source);

@@ -65,6 +65,10 @@ stripeCustomerId!: string;
   the entity's defaults come after it) and is single. A parent relation to the same entity is a
   tree: `@Relation(() => Folder, { role: 'parent' }) parent` with
   `@Inverse(() => Folder, 'parent') children`.
+- `onDelete: 'restrict'` refuses the delete of a record that others still name:
+  `@Relation(() => Bike, { onDelete: 'restrict' }) bike` on a rental makes `trash` and `remove` of
+  the bike fail with `RecordInUseError` (409, `{ entity, id, owner, field }`) and write nothing;
+  see "A delete that is refused" below. The default stays `keep`.
 - The JSON Schema of a relation field (OpenAPI, AsyncAPI, `schemaOf` of `@leyyo/doc`) carries
   `x-leyyo.relation: { target, kind, role }`, also in a DTO mapped from the
   entity.
@@ -361,6 +365,14 @@ jobs.join(tx).insertIfAbsent(key, job) })`, the same for `update`, `replace` and
   `RevisionConflictError` (409), 100 gave 12-16. Nothing is lost: a refused write left the record
   as it was, and the caller may send it again. Raise `conflictRetries` for a record that many
   callers write at once, or keep a counter elsewhere.
+  So an unconditional write is not "the last one wins, always", as an SQL `UPDATE` is: the whole
+  record is one value, and writing it without comparing would undo the other fields another caller
+  just changed. With the default 6 tries, 6 writers at once always land; beyond that it depends on
+  timing. On PostgreSQL 20 at once all landed on a quiet machine and 1 to 7 were refused on a busy
+  one; of 100, 12 to 16 and 85 to 89 were (nvl-t719).
+  The 409 then says "changed since it was read" to a caller that named no revision: the repository
+  read the record, and its tries ran out. Such a caller sends the same request again; it has no
+  revision to read anew.
   It writes the same changes again on each try, so a value worked out from an earlier read
   (`update(id, { stock: read.stock - 1 })`) overwrites a newer one: 20 such sales at once can
   leave the stock 19 too high, without an error (nvl-t716). A change worked out from the record
@@ -463,7 +475,8 @@ await comments.list({ where: [{ name: 'parent', op: 'eq', values: ['velo:shop:Or
 - `onDelete` is `cascade` by default (the owner entity needs `softDelete`): the trash and
   the remove of the parent reach the children through `EntityWorker`, which needs the delete topics
   of every target (entity-t850, entity-t851). `keep` leaves them; listen to the target's
-  `{entity}.record-trashed` and `.record-removed` for anything else. `mark` is refused: a URN text has
+  `{entity}.record-trashed` and `.record-removed` for anything else. `restrict` refuses the delete
+  of the parent while a live child names it (entity-t1233). `mark` is not taken: a URN text has
   no place for the trash mark, and a view names a gone parent anyway. An immutable entity keeps.
 - The collection has an index on the field, across isolations (a global parent has children in every
   isolation). The JSON Schema of the field carries `x-leyyo.polymorphic: { role, targets? }`, so the
@@ -631,6 +644,55 @@ address, permission, isolation, correlationId }`. `by.source` names the route
   of use, not a gate.
 - The outbox collection is made by the schema step when a reader is declared; run it again
   (`leyyo run entity.schema`) when the first one appears.
+
+## A delete that is refused
+
+`onDelete: 'restrict'` on a relation (or a polymorphic parent) makes a caller's `trash` and `remove`
+of the target ask whether a live record still names it, and fail with `RecordInUseError` (409)
+when one does (entity-t1231):
+
+```ts
+@Relation(() => Bike, { onDelete: 'restrict' })
+bike!: BikeRef; // on Rental: a bike with a rental is not deleted
+```
+
+- Only live records hold back; a trashed one, or the record itself, does not (entity-t1232,
+  entity-t1233). The records of every isolation the target reaches count, also those the caller may
+  not see, so the error names the relation, never the record behind it (entity-t1234).
+- A missing record is still 404 and a stale revision still a conflict (entity-t1235). The check runs
+  before the `beforeTrash` and `beforeRemove` hooks.
+- The purge of trashed records and a cascade are never refused (entity-t1242).
+- It costs one query per such relation on each delete, on the index `{field}.id` that
+  `entity.schema` makes; run it after adding `restrict`. A list of refs (`isMany`) has no such
+  index, so the query reads through the owners.
+- Only the repositories of this service are asked. A target that another service owns fails the
+  start (`leyyo.entity.restrict-not-local`, entity-t1240).
+- In `repositories.transaction` delete the owners first, then the record: the check sees what the
+  transaction deleted (entity-t1236), but not an owner it inserted. On SQL Server without
+  `READ_COMMITTED_SNAPSHOT` the query may wait for the owners the open transaction has locked;
+  delete the owners in a transaction of their own there.
+
+**It is a check, not a foreign key**, and it holds the same on every store with transactions
+(PostgreSQL, MySQL, SQL Server, Oracle, SQLite, MongoDB, Couchbase, Firestore, DynamoDB, Cosmos DB,
+the memory store):
+
+- Held: a record committed before the check refuses the delete. The query is a consistent one on
+  every store; on DynamoDB that is a scan of the table, since its secondary indexes run behind.
+- Not held: a record written between the check and the commit of the delete stays, naming a record
+  that is gone (`?{id}` in a view, entity-t1241). No store refuses the delete by itself, the SQL
+  ones neither: the ref is a value in the record, with no foreign key on it.
+
+To close the gap, let the writer change the target in the same transaction. The delete holds the
+revision its check read, so one of the two always notices the other: the delete asks again and is
+refused, or the writer finds the record gone and rolls back (entity-t1243, run on PostgreSQL,
+SQLite and the memory store):
+
+```ts
+await repositories.transaction(async (tx) => {
+  await tx.of(Bike).update(bikeId, { status: 'rented' }); // a real change: an equal value writes nothing
+  await tx.of(Rental).insert({ bike: { id: bikeId } });
+});
+```
 
 ## Transactions and bulk updates
 

@@ -182,6 +182,8 @@ BikeApi`) sends no JSON Patch: its `patch` sends the input as an object.
 - The input DTOs come from the entity class, so its `@Field`s are checked before the repository
   sees them; relations and enums need `@Field('object')` (or `'object[]'`) too.
 - Own routes go on the subclass; override a method to change a standard route.
+- `DELETE /:id` is 409 (`RecordInUseError`) and writes nothing while a live record names the record
+  through a relation with `onDelete: 'restrict'` (see `@leyyo/entity`).
 - `DELETE /:id` marks the record deleted (`repo.trash`); from then on it is 404, and the
   repository removes it for good after the wait of `TrashSettings` (5 minutes). No route lists
   deleted records or brings one back (the rule `prd.11.5`, 2026-12-23: `GET /trash` and
@@ -248,7 +250,10 @@ BikeApi`) sends no JSON Patch: its `patch` sends the input as an object.
 { role: 'parent' })`) loads as a tree: `GET /lookup-nodes` answers one level, the roots without
   `parentId` (or with an empty one), the children of a node with `?parentId=<id>`, each a
   `LookupNode` of `@leyyo/entity-types` (its lookup, `parentId`, `hasChildren`); one report per
-  page counts the children. Every other entity has no such route, and naming it in `routes` fails
+  page counts the children. The id of a node is a text in the address also when it is stored as a
+  number (`ids: 'counter'`); an id no record has answers an empty page. The same holds for a
+  relation option of the lookups; a condition of your own takes `repo.idWhere('parent', id)`.
+  Every other entity has no such route, and naming it in `routes` fails
   (`leyyo.entity.http.invalid-routes`). A `peer` relation to itself (`replacedBy`) makes no tree;
   two `parent` relations to itself, or one that is not `@Filterable`, fail `EntityApi`
   (`leyyo.entity.http.unclear-tree`).

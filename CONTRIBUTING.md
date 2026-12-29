@@ -114,7 +114,7 @@ standard TC39 decorators, `@leyyo/core` imported first.
   and `EntitySearchFeeder` take no broker: they need their topics from the hub
   (`hub.need('entity', ..., { mode: 'shared' })`, one pod of the service per event, a failure
   retried by the broker), the worker only the ref topics of sources of a `current` path, the
-  delete topics of sources with an `onDelete` other than `keep` and every lifecycle topic of an
+  delete topics of sources with `onDelete` `mark` or `cascade` and every lifecycle topic of an
   entity a stored rollup counts (entity-830), the feeder the delete topics of the entities with
   search fields. Both follow the repositories made after `start`, and their
   `handle(topic, data)` routes by the event of the topic, so the outbox relay without a broker

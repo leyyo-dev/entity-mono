@@ -11,7 +11,7 @@ export interface ParentRef {
   readonly id: string;
 }
 
-/** A field of a repository of this service that stores a polymorphic parent acted on when it goes. */
+/** A field of a repository of this service that stores a polymorphic parent it is deleted with. */
 export interface ParentOwner {
   /** The FQN of the child's entity. */
   readonly owner: string;
@@ -45,10 +45,10 @@ export interface PolymorphicParents {
   urnOf(entity: string, id: string): string;
   /**
    * The parent fields of the repositories of this service that may name a record of `entity` and
-   * act on its deletion (`onDelete` other than `keep`).
+   * are deleted with it (`onDelete: 'cascade'`).
    */
   ownersOf(entity: string): readonly ParentOwner[];
-  /** The FQNs whose delete events a parent field of a repository of this service acts on. */
+  /** The FQNs whose delete events a parent field of a repository of this service cascades with. */
   deleteSources(): readonly string[];
 }
 
@@ -90,7 +90,7 @@ class PolymorphicParentsImpl implements PolymorphicParents {
   ownersOf(entity: string): readonly ParentOwner[] {
     return repositories.list().flatMap((repo) =>
       this.fieldsOf(repo.definition)
-        .filter((f) => f.polymorphic?.onDelete !== 'keep' && this.targetsOf(f).includes(entity))
+        .filter((f) => f.polymorphic?.onDelete === 'cascade' && this.targetsOf(f).includes(entity))
         .map((f) => ({ owner: repo.definition.fqn, field: f.name })),
     );
   }
@@ -99,7 +99,7 @@ class PolymorphicParentsImpl implements PolymorphicParents {
     const out = new Set<string>();
     for (const repo of repositories.list()) {
       for (const field of this.fieldsOf(repo.definition)) {
-        if (field.polymorphic?.onDelete !== 'keep') {
+        if (field.polymorphic?.onDelete === 'cascade') {
           this.targetsOf(field).forEach((t) => out.add(t));
         }
       }

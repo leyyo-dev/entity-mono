@@ -117,10 +117,10 @@ Every nested ref is either:
 
 Every relation (an edge from an owner field to a source entity) carries two settings:
 
-| Setting    | Question                                                    | Values                                      |
-| ---------- | ----------------------------------------------------------- | ------------------------------------------- |
-| `mode`     | a field of the source's ref changed: does the owner follow? | `historical`, `current`                     |
-| `onDelete` | the source was deleted: what happens to the owner?          | `keep` (default), `mark`, `cascade` (4.3.3) |
+| Setting    | Question                                                    | Values                                                  |
+| ---------- | ----------------------------------------------------------- | ------------------------------------------------------- |
+| `mode`     | a field of the source's ref changed: does the owner follow? | `historical`, `current`                                 |
+| `onDelete` | the source was deleted: what happens to the owner?          | `keep` (default), `mark`, `cascade`, `restrict` (4.3.3) |
 
 They sit on the edge, not on the source, because one source answers differently to different owners: a deleted `Bike` is kept by `Sale.bike` (history), marked by `Cart.bike` (show "no longer sold"), and cascades into `BikeImage.bike` (a part of it). The owner entity's options give the defaults of its edges; a field overrides them.
 
@@ -203,16 +203,22 @@ Decided on 2026-11-01: by default the refs **stay** as they are (`onDelete: 'kee
 
 A relation may ask for more (decided on 2026-11-01; built on 2026-11-02 with the workers of 4.3.6):
 
-| `onDelete`       | Owners                                                                                | Cost                 | Fits                                                         |
-| ---------------- | ------------------------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------ |
-| `keep` (default) | nothing changes                                                                       | none                 | most relations                                               |
-| `mark`           | the ref gets the source's trash id: `brand: { id: 'b1', _trashId: 't-42' }`; it stays | a bulk job on delete | lists that filter or show "brand deleted" (`brand._trashId`) |
-| `cascade`        | the owners go to the trash with the source's trash id, and are removed with it        | a bulk job           | parts of a whole: the lines of an order                      |
+| `onDelete`       | Owners                                                                                  | Cost                 | Fits                                                             |
+| ---------------- | --------------------------------------------------------------------------------------- | -------------------- | ---------------------------------------------------------------- |
+| `keep` (default) | nothing changes                                                                         | none                 | most relations                                                   |
+| `mark`           | the ref gets the source's trash id: `brand: { id: 'b1', _trashId: 't-42' }`; it stays   | a bulk job on delete | lists that filter or show "brand deleted" (`brand._trashId`)     |
+| `cascade`        | the owners go to the trash with the source's trash id, and are removed with it          | a bulk job           | parts of a whole: the lines of an order                          |
+| `restrict`       | nothing changes; the delete is refused while a live owner names the source (2026-12-29) | a query per relation | records that must not lose what they name: the rentals of a bike |
 
 - `mark` writes only into `current` refs; a relation with `mark` and `historical` is refused (`leyyo.entity.mark-needs-current`).
 - `mark` works on `many` relations too: only the source's element of the list gets the trash id. `cascade` works on single relations only (`leyyo.entity.cascade-many`): an owner of many sources would go to the trash with any one of them; an entity's `onDelete: 'cascade'` default therefore reaches its single relations only. `cascade` needs an owner entity with a trash (`leyyo.entity.cascade-needs-trash`).
 - `_trashId` is the only field a ref may hold besides ids, and only the repository writes it, like the `_trashId` of a record.
-- `restrict` (no delete while referenced) and `detach` (remove the field) are left out: the first makes a delete depend on millions of owners, the second loses data for good.
+- `detach` (remove the field) is left out: it loses data for good.
+- **`restrict`, decided on 2026-12-29** (entity-1229). It was left out on 2026-11-01, since "a delete depends on millions of owners". It does not: the delete asks for one match on an indexed field (`{field}.id`), however many there are. `keep` stays the default: a check on every delete would cost a query per relation and refuse deletes that work today, and a gone record is named as gone (`?{id}`), never a broken join.
+  - A caller's `trash` and `remove` fail with `RecordInUseError` (409, `{ entity, id, owner, field }`) while a live record of a repository of this service names the record: through a single relation, a list of them (no index there, so a scan of the owners in the isolation) or a polymorphic parent. It is checked after "not found", the state and the revision, before the `before*` hooks. Trashed owners and the record itself hold nothing back; a nested ref (`brand.country`) doesn't either. The owners are looked for in every isolation the record reaches and without the query filter, so the error names the relation and never the other record.
+  - The purge and a cascade are never refused: they finish a delete that was accepted, and a purge that waits would never end.
+  - It writes nothing into the owners, so an immutable entity may use it and it needs no worker, no event and no `current` mode. A target of another service fails the start (`leyyo.entity.restrict-not-local`): its owner would never ask.
+  - **It is a check, not a foreign key, on every store.** A `StoreTransaction` reads by key, not by query, and the write of an owner does not lock the record it names, so an owner written between the check and the commit of the delete stays and names a gone record (entity-t1241). Locking the source in every write of an owner would close it on the SQL stores only, and would make the writes of all owners of one popular source wait for each other. What closes it on every store with transactions is a writer that changes the source in the same transaction as its owner: the delete holds the revision its check read, so it asks again, or the writer finds the record gone and rolls back (entity-t1243).
 
 #### 4.3.5 Outbox
 
@@ -640,6 +646,11 @@ saleDate!: string;
 - JSON has no `bigint`, and Couchbase keeps numbers as doubles. A `bigint` id is stored and sent as a string and converted in the core, never in a driver.
 - An id is unique **within its isolation**. The physical key includes the isolation: `t1::101` in the entity's own collection; a global entity's key is its id: `TR`. Ids never contain `::`. The same collection holds the unique key documents (`unique::code::t1::foo`, only on stores without unique indexes, 6.3) and the id counters (`counter::t1`).
 - Numeric ids come from a counter per isolation (a counter document in Couchbase).
+- An event, a key and a call of another service name an id as a **text**, while a ref stores a counter's id as
+  the number it is, and a store compares a value with its own type only. So every job that looks for the refs
+  of an id known as a text (cascade, mark, `refreshRefs`, `rollupIn`, the check of `restrict`) builds its
+  condition with `idIs` / `idForms` of `repo.ts`, which asks for both forms when the text is a number
+  (entity-t1244 to t1250). A polymorphic parent is a URN, a text in both places.
 - String ids of `ids: 'uuid'` (the default) are UUID version 7 since 2026-11-27 (todo entity-33; `uuidTool.v7()` of `@leyyo/util-uuid`, RFC 9562): they start with the time, so new keys go into a B-tree index in order instead of splitting its pages (a clustered primary key of MySQL InnoDB above all) and sort roughly by creation. Records made before keep their version 4 ids; nothing reads the version, so both work side by side. Trash ids and outbox event ids stay version 4.
 - **Keys that start with the isolation** (built on 2026-11-13, todo [6], opt-in): with `hasIsolationKeys` of the record store (`.isolationKeys(true)` of the document adapters' setups and of the memory store) every key a repository writes starts with the isolation values, `_` for a global entity: the record and its trash record (`t1::101`, `_::TR`), the unique keys (`t1::unique::code::foo`), the id counter (`t1::counter`) and the outbox events (`t1::<uuid>`; the entity-wide `entity.schema-outdated` and `entity.exchange-outdated` events `_::<uuid>`). Off by default, so existing stores keep `unique::code::t1::foo`, `counter::t1` and bare UUIDs; turning it on for a store with records needs a data move. It exists for Cosmos DB, whose transactions stay in one partition: `cosmosRecordPartitions.partitioner` of `@leyyo/record-cosmos`, given to `.native({ partitioner })` of `DocumentCosmos`, takes the first segment of the key, so each first isolation value (a tenant) gets a logical partition of its own (20 GB, about 10 000 RU/s each) and a record's transaction stays in it. Not yet run on an account (todo [6]).
 
@@ -875,7 +886,7 @@ logged (`info`) with the caller and the id, never the values.
 
 - **Soft delete stays, the trash left** (the user, 2026-12-23, the rule `prd.11.5`: "completely"). Marking a record deleted and removing such records from their own store is the repository's work. A system that keeps deleted records, lists them and restores them is not: it is built outside, from the events. Removed on 2026-12-23: `repo.recover`, `repo.listTrash`, `repo.findTrashId`, the permission `<entity FQN>:trash` with `TrashDeniedError`, `TrashedRecord`, `TrashItem` of `@leyyo/entity-types`, the routes `GET /trash` and `POST /:id/recover`, the event `record-recovered` with its worker jobs (unmark, cascade back), its derived needs and its handling in the feeder and the mirror, the hooks `beforeRecover` and `afterRecover`, `CascadeAction` `recover`, the collection of trash records (`trashes`, `RepoOptions.trashCollection`) and their texts. Kept: `repo.trash` (its name too), the read filters and their indexes, `purgeTrash` and its loops, `mark` and `cascade`, `record-trashed` and `record-removed`.
 - `_trashId` instead of `isDeleted`: it names the delete operation. `repo.trash(id)` returns it; the records cascaded with the record and the marks in their owners carry the same id, and so do `record-trashed` and the hook contexts, so a reader groups what one delete took.
-- What a delete does to the owners is declared on the relation or the entity (`onDelete`: `keep`, the default, `mark` or `cascade`; 4.3.3, which says why `restrict` and `detach` are left out). A cascade never leaves its isolation.
+- What a delete does to the owners is declared on the relation or the entity (`onDelete`: `keep`, the default, `mark`, `cascade` or `restrict`; 4.3.3, which says why `detach` is left out). A cascade never leaves its isolation.
 - Every read gets `_trashId` missing, next to the isolation. A live document never carries the field, not even `null`:
 
   | Store              | Not trashed                        |
@@ -1483,7 +1494,7 @@ Answered on 2026-11-08:
   purpose any more (the worker keeps `batchSize`, `pauseMs` and `purgesTrash`). The worker needs
   the shared topics, the `ref-changed` topic of every entity that is the source of a `current`
   ref path (a source reached only through a `historical` hop has none), and the three delete
-  topics of every entity a relation with an `onDelete` other than `keep` points to. The feeder
+  topics of every entity a relation with `onDelete` `mark` or `cascade` points to. The feeder
   needs `entity.record-written` and the three delete topics of every entity of the service with
   search fields (whether a hook takes its documents is asked at every event). Both follow the
   repositories made after `start` (the worker reads its graph again), have `topics`, and route
