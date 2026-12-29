@@ -29,7 +29,7 @@ Stability: stable — follows semantic versioning from 1.0.
 # @leyyo/entity
 
 Entities of the Leyyo platform for Node.js: definitions, repositories, refs, isolation,
-trash and cache-aside. Work in progress; see the design in leyyo/entity-mono's `docs/design.md`.
+trash (soft delete) and cache-aside. The design is in leyyo/entity-mono's `docs/design.md`.
 
 ```bash
 npm install @leyyo/core @leyyo/document @leyyo/entity
