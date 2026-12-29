@@ -20,6 +20,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_Components for modeling, storing, and managing the lifecycle of entities._
+
 🟩 leyyo
 🟩 monorepo
 
