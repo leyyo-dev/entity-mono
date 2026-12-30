@@ -5,6 +5,8 @@ import './literals.ts';
 export { IgnoreAudit } from './ignore-audit.ts';
 export {
   Clonable,
+  DataSubject,
+  type DataSubjectOptions,
   IgnoreHistory,
   KeepHistory,
   MaskHistory,
@@ -116,6 +118,8 @@ export { RecordActionDeniedError } from './errors/record-action-denied.error.ts'
 export { StateTransitionDeniedError } from './errors/state-transition-denied.error.ts';
 export { RawDeniedError } from './errors/raw-denied.error.ts';
 export { RecordInUseError } from './errors/record-in-use.error.ts';
+export { RecordHeldError } from './errors/record-held.error.ts';
+export { RecordHoldsUnknownError } from './errors/record-holds-unknown.error.ts';
 export { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 export { RevisionConflictError } from './errors/revision-conflict.error.ts';
 export { RevisionRequiredError } from './errors/revision-required.error.ts';
@@ -229,6 +233,27 @@ export {
   type EntityCacheClear,
   type EntityCacheClearer,
 } from './entity-cache-clear.ts';
+export {
+  recordHolds,
+  type RecordHold,
+  type RecordHoldChange,
+  type RecordHoldRelease,
+  type RecordHolds,
+} from './record-hold.ts';
+export { OnEraseItems, type OnErase } from './on-erase.ts';
+export { ErasureLeftItems, type ErasureLeft } from './erasure-left.ts';
+export { ErasureSettings } from './erasure.settings.ts';
+export type { ErasePlan, EraseWork } from './erase-plan.ts';
+export {
+  erasure,
+  type Eraser,
+  type Erasure,
+  type ErasureLeftover,
+  type ErasureReport,
+  type ErasureRequest,
+  type ErasureResult,
+} from './erasure.ts';
+export { RecordHoldSettings } from './record-hold.settings.ts';
 export { EntityCacheSettings } from './entity-cache.settings.ts';
 export {
   lookupSources,

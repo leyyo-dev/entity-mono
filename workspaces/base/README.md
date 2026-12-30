@@ -698,6 +698,95 @@ await repositories.transaction(async (tx) => {
 });
 ```
 
+## Records held back from deletion
+
+A lawsuit or an audit needs records that would be deleted. The central application places a hold on
+them; while it stands, `purgeTrash` leaves them and `remove` answers `RecordHeldError` (423)
+(entity-t1260, entity-t1261). They may still be changed and marked deleted.
+
+Turn it on with `{ "leyyo.entity.RecordHoldSettings": { "canHoldFromHub": true } }`; it is off by
+default. Needs a transport on the hub of `@leyyo/core`.
+
+```ts
+// hold.changed, sent by the central application
+{ placed: { id: 'h1', case: 'suit-1', entity: 'velo.sales.Order', ids: ['o1'], by: 'u1' } }
+{ released: { case: 'suit-1' } } // every hold of the case; { hold: 'h1' } for one
+```
+
+- Without `ids` a hold is on every record of the entity; `isolation` narrows it
+  (`{ tenant: 't1' }`, entity-t1262).
+- Each hold counts by itself: a record of two cases stays held until both are released.
+- **Until the holds are known, nothing is removed for good.** `remove` answers
+  `RecordHoldsUnknownError` (503), and a purge asks for the list again first and waits for another
+  round when the center does not answer (entity-t1263).
+- A pod that was cut off may miss a hold until the next purge asks for the list; a `remove` in
+  between does not see it.
+- When the record a held one belongs to is removed, the held one is marked deleted instead and
+  purged after the release (entity-t1264).
+- Placing and releasing go to the audit trail (`auditSignal`: `record.hold`, `record.release`), told
+  by one pod. The error never names the case.
+- `recordHolds.isHeld(entity, id, isolation)` asks in code, `recordHolds.list(entity)` lists them.
+
+## The erasure of a person
+
+Say in each entity whose record it is, and what happens to it when that person asks to be forgotten:
+
+```ts
+@Entity('velo.sales.Customer')
+class Customer {
+  @Field('leyyo.core.PlainText') @DataSubject({ onErase: 'remove' }) id!: string;
+  @Field('leyyo.core.PlainText') @Pii() name!: string;
+}
+
+@Entity('velo.sales.Order', { mode: 'historical' })
+class Order {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('object | undefined')
+  @Relation(() => Customer)
+  @DataSubject({ onErase: 'anonymize', values: { email: 'erased@example.invalid' } })
+  customer?: { id: string };
+  @Field('leyyo.core.PlainText') @Pii() email!: string;
+}
+
+@Entity('velo.sales.Invoice')
+class Invoice {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  @DataSubject({ onErase: 'keep', of: 'velo.sales.Customer', reason: 'kept for 10 years by law' })
+  customerId!: string;
+}
+
+const report = await erasure.run({ id: 'r1', entity: 'velo.sales.Customer', person: 'c1' });
+```
+
+| `onErase`   | What happens                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `remove`    | the record is removed for good                                                                   |
+| `anonymize` | the field that names the person and every `@Pii` one are cleared, also one that holds such a DTO |
+| `keep`      | nothing; `reason` is needed and stands in every report                                           |
+
+- A personal field that is required needs a value in `values`; without one the start fails with
+  the line to write (entity-t1274). So an anonymized record stays valid for its next update.
+- The report has, per entity, how many were removed and anonymized and what was left: `kept`, `held`
+  (see above) or `failed`, with ids. `isDone` is `false` while something is held or failed: run the
+  same request again, it does only what is left (entity-t1268, entity-t1270).
+- **`unlinked` names the entities nobody looked into**: they hold a `@Pii` field or a relation to
+  the person and have no `@DataSubject`.
+- What is no entity is added: `erasure.add('sessions', async (request) => ({ removed: 1, anonymized: 0, left: [] }))`.
+- `isolation` limits it to one tenant; without it every one is searched (entity-t1269). An entity
+  without the isolation named is left alone, as `failed`. It is a
+  command of the system: the query filter and the field rules of a caller are not asked, so guard
+  the route that calls it. Hooks run (`isSystem: true`); one that throws is a `failed` record.
+- The copies follow: the caches are cleared, the search document and the lookups are written again
+  from the events. The events of an erasure carry no old value and have `isErasure: true`, so a
+  reader that keeps a history forgets the record too; events that still wait in the outbox lose
+  their history values (entity-t1271).
+- Not covered: values in events your own code writes, in logs, backups, and in what a consumer
+  outside stored.
+- From the central application: `{ "leyyo.entity.ErasureSettings": { "canEraseFromHub": true } }`
+  (off by default). It sends `erasure.requested`, one pod does the work, and the report goes up as
+  `erasure.reported`. What every entity would do goes up at the start (`erasure.declared`).
+
 ## Transactions and bulk updates
 
 A write of a record with unique key documents or outbox events is a transaction of its own (the
@@ -1125,7 +1214,7 @@ export class DoorEng {
   the `compute` of `@Derived` gets the part, not the record.
 - **Decorators.** `@Relation`, `@Enum`, `@PlainId`, `@Filterable`, `@Sortable`, `@Immutable`,
   `@Unique` and `@Derived` (each `when`) work as on the entity. Another decorator of an entity's
-  fields (`@Encrypted`, `@IgnoreHistory`, `@MaskHistory`, `@KeepHistory`, `@FileRelation`, `@Rollup`, ...) fails, as do `inRef`,
+  fields (`@Encrypted`, `@DataSubject`, `@IgnoreHistory`, `@MaskHistory`, `@KeepHistory`, `@FileRelation`, `@Rollup`, ...) fails, as do `inRef`,
   `isCode` and a parent relation: they are never without effect. Every decorated field has its
   `@Field`.
 - **A part may be missing.** Its required fields count only in a record that has it.
@@ -1558,7 +1647,7 @@ it does not restrict the call.
   `TrashSettings.retentionMs` (5 minutes; `trashRetentionMs` of `@Entity` for one entity,
   entity-t1057), each by the time of its own mark, in every isolation; `EntityWorker` and
   `EntityTrash` run it every `TrashSettings.intervalMs` (a minute), so a marked record is gone
-  after 5 to 6 minutes (entity-t1055). `0` removes at the next round; a longer wait is a
+  after 5 to 6 minutes (entity-t1055). A held record stays ("Records held back from deletion"). `0` removes at the next round; a longer wait is a
   setting: `{ "leyyo.entity.TrashSettings": { "retentionMs": 86400000 } }`. A purge that removes
   a record before the worker handled its `record-trashed` breaks nothing: the owners are still
   marked or cascaded by that event, then removed by the `record-removed` that follows it

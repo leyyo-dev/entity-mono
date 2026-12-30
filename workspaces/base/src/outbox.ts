@@ -104,6 +104,11 @@ export interface EntityEventData {
    */
   readonly isSystem?: boolean;
   /**
+   * `true` when the erasure of a person changed or removed the record (`erasure`): the event carries
+   * no `values`, and a reader that keeps a history forgets those it has of the record.
+   */
+  readonly isErasure?: boolean;
+  /**
    * The declared fields without `@IgnoreHistory` (a `@Secret` one only with `@MaskHistory` or
    * `@KeepHistory`), in `record-created` (their values, `after`), `record-updated` (the
    * changed ones, `before` and `after`) and `record-trashed` and `record-removed` (those the

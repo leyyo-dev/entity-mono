@@ -12,6 +12,7 @@ import {
 import { i18n } from '@leyyo/common-i18n';
 import { entityContext } from './context.ts';
 import {
+  type DataSubjectOptions,
   defs,
   isSystemField,
   PlainId,
@@ -179,6 +180,8 @@ export interface EntityField {
   readonly search?: SearchLevel;
   /** Why a history keeps its secret (`@KeepHistory`). */
   readonly historyReason?: string;
+  /** Whose record it is, and what an erasure does to it (`@DataSubject`). */
+  readonly dataSubject?: DataSubjectOptions;
   /** Its parts are stored next to it (`@DateParts`). */
   readonly hasDateParts: boolean;
   /** An exchange amount (`@Exchange`). */
@@ -1168,6 +1171,7 @@ class EntityMetaImpl implements EntityMeta {
     const inLookup = options(defs.inLookup);
     const search = options(defs.search);
     const keepHistory = options(defs.keepHistory);
+    const dataSubject = options(defs.dataSubject);
     const exchange = options(defs.exchange);
     const units = options(defs.units);
     if (
@@ -1315,6 +1319,7 @@ class EntityMetaImpl implements EntityMeta {
       ...(inLookup === undefined ? {} : { lookupKey: inLookup.key }),
       ...(search === undefined ? {} : { search: search.level }),
       ...(keepHistory === undefined ? {} : { historyReason: keepHistory.reason }),
+      ...(dataSubject === undefined ? {} : { dataSubject }),
       hasDateParts: has(defs.dateParts),
       ...(exchange === undefined
         ? {}

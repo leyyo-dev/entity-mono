@@ -32,7 +32,6 @@ import {
   FieldIssueList,
   formatType,
   TypeMismatchError,
-  type TypeNode,
 } from '@leyyo/core';
 import { i18n } from '@leyyo/common-i18n';
 import { cache, type CacheBase } from '@leyyo/cache';
@@ -98,6 +97,12 @@ import { unitTable } from './unit-table.ts';
 import { InvalidRefError } from './errors/invalid-ref.error.ts';
 import { IsolationMissingError } from './errors/isolation-missing.error.ts';
 import { FieldNotWritableError } from './errors/field-not-writable.error.ts';
+import { nodeTakes } from './node-takes.ts';
+import type { EraseWork } from './erase-plan.ts';
+import type { ErasureLeft } from './erasure-left.ts';
+import type { ErasureResult } from './erasure.ts';
+import { recordHolds } from './record-hold.ts';
+import { RecordHeldError } from './errors/record-held.error.ts';
 import { RecordInUseError } from './errors/record-in-use.error.ts';
 import { RecordNotFoundError } from './errors/record-not-found.error.ts';
 import { RecordOutOfReachError } from './errors/record-out-of-reach.error.ts';
@@ -442,6 +447,15 @@ export interface UpdateOptions extends InsertOptions {
   readonly unset?: readonly string[];
 }
 
+/** One try of a change (`_updateOnce`): `isErasure` for the write of `erasePerson`. */
+interface UpdateCall extends UpdateOptions {
+  /**
+   * No caller's rules, and no old values in its events. The rest of an update holds: derived fields,
+   * unique keys, files, refs and hooks follow.
+   */
+  readonly isErasure?: boolean;
+}
+
 interface UniqueEntry {
   readonly field: string;
   readonly key: string;
@@ -573,6 +587,8 @@ interface DeleteCall {
   readonly restriction?: Restriction;
   /** The revision `_restrictedBy` read the record at; at another one it is asked again. */
   readonly asked?: number;
+  /** The erasure of a person removes it: the event carries no value it held. */
+  readonly isErasure?: boolean;
 }
 
 /** A relation with `onDelete: 'restrict'`, seen from the record it names. */
@@ -638,6 +654,9 @@ const TTL = 600;
 const NEGATIVE_TTL = 300;
 /** The most records a bulk job leaves aside (`skip`) before it stops with `BulkStalledError`. */
 const BULK_SKIPPED_MAX = 1000;
+
+/** The ids of the records an erasure left that its report names, per cause. */
+const ERASURE_IDS_MAX = 100;
 /** How often a paged job reads and handles again a record written meanwhile. */
 const PAGE_RETRIES = 5;
 /** The window of a list or a report (`g:pag.2.7`): out of range is corrected, never refused. */
@@ -698,22 +717,6 @@ const idForms = (id: string): StoreScalar[] => {
 const idIs = (path: string, id: string): StoreCondition => {
   const values = idForms(id);
   return { path, op: values.length === 1 ? 'eq' : 'in', values };
-};
-
-/** Whether a field type takes `undefined` or `null`: a member of its union, or `unknown`. */
-const nodeTakes = (node: TypeNode, empty: 'undefined' | 'null'): boolean => {
-  switch (node.kind) {
-    case 'union':
-      return node.items.some((i) => nodeTakes(i, empty));
-    case 'ref':
-      return node.name === empty || node.name === 'unknown' || node.name === 'any';
-    case 'literal':
-      return empty === 'null' && node.value === null;
-    case 'array':
-    case 'tuple':
-    case 'intersection':
-      return false;
-  }
 };
 
 const kebab = (name: string): string =>
@@ -2846,16 +2849,17 @@ export abstract class Repo<
   private async _updateOnce(
     id: string | number,
     changes: Partial<T>,
-    options: UpdateOptions,
+    options: UpdateCall,
   ): Promise<StoredRecord<E, T>> {
     this._checkId(id);
+    const isErasure = options.isErasure === true;
     options.events?.forEach((e) => {
       entityNames.assertEventTopic(e.topic);
     });
     await this._needOutbox(options.events?.[0]?.topic);
     const iso = this._iso();
     const key = this._docKey(iso, String(id));
-    const filter = await this._filter('write');
+    const filter = isErasure ? undefined : await this._filter('write');
     const record = await this._recordAt(key);
     if (record === undefined || record.value['_trashId'] !== undefined) {
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
@@ -2872,28 +2876,34 @@ export abstract class Repo<
         ...this._revisionParam(current['_revision']),
       });
     }
-    this._checkState('update', current as T);
+    if (!isErasure) {
+      this._checkState('update', current as T);
+    }
     const issues = new FieldIssueList();
     const patch = this._clean(changes, issues, current);
-    // The values as they will be stored (pipes such as trim ran in `_clean`), so a value equal to
-    // the stored one only before its pipes never slips past an immutable field; the fields `_clean`
-    // drops (system fields) are checked as given, so they are refused, not dropped.
-    const raw = Object.entries(changes).filter(([k]) => !entityParts.isRoot(this.cls, k));
-    this._guard(id, current, { ...Object.fromEntries(raw), ...patch }, options.unset ?? []);
+    if (!isErasure) {
+      // The values as they will be stored (pipes such as trim ran in `_clean`), so a value equal to
+      // the stored one only before its pipes never slips past an immutable field; the fields `_clean`
+      // drops (system fields) are checked as given, so they are refused, not dropped.
+      const raw = Object.entries(changes).filter(([k]) => !entityParts.isRoot(this.cls, k));
+      this._guard(id, current, { ...Object.fromEntries(raw), ...patch }, options.unset ?? []);
+    }
     const unset = (options.unset ?? []).filter((n) => !this._isProtected(n));
-    this._checkTransitions(id, current, patch, unset);
-    // The field rules of the caller: a field set, changed or cleared (`unset`) by this write.
-    fieldGuard.authorizeWrite(this.cls, current, {
-      ...patch,
-      ...Object.fromEntries(unset.map((n) => [n, undefined])),
-    });
+    if (!isErasure) {
+      this._checkTransitions(id, current, patch, unset);
+      // The field rules of the caller: a field set, changed or cleared (`unset`) by this write.
+      fieldGuard.authorizeWrite(this.cls, current, {
+        ...patch,
+        ...Object.fromEntries(unset.map((n) => [n, undefined])),
+      });
+    }
     const next: EntityDocument = { ...current, ...patch };
     unset.forEach((n) => Reflect.deleteProperty(next, n));
     const changed = [...Object.keys(patch), ...unset];
     this._derive(next, current, changed);
     await this._exchange(next, current, changed);
     this._units(next, changed);
-    const [beforeCtx, works] = this._beforeContext(false);
+    const [beforeCtx, works] = this._beforeContext(isErasure);
     const hookCtx: RecordWriteHookContext = { ...beforeCtx, issues, fields: changed };
     await this._before((h) => h.beforeUpdate?.(next as T, current as T, hookCtx));
     issues.throwIfAny(() => this._issueParams());
@@ -2952,7 +2962,8 @@ export abstract class Repo<
     // Only when something reads it (`hasLifecycle`).
     const updated = this._lifecycle('record-updated', iso, next, {
       before: current,
-      isSystem: false,
+      isSystem: isErasure,
+      isErasure,
     });
     const drafts = [updated, event, written, lookupChanged, files, ...own];
     const { cas } = record;
@@ -2997,7 +3008,7 @@ export abstract class Repo<
       });
     });
     await this._invalidate(iso, String(id), next['_revision'] as number, [...before, ...after]);
-    const afterCtx = this._afterContext(false);
+    const afterCtx = this._afterContext(isErasure);
     await this._after('afterUpdate', id, (h) => h.afterUpdate?.(next as T, current as T, afterCtx));
     return this._stored(next as T);
   }
@@ -3413,7 +3424,9 @@ export abstract class Repo<
    * @throws {RecordNotFoundError} When there is none, or the query filter of the call (`write`)
    * hides it; {RecordActionDeniedError} when the record's state does not allow `delete`
    * (`actionsOf`); {RevisionConflictError} when `options.revision` is not the record's;
-   * {RecordInUseError} when a live record names it through a relation with `onDelete: 'restrict'`.
+   * {RecordInUseError} when a live record names it through a relation with `onDelete: 'restrict'`;
+   * {RecordHeldError} when it is held (`recordHolds`); {RecordHoldsUnknownError} when the service
+   * takes holds and has not got them yet.
    */
   async remove(id: string | number, options: DeleteOptions = {}): Promise<void> {
     this._refuseImmutable('remove');
@@ -4133,6 +4146,8 @@ export abstract class Repo<
    * `{entity}.record-removed`. `EntityWorker` and `EntityTrash` run it at intervals. Returns how
    * many records it removed. It has no offset: every round reads the marked records again and
    * removes what it read, so a record another pod purges meanwhile moves none out of reach.
+   * A held record stays (`recordHolds`). In a service that takes holds, the holds are asked for again
+   * first; while the central application does not answer, nothing is removed.
    */
   async purgeTrash(before?: Date | string, options: BulkOptions = {}): Promise<number> {
     const def = this.definition;
@@ -4144,23 +4159,188 @@ export abstract class Repo<
       before === undefined
         ? new Date(Date.now() - waitMs).toISOString()
         : new Date(before).toISOString();
-    return this._bulk(
-      [
-        { path: '_trashId', op: 'not-undefined' },
-        { path: 'updatedAt', op: 'lt', values: [cutoff] },
-      ],
-      options,
-      async (r) =>
-        // Only while it is in the trash it was read in.
-        (await this._removeIn(
-          this._isoOf(r.value),
-          scalar(r.value['id']),
-          scalar(r.value['_trashId']),
-          true,
-        ))
-          ? 'done'
-          : 'skip',
+    const where: StoreCondition[] = [
+      { path: '_trashId', op: 'not-undefined' },
+      { path: 'updatedAt', op: 'lt', values: [cutoff] },
+    ];
+    if (recordHolds.isOn) {
+      // Asked only when there is something to remove: a round runs every minute in every pod.
+      const first = await this._collection().find({ where, limit: 1, isConsistent: true });
+      if (first.length === 0) {
+        return 0;
+      }
+      if (!(await recordHolds.refresh())) {
+        log.warn('expired trash is not removed: the holds are not known', { entity: def.fqn });
+        return 0;
+      }
+    }
+    const purge = async (r: StoreRecord): Promise<BulkStep> =>
+      // Only while it is in the trash it was read in.
+      (await this._removeIn(
+        this._isoOf(r.value),
+        scalar(r.value['id']),
+        scalar(r.value['_trashId']),
+        true,
+      ))
+        ? 'done'
+        : 'skip';
+    // Held records still match afterwards, any number of them: page past them.
+    return this._hasHolds() ? this._page(where, options, purge) : this._bulk(where, options, purge);
+  }
+
+  /**
+   * Erases a person from the records of this entity (`erasure.run`, which plans it): removes or
+   * anonymizes every record that names them, in the isolation given or in every one, and answers
+   * what it did and what it left. A record marked deleted is removed, also where the live ones are
+   * anonymized: nobody needs it any more. A held record stays as it is.
+   */
+  async erasePerson(
+    work: EraseWork,
+    person: string,
+    isolation?: Readonly<Record<string, string>>,
+    options: BulkOptions = {},
+  ): Promise<Omit<ErasureResult, 'entity'>> {
+    const unknown = Object.keys(isolation ?? {}).filter(
+      (n) => !this.definition.isolation.includes(n),
     );
+    if (unknown.length > 0) {
+      // Left out, it would erase the person of that id in every isolation.
+      throw new DeveloperError(
+        'leyyo.entity.erasure-isolation',
+        `An erasure names the isolation ${unknown.join(', ')}, which ${this.definition.fqn} does not have`,
+        {
+          entity: this.definition.fqn,
+          names: unknown,
+          hint: `Its records cannot be told apart by it; it has ${this.definition.isolation.join(', ') || 'none'}.`,
+          fix: 'Correct the name, or send the request without isolation to erase in every one.',
+        },
+      );
+    }
+    const where: StoreCondition[] = [
+      idIs(work.path, person),
+      ...this._isoConditions(isolation ?? {}),
+    ];
+    const reason = work.reason === undefined ? {} : { reason: work.reason };
+    if (work.onErase === 'keep') {
+      const count = await this._collection().count(where, { isConsistent: true });
+      return {
+        removed: 0,
+        anonymized: 0,
+        left: count === 0 ? [] : [{ cause: 'kept', count, ...reason }],
+      };
+    }
+    const done = { removed: 0, anonymized: 0 };
+    const left = new Map<
+      string,
+      { cause: ErasureLeft; count: number; ids: string[]; reason?: string }
+    >();
+    const leave = (cause: ErasureLeft, id: string, error?: string): void => {
+      const key = `${cause} ${error ?? ''}`;
+      const found = left.get(key) ?? {
+        cause,
+        count: 0,
+        ids: [],
+        ...(error === undefined ? {} : { reason: error }),
+      };
+      found.count++;
+      if (found.ids.length < ERASURE_IDS_MAX) {
+        found.ids.push(id);
+      }
+      left.set(key, found);
+    };
+    // A record that is kept or fails still matches: page past it.
+    await this._page(where, options, async (r) => {
+      const iso = this._isoOf(r.value);
+      const id = scalar(r.value['id']);
+      try {
+        if (this._isHeld(iso, id)) {
+          leave('held', id);
+          return 'skip';
+        }
+        await this._eraseOne(work, r, iso, id, done);
+        await this._forgetValues(r.value);
+        return 'done';
+      } catch (e) {
+        if (
+          e instanceof RevisionConflictError ||
+          (e instanceof StoreChangedError && this._isOwnChange(e))
+        ) {
+          return 'retry';
+        }
+        const error = BaseError.cast(e);
+        log.error('a record could not be erased', error, { entity: this.definition.fqn, id });
+        leave('failed', id, error.name);
+        return 'skip';
+      }
+    });
+    return { ...done, left: [...left.values()] };
+  }
+
+  /** Removes or anonymizes one record of the person and counts it. */
+  private async _eraseOne(
+    work: EraseWork,
+    r: StoreRecord,
+    iso: readonly string[],
+    id: string,
+    done: { removed: number; anonymized: number },
+  ): Promise<void> {
+    if (work.onErase === 'remove' || r.value['_trashId'] !== undefined) {
+      const call = { isErasure: true };
+      if (await this._removeIn(iso, id, undefined, true, undefined, call)) {
+        done.removed++;
+      }
+      return;
+    }
+    const isolation = Object.fromEntries(
+      this.definition.isolation.map((n, i) => [n, iso[i] ?? '']),
+    );
+    const revision = r.value['_revision'] as number;
+    const next = await entityContext.runIn(isolation, () =>
+      this._updateOnce(id, work.set as Partial<T>, {
+        unset: work.unset.filter((n) => r.value[n] !== undefined),
+        revision,
+        isErasure: true,
+      }),
+    );
+    // Nothing was left to clear: an earlier run did it.
+    if ((next as EntityDocument)['_revision'] !== revision) {
+      done.anonymized++;
+    }
+  }
+
+  /**
+   * Takes the values for a history out of the events of an erased record that still wait in the
+   * outbox (parked ones wait for an operator, without an end). One a relay holds right now is sent
+   * within its lease and left alone.
+   */
+  private async _forgetValues(doc: EntityDocument): Promise<void> {
+    if (!entities.$leyyo.hasHistory(this.definition.fqn)) {
+      return;
+    }
+    const col = this._outboxCollection();
+    const events = await col.find({
+      where: [{ path: 'key', op: 'eq', values: [this.urn(doc as T)] }],
+      isConsistent: true,
+    });
+    const now = new Date().toISOString();
+    for (const event of events) {
+      const data = event.value['data'];
+      const until = event.value['claimedUntil'];
+      if (
+        !isObject(data) ||
+        data['values'] === undefined ||
+        (typeof until === 'string' && until > now)
+      ) {
+        continue;
+      }
+      const rest = Object.fromEntries(Object.entries(data).filter(([n]) => n !== 'values'));
+      await this._transaction(async (tx) => {
+        const read = await tx.get(col, event.key);
+        if (read !== undefined && read.value['claimedUntil'] === until) {
+          await tx.replace(col, read, { ...read.value, data: rest });
+        }
+      });
+    }
   }
 
   /**
@@ -4215,15 +4395,10 @@ export abstract class Repo<
     ];
     if (action === 'remove') {
       return this._ofEvent((unreadable) =>
-        this._bulk(
-          where,
-          options,
-          async (r) =>
-            (await this._removeIn(this._isoOf(r.value), scalar(r.value['id']), undefined, true))
-              ? 'done'
-              : 'skip',
-          unreadable,
-        ),
+        // A held owner still matches afterwards: page past it instead of reading it again.
+        this._hasHolds()
+          ? this._page(where, options, (r) => this._cascadeRemove(r), unreadable)
+          : this._bulk(where, options, (r) => this._cascadeRemove(r), unreadable),
       );
     }
     if (trashId === undefined) {
@@ -5363,7 +5538,8 @@ export abstract class Repo<
   /**
    * Deletes a record for good, trashed or not, or only while it is in the trash `trashId`; returns
    * false when there is none, or the query filter's answer (`filter`, a caller's remove) hides it.
-   * `isSystem` for the trash purge and a cascade, which have no `call` and are refused for nothing.
+   * `isSystem` for the trash purge and a cascade, which have no `call` and are refused for nothing;
+   * they leave a held record (`recordHolds`) and get false.
    */
   private async _removeIn(
     iso: readonly string[],
@@ -5391,6 +5567,12 @@ export abstract class Repo<
       this._checkRevision(id, call.expected, read.value);
       this._checkRevision(id, call.asked, read.value);
       this._checkRestriction(id, call.restriction);
+      if (this._isHeld(iso, id)) {
+        if (isSystem) {
+          return;
+        }
+        throw new RecordHeldError({ entity: this.definition.fqn, id });
+      }
       const stored = read.value['_trashId'];
       inTrash = typeof stored === 'string' ? stored : undefined;
       const [ctx, works] = this._beforeContext(isSystem, inTrash);
@@ -5408,7 +5590,7 @@ export abstract class Repo<
           'record-removed',
           iso,
           { ...read.value, _revision: revision },
-          { isSystem, isStored: true },
+          { isSystem, isStored: true, isErasure: call.isErasure === true },
         ),
       );
       // A record that was in the trash has no lookup any more.
@@ -5434,6 +5616,36 @@ export abstract class Repo<
     const afterCtx = this._afterContext(isSystem, inTrash);
     await this._after('afterRemove', id, (h) => h.afterRemove?.(done.record as T, afterCtx));
     return true;
+  }
+
+  /** Whether a record is held back from a permanent delete (`recordHolds`). */
+  private _isHeld(iso: readonly string[], id: string): boolean {
+    return recordHolds.isHeld(
+      this.definition.fqn,
+      id,
+      Object.fromEntries(this.definition.isolation.map((n, i) => [n, iso[i] ?? ''])),
+    );
+  }
+
+  /** Whether a hold is on some record of this entity: a bulk removal then pages past them. */
+  private _hasHolds(): boolean {
+    return recordHolds.list(this.definition.fqn).length > 0;
+  }
+
+  /**
+   * A cascaded permanent delete of one owner. A held one is marked deleted instead (an owner that
+   * cascades always has soft delete), so the purge takes it once it is released.
+   */
+  private async _cascadeRemove(r: StoreRecord): Promise<BulkStep> {
+    const iso = this._isoOf(r.value);
+    const id = scalar(r.value['id']);
+    if (await this._removeIn(iso, id, undefined, true)) {
+      return 'done';
+    }
+    if (!this._isHeld(iso, id) || r.value['_trashId'] !== undefined) {
+      return 'skip';
+    }
+    return (await this._trashIn(iso, id, randomUUID(), false)) ? 'done' : 'skip';
   }
 
   private _exchangeFields(): EntityField[] {
@@ -6285,6 +6497,8 @@ export abstract class Repo<
       readonly before?: EntityDocument;
       readonly trashId?: string;
       readonly isStored?: boolean;
+      /** The erasure of a person: no value the record held goes out. */
+      readonly isErasure?: boolean;
     },
   ): OutboxDraft | undefined {
     // Without a reader nothing is written, compared, copied or protected (`hasLifecycle`).
@@ -6302,6 +6516,7 @@ export abstract class Repo<
       (event === 'record-created' ||
         (event === 'record-updated' && before !== undefined) ||
         isDelete) &&
+      options.isErasure !== true &&
       entities.$leyyo.hasHistory(this.definition.fqn);
     if (hasValues) {
       this._assertHistory();
@@ -6334,6 +6549,7 @@ export abstract class Repo<
       at: new Date().toISOString(),
       by: this._user(),
       isSystem,
+      ...(options.isErasure === true ? { isErasure: true } : {}),
       ...(values === undefined || Object.keys(values).length === 0 ? {} : { values }),
       ...(current === undefined ? {} : { current }),
       ...(previous === undefined ? {} : { previous }),

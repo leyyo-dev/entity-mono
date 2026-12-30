@@ -26,6 +26,7 @@ import { UnitKindItems, type UnitKind } from '@leyyo/entity-types';
 import { DerivedWhenItems, type DerivedWhen } from './derived-when.ts';
 import type { EntityTrait } from './entity-trait.ts';
 import { ReportFnItems, type FilterCondition, type ReportFn } from '@leyyo/entity-types';
+import { OnEraseItems, type OnErase } from './on-erase.ts';
 import { OnDeleteItems, type OnDelete } from './on-delete.ts';
 import { RefModeItems, type RefMode } from './ref-mode.ts';
 import { entityParts } from './entity-parts.ts';
@@ -602,6 +603,24 @@ export interface FilterableOptions {
   readonly isFavorite?: boolean;
 }
 
+/** Options of `@DataSubject`. */
+export interface DataSubjectOptions {
+  /** What the erasure of the person does to the record. */
+  readonly onErase: OnErase;
+  /** Why the records stay; needed for `keep`. It stands in the report of every erasure. */
+  readonly reason?: string;
+  /**
+   * The FQN of the person's entity, for a field that is no relation (`customerId: string`); a
+   * relation says it by its target, and `id` is the person's own record.
+   */
+  readonly of?: string;
+  /**
+   * The values an anonymized record gets instead of the cleared ones, by field; needed for a
+   * personal field that is required: `{ email: 'erased@example.invalid' }`.
+   */
+  readonly values?: Readonly<Record<string, unknown>>;
+}
+
 /** Options of `@KeepHistory`. */
 export interface KeepHistoryOptions {
   /**
@@ -623,6 +642,28 @@ const keepHistoryDef = fieldDef<KeepHistoryOptions>('KeepHistory', (o) => {
       {
         hint: 'A secret in a history outlives the record and is read by more people than it; whoever reviews that must find why.',
         fix: "Say it in the mark: @KeepHistory({ reason: 'support proves which door code was valid on a day' }); without a reason leave the mark out, and a @Secret value is not written.",
+      },
+    );
+  }
+});
+const dataSubjectDef = fieldDef<DataSubjectOptions>('DataSubject', (o) => {
+  if (!(OnEraseItems as readonly string[]).includes(o.onErase)) {
+    throw new DeveloperError(
+      'leyyo.entity.data-subject',
+      `@DataSubject takes onErase remove, anonymize or keep, not ${o.onErase}`,
+      {
+        hint: 'It says what the erasure of the person does to the record.',
+        fix: "Write @DataSubject({ onErase: 'remove' }), 'anonymize', or 'keep' with a reason.",
+      },
+    );
+  }
+  if (o.onErase === 'keep' && (typeof o.reason !== 'string' || o.reason.trim() === '')) {
+    throw new DeveloperError(
+      'leyyo.entity.data-subject',
+      '@DataSubject with keep needs the reason why the records stay',
+      {
+        hint: 'The person asked for their data to go; whoever answers them must say why this part stays.',
+        fix: "Say it in the mark: @DataSubject({ onErase: 'keep', reason: 'invoices are kept for 10 years by law' }).",
       },
     );
   }
@@ -1348,6 +1389,24 @@ export const EntityObserver = observerDef.factory(
   ) => void) => observerDef.decorate({ entity }),
 );
 
+/**
+ * The field that names the person the record is about, and what happens to the record when that
+ * person asks to be erased (`erasure`): `remove` deletes it for good, `anonymize` clears the field
+ * and every `@Pii` one, `keep` leaves it, for the reason given. One field per entity: the relation
+ * to the person, a field with their id (`of`), or `id` on the person's own entity.
+ * ```ts
+ * class Order {
+ *   @Relation(() => Customer) @DataSubject({ onErase: 'anonymize' }) customer?: { id: string };
+ *   @Field('leyyo.core.PlainText | undefined') @Pii() address?: string;
+ * }
+ * ```
+ * @throws {DeveloperError} `leyyo.entity.data-subject`, for what cannot be done at the start.
+ * @see GDPR 17
+ */
+export const DataSubject = dataSubjectDef.factory((options: DataSubjectOptions) =>
+  dataSubjectDef.decorate(options),
+);
+
 /** The definitions, for reading the metadata back; not exported from the package. */
 export const defs = {
   entity: entityDef,
@@ -1358,6 +1417,7 @@ export const defs = {
   ignoreHistory: ignoreHistoryDef,
   maskHistory: maskHistoryDef,
   keepHistory: keepHistoryDef,
+  dataSubject: dataSubjectDef,
   inEvent: inEventDef,
   inList: inListDef,
   clonable: clonableDef,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.84 (2026-12-30)
+
+entity: records held back from deletion (entity-1255), the erasure of a person with @DataSubject (protect-149)
+
 ## 2.0.83 (2026-12-29)
 
 entity: onDelete 'restrict' and RecordInUseError (entity-1229, entity-1230); jobs find refs of numeric ids

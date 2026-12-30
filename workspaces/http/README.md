@@ -183,7 +183,8 @@ BikeApi`) sends no JSON Patch: its `patch` sends the input as an object.
   sees them; relations and enums need `@Field('object')` (or `'object[]'`) too.
 - Own routes go on the subclass; override a method to change a standard route.
 - `DELETE /:id` is 409 (`RecordInUseError`) and writes nothing while a live record names the record
-  through a relation with `onDelete: 'restrict'` (see `@leyyo/entity`).
+  through a relation with `onDelete: 'restrict'` (see `@leyyo/entity`). A permanent delete
+  (`repo.remove`) in a route of your own is 423 (`RecordHeldError`) while a hold is on the record.
 - `DELETE /:id` marks the record deleted (`repo.trash`); from then on it is 404, and the
   repository removes it for good after the wait of `TrashSettings` (5 minutes). No route lists
   deleted records or brings one back (the rule `prd.11.5`, 2026-12-23: `GET /trash` and

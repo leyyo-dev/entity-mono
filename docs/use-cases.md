@@ -1879,6 +1879,34 @@ entity-t1202
 
 **entity-d1204** entity-t1169, entity-t1198
 
+## A lawsuit stops a delete, and a customer asks to be forgotten (2026-12-30, todo entity-1255, protect-149)
+
+**Situation.** Deleted orders are purged after minutes. Then a court asks for some of them. On
+another day a customer asks for the erasure of their data: it lies in twelve entities of four
+services, and the invoices must stay by law.
+
+**In NestJS.** Both are written by hand: a flag that every delete has to check, and a script per
+table that nobody updates when a new table gets an email column.
+
+**What Leyyo offers.** The central application places a hold, and no purge or permanent delete
+touches the record until every case is released. `@DataSubject` says in each entity whose record it
+is and what an erasure does to it; `erasure.run`, or the central application, does it in every
+service and gets a report.
+
+**What it brings.**
+
+- Nothing is removed while the holds are not known, and a missed one is found before a purge
+  (entity-t1263).
+- A held record is not erased, and the report says so (entity-t1270).
+- The answer to the customer writes itself: removed, anonymized, kept and why (entity-t1267).
+- A new entity with a `@Pii` field that says nothing is named in the report (entity-t1267).
+
+**entity-u1266** entity-t1259, entity-t1260, entity-t1261, entity-t1262, entity-t1263, entity-t1264,
+entity-t1265
+
+**entity-u1275** entity-t1267, entity-t1268, entity-t1269, entity-t1270, entity-t1271, entity-t1272,
+entity-t1273, entity-t1274
+
 ## At parity with NestJS
 
 - Named connections opened and closed by the lifecycle, with typed lazy injection: what

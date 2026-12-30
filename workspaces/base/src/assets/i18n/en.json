@@ -28,6 +28,16 @@
     "cascade": "Delete too",
     "restrict": "Refuse the delete"
   },
+  "leyyo.entity.OnErase": {
+    "remove": "Remove",
+    "anonymize": "Anonymize",
+    "keep": "Keep"
+  },
+  "leyyo.entity.ErasureLeft": {
+    "kept": "Kept for a reason",
+    "held": "Held back from deletion",
+    "failed": "Failed"
+  },
   "leyyo.entity.CascadeAction": {
     "trash": "Mark as deleted",
     "remove": "Delete for good"
@@ -47,6 +57,8 @@
     "RawDeniedError": "Reading {{entity}} as stored needs the permission {{permission}}",
     "OutboxHandlerFailedError": "The outbox handler {{handler}} is unavailable for an event of {{topic}}",
     "NotificationUncertainError": "A notification may have gone on the channel {{channel}}; it is not sent again",
+    "RecordHeldError": "{{entity}} {{id}} cannot be deleted for now",
+    "RecordHoldsUnknownError": "{{entity}} {{id}} cannot be deleted before the holds are known",
     "RecordInUseError": "{{entity}} {{id}} is still named by {{owner}}.{{field}}",
     "UniqueConflictError": "Another {{entity}} has the same {{field}}",
     "RevisionConflictError": "{{entity}} {{id}} changed since it was read",

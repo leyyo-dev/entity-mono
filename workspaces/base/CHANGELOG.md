@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.168 (2026-12-30)
+
+entity: records held back from deletion (entity-1255), the erasure of a person with @DataSubject (protect-149)
+
 ## 2.0.167 (2026-12-30)
 
 test: the hub tests run against MemoryHub of @leyyo/common-testing
