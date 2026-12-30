@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.167 (2026-12-30)
+
+test: the hub tests run against MemoryHub of @leyyo/common-testing
+
 ## 2.0.166 (2026-12-30)
 
 entity: @IgnoreAudit leaves the ordinary reads of an entity or the reads of a method out of the kept reads (security-396)

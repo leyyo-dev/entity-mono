@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { Field, hub, settings, testResets } from '@leyyo/core';
-import { testMatch, testTool } from '@leyyo/core/testing';
+import { testMatch } from '@leyyo/core/testing';
+import { MemoryHub } from '@leyyo/common-testing';
 import {
   Entity,
   EntityView,
@@ -131,8 +132,8 @@ describe('views of an entity', () => {
   });
 
   test('[entity-t972] the entities of the service go up in entity.declared, with the views', async () => {
-    const transport = testTool.transport();
-    hub.use(transport);
+    const transport = MemoryHub.create();
+    hub.use(transport.transport());
     await hub.start();
     try {
       const declared = transport.sent.find((e) => e.channel === 'entity.declared')?.data;
