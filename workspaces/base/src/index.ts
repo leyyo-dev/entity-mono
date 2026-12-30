@@ -2,6 +2,7 @@ import './leyyo/guard.ts';
 import './stereotypes.ts';
 import './literals.ts';
 
+export { IgnoreAudit } from './ignore-audit.ts';
 export {
   Clonable,
   IgnoreHistory,

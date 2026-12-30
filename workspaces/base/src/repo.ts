@@ -138,6 +138,7 @@ import {
   type EntityReadsData,
   type EntityReadsWriter,
 } from './entity-reads.ts';
+import { ignoresAudit } from './ignore-audit.ts';
 import { entityNames } from './entity-names.ts';
 import { entityParts, type PartsWrite } from './entity-parts.ts';
 import { fieldPath } from './field-path.ts';
@@ -1341,6 +1342,9 @@ export abstract class Repo<
   /** Keeps a read, with who, when and from where, for the next write of reads. */
   private _noteRead(read: Omit<EntityRead, 'at' | 'by' | 'address' | 'correlationId'>): void {
     if (!this._hasReads) {
+      return;
+    }
+    if (read.kind !== 'raw' && read.isAcross !== true && ignoresAudit(this.definition.cls)) {
       return;
     }
     const address = entityContext.address();

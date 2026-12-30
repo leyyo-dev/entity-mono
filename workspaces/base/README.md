@@ -625,7 +625,11 @@ address, permission, isolation, correlationId }`. `by.source` names the route
   the email someone looked for is personal too (entity-t1190). The ids, the user and the address
   are personal data: say how long the reader keeps them.
 - `await entities.withoutReads(() => ...)` leaves a route or a job out that shows the records to
-  no one.
+  no one. `@IgnoreAudit('<reason>')` says the same as a mark: on an entity its ordinary reads are not
+  kept (`raw` and `across()` still are, as they pass its isolation), on a method every read inside it
+  (entity-t1256). It needs its reason, and stops the start on a class that is no entity and beside
+  `@Audited` of `@leyyo/security-audit`: a change, an export or a secret shown is never left out
+  (entity-t1257, entity-t1258).
 - A read never waits for its trace. Reads are kept in the process and written together after a second
   (at once from 500 on; within the call on an edge host), and when the application stops
   (entity-t1192). A store that takes no write fails no read: they are tried again every 5 s, the

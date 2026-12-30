@@ -110,8 +110,8 @@ export interface EntityReads {
   readonly isOff: boolean;
   /** Keeps a read for the next write; `writer` writes those of one repository. */
   add(writer: EntityReadsWriter, entity: string, read: EntityRead): void;
-  /** Runs `work`; the reads inside it are not kept. */
-  without<T>(work: () => Promise<T>): Promise<T>;
+  /** Runs `work`; the reads inside it, also those of its promise, are not kept. */
+  without<T>(work: () => T): T;
   /** Writes everything that waits; a failure is logged and tried again, never thrown. */
   flush(): Promise<void>;
   /** Writes everything that waits for the last time; what no store takes is counted as lost. */
@@ -190,7 +190,7 @@ class EntityReadsImpl implements EntityReads {
     }
   }
 
-  without<T>(work: () => Promise<T>): Promise<T> {
+  without<T>(work: () => T): T {
     return this._off.run(true, work);
   }
 

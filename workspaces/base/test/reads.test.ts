@@ -1,6 +1,14 @@
 import { afterEach, beforeAll, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { asl, Field } from '@leyyo/core';
+import {
+  asl,
+  Container,
+  defineMethodInterceptor,
+  Field,
+  Injectable,
+  lifecycleExtensions,
+  permissionCheck,
+} from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   entities,
@@ -8,6 +16,7 @@ import {
   entityContext,
   EntityReadHost,
   Filterable,
+  IgnoreAudit,
   type EntityRead,
   type EntityReadHealth,
   type EntityReadsData,
@@ -33,9 +42,24 @@ class PublicBike {
   id!: string;
 }
 
+@IgnoreAudit('the list of cities is public')
+@Entity('velo.catalog.City', { isolation: ['branch'], mode: 'current' })
+class City {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+}
+
+class RiderExports {
+  @IgnoreAudit('counts the riders and shows none')
+  async count(): Promise<number> {
+    return (await riders.list()).items.length;
+  }
+}
+
 let store: MemoryRecordStore;
 let riders: Repo;
 let bikes: Repo;
+let cities: Repo;
 
 /** Writes what waits, as the stop does, and takes the events of the outbox. */
 async function events(): Promise<OutboxEvent[]> {
@@ -82,6 +106,8 @@ beforeAll(async () => {
     await riders.insert({ id, email: `${id}@velo.test` });
   }
   await bikes.insert({ id: 'b1' });
+  cities = repoOf(City, { collection: 'cities', ids: 'given' });
+  await cities.insert({ id: 'c1' });
 });
 
 afterEach(async () => {
@@ -285,5 +311,75 @@ describe('reads of records', () => {
         }
       }
     }
+  });
+});
+
+describe('@IgnoreAudit', () => {
+  test('[entity-t1256] the ordinary reads of a marked entity and the reads inside a marked method are not kept; raw and across are', async () => {
+    entities.hook({ reads: {} });
+    await cities.get('c1');
+    await cities.list();
+    assert.equal(await new RiderExports().count(), 3);
+    testMatch.same(await reads(), []);
+    permissionCheck.use((action) => action === 'raw' || action === 'across');
+    onTestFinished(() => {
+      permissionCheck.$testReset();
+    });
+    await cities.raw('c1');
+    await cities.across().get('c1', { branch: 'istanbul' });
+    await riders.get('r1');
+    const kept = await reads();
+    assert.deepEqual(kept.map((r) => [r.kind, r.ids[0], r.isAcross]).sort(), [
+      ['raw', 'c1', undefined],
+      ['record', 'c1', true],
+      ['record', 'r1', undefined],
+    ]);
+  });
+
+  test('[entity-t1257] a mark without a reason is refused as the class is defined', () => {
+    for (const mark of [
+      () => {
+        @IgnoreAudit(' ')
+        class Plain {}
+        return Plain;
+      },
+      () => {
+        class Plain {
+          @IgnoreAudit('')
+          run(): void {
+            // Never called.
+          }
+        }
+        return Plain;
+      },
+    ]) {
+      assert.equal(testTool.codeOf(mark), 'leyyo.entity.ignore-audit-without-reason');
+    }
+  });
+
+  test('[entity-t1258] the start is refused for a marked class that is no entity, and for a method that is @Audited too', () => {
+    const start = lifecycleExtensions.list().find((e) => e.name === 'leyyo.entity.IgnoreAudit');
+    assert.ok(start);
+    const code = (): string | undefined => testTool.codeOf(() => start.attach(new Container()));
+    assert.equal(code(), undefined);
+    const auditedDef = defineMethodInterceptor({
+      fqn: 'leyyo.security.Audited',
+      around: (_call, next) => next(),
+    });
+    const Audited = auditedDef.factory(() => auditedDef.decorate(undefined));
+    @Injectable()
+    class Keys {
+      @Audited()
+      @IgnoreAudit('nobody asks')
+      reveal(): void {
+        // Never called.
+      }
+    }
+    assert.equal(typeof Keys, 'function');
+    assert.equal(code(), 'leyyo.entity.ignore-audit-of-audited');
+    @IgnoreAudit('a plain class')
+    class Plain {}
+    assert.equal(typeof Plain, 'function');
+    assert.equal(code(), 'leyyo.entity.ignore-audit-not-entity');
   });
 });

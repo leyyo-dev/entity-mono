@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.166 (2026-12-30)
+
+entity: @IgnoreAudit leaves the ordinary reads of an entity or the reads of a method out of the kept reads (security-396)
+
 ## 2.0.165 (2026-12-29)
 
 entity: onDelete 'restrict' and RecordInUseError (entity-1229, entity-1230); jobs find refs of numeric ids
