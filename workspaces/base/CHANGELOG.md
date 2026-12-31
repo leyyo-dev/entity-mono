@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.169 (2026-12-31)
+
+A write that lost to another one forgets the record in the call, so read again and try again succeeds
+
 ## 2.0.168 (2026-12-30)
 
 entity: records held back from deletion (entity-1255), the erasure of a person with @DataSubject (protect-149)

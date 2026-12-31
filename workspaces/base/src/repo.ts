@@ -609,6 +609,15 @@ interface HookedWrite {
   readonly isSystem: boolean;
 }
 
+/** The failures of a write that say the record is not what the call read before. */
+const READ_AGAIN = [
+  RevisionConflictError,
+  UniqueConflictError,
+  RecordNotFoundError,
+  StoreAbortedError,
+  StoreChangedError,
+];
+
 const SYSTEM = ['id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'];
 /**
  * The kinds of a call a caller makes from outside the service, as `fieldGuard.authorizeWrite` of
@@ -3110,6 +3119,16 @@ export abstract class Repo<
     value: unknown,
     options: SetInternalOptions = {},
   ): Promise<StoredRecord<E, T>> {
+    return this._forgetting(id, this._setInternalOnce(id, name, value, options));
+  }
+
+  /** The write of `setInternal`; see there. */
+  private async _setInternalOnce(
+    id: string | number,
+    name: string,
+    value: unknown,
+    options: SetInternalOptions,
+  ): Promise<StoredRecord<E, T>> {
     if (!INTERNAL.test(name) || OWN_INTERNAL.includes(name)) {
       throw new DeveloperError(
         'leyyo.entity.invalid-internal-field',
@@ -3273,6 +3292,7 @@ export abstract class Repo<
       });
     });
     if (!isMoved) {
+      this._forget(this._iso(), String(id));
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
     return trashId;
@@ -3441,6 +3461,7 @@ export abstract class Repo<
       });
     });
     if (!isRemoved) {
+      this._forget(this._iso(), String(id));
       throw new RecordNotFoundError({ entity: this.definition.fqn, id });
     }
   }
@@ -8954,14 +8975,14 @@ export abstract class Repo<
    * `StoreAbortedError` with the driver's error as its cause. Never inside a transaction of the
    * call (`_conflictRetries`): the caller owns it.
    */
-  private _retried<R>(
+  private async _retried<R>(
     id: string | number | undefined,
     isConditional: boolean,
     message: string,
     once: () => Promise<R>,
   ): Promise<R> {
     const retry = settings.get(RevisionSettings);
-    return retryTool.run(once, {
+    const run = retryTool.run(once, {
       times: this._conflictRetries(retry.conflictRetries),
       delayMs: Math.max(0, Math.trunc(retry.retryDelayMs)),
       maxDelayMs: Math.max(0, Math.trunc(retry.maxRetryDelayMs)),
@@ -8981,6 +9002,38 @@ export abstract class Repo<
         });
       },
     });
+    return id === undefined ? run : this._forgetting(id, run);
+  }
+
+  /**
+   * Waits for a write of the record. When it fails because the record is not what the call read
+   * (another write came between, the record is gone or its id is taken), the record is forgotten as
+   * after a write that succeeded, so the call that reads it again and tries again gets the record
+   * as it is now, not the one that just lost. A conflict that names the current revision retires an
+   * older copy in the shared cache too: the clear of the other write may still be on its way. Not
+   * inside a transaction of the call, whose own revision may roll back.
+   */
+  private async _forgetting<R>(id: string | number, write: Promise<R>): Promise<R> {
+    try {
+      return await write;
+    } catch (e) {
+      if (READ_AGAIN.some((c) => e instanceof c)) {
+        const iso = this._iso();
+        this._forget(iso, String(id));
+        const revision = e instanceof RevisionConflictError ? e.params['revision'] : undefined;
+        if (
+          e instanceof RevisionConflictError &&
+          typeof revision === 'number' &&
+          e.params['entity'] === this.definition.fqn &&
+          String(e.params['id']) === String(id) &&
+          this._unit() === undefined &&
+          !entityTransactions.isJoined(this._store())
+        ) {
+          await this._invalidateNow(iso, String(id), revision, []);
+        }
+      }
+      throw e;
+    }
   }
 
   /**

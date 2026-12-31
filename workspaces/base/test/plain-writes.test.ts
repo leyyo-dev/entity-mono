@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field } from '@leyyo/core';
+import { asl, Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   Entity,
@@ -155,6 +155,36 @@ describe('a write that is its record alone, on the store of the run', () => {
     assert.ok(landed > 0);
     assert.equal(raw?.['_revision'], 1 + landed);
     await meters.remove('m3');
+  }, 120_000);
+
+  test('[entity-t1280] two calls that read, write with the revision they read and read again after a conflict both land', async () => {
+    await meters.insert({ id: 'race', label: 'West gate', reading: 0 });
+    /** Adds one in a call of its own, as a request does: at most one try is lost to the other. */
+    const add = (): Promise<number> =>
+      asl.$test({ kind: 'http' }, async () => {
+        for (let attempt = 1; ; attempt++) {
+          const read = await meters.get('race');
+          try {
+            await meters.update(
+              'race',
+              { reading: (read['reading'] as number) + 1 },
+              { revision: read._revision ?? 0 },
+            );
+            return attempt;
+          } catch (e) {
+            if (!(e instanceof RevisionConflictError) || attempt === 4) {
+              throw e;
+            }
+          }
+        }
+      });
+    const attempts: number[] = [];
+    for (let round = 0; round < 40; round++) {
+      attempts.push(...(await Promise.all([add(), add()])));
+    }
+    assert.ok(attempts.includes(2), 'no round met a conflict');
+    assert.equal((await meters.get('race'))['reading'], 80);
+    await meters.remove('race');
   }, 120_000);
 
   test('[entity-t1048] a stale revision, a record gone and a taken id are refused as before', async () => {

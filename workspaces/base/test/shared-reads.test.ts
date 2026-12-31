@@ -7,6 +7,9 @@ import { cache, CacheUnavailableError } from '@leyyo/cache';
 import { CacheMemory } from '@leyyo/cache/testing';
 import {
   Encrypted,
+  RecordNotFoundError,
+  RevisionConflictError,
+  UniqueConflictError,
   Entity,
   entities,
   EntityCacheSettings,
@@ -75,6 +78,22 @@ class StrictShape {
 
 @Entity('test.shared.Brand', { mode: 'current' })
 class Brand {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+}
+
+@Entity('test.shared.Lost', { mode: 'current' })
+class Lost {
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  name!: string;
+}
+
+@Entity('test.shared.Late', { mode: 'current' })
+class Late {
   @Field('leyyo.core.PlainText')
   id!: string;
   @Field('leyyo.core.PlainText')
@@ -363,6 +382,81 @@ describe('a remote whose answers depend on the caller', () => {
       ofCaller('bob', () => notes.insert({ id: 'n3', secret: { id: 'd1' } })),
       RelationNotFoundError,
     );
+  });
+});
+
+describe('a write that lost to another one', () => {
+  /** Runs work as another call: a memo of its own. */
+  const elsewhere = <R>(work: () => Promise<R>): Promise<R> => ofCaller('bob', work);
+
+  test('[entity-t1277] forgets the record in the call: read again and tried again, the write lands', async () => {
+    const brands = repoOf(Lost, { collection: 'brands_lost', ids: 'given' });
+    const other = { name: 'Other' };
+    const writes: Record<string, (revision: number) => Promise<unknown>> = {
+      update: (revision) => brands.update('update', { name: 'Mine' }, { revision }),
+      replace: (revision) => brands.replace('replace', { name: 'Mine' }, { revision }),
+      merge: (revision) => brands.merge('merge', { name: 'Mine' }, { revision }),
+      setInternal: (revision) => brands.setInternal('setInternal', '_seal', 1, { revision }),
+      trash: (revision) => brands.trash('trash', { revision }),
+      remove: (revision) => brands.remove('remove', { revision }),
+    };
+    for (const [id, write] of Object.entries(writes)) {
+      await brands.insert({ id, name: 'First' });
+      await ofCaller('ada', async () => {
+        const read = await brands.get(id);
+        await elsewhere(() => brands.update(id, other));
+        // The call keeps what it read until its own write fails.
+        assert.equal((await brands.get(id))['name'], 'First', id);
+        await assert.rejects(write(read._revision ?? 0), RevisionConflictError, id);
+        const again = await brands.get(id);
+        assert.equal(again['name'], 'Other', id);
+        await write(again._revision ?? 0);
+      });
+    }
+  });
+
+  test('[entity-t1278] forgets a record that is gone, and the "not found" of an id that is taken', async () => {
+    const brands = repositories.of(Lost);
+    for (const id of ['gone-update', 'gone-trash', 'gone-remove']) {
+      await brands.insert({ id, name: 'First' });
+      await ofCaller('ada', async () => {
+        await brands.get(id);
+        await elsewhere(() => brands.remove(id));
+        const write =
+          id === 'gone-update'
+            ? brands.update(id, { name: 'Mine' })
+            : id === 'gone-trash'
+              ? brands.trash(id)
+              : brands.remove(id);
+        await assert.rejects(write, RecordNotFoundError, id);
+        assert.equal(await brands.find(id), undefined, id);
+      });
+    }
+    await ofCaller('ada', async () => {
+      assert.equal(await brands.find('taken'), undefined);
+      await elsewhere(() => brands.insert({ id: 'taken', name: 'Other' }));
+      await assert.rejects(brands.insert({ id: 'taken', name: 'Mine' }), UniqueConflictError);
+      assert.equal((await brands.find('taken'))?.['name'], 'Other');
+    });
+  });
+
+  test('[entity-t1279] a conflict that names the current revision retires the older copy in the shared cache', async () => {
+    const brands = repoOf(Late, { collection: 'brands_late', cache: 'main', ids: 'given' });
+    await brands.insert({ id: 'late', name: 'First' });
+    await ofCaller('ada', async () => {
+      const read = await brands.get('late');
+      // A write of another pod whose clear of the cache did not come yet.
+      await change('brands_late', 'late', (v) => ({ ...v, name: 'Other', _revision: 2 }));
+      assert.equal((await elsewhere(() => brands.get('late')))['name'], 'First');
+      await assert.rejects(
+        brands.update('late', { name: 'Mine' }, { revision: read._revision ?? 0 }),
+        RevisionConflictError,
+      );
+      const again = await brands.get('late');
+      assert.equal(again['name'], 'Other');
+      await brands.update('late', { name: 'Mine' }, { revision: again._revision ?? 0 });
+    });
+    assert.equal((await brands.get('late'))['name'], 'Mine');
   });
 });
 
