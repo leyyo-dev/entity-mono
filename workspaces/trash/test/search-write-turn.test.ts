@@ -7,7 +7,7 @@ import { searchWriteTurn } from '@leyyo/entity-trash/lock';
 import { LockHeldError, locks } from '@leyyo/lock';
 import { SearchMemory, searches, type SearchBase } from '@leyyo/search';
 
-const INDEX = 'entity_search_turn';
+const INDEX = 'leyyo_entity_search_turn';
 const KEY = { entity: 'test.trash.Note', id: 'n1' };
 
 /** A document of the note at a revision. */

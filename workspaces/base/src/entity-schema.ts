@@ -130,7 +130,7 @@ export interface EntitySchema {
    * Applies the plan at bootstrap in a run of `leyyo run entity.schema` or `leyyo run core.schema`
    * (with its step `entity`) that changes the schema, with the stores of `--store`: before the
    * bootstrap hooks of other packages read their collections (the key ring of `@leyyo/protect`
-   * reads `protection_keys` in `ProtectionHost.load`), so on an empty schema the deploy step makes
+   * reads `leyyo_entity_protection_keys` in `ProtectionHost.load`), so on an empty schema the deploy step makes
    * what they need. The task then makes only what a later bootstrap hook attached or made, and
    * prints what both ensured; a store still not attached fails it there. Does nothing in any other
    * process and with `--dry-run`. `EntitySchemaHost` calls it; never call it yourself.

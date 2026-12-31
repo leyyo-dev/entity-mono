@@ -23,7 +23,7 @@ export interface InboxNotificationChannelOptions {
   readonly name?: string;
   /** The record store, by name; `main` by default. */
   readonly store?: string;
-  /** The collection; `notification_inbox` by default. */
+  /** The collection; `leyyo_notification_inbox` by default. */
   readonly collection?: string;
 }
 
@@ -80,7 +80,7 @@ export class InboxNotificationChannel implements NotificationChannel {
   constructor(options: InboxNotificationChannelOptions = {}) {
     this.name = options.name ?? 'inbox';
     this._store = options.store ?? RECORD_DEFAULT_NAME;
-    this._collection = options.collection ?? 'notification_inbox';
+    this._collection = options.collection ?? 'leyyo_notification_inbox';
   }
 
   /** Keeps a delivery in the inbox; one that is there already stays as it is. */

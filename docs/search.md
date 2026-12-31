@@ -177,14 +177,14 @@ hook fails), next to today's fire-and-forget `emit`.
   the application, like `EntityWorker` (not by a host). Without a broker the outbox relay hands the events to the feeder in the process (`EntityOutbox.create().configure({ handlers: [new EntitySearchFeeder()] }).attach()`); a rejected event stays in the outbox and is tried again in the next round, in order (2026-11-08).
 - `EntityHookHost` sends `announced` when the application is ready.
 - `searchIndexHook(engine, { index })` keeps two indexes in an engine of `@leyyo/search`:
-  `entity_search` (high, middle and every other text) and `entity_search_suggest` (high and
+  `leyyo_entity_search` (high, middle and every other text) and `leyyo_entity_search_suggest` (high and
   middle); the document id is a digest of the entity, the isolation and the id; isolation values
   are keywords (`tenant=t1`) every search is limited to.
 - **Hidden fields** (2026-12-02, entity-719). A search of a caller who may not see every field
   (the field rules of a security package) carries `hidden`: fields of the entity and keys of a
   relation's search lookup. Whoever answers `entity.search-ids` (a server behind a transport, a
   hook of the application) finds a record only by a text outside these paths and what is below
-  them, or answers no ids. `searchIndexHook` keeps a third index for it, `entity_search_fields`:
+  them, or answers no ids. `searchIndexHook` keeps a third index for it, `leyyo_entity_search_fields`:
   one document per field of a record (`paths`: the field and, below an object, `field.key`;
   `level`; `text`), written while a security package is installed and removed with the record;
   such a search asks it with `paths not-intersects hidden` (and `level in [high, middle]` for a

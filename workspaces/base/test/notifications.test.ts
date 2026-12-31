@@ -128,7 +128,7 @@ afterEach(() => {
   notifier.$testReset();
   outboxes.$testReset();
   outboxTargets.$testReset();
-  for (const name of ['leyyo_broker_outbox', 'orders', 'notification_inbox']) {
+  for (const name of ['leyyo_broker_outbox', 'orders', 'leyyo_notification_inbox']) {
     for (const key of [...store.docs(name).keys()]) {
       store.docs(name).delete(key);
     }

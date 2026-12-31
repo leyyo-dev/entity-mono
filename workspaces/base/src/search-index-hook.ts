@@ -13,7 +13,7 @@ import { FQN } from './leyyo/namespace.ts';
 /** Options of `searchIndexHook`. */
 export interface SearchIndexHookOptions {
   /**
-   * The index of the documents, snake_case; `entity_search` by default. The lookup search uses a
+   * The index of the documents, snake_case; `leyyo_entity_search` by default. The lookup search uses a
    * second one, `{index}_suggest`, with the `high` and `middle` texts only; the searches of a
    * caller who may not see every field a third one, `{index}_fields`, with the texts by field.
    */
@@ -277,7 +277,7 @@ export function searchIndexHook(
   engine: SearchBase,
   options: SearchIndexHookOptions = {},
 ): SearchIndexHook {
-  const main = options.index ?? 'entity_search';
+  const main = options.index ?? 'leyyo_entity_search';
   const suggest = `${main}_suggest`;
   const tombstones = `${main}_tombstone`;
   const byField = `${main}_fields`;

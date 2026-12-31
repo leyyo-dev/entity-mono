@@ -39,7 +39,7 @@ class Log {
   id!: string;
 }
 
-const INDEX = 'entity_search_trash';
+const INDEX = 'leyyo_entity_search_trash';
 let notes: Repo;
 
 /** A keeper that counts its calls and answers `count`, or fails. */

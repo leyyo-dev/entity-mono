@@ -993,7 +993,7 @@ notifier.listen(); // with a broker: the deliveries come from the hub
   broker (`listen`) nothing can park it: it is logged as an error and done (entity-t1164).
 - A channel implements `NotificationChannel` (`name`, `send(delivery)`); `delivery.id` lets it send
   a delivery that comes twice once. `InboxNotificationChannel` keeps them in a collection of a
-  record store (`notification_inbox` of `main`): `list(recipient, { limit, offset, isUnread })`
+  record store (`leyyo_notification_inbox` of `main`): `list(recipient, { limit, offset, isUnread })`
   answers `{ items, pagination }` newest first, `countUnread`, `markRead` (entity-t965,
   entity-t966). A recipient sent with a kind is asked for with it, `{ id, kind }`; its id alone is
   the inbox of one sent without a kind.
@@ -1414,7 +1414,7 @@ first use logs the developer warning `leyyo.entity.schema.late.source`, whose `f
   attached and prints what was ensured (entity-t856, entity-t857, entity-t1102). A package whose bootstrap hook reads its own collection
   orders that hook after the host (`@OnBootstrap({ after: [EntitySchemaHost] })`), so the deploy
   step finds the collection made on an empty schema: the key ring of `@leyyo/protect-entity` reads
-  `protection_keys` this way. `--dry-run` makes nothing, so such a hook still finds an empty schema.
+  `leyyo_entity_protection_keys` this way. `--dry-run` makes nothing, so such a hook still finds an empty schema.
 
 ```bash
 leyyo run entity.schema --dry-run     # prints the plan, changes nothing

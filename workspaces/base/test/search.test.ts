@@ -331,7 +331,9 @@ describe('model', () => {
 function searchFlow(prefix: string, makeEngine: () => SearchBase): void {
   test(`[entity-t370] writes reach the index through the outbox and are found by their texts`, async () => {
     const engine = await openEngine(makeEngine());
-    entities.hook(searchIndexHook(engine, { index: `entity_search_${prefix.replace('.', '_')}` }));
+    entities.hook(
+      searchIndexHook(engine, { index: `leyyo_entity_search_${prefix.replace('.', '_')}` }),
+    );
     const acme = await brands.insert({ name: 'Acme' });
     const phone = await products.insert({
       name: 'Smart phone',
@@ -430,7 +432,7 @@ describe('documents', () => {
 
   test('[entity-t373] an older revision never replaces a newer one in the index', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    const hook = searchIndexHook(engine, { index: 'entity_search_revisions' });
+    const hook = searchIndexHook(engine, { index: 'leyyo_entity_search_revisions' });
     const base = {
       entity: 'test.search.Product',
       id: 'p1',
@@ -452,7 +454,7 @@ describe('documents', () => {
 
   test('[entity-t374] a record that left search keeps a tombstone: a late document does not bring it back, a newer revision or a new insert does', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    const hook = searchIndexHook(engine, { index: 'entity_search_tombstones' });
+    const hook = searchIndexHook(engine, { index: 'leyyo_entity_search_tombstones' });
     const key = { entity: 'test.search.Product', id: 'p2', isolation: { tenant: 't1' } };
     const document = (revision: number, name: string, updatedAt: string) => ({
       ...key,
@@ -491,7 +493,7 @@ describe('documents', () => {
 
   test('[entity-t375] two documents of a record in flight are written one after another, so the older never lands last', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    const hook = searchIndexHook(engine, { index: 'entity_search_in_turn' });
+    const hook = searchIndexHook(engine, { index: 'leyyo_entity_search_in_turn' });
     const base = {
       entity: 'test.search.Product',
       id: 'p3',
@@ -526,13 +528,13 @@ describe('documents', () => {
 
   test('[entity-t975] the tombstones older than a time are purged by their own age, of every entity; the newer ones stay', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    const hook = searchIndexHook(engine, { index: 'entity_search_purge' });
+    const hook = searchIndexHook(engine, { index: 'leyyo_entity_search_purge' });
     const key = (entity: string, id: string) => ({ entity, id, isolation: { tenant: 't1' } });
     await hook.documentDeleted({ ...key('test.search.Product', 'p7'), revision: 3 });
     await hook.documentDeleted({ ...key('test.search.Tag', 'g1'), revision: 1 });
     const left = Date.now();
     const count = async (): Promise<number> =>
-      (await engine.search('entity_search_purge_tombstone', { limit: 1 })).total;
+      (await engine.search('leyyo_entity_search_purge_tombstone', { limit: 1 })).total;
     assert.equal(await count(), 2);
     // Younger than the time: both stay.
     assert.equal(await hook.purgeTombstones(new Date(left - 60_000)), 0);
@@ -556,7 +558,7 @@ describe('documents', () => {
     const turns: string[] = [];
     let isRefused = false;
     const hook = searchIndexHook(engine, {
-      index: 'entity_search_turns',
+      index: 'leyyo_entity_search_turns',
       writeTurn: async (turn, write) => {
         if (isRefused) {
           throw new RecordBehindError({ entity: 'test.search.Product', id: 'p9' });
@@ -575,7 +577,7 @@ describe('documents', () => {
     ]);
     // One key for the three writes, each inside its turn, never two at once.
     const [first] = turns;
-    assert.match(first ?? '', /^in entity_search_turns:[0-9a-f]{40}$/);
+    assert.match(first ?? '', /^in leyyo_entity_search_turns:[0-9a-f]{40}$/);
     const turn = (first ?? '').slice(3);
     testMatch.same(
       turns,
@@ -656,8 +658,10 @@ describe('hook levels', () => {
   test('[entity-t378] each model is searched in the index of its own hooks, else of the defaults', async () => {
     const shared = await openEngine(SearchMemory.create('shared').configure({}).attach());
     const own = await openEngine(SearchMemory.create('own').configure({}).attach());
-    entities.hook(searchIndexHook(shared, { index: 'entity_search_shared' }));
-    entities.hook(searchIndexHook(own, { index: 'entity_search_own' }), { models: [Product] });
+    entities.hook(searchIndexHook(shared, { index: 'leyyo_entity_search_shared' }));
+    entities.hook(searchIndexHook(own, { index: 'leyyo_entity_search_own' }), {
+      models: [Product],
+    });
     const brand = await brands.insert({ name: 'Hilti' });
     const product = await products.insert({ name: 'Hammer drill', brand: { id: brand['id'] } });
     await settle();
@@ -666,8 +670,8 @@ describe('hook levels', () => {
       (await brands.list({ query: 'hilti' })).items.map((b) => (b as { id: string }).id),
       [brand['id']],
     );
-    assert.equal(await own.count('entity_search_own'), 1);
-    assert.equal(await shared.count('entity_search_shared'), 1);
+    assert.equal(await own.count('leyyo_entity_search_own'), 1);
+    assert.equal(await shared.count('leyyo_entity_search_shared'), 1);
     await products.remove(product['id'] as string);
     await brands.remove(brand['id'] as string);
     await settle();
@@ -700,7 +704,7 @@ describe('hook levels', () => {
 describe('without a broker', () => {
   test('[entity-t380] the relay hands the events to a feeder of the process', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    entities.hook(searchIndexHook(engine, { index: 'entity_search_local' }));
+    entities.hook(searchIndexHook(engine, { index: 'leyyo_entity_search_local' }));
     const local = EntityOutbox.create('relay-2')
       .configure({ handlers: [new EntitySearchFeeder()] })
       .attach();
@@ -735,7 +739,7 @@ describe('field rules of the caller', () => {
 
   test('[entity-t723] a search text finds a record only by the fields the caller may see', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    entities.hook(searchIndexHook(engine, { index: 'entity_search_rules' }));
+    entities.hook(searchIndexHook(engine, { index: 'leyyo_entity_search_rules' }));
     const local = EntityOutbox.create('relay-3')
       .configure({ handlers: [new EntitySearchFeeder()] })
       .attach();
@@ -790,7 +794,7 @@ describe('field rules of the caller', () => {
 
   test('[entity-t724] a record indexed before the field rules is found by such a caller after a reindex', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    entities.hook(searchIndexHook(engine, { index: 'entity_search_before' }));
+    entities.hook(searchIndexHook(engine, { index: 'leyyo_entity_search_before' }));
     const local = EntityOutbox.create('relay-4')
       .configure({ handlers: [new EntitySearchFeeder()] })
       .attach();
@@ -817,7 +821,7 @@ describe('field rules of the caller', () => {
 
   test('[entity-t988] a narrowed search that meets records without texts by field warns once per entity, naming repo.reindex()', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    entities.hook(searchIndexHook(engine, { index: 'entity_search_unparted' }));
+    entities.hook(searchIndexHook(engine, { index: 'leyyo_entity_search_unparted' }));
     const local = EntityOutbox.create('relay-unparted')
       .configure({ handlers: [new EntitySearchFeeder()] })
       .attach();
@@ -842,7 +846,7 @@ describe('field rules of the caller', () => {
     assert.equal(warned().length, 1, 'once per entity, not per search');
     testMatch.like(warned()[0]?.fields, {
       entity: getFqn(Employee),
-      index: 'entity_search_unparted',
+      index: 'leyyo_entity_search_unparted',
     });
     assert.ok(String(warned()[0]?.fields?.['fix']).includes('repo.reindex()'));
     assert.equal(await employees.reindex(), 1);
@@ -882,7 +886,7 @@ describe('field rules of the caller', () => {
 
   test('[entity-t974] the words of a text may stand in different fields the caller sees, never in a hidden one', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    entities.hook(searchIndexHook(engine, { index: 'entity_search_words' }));
+    entities.hook(searchIndexHook(engine, { index: 'leyyo_entity_search_words' }));
     const local = EntityOutbox.create('relay-5')
       .configure({ handlers: [new EntitySearchFeeder()] })
       .attach();
@@ -975,7 +979,7 @@ describe('relations of a search document', () => {
 describe('late events', () => {
   test('[entity-t382] a record-trashed that comes for a record the store holds live leaves it in search', async () => {
     const engine = await openEngine(SearchMemory.create().configure({}).attach());
-    entities.hook(searchIndexHook(engine, { index: 'entity_search_late' }));
+    entities.hook(searchIndexHook(engine, { index: 'leyyo_entity_search_late' }));
     const product = await products.insert({ name: 'Late anvil' });
     const id = product['id'] as string;
     await settle();

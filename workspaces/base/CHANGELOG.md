@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.172 (2027-01-01)
+
+The inbox and the search index of a package start with leyyo_: leyyo_notification_inbox, leyyo_entity_search
+
 ## 2.0.171 (2026-12-31)
 
 The outbox collection of the repositories is leyyo_broker_outbox
