@@ -21,11 +21,8 @@ import type {
   OutboxStore,
   OutboxTransaction,
 } from '@leyyo/outbox';
-import type { OutboxEvent } from '../outbox.ts';
+import { ENTITY_OUTBOX_COLLECTION, type OutboxEvent } from '../outbox.ts';
 import { FQN } from '../leyyo/namespace.ts';
-
-/** The collection of the outbox when the options name none, the one the repositories write to. */
-export const ENTITY_OUTBOX_COLLECTION = 'outbox';
 
 /**
  * How many due events a claim reads per event it may claim, at least `MIN_PAGE`: it skips the
@@ -73,7 +70,7 @@ export interface EntityOutboxStoreOptions {
   readonly outbox: string;
   /** The record store, by name; `main` when missing. */
   readonly store?: string;
-  /** The outbox collection of the repositories; `outbox` when missing. */
+  /** The outbox collection of the repositories; `leyyo_broker_outbox` when missing. */
   readonly collection?: string;
   /** Where the events the repositories wrote go. */
   readonly route: EntityOutboxRoute;

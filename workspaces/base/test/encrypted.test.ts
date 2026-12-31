@@ -636,9 +636,9 @@ describe('protecting stored clear values', () => {
 
   test('[entity-t912] each record changed leaves a system record-updated without fields; no hook runs', async () => {
     const id = await clear('Hal', { iban: 'TR-H' });
-    const before = new Set(store.docs('outbox').keys());
+    const before = new Set(store.docs('leyyo_broker_outbox').keys());
     assert.equal(await patients.encryptStored(), 1);
-    const events = [...store.docs('outbox').entries()]
+    const events = [...store.docs('leyyo_broker_outbox').entries()]
       .filter(([key]) => !before.has(key))
       .map(([, d]) => d.value as { topic: string; data: EntityEventData });
     testMatch.same(

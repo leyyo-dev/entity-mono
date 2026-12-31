@@ -139,7 +139,17 @@ useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['depots', 'vans', 'trips', 'routes', 'parcels', 'remarks', 'bays', 'crates', 'outbox'],
+    [
+      'depots',
+      'vans',
+      'trips',
+      'routes',
+      'parcels',
+      'remarks',
+      'bays',
+      'crates',
+      'leyyo_broker_outbox',
+    ],
     'numeric',
   );
   broker = BrokerMemory.create().configure({}).attach();

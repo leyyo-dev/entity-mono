@@ -250,7 +250,7 @@ describe('the erasure of a person', () => {
     entities.hook({ lifecycle: { hasValues: true } });
     await order('o1', 'c1');
     const dataOf = async (): Promise<EntityEventData[]> =>
-      (await recordStores.get().collection('outbox').find({ where: [] }))
+      (await recordStores.get().collection('leyyo_broker_outbox').find({ where: [] }))
         .map((r) => r.value['data'] as EntityEventData)
         .filter((d) => d.entity === 'test.erase.Order' && d.id === 'o1');
     assert.ok((await dataOf()).some((d) => d.values !== undefined));

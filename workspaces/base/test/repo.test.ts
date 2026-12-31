@@ -237,7 +237,7 @@ beforeAll(async () => {
       'brands',
       'products',
       'notes',
-      'outbox',
+      'leyyo_broker_outbox',
       'accounts',
       'orders',
       'snippets',

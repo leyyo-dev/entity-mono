@@ -65,7 +65,7 @@ async function settle(calls: readonly Promise<unknown>[]): Promise<[number, unkn
 useStoreRun();
 
 beforeAll(async () => {
-  closeStores = await openStores(['meters', 'valves', 'outbox'], 'plain');
+  closeStores = await openStores(['meters', 'valves', 'leyyo_broker_outbox'], 'plain');
   store = recordStores.get();
   entityContext.use({
     client: () => 'aqua-field',
@@ -114,7 +114,7 @@ describe('a write that is its record alone, on the store of the run', () => {
     assert.equal(stored.updatedAt, replaced.updatedAt);
     const [raw] = await storedOf('meters', 'm1');
     assert.equal(raw?.['_seal'], 'ok');
-    testMatch.same(await store.collection('outbox').find({ isConsistent: true }), []);
+    testMatch.same(await store.collection('leyyo_broker_outbox').find({ isConsistent: true }), []);
     await meters.remove('m1');
   }, 60_000);
 
@@ -238,7 +238,7 @@ describe('a write that is its record alone, on the store of the run', () => {
     assert.equal(stored['reading'], 3);
     assert.equal(stored._revision, 2);
     assert.equal((await meters.get('m6'))['label'], 'Depot');
-    testMatch.same(await store.collection('outbox').find({ isConsistent: true }), []);
+    testMatch.same(await store.collection('leyyo_broker_outbox').find({ isConsistent: true }), []);
     await meters.remove('m5');
     await meters.remove('m6');
   }, 60_000);

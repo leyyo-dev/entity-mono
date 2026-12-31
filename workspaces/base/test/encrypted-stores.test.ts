@@ -52,7 +52,7 @@ beforeAll(async () => {
   });
   dataProtection.attachMemory();
   await keyRing.refresh();
-  closeStores = await openStores(['accounts', 'outbox'], 'encrypted');
+  closeStores = await openStores(['accounts', 'leyyo_broker_outbox'], 'encrypted');
   entityContext.use({ user: () => 'teller-7', isolation: { tenant: () => 'kadikoy' } });
   accounts = repoOf(Account, { collection: 'accounts', cache: 'main', ids: 'given' });
   await applySchema();

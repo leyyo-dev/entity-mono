@@ -1430,7 +1430,7 @@ leyyo run entity.schema --store main  # only that record store (repeatable)
   country in the brand's ref; entity-t884); one per related id the workers look owners
   up by (`brand.id`); and for an entity with soft delete one for the purge (`purgeTrash`:
   `updatedAt`, `id`, across isolations, partial on the records marked deleted).
-- The outbox (`outbox`) by time; a collection shared by several entities appears once. There is
+- The outbox (`leyyo_broker_outbox`) by time; a collection shared by several entities appears once. There is
   no collection of trash records (until 2026-12-23 `trashes`, which may be dropped).
 - An ordinary index holds the whole value, and databases limit it (about 2.7 KB in a B-tree of
   PostgreSQL): a longer value of a filterable or sortable field refuses the write. Bound such a text

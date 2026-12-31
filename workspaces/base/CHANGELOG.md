@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.171 (2026-12-31)
+
+The outbox collection of the repositories is leyyo_broker_outbox
+
 ## 2.0.170 (2026-12-31)
 
 Cache clears an outage lost are done again on their own once the cache is back, and at the shutdown

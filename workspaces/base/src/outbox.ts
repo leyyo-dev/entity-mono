@@ -27,6 +27,13 @@ export const ENTITY_TOPICS = Object.freeze({
   filesChanged: 'entity.files-changed',
 });
 
+/**
+ * The collection the events of the repositories wait in when `outboxCollection` names none. Not
+ * `leyyo_outbox`: that is the table of `@leyyo/outbox`, of another shape, and an application may
+ * have both.
+ */
+export const ENTITY_OUTBOX_COLLECTION = 'leyyo_broker_outbox';
+
 /** An event of the lifecycle of a record: every `EntityEvent` but `ref-changed`. */
 export type LifecycleEvent = Exclude<EntityEvent, 'ref-changed'>;
 

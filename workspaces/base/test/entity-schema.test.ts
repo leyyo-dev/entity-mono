@@ -153,8 +153,8 @@ beforeAll(async () => {
   entityContext.use({ user: () => 'u1', isolation: { tenant: () => 't1' } });
   // An application that sends events: a relay on the outbox of each store (EntityOutbox.attach()
   // says so); without one, and without a writer of events, no outbox is planned (entity-t1042).
-  entitySchema.useOutbox('main', 'outbox');
-  entitySchema.useOutbox('archive', 'outbox');
+  entitySchema.useOutbox('main', 'leyyo_broker_outbox');
+  entitySchema.useOutbox('archive', 'leyyo_broker_outbox');
   repo(Country, 'countries');
   brands = repo(Brand, 'brands');
   repo(Product, 'products');
@@ -183,21 +183,24 @@ describe('the plan', () => {
       plan.map((c) => `${c.store}/${c.collection}`),
       [
         'main/countries',
-        'main/outbox',
+        'main/leyyo_broker_outbox',
         'main/brands',
         'main/products',
         `main/${LONG}`,
         'archive/notes',
-        'archive/outbox',
+        'archive/leyyo_broker_outbox',
       ],
     );
     // No collection of trash records: the purge pages the marked records themselves.
     assert.equal(planned(plan, 'main', 'trashes'), undefined);
     assert.equal(planned(plan, 'archive', 'trashes'), undefined);
-    assert.equal(planned(plan, 'main', 'outbox')?.entities.length, 4);
-    testMatch.same(planned(plan, 'main', 'outbox')?.indexes, [
-      { name: 'ix_outbox_created_at_revision_seq', fields: ['createdAt', 'revision', 'seq'] },
-      { name: 'ix_outbox_key_revision_seq', fields: ['key', 'revision', 'seq'] },
+    assert.equal(planned(plan, 'main', 'leyyo_broker_outbox')?.entities.length, 4);
+    testMatch.same(planned(plan, 'main', 'leyyo_broker_outbox')?.indexes, [
+      {
+        name: 'ix_leyyo_broker_outbox_created_at_revision_seq',
+        fields: ['createdAt', 'revision', 'seq'],
+      },
+      { name: 'ix_leyyo_broker_outbox_key_revision_seq', fields: ['key', 'revision', 'seq'] },
     ]);
   });
 
@@ -278,7 +281,7 @@ describe('the plan', () => {
   test('[entity-t144] stores limit the plan', () => {
     testMatch.same(
       entitySchema.plan({ stores: ['archive'] }).map((c) => c.collection),
-      ['notes', 'outbox'],
+      ['notes', 'leyyo_broker_outbox'],
     );
     testMatch.same(entitySchema.plan({ stores: ['none'] }), []);
   });
@@ -327,7 +330,7 @@ describe('the task', () => {
     assert.ok(!out.includes('archive'));
     testMatch.same(
       [...main.native.keys()],
-      testMatch.someOf(['countries', 'outbox', 'brands', 'products', LONG]),
+      testMatch.someOf(['countries', 'leyyo_broker_outbox', 'brands', 'products', LONG]),
     );
     testMatch.same([...main.uniques('brands').keys()], ['ux_brands_tenant_id_code']);
     assert.equal(archive.native.has('notes'), false);
@@ -450,8 +453,8 @@ describe('apply', () => {
     assert.deepEqual(events, [...plan.map((p) => p.collection), ...names]);
     // One fails: the others are made, and the error says which one is not.
     entitySchema.$testReset();
-    entitySchema.useOutbox('main', 'outbox');
-    entitySchema.useOutbox('archive', 'outbox');
+    entitySchema.useOutbox('main', 'leyyo_broker_outbox');
+    entitySchema.useOutbox('archive', 'leyyo_broker_outbox');
     isBroken = true;
     events.length = 0;
     const error = await testTool.rejectionOf(entitySchema.apply(main1));
@@ -538,7 +541,7 @@ describe('list paths', () => {
       { name: 'ix_notes_auth_deny_tokens', fields: ['_auth.denyTokens'], isList: true },
     ]);
     assert.equal(
-      planned(plan, 'main', 'outbox')?.indexes.some((i) => i.isList === true),
+      planned(plan, 'main', 'leyyo_broker_outbox')?.indexes.some((i) => i.isList === true),
       false,
     );
     assert.match(

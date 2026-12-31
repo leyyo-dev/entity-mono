@@ -136,7 +136,7 @@ const door = (data: EntityDocument): EntityDocument => ({ extensions: { doorEng:
 const idOf = (doc: EntityDocument): string => doc['id'] as string;
 
 beforeAll(async () => {
-  closeStores = await openStores(['parts', 'ratings', 'zones', 'outbox'], 'parts');
+  closeStores = await openStores(['parts', 'ratings', 'zones', 'leyyo_broker_outbox'], 'parts');
   entityContext.use({ user: () => 'u1', isolation: { tenant: () => tenant } });
   zones = repoOf(Zone, { collection: 'zones', ids: 'given' });
   ratings = repoOf(Rating, { collection: 'ratings' });

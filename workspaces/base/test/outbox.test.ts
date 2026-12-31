@@ -102,7 +102,7 @@ let broker: BrokerMemory;
 async function waiting(): Promise<OutboxEvent[]> {
   const records = await recordStores
     .get()
-    .collection('outbox')
+    .collection('leyyo_broker_outbox')
     .find({
       orderBy: [
         { path: 'createdAt', direction: 'asc' },
@@ -127,7 +127,7 @@ function relayOf(options: EntityOutboxOptions): Outbox {
 }
 
 async function clear(): Promise<void> {
-  const col = recordStores.get().collection('outbox');
+  const col = recordStores.get().collection('leyyo_broker_outbox');
   for (const e of await waiting()) {
     await col.remove(e.id);
   }
@@ -536,7 +536,7 @@ describe('relay without a broker', () => {
 
   test('[entity-t224] an event another relay claimed waits with the later ones of its record until the claim ends', async () => {
     await clear();
-    const col = recordStores.get().collection('outbox');
+    const col = recordStores.get().collection('leyyo_broker_outbox');
     const now = Date.now();
     const event = (id: string, at: number, revision: number): OutboxEvent => ({
       id,

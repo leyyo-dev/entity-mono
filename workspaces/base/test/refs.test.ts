@@ -85,7 +85,10 @@ async function settle(): Promise<void> {
 useStoreRun();
 
 beforeAll(async () => {
-  closeStores = await openStores(['sales', 'baskets', 'basket_items', 'outbox'], 'refs');
+  closeStores = await openStores(
+    ['sales', 'baskets', 'basket_items', 'leyyo_broker_outbox'],
+    'refs',
+  );
   col = recordStores.get().collection('sales');
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();

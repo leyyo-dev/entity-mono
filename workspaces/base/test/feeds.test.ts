@@ -143,7 +143,10 @@ async function stored(tenant: string, id: string, doc: EntityDocument): Promise<
 useStoreRun();
 
 beforeAll(async () => {
-  closeStores = await openStores(['countries', 'brands', 'products', 'items', 'outbox'], 'feeds');
+  closeStores = await openStores(
+    ['countries', 'brands', 'products', 'items', 'leyyo_broker_outbox'],
+    'feeds',
+  );
   entityContext.use({
     user: () => 'u-1',
     isolation: { tenant: () => 't1' },

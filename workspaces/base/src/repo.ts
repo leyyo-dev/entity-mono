@@ -155,6 +155,7 @@ import { entityFiles } from './file-relations.ts';
 import { polymorphicParents } from './polymorphic-parents.ts';
 import type { EntityEvent } from './entity-event.ts';
 import {
+  ENTITY_OUTBOX_COLLECTION,
   ENTITY_TOPICS,
   type EntityEventData,
   type FileChange,
@@ -255,7 +256,7 @@ export interface RepoOptions {
   readonly store?: string;
   /** The collection of the records. */
   readonly collection: string;
-  /** The collection of outbox events; `outbox` when missing (`EntityOutbox` of `@leyyo/entity/outbox` reads it). */
+  /** The collection of outbox events; `leyyo_broker_outbox` when missing (`EntityOutbox` of `@leyyo/entity/outbox` reads it). */
   readonly outboxCollection?: string;
   /** The cache connection, by name; no cache when missing. */
   readonly cache?: string;
@@ -855,7 +856,7 @@ export abstract class Repo<
     return {
       store: o.store ?? RECORD_DEFAULT_NAME,
       collection: o.collection,
-      outboxCollection: o.outboxCollection ?? 'outbox',
+      outboxCollection: o.outboxCollection ?? ENTITY_OUTBOX_COLLECTION,
     };
   }
 
@@ -6843,7 +6844,7 @@ export abstract class Repo<
   }
 
   private _outboxCollection(): StoreCollection {
-    return this._store().collection(this._options.outboxCollection ?? 'outbox');
+    return this._store().collection(this._options.outboxCollection ?? ENTITY_OUTBOX_COLLECTION);
   }
 
   /**
@@ -6864,7 +6865,7 @@ export abstract class Repo<
     if (store === this._outboxStore) {
       return;
     }
-    const collection = this._options.outboxCollection ?? 'outbox';
+    const collection = this._options.outboxCollection ?? ENTITY_OUTBOX_COLLECTION;
     const state = await store.collection(collection).inspect();
     const hasRelay = entitySchema.hasOutbox(store.name, collection);
     if (state === undefined || state.hasCollection) {

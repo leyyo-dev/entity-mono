@@ -176,7 +176,7 @@ beforeAll(async () => {
   // A reader of the lifecycle events, as an application attaches one: without it no write
   // leaves one (prd.11).
   entities.hook({ lifecycle: {} });
-  closeStores = await openStores(['tickets', 'outbox', 'hook_marks'], 'hooks');
+  closeStores = await openStores(['tickets', 'leyyo_broker_outbox', 'hook_marks'], 'hooks');
   entityContext.use({ user: () => 'u1' });
   tickets = new TicketRepo();
   await applySchema();
@@ -201,7 +201,10 @@ afterAll(async () => {
 
 /** The lifecycle events of a record in the outbox. */
 async function eventsOf(id: string): Promise<string[]> {
-  const records = await recordStores.get().collection('outbox').find({ isConsistent: true });
+  const records = await recordStores
+    .get()
+    .collection('leyyo_broker_outbox')
+    .find({ isConsistent: true });
   return records
     .map((r) => r.value)
     .filter((v) => (v['data'] as EntityDocument | undefined)?.['id'] === id)

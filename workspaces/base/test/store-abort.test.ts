@@ -199,7 +199,7 @@ function abortingAfterWork(aborts: number, abort: () => BaseError): { readonly c
 
 /** The events waiting in the outbox for a topic. */
 async function waiting(topic: string): Promise<OutboxEvent[]> {
-  const records = await store.collection('outbox').find({ isConsistent: true });
+  const records = await store.collection('leyyo_broker_outbox').find({ isConsistent: true });
   return records.map((r) => r.value as unknown as OutboxEvent).filter((e) => e.topic === topic);
 }
 
@@ -214,7 +214,10 @@ async function rejectionOf(call: Promise<unknown>): Promise<unknown> {
 useStoreRun();
 
 beforeAll(async () => {
-  closeStores = await openStores(['seats', 'seat_locks', 'tickets', 'outbox'], 'abort');
+  closeStores = await openStores(
+    ['seats', 'seat_locks', 'tickets', 'leyyo_broker_outbox'],
+    'abort',
+  );
   store = recordStores.get();
   entityContext.use({ client: () => 'box-office', user: () => 'amara-okafor' });
   seats = repoOf(Seat, { collection: 'seats', ids: 'given' });

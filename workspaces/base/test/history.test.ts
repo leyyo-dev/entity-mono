@@ -144,7 +144,7 @@ let lockers: Repo;
 async function waiting(): Promise<OutboxEvent[]> {
   const records = await recordStores
     .get()
-    .collection('outbox')
+    .collection('leyyo_broker_outbox')
     .find({
       orderBy: [
         { path: 'createdAt', direction: 'asc' },
@@ -157,7 +157,7 @@ async function waiting(): Promise<OutboxEvent[]> {
 }
 
 async function clear(): Promise<void> {
-  const col = recordStores.get().collection('outbox');
+  const col = recordStores.get().collection('leyyo_broker_outbox');
   for (const e of await waiting()) {
     await col.remove(e.id);
   }

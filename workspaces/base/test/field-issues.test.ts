@@ -92,7 +92,7 @@ const itemsOf = (e: unknown): { path: unknown; name: string }[] => {
 useStoreRun();
 
 beforeAll(async () => {
-  closeStores = await openStores(['baskets', 'outbox'], 'issues');
+  closeStores = await openStores(['baskets', 'leyyo_broker_outbox'], 'issues');
   entityContext.use({ user: () => 'u1' });
   baskets = new BasketRepo();
 }, SETUP_TIMEOUT_MS);

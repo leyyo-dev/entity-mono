@@ -133,7 +133,16 @@ useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['brands', 'bikes', 'rentals', 'tours', 'inspections', 'slots', 'bookings', 'outbox'],
+    [
+      'brands',
+      'bikes',
+      'rentals',
+      'tours',
+      'inspections',
+      'slots',
+      'bookings',
+      'leyyo_broker_outbox',
+    ],
     'restrict',
   );
   entityContext.use({ isolation: { tenant: () => tenant } });

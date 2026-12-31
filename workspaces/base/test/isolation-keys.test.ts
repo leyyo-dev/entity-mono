@@ -115,22 +115,22 @@ describe('keys that start with the isolation (hasIsolationKeys)', () => {
 
   test('[entity-t182] the outbox events start with the isolation; the relay finds them', async () => {
     // The lifecycle events of the earlier writes go first.
-    for (const key of keysOf('outbox')) {
-      await store.collection('outbox').remove(key);
+    for (const key of keysOf('leyyo_broker_outbox')) {
+      await store.collection('leyyo_broker_outbox').remove(key);
     }
     const item = await items.insert({ code: 'B' });
     await items.trash(item['id'] as number);
     // Its record-created and its record-trashed.
-    const events = keysOf('outbox');
+    const events = keysOf('leyyo_broker_outbox');
     assert.equal(events.length, 2);
     for (const key of events) {
       assert.match(key, /^t1::eu::[0-9a-f-]{36}$/);
-      const id = (store.docs('outbox').get(key)?.value as unknown as OutboxEvent).id;
+      const id = (store.docs('leyyo_broker_outbox').get(key)?.value as unknown as OutboxEvent).id;
       assert.equal(key, `t1::eu::${id}`);
     }
     const country = await countries.get((await countries.findBy('code', 'TR'))?.['id'] as string);
     await countries.trash(country['id'] as string);
-    assert.equal(keysOf('outbox').filter((k) => k.startsWith('_::')).length, 1);
+    assert.equal(keysOf('leyyo_broker_outbox').filter((k) => k.startsWith('_::')).length, 1);
     const seen: string[] = [];
     const handler: OutboxHandler = {
       handle: (topic) => {
@@ -146,7 +146,7 @@ describe('keys that start with the isolation (hasIsolationKeys)', () => {
     assert.equal(await relay.runOnce(), 3);
     await drainOutbox(relay);
     assert.equal(seen.length, 3);
-    testMatch.same(keysOf('outbox'), []);
+    testMatch.same(keysOf('leyyo_broker_outbox'), []);
   });
 
   test('[entity-t183] another isolation gets keys of its own', async () => {

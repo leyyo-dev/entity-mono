@@ -60,7 +60,7 @@ const ownerOf = (id: string): { urn: string; id: string } => ({ urn: 'test.files
 useStoreRun();
 
 beforeAll(async () => {
-  close = await openStores(['bikes', 'outbox'], 'files');
+  close = await openStores(['bikes', 'leyyo_broker_outbox'], 'files');
   entityContext.use({ user: () => 'u-1', isolation: { tenant: () => 't1' } });
   hook = FileHookMemory.create().attach();
   bikes = new BikeRepo();

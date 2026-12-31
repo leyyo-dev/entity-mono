@@ -105,7 +105,7 @@ async function refusalOf(call: Promise<unknown>): Promise<DeveloperError> {
 
 /** The topics waiting in the outbox. */
 async function waiting(): Promise<string[]> {
-  const records = await store.collection('outbox').find({ isConsistent: true });
+  const records = await store.collection('leyyo_broker_outbox').find({ isConsistent: true });
   return records.map((r) => (r.value as unknown as OutboxEvent).topic).sort();
 }
 
@@ -143,7 +143,7 @@ describe('an event only a call brings, on a store without an outbox collection',
       topic,
       store: 'main',
       driver: store.tech,
-      collection: 'outbox',
+      collection: 'leyyo_broker_outbox',
       hasRelay: false,
     });
     assert.ok(updated.message.includes(topic));
@@ -182,7 +182,7 @@ describe('an event only a call brings, on a store without an outbox collection',
     await parcels.insert({ id: 'p4', place: 'depot', receiver: 'r-2' });
     const topic = 'velo.courier.parcel-moved';
     // What EntityOutbox.attach() tells the schema.
-    entitySchema.useOutbox('main', 'outbox');
+    entitySchema.useOutbox('main', 'leyyo_broker_outbox');
     const waitingStep = await refusalOf(
       parcels.update('p4', { place: 'van' }, { events: [{ topic, data: { id: 'p4' } }] }),
     );

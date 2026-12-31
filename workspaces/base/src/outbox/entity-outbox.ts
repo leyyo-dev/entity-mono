@@ -2,9 +2,9 @@ import { DeveloperError } from '@leyyo/core';
 import type { BrokerBase } from '@leyyo/broker';
 import { RECORD_DEFAULT_NAME } from '@leyyo/record';
 import { outboxes, outboxTargets, type Outbox, type OutboxAttachOptions } from '@leyyo/outbox';
-import type { OutboxHandler } from '../outbox.ts';
+import { ENTITY_OUTBOX_COLLECTION, type OutboxHandler } from '../outbox.ts';
 import { entitySchema } from '../entity-schema.ts';
-import { EntityOutboxStore, ENTITY_OUTBOX_COLLECTION } from './entity-outbox-store.ts';
+import { EntityOutboxStore } from './entity-outbox-store.ts';
 import { EntityOutboxTarget } from './entity-outbox-target.ts';
 
 /** The name of the outbox of the repositories when `create` is given none. */
@@ -14,7 +14,7 @@ export const ENTITY_OUTBOX_NAME = 'main';
 export interface EntityOutboxOptions extends Omit<OutboxAttachOptions, 'memory'> {
   /** The record store of the outbox collection; `main` when missing. */
   readonly store?: string;
-  /** The outbox collection of the repositories (`outboxCollection`); `outbox` when missing. */
+  /** The outbox collection of the repositories (`outboxCollection`); `leyyo_broker_outbox` when missing. */
   readonly collection?: string;
   /**
    * The broker to publish to: its name in `brokers` of `@leyyo/broker` (loaded with the first

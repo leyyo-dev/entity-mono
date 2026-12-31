@@ -259,7 +259,10 @@ async function openEngine(engine: SearchBase): Promise<SearchBase> {
 useStoreRun();
 
 beforeAll(async () => {
-  closeStores = await openStores(['brands', 'products', 'tags', 'outbox', 'members'], 'search');
+  closeStores = await openStores(
+    ['brands', 'products', 'tags', 'leyyo_broker_outbox', 'members'],
+    'search',
+  );
   broker = BrokerMemory.create().configure({}).attach();
   await broker.connect();
   entityContext.use({ user: () => 'u-1', isolation: { tenant: () => tenant } });

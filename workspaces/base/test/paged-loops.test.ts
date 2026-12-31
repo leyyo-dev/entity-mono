@@ -42,7 +42,7 @@ let closeStores: () => Promise<void>;
 useStoreRun();
 
 beforeAll(async () => {
-  closeStores = await openStores(['docks', 'outbox'], 'paged');
+  closeStores = await openStores(['docks', 'leyyo_broker_outbox'], 'paged');
   entityContext.use({
     client: () => 'velo-ops',
     user: () => 'arjun-mehta',

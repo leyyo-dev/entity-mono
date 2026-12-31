@@ -214,7 +214,7 @@ useStoreRun();
 
 beforeAll(async () => {
   closeStores = await openStores(
-    ['countries', 'brands', 'tags', 'products', 'notes', 'zones', 'outbox'],
+    ['countries', 'brands', 'tags', 'products', 'notes', 'zones', 'leyyo_broker_outbox'],
     'relations',
   );
   entityContext.use({
@@ -916,7 +916,7 @@ describe('the shared lookup cache and lookup events', () => {
       .configure({ handlers: [{ handle: () => Promise.resolve() }] })
       .attach();
     await drainOutbox(relay);
-    const outbox = recordStores.get('main').collection('outbox');
+    const outbox = recordStores.get('main').collection('leyyo_broker_outbox');
     const lookupEvents = async (): Promise<OutboxEvent[]> => {
       const records = await outbox.find({ isConsistent: true });
       const events = records
@@ -1136,7 +1136,7 @@ describe('the shared lookup cache and lookup events', () => {
       .attach();
     try {
       await drainOutbox(relay);
-      const outbox = recordStores.get('main').collection('outbox');
+      const outbox = recordStores.get('main').collection('leyyo_broker_outbox');
       const changed = async (topic: string): Promise<unknown[]> => {
         const records = await outbox.find({ isConsistent: true });
         const ids = records

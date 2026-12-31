@@ -64,7 +64,7 @@ let cities: Repo;
 /** Writes what waits, as the stop does, and takes the events of the outbox. */
 async function events(): Promise<OutboxEvent[]> {
   await new EntityReadHost().drain();
-  const col = store.collection('outbox');
+  const col = store.collection('leyyo_broker_outbox');
   const found = await col.find({ isConsistent: true });
   for (const r of found) {
     await col.remove(r.key);
@@ -78,7 +78,7 @@ async function reads(): Promise<EntityRead[]> {
 
 /** Makes the outbox refuse its writes until it is restored. */
 function outboxDown(): { mockRestore(): void } {
-  const outbox = store.collection('outbox');
+  const outbox = store.collection('leyyo_broker_outbox');
   return vi
     .spyOn(Object.getPrototypeOf(outbox) as typeof outbox, 'insert')
     .mockRejectedValue(new Error('down'));
@@ -178,7 +178,7 @@ describe('reads of records', () => {
     });
     entities.hook({ reads: {} });
     await Promise.all(['r1', 'r2', 'r3'].map((id) => riders.get(id)));
-    const outbox = store.collection('outbox');
+    const outbox = store.collection('leyyo_broker_outbox');
     assert.equal((await outbox.find({ isConsistent: true })).length, 0);
     await vi.advanceTimersByTimeAsync(1_000);
     const found = await outbox.find({ isConsistent: true });
@@ -188,7 +188,7 @@ describe('reads of records', () => {
 
   test('[entity-t1193] a store that takes no write fails no read, and the reads are written once it does', async () => {
     entities.hook({ reads: {} });
-    const outbox = store.collection('outbox');
+    const outbox = store.collection('leyyo_broker_outbox');
     const insert = vi
       .spyOn(Object.getPrototypeOf(outbox) as typeof outbox, 'insert')
       .mockRejectedValue(new Error('down'));

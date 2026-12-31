@@ -2,9 +2,9 @@
 // application that sends the events imports it, so `@leyyo/outbox` stays an optional peer.
 import '../leyyo/guard.ts';
 
+export { ENTITY_OUTBOX_COLLECTION } from '../outbox.ts';
 export { ENTITY_OUTBOX_NAME, EntityOutbox, type EntityOutboxOptions } from './entity-outbox.ts';
 export {
-  ENTITY_OUTBOX_COLLECTION,
   EntityOutboxStore,
   type EntityOutboxRoute,
   type EntityOutboxStoreOptions,

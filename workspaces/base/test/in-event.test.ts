@@ -61,7 +61,7 @@ let bikes: Repo;
 let quiets: Repo;
 
 async function waiting(): Promise<OutboxEvent[]> {
-  const records = await store.collection('outbox').find({ isConsistent: true });
+  const records = await store.collection('leyyo_broker_outbox').find({ isConsistent: true });
   return records
     .map((r) => r.value as unknown as OutboxEvent)
     .sort((a, b) => a.revision - b.revision || a.seq - b.seq);
@@ -76,7 +76,7 @@ async function eventOf(event: LifecycleEvent): Promise<EntityEventData> {
 }
 
 async function clear(): Promise<void> {
-  const col = store.collection('outbox');
+  const col = store.collection('leyyo_broker_outbox');
   for (const r of await col.find({ isConsistent: true })) {
     await col.remove(r.key);
   }

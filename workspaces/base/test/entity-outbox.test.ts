@@ -76,7 +76,7 @@ afterEach(async () => {
   // Forgets the outboxes and the targets they defined.
   outboxes.$testReset();
   outboxTargets.$testReset();
-  const col = recordStores.get().collection('outbox');
+  const col = recordStores.get().collection('leyyo_broker_outbox');
   for (const r of await col.find({ isConsistent: true })) {
     await col.remove(r.key);
   }
@@ -121,7 +121,7 @@ const written = (id: string, key: string, revision: number, at: number): OutboxE
 
 /** Writes events straight into the outbox collection, as other pods would have. */
 async function put(...events: OutboxEvent[]): Promise<void> {
-  const col = recordStores.get().collection('outbox');
+  const col = recordStores.get().collection('leyyo_broker_outbox');
   for (const e of events) {
     await col.insert(e.id, e as unknown as Record<string, unknown>);
   }
@@ -209,7 +209,7 @@ describe('order', () => {
     // The other relay died: its claim ends, and both of its record go, in order.
     await recordStores
       .get()
-      .collection('outbox')
+      .collection('leyyo_broker_outbox')
       .patch('c-1', { set: { claimedUntil: new Date(now - 1).toISOString() } });
     await drainOutbox(outbox);
     testMatch.same(got, ['d-1', 'c-1', 'c-2']);
@@ -248,7 +248,7 @@ describe('order', () => {
     testMatch.same(await outbox.stats(), { backlog: 2, parked: 1 });
     // An operator sends it again by removing its parkedAt.
     isPoisoned = false;
-    const col = recordStores.get().collection('outbox');
+    const col = recordStores.get().collection('leyyo_broker_outbox');
     const [parked] = await col.find({
       where: [{ path: 'parkedAt', op: 'not-undefined' }],
       isConsistent: true,
@@ -271,7 +271,10 @@ describe('targets', () => {
       asl.setCorrelationId('req-42');
       await receipts.insert({ id: 'b-1', status: 'draft' });
     });
-    const [stored] = await recordStores.get().collection('outbox').find({ isConsistent: true });
+    const [stored] = await recordStores
+      .get()
+      .collection('leyyo_broker_outbox')
+      .find({ isConsistent: true });
     const event = stored?.value as unknown as OutboxEvent;
     const received: BrokerMessage<EntityEventData>[] = [];
     await broker.subscribe<EntityEventData>({
@@ -298,7 +301,7 @@ describe('targets', () => {
   test('[entity-t1015] to handlers: each gets the id of the event, the one a broker gets as the header, and the same one when the event is tried again', async () => {
     const vouchers = repoOf(Voucher, { collection: 'vouchers', ids: 'given' });
     await vouchers.insert({ id: 'v-1', status: 'draft' });
-    const col = recordStores.get().collection('outbox');
+    const col = recordStores.get().collection('leyyo_broker_outbox');
     const [stored] = await col.find({ isConsistent: true });
     const event = stored?.value as unknown as OutboxEvent;
     const got: (string | undefined)[] = [];
@@ -377,7 +380,7 @@ describe('targets', () => {
     for (let round = 0; round < 3; round++) {
       await drainOutbox(outbox);
       // Its wait ended: the next round sends it again.
-      const col = recordStores.get().collection('outbox');
+      const col = recordStores.get().collection('leyyo_broker_outbox');
       if ((await col.get('e-1')) !== undefined) {
         await col.patch('e-1', { unset: ['retryAt'] });
       }
@@ -482,7 +485,7 @@ describe('targets', () => {
 
   test('[entity-t1135] a claim passes a long tail behind a parked event and reaches the other records', async () => {
     const at = Date.now() - 100_000;
-    const col = recordStores.get().collection('outbox');
+    const col = recordStores.get().collection('leyyo_broker_outbox');
     const parked = written('p-0', 'stuck', 1, at);
     await col.insert('p-0', { ...parked, parkedAt: new Date(at).toISOString() });
     await put(
@@ -494,7 +497,7 @@ describe('targets', () => {
     );
     const store = new EntityOutboxStore({
       outbox: 'tail',
-      collection: 'outbox',
+      collection: 'leyyo_broker_outbox',
       route: { target: 'fake', connection: 'main' },
     });
     testMatch.same(
@@ -512,7 +515,7 @@ describe('targets', () => {
     );
     const store = new EntityOutboxStore({
       outbox: 'unpark',
-      collection: 'outbox',
+      collection: 'leyyo_broker_outbox',
       route: { target: 'entity:unpark', connection: 'main' },
     });
     await store.write(undefined, [
@@ -555,7 +558,7 @@ describe('targets', () => {
     const at = Date.now() - 100_000;
     const store = new EntityOutboxStore({
       outbox: 'closed',
-      collection: 'outbox',
+      collection: 'leyyo_broker_outbox',
       route: { target: 'entity:closed', connection: 'main' },
     });
     const to = (id: string, target: string, connection: string, orderKey?: string) => ({
@@ -633,7 +636,7 @@ describe('targets', () => {
     );
     const outbox = setup.attach();
     assert.equal(outbox.name, 'second');
-    assert.equal(outbox.storeName, 'entity:main/outbox');
+    assert.equal(outbox.storeName, 'entity:main/leyyo_broker_outbox');
     assert.ok(outboxTargets.has('entity:second'));
   });
 

@@ -88,7 +88,7 @@ export interface EntitySchemaOptions {
  *   per related id the workers look records up by (`brand.id`), and for an entity with soft
  *   delete one for the purge (`updatedAt`, `id`, partial on the records marked deleted).
  *   Collections shared by several entities appear once.
- * - The outbox collection (`outbox`) by time and by record key, only where something writes events
+ * - The outbox collection (`leyyo_broker_outbox`) by time and by record key, only where something writes events
  *   by what is declared and attached when the plan is made: a repository whose writes may leave an
  *   event (`repo.hasEvents`), or an outbox relay attached to the collection (`useOutbox`,
  *   `EntityOutbox.attach()` calls it). An application without any of them gets no outbox.

@@ -590,7 +590,7 @@ the two, and publishes events for writes that rolled back.
 directly. A few small community libraries exist; most teams write a table, a poller and a
 publisher by hand, or run Debezium as infrastructure.
 
-**What Leyyo offers.** Entity events are written to the `outbox` collection in the record's
+**What Leyyo offers.** Entity events are written to the `leyyo_broker_outbox` collection in the record's
 transaction; the relay of the outbox publishes them in order and deletes them. Every pod may run a relay:
 claims under CAS keep one sender per event and the order per record.
 

@@ -116,14 +116,14 @@ let nextId = 0;
 
 /** The events waiting in the outbox, in the order written. */
 async function waiting(): Promise<OutboxEvent[]> {
-  const records = await store.collection('outbox').find({ isConsistent: true });
+  const records = await store.collection('leyyo_broker_outbox').find({ isConsistent: true });
   return records
     .map((r) => r.value as unknown as OutboxEvent)
     .sort((a, b) => a.revision - b.revision || a.seq - b.seq);
 }
 
 async function clear(): Promise<void> {
-  const col = store.collection('outbox');
+  const col = store.collection('leyyo_broker_outbox');
   for (const r of await col.find({ isConsistent: true })) {
     await col.remove(r.key);
   }
@@ -455,7 +455,7 @@ describe('the schema step', () => {
   test('[entity-t1042] plans no outbox for repositories nothing reads the events of; a reader, a feed or an attached relay brings it', async () => {
     const collections = (): string[] => entitySchema.plan().map((c) => c.collection);
     const entitiesOf = (): readonly string[] | undefined =>
-      entitySchema.plan().find((c) => c.collection === 'outbox')?.entities;
+      entitySchema.plan().find((c) => c.collection === 'leyyo_broker_outbox')?.entities;
     // Derived readers: the shelf (cascade), the club (rollup) and the league (the job of its rollup).
     testMatch.same(entitiesOf(), ['test.inert.Shelf', 'test.inert.League', 'test.inert.Club']);
     repositories.$testReset();
@@ -474,9 +474,12 @@ describe('the schema step', () => {
       testMatch.same(
         entitySchema
           .plan()
-          .find((c) => c.collection === 'outbox')
+          .find((c) => c.collection === 'leyyo_broker_outbox')
           ?.indexes.map((i) => i.name),
-        ['ix_outbox_created_at_revision_seq', 'ix_outbox_key_revision_seq'],
+        [
+          'ix_leyyo_broker_outbox_created_at_revision_seq',
+          'ix_leyyo_broker_outbox_key_revision_seq',
+        ],
       );
     } finally {
       repositories.$testReset();

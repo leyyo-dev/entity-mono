@@ -92,7 +92,10 @@ const nextId = (prefix: string): string => `${prefix}-${String(++sequence)}`;
  * and the records of one millisecond follow their ids, which the tests number.
  */
 async function orderEvents(): Promise<string[]> {
-  const records = await recordStores.get().collection('outbox').find({ isConsistent: true });
+  const records = await recordStores
+    .get()
+    .collection('leyyo_broker_outbox')
+    .find({ isConsistent: true });
   const idOf = (e: OutboxEvent): string => (e.data as EntityEventData).id;
   const events: EntityEvent[] = ['record-created', 'record-updated'];
   return records
@@ -112,7 +115,7 @@ async function orderEvents(): Promise<string[]> {
 }
 
 async function clearOutbox(): Promise<void> {
-  const col = recordStores.get().collection('outbox');
+  const col = recordStores.get().collection('leyyo_broker_outbox');
   for (const r of await col.find({ isConsistent: true })) {
     await col.remove(r.key);
   }

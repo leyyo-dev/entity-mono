@@ -110,7 +110,7 @@ let store: MemoryRecordStore;
 
 /** The deliveries waiting in the outbox. */
 const waiting = async (): Promise<NotificationDelivery[]> =>
-  (await recordStores.get().collection('outbox').find({ isConsistent: true }))
+  (await recordStores.get().collection('leyyo_broker_outbox').find({ isConsistent: true }))
     .map((r) => r.value as unknown as OutboxEvent)
     .filter((e) => e.topic === NOTIFICATION_TOPIC)
     .map((e) => e.data as unknown as NotificationDelivery);
@@ -128,7 +128,7 @@ afterEach(() => {
   notifier.$testReset();
   outboxes.$testReset();
   outboxTargets.$testReset();
-  for (const name of ['outbox', 'orders', 'notification_inbox']) {
+  for (const name of ['leyyo_broker_outbox', 'orders', 'notification_inbox']) {
     for (const key of [...store.docs(name).keys()]) {
       store.docs(name).delete(key);
     }
@@ -227,7 +227,7 @@ describe('notifications of the record hooks', () => {
     const outbox = EntityOutbox.create()
       .configure({ handlers: [notifier], maxAttempts: 3, retryMs: 1 })
       .attach();
-    const col = recordStores.get().collection('outbox');
+    const col = recordStores.get().collection('leyyo_broker_outbox');
     for (const channel of notifier.channels) {
       const data: NotificationDelivery = {
         id: `d-${channel}`,
