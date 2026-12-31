@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.170 (2026-12-31)
+
+Cache clears an outage lost are done again on their own once the cache is back, and at the shutdown
+
 ## 2.0.169 (2026-12-31)
 
 A write that lost to another one forgets the record in the call, so read again and try again succeeds

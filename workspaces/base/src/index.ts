@@ -286,6 +286,7 @@ export {
   type EntityReadNeed,
   type EntityReadsData,
 } from './entity-reads.ts';
+export { LostClearHost } from './lost-clears.ts';
 export { EntityLoopHost, entityLoops, type EntityLoop, type EntityLoops } from './loop-host.ts';
 export {
   entities,

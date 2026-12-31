@@ -20,7 +20,8 @@ export class EntityCacheSettings {
   lostMax = 10_000;
   /**
    * The least time between two tries to do the lost clears again, in milliseconds; a try runs after
-   * a cache call that succeeded.
+   * a cache call that succeeded, and on its own while a clear waits (then at least 100 ms apart, up
+   * to 5 s while the cache stays down).
    */
   @Field('leyyo.core.Integer')
   replayIntervalMs = 1000;

@@ -113,6 +113,7 @@ import { RollupIsolationDeniedError } from './errors/rollup-isolation-denied.err
 import { RollupIsolationMissingError } from './errors/rollup-isolation-missing.error.ts';
 import { RelationNotFoundError } from './errors/relation-not-found.error.ts';
 import { ReportSyntaxError } from './errors/report-syntax.error.ts';
+import { lostClears, type LostClearSource } from './lost-clears.ts';
 import { RevisionConflictError } from './errors/revision-conflict.error.ts';
 import { BulkStalledError } from './errors/bulk-stalled.error.ts';
 import { BulkUnreadableError } from './errors/bulk-unreadable.error.ts';
@@ -777,7 +778,7 @@ export abstract class Repo<
   private _fieldNameSet: ReadonlySet<string> | undefined;
   /**
    * The clears of the cache that failed while it was unavailable, by record key, oldest first; done
-   * again once the cache answers (`_replay`).
+   * again once the cache answers (`_replay`), at the latest by `lostClears`.
    */
   private readonly _lost = new Map<string, LostClear>();
   /** How many clears of committed writes run or wait now, by the key of the record. */
@@ -786,6 +787,8 @@ export abstract class Repo<
   private _lostDropped = 0;
   private _replayedAt = 0;
   private _replaying: Promise<void> | undefined;
+  /** The lost clears for `lostClears`, which does them again when the repository is idle. */
+  private _lostSource: LostClearSource | undefined;
   /** The fields with `@Transitions` and their maps (`_transitions`). */
   private _transitionMaps: ReadonlyMap<string, TransitionMap> | undefined;
   // The reads waiting for the end of the tick, by isolation.
@@ -9359,22 +9362,35 @@ export abstract class Repo<
       this._lost.delete(oldest);
       this._lostDropped++;
     }
+    const waiting = (): number => this._lost.size;
+    this._lostSource ??= {
+      entity: this.definition.fqn,
+      get waiting() {
+        return waiting();
+      },
+      replay: () => this._replayNow(),
+    };
+    lostClears.add(this._lostSource);
   }
 
   /**
    * Does the lost clears again in the background after a cache call succeeded, at most once per
-   * `EntityCacheSettings.replayIntervalMs`; the cache tells no other way that it is back.
+   * `EntityCacheSettings.replayIntervalMs`: an answer is the first sign that the cache is back.
    */
   private _replay(): void {
     if (
       (this._lost.size === 0 && this._lostDropped === 0) ||
-      this._replaying !== undefined ||
       Date.now() - this._replayedAt < settings.get(EntityCacheSettings).replayIntervalMs
     ) {
       return;
     }
+    void this._replayNow();
+  }
+
+  /** Does the lost clears again, once at a time; a failure is logged, never thrown. */
+  private _replayNow(): Promise<void> {
     this._replayedAt = Date.now();
-    this._replaying = this._replayLost()
+    this._replaying ??= this._replayLost()
       .catch((e: unknown) => {
         log.warn('lost cache clears could not be done again', BaseError.cast(e), {
           entity: this.definition.fqn,
@@ -9383,12 +9399,14 @@ export abstract class Repo<
       .finally(() => {
         this._replaying = undefined;
       });
+    return this._replaying;
   }
 
   /** Does the lost clears again, oldest first, until the cache fails again; logs what it did. */
   private async _replayLost(): Promise<void> {
     const conn = this._cache();
     let replayed = 0;
+    let isDown = false;
     for (const [key, lost] of [...this._lost]) {
       let isLookup = lost.isLookup;
       try {
@@ -9411,6 +9429,7 @@ export abstract class Repo<
       } catch (e) {
         // A cache that fails is skipped (see `_isCacheSkipped`); the rest waits for its return.
         if (this._isCacheSkipped(e)) {
+          isDown = true;
           break;
         }
         throw e;
@@ -9422,10 +9441,15 @@ export abstract class Repo<
           this._lost.set(key, { ...lost, links: [], isRecord: false });
         }
       }
-      replayed++;
+      if (!isLookup) {
+        replayed++;
+      }
     }
-    const dropped = this._lostDropped;
-    this._lostDropped = 0;
+    // While the cache is down no key is known to be clean after a drop (`_isLost`).
+    const dropped = isDown ? 0 : this._lostDropped;
+    if (!isDown) {
+      this._lostDropped = 0;
+    }
     const fields = { entity: this.definition.fqn, replayed, dropped, waiting: this._lost.size };
     if (dropped > 0) {
       log.warn(
